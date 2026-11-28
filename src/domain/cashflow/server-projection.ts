@@ -4,7 +4,8 @@
  * No endpoint, persistence, bank posting or cross-profile merge is performed.
  */
 import { decodeCompleteFinanceState } from '../accounts/server-snapshot.ts';
-import { projectServerBudgetLoans } from '../budgets/server-loan-plan.mjs';
+import { readServerBudgetLoanInputs } from '../budgets/server-loan-plan.mjs';
+import { projectEstimatedLoanOccurrences } from './estimated-loans.ts';
 import { buildGoalCashflowBundle } from '../goals/cashflow-bridge.ts';
 import { calculateReserve, type ReserveEvent } from '../reserves/index.ts';
 import { decodeServerReserve, projectServerReserve } from '../reserves/server-snapshot.ts';
@@ -43,9 +44,6 @@ const active = (e: Entity, field: string) => {
       !Number.isFinite(Date.parse(stamp))) return fail('Некорректная дата архивации');
   return false;
 };
-const monthIndex = (on: string) => Number(on.slice(0, 4)) * 12 + Number(on.slice(5, 7)) - 1;
-const monthText = (index: number) =>
-  String(Math.floor(index / 12)).padStart(4, '0') + '-' + String(index % 12 + 1).padStart(2, '0');
 
 function ordinary(row: Entity): Plan {
   const d = row.data;
@@ -108,7 +106,7 @@ export function projectAuthorizedCashflow(
   const reserveObligations = new Set<string>();
   const seenReservePayments = new Set<string>();
   function plan(id: string, on: string, kind: PlannedFlowDto['kind'], amount: number,
-    carry = false, cancelled = false, loanCoveredCents?: number) {
+    carry = false, cancelled = false, loanCoveredCents?: number, loanExposureCents?: number) {
     const key = occurrenceKey(id, on);
     if (planIds.has(key) || plans.length >= 20_000) fail('Дублирование или слишком много обязательств');
     const planId = 'occ:' + key;
@@ -116,7 +114,8 @@ export function projectAuthorizedCashflow(
     plans.push({id: planId, dueDate: on, kind, amountCents: amount,
       confidence: 'estimated', ...(carry ? {carryUnpaidBeforeOpening: true} : {}),
       ...(cancelled ? {cancelled: true} : {}),
-      ...(loanCoveredCents !== undefined ? {loanCoveredCents} : {})});
+      ...(loanCoveredCents !== undefined ? {loanCoveredCents} : {}),
+      ...(loanExposureCents !== undefined ? {loanExposureCents} : {})});
   }
   function addAccount(id: string, amount: number) {
     const prior = accountTotals.get(id);
@@ -307,20 +306,11 @@ export function projectAuthorizedCashflow(
 
   const loans = entities.filter(e => e.kind === 'loan' && active(e, 'deleted_at'));
   if (loans.length) {
-    const first = Math.min(...loans.map(e => monthIndex(date(e.data.as_of_date))), monthIndex(opening));
-    const last = monthIndex(end);
-    const loanFacts = entities.filter(e => e.kind === 'loan_payment').length;
-    if (last - first > 1200 || (last - first + 1) * (entities.length + loans.length * (loanFacts + 1)) > 10_000_000)
-      return fail('История кредитов слишком велика');
-    for (let m = first; m <= last; m++) {
-      const projected = projectServerBudgetLoans(entities, monthText(m));
-      if (projected.missing) return fail('Недостаточно данных кредитного графика');
-      for (const e of projected.events) {
-        const due = date(e.date);
-        const amount = integer(e.plannedCents, 0, Number.MAX_SAFE_INTEGER);
-        const paid = integer(e.paidCents, 0, Number.MAX_SAFE_INTEGER);
-        if (due <= end) plan('loan:' + e.id, due, 'loan', amount, true, false, Math.min(amount, paid));
-      }
+    const normalized = readServerBudgetLoanInputs(entities);
+    if (normalized.missing) return fail('Недостаточно данных кредитного графика');
+    for (const row of projectEstimatedLoanOccurrences(normalized.loans, normalized.loanPayments, asOfDate, end)) {
+      plan('loan:' + row.loanId, row.date, 'loan', row.plannedCents, true, false,
+        row.paidCents, row.remainingCents);
     }
   }
   const result = forecastCashflow(adaptCashflowSources(base));
@@ -332,6 +322,6 @@ export function projectAuthorizedCashflow(
     assumptions: [
       'Будущие поступления и взносы являются оценкой. Подтверждённые остатки относятся к финансовому журналу, а не к банковской выписке.',
       'Будущие циклы резервов рассчитаны при неизменной цели и периодичности.',
-      ...(loans.length ? ['Кредитные платежи рассчитаны по существующему приблизительному календарю на основе подтверждённых оплат. Будущие платежи не меняют расчётный график до подтверждения, банковская точность не подтверждена.'] : []),
+      ...(loans.length ? ['Кредитные платежи рассчитаны по существующему приблизительному календарю на основе подтверждённых оплат. Будущие платежи моделируются только для расчёта остатка долга, банковская точность не подтверждена.'] : []),
     ]};
 }
