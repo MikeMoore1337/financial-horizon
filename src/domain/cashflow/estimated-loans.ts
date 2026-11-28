@@ -18,6 +18,7 @@ export interface EstimatedLoanOccurrence {
   loanId:string; date:string; plannedCents:number; paidCents:number; remainingCents:number;
 }
 const fail = ():never => {throw new RangeError('Недостаточно данных для безопасного приблизительного кредитного графика');};
+const MAX_LOAN_MINOR=1_000_000_000_000;
 const month = (d:string) => Number(d.slice(0,4))*12+Number(d.slice(5,7))-1;
 type LegacyBalance = {outstandingCents:number; monthlyCents:number; unpaidInterestCents:number; history:{date:string}[]};
 function balance(loan:EstimatedLoanInput,payments:readonly EstimatedLoanPayment[]):LegacyBalance {
@@ -52,7 +53,7 @@ export function projectEstimatedLoanOccurrences(loans:readonly EstimatedLoanInpu
     if(!p.id||factIds.has(p.id)||!p.loanId||!['term','amount'].includes(p.strategy)||
       typeof p.createdAt!=='string'||!Number.isFinite(Date.parse(p.createdAt))) return fail();
     factIds.add(p.id); dayNumber(p.date);
-    if(p.date>asOfDate||cents(p.amountCents,'loan.payment',true)<=0) return fail();
+    if(p.date>asOfDate||p.date<'0100-01-01'||cents(p.amountCents,'loan.payment',true)<=0||p.amountCents>MAX_LOAN_MINOR) return fail();
     const items=grouped.get(p.loanId)??[];
     items.push({...p,createdAt:new Date(p.createdAt).toISOString()});
     grouped.set(p.loanId,items);
@@ -64,6 +65,7 @@ export function projectEstimatedLoanOccurrences(loans:readonly EstimatedLoanInpu
       !Number.isSafeInteger(loan.dueDay)||loan.dueDay<1||loan.dueDay>31) return fail();
     ids.add(loan.id);dayNumber(loan.asOfDate);
     cents(loan.openingCents,'loan.opening',true); cents(loan.paymentCents,'loan.monthly',true);
+    if(loan.asOfDate<'0100-01-01'||loan.openingCents>MAX_LOAN_MINOR||loan.paymentCents>MAX_LOAN_MINOR) return fail();
     const actual=grouped.get(loan.id)??[];
     if(actual.some(p=>month(p.date)<month(loan.asOfDate))) return fail();
     const sameDay=new Map<string,EstimatedLoanPayment[]>();
