@@ -184,3 +184,26 @@ test('incomplete, stale and ambiguous reserve data fail closed',()=>{
     reserve([],500_000,{opened_on:'2026-11-02'})],500_000);
   assert.throws(()=>project(ambiguous),/неоднозначен/);
 });
+
+
+test('annual mandatory reserve allocates within a short horizon even when payment is outside it',()=>{
+  const annual=obligation(BILL,'expense','2027-10-15',2_500_000,'year');
+  const r=reserve([],500_000,{target_on:'2027-10-15',first_due_on:'2027-10-15',period_months:12});
+  const p=project(wire([annual,r],500_000),1);
+  assert.equal(on(p,'2026-11-15').projectedReserveDeltaCents,200_000);
+  assert.equal(p.result.expectedClosingReservedCents,700_000);
+  assert.equal(p.result.expectedClosingAvailableCents,1_300_000);
+  assert.equal(p.result.days.some(d=>d.projectedExpenseCents>0),false);
+});
+
+test('next reserve cycle begins funding within the horizon after the current payment',()=>{
+  const annual=obligation(BILL,'expense','2026-11-15',500_000,'year');
+  const r=reserve([],500_000,{target_minor:500_000,opening_target_minor:500_000,
+    period_months:12});
+  const p=project(wire([annual,r],500_000),3);
+  assert.equal(on(p,'2026-11-15').projectedExpenseCents,500_000);
+  assert.equal(on(p,'2026-12-15').projectedReserveDeltaCents,200_000);
+  assert.equal(on(p,'2027-01-15').projectedReserveDeltaCents,200_000);
+  assert.equal(p.result.expectedClosingReservedCents,400_000);
+  assert.equal(p.result.expectedClosingBalanceCents,1_500_000);
+});
