@@ -3065,3 +3065,57 @@ for (const operation of ['expense','transfer-in','transfer-out','void-expense','
       [...after.body.entities].sort((a,b)=>a.id.localeCompare(b.id)));
   });
 }
+
+
+test('#36 authenticated forecast uses the encrypted snapshot and recalculates after a real SQL revision',async({browser})=>{
+  test.setTimeout(120000);
+  if(process.env.FH_E2E_REAL_FINANCE!=='yes')test.skip();
+  const context=await browser.newContext({baseURL:ORIGIN,serviceWorkers:'block'});
+  try{
+    expect((await context.request.post('/__e2e__/personal-session')).status()).toBe(200);
+    await bootstrap(context);
+    const account=randomUUID();
+    expect((await submit(context,await state(context),'account.create',{
+      id:account,name:'Synthetic forecast account',kind:'cash',currency:'RUB',opening_minor:2000000,
+    })).status()).toBe(201);
+    for(const [title,direction,amount_minor,starts_on] of [
+      ['Synthetic expense','expense',2500000,'2026-11-12'],
+      ['Synthetic salary','income',5000000,'2026-11-20'],
+    ]){
+      expect((await submit(context,await state(context),'obligation.create',{
+        title,direction,amount_minor,starts_on,timezone:'UTC',recurrence_unit:'none',recurrence_every:1,
+      },{},1)).status()).toBe(201);
+    }
+    const before=await state(context);
+    const page=await context.newPage(),errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.clock.setFixedTime(new Date('2026-11-10T12:00:00Z'));
+    await page.goto('/?fh_cashflow_e2e=1');
+    await view(page,'cashflow');
+    await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic forecast account passphrase');
+    await page.getByRole('button',{name:'Создать копию'}).click();
+    await page.getByLabel('Я сохранил ключ вне браузера').check();
+    await page.getByRole('button',{name:'Разблокировать'}).click();
+    const screen=page.locator('.fh-cashflow');
+    const form=screen.getByRole('form',{name:'Подтверждение начального остатка'});
+    await form.getByLabel('Дата начального остатка').fill('2026-11-01');
+    await form.getByLabel('Synthetic forecast account · ₽').fill('20000');
+    await form.getByLabel(/Я подтверждаю/).check();
+    await form.getByRole('button',{name:'Сверить и рассчитать'}).click();
+    await expect(screen.getByRole('heading',{name:/Кассовый разрыв: 5.000,00 ₽/})).toBeVisible();
+    expect((await state(context)).body.entities).toEqual(before.body.entities);
+    expect((await state(context)).revision).toBe(before.revision);
+    const updated=await submit(context,await state(context),'transaction.record',{
+      id:randomUUID(),account_id:account,kind:'income',signed_minor:100000,occurred_on:'2026-11-10',
+    },{[account]:versionOf(before,account)});
+    expect(updated.status()).toBe(201);
+    await page.getByRole('button',{name:'Обновить с сервера'}).click();
+    await expect(screen.getByRole('heading',{name:/Кассовый разрыв: 4.000,00 ₽/})).toBeVisible({timeout:20000});
+    await context.setOffline(true);
+    await expect(screen.getByText(/Используется последняя подтверждённая локальная ревизия/)).toBeVisible();
+    await screen.getByRole('button',{name:'12 мес.',exact:true}).click();
+    await expect(screen.getByRole('heading',{name:/Кассовый разрыв: 4.000,00 ₽/})).toBeVisible();
+    await context.setOffline(false);
+    expect(errors).toEqual([]);
+  }finally{await context.close();}
+});
