@@ -277,7 +277,7 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
       </div>
     </header>
     {props.mode==='account'&&props.stale&&<p className="small-hint" role="status">
-      Офлайн или без актуальной проверки сессии. Используется последняя подтверждённая локальная ревизия; изменения на сервере могут быть не учтены.
+      Офлайн или без актуальной проверки сессии. Используется последняя подтверждённая локальная ревизия; дата получения снимка не сохранена, изменения на сервере могут быть не учтены. Дата расчёта не является датой актуальности банковского остатка.
     </p>}
     {blocked?<div className="surface" role="status"><h2>Прогноз временно недоступен</h2>
       <p>Сначала завершите проверку сессии, обновление снимка или сверку ожидающих операций.</p></div>:
@@ -312,7 +312,7 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
       <div className="fh-cf-confirmed"><span className="small-hint">Начальные остатки подтверждены на {dateLabel(r.openingDate)}</span>
         <button type="button" className="button-secondary" onClick={()=>{setEditing(true);setChecked(false);setError(false);}}>Изменить остатки</button></div>
       <div className="fh-cf-summary">
-        <Metric label="Подтверждённый остаток" value={money(r.confirmedAsOfBalanceCents)} note={'На '+dateLabel(r.asOfDate)}/>
+        <Metric label="Подтверждённый остаток" value={money(r.confirmedAsOfBalanceCents)} note={props.mode==='account'&&props.stale?'Последняя подтверждённая ревизия; дата снимка неизвестна':'По журналу на '+dateLabel(r.asOfDate)}/>
         <Metric label="Ожидаемый остаток" value={money(r.expectedClosingBalanceCents)} note={'На '+dateLabel(r.endDate)} negative={r.expectedClosingBalanceCents<0}/>
         <Metric label="Доступно без резервов" value={money(r.expectedClosingAvailableCents)} note={'Зарезервировано '+money(r.expectedClosingReservedCents)} negative={r.expectedClosingAvailableCents<0}/>
         <Metric label="Минимум доступных средств" value={money(r.minimumExpectedAvailableCents)} note="За выбранный горизонт" negative={r.minimumExpectedAvailableCents<0}/>
