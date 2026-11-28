@@ -17,11 +17,18 @@ test('React Settings avoids duplicated account/theme controls and retains header
  assert.doesNotMatch(settings,/dangerouslySetInnerHTML|innerHTML/);
 });
 
-test('eight Settings cards include approved bank import; optional finance accounts require opt-in',()=>{
+test('eight Settings cards include approved bank import; optional accounts and planning require opt-in',()=>{
  for(const id of ['security','backup','import','categories','archive','history','install'])
   assert.ok(settings.includes('<SettingsCard id="'+id+'"'),id);
  const cards=[...settings.matchAll(/<SettingsCard id="([^"]+)"/g)].map(x=>x[1]);
- assert.equal(cards.filter(id=>id!=='finance-accounts').length,8);
+ assert.equal(cards.length,10);
+ assert.equal(cards.filter(id=>!['finance-accounts','finance-planning'].includes(id)).length,8);
+ assert.equal(cards.filter(id=>id==='finance-planning').length,1);
+ assert.match(settings,/\{showCashflowShortcuts && \(/);
+ assert.match(settings,/showCashflowShortcuts = false/);
+ assert.match(settings,/\{showBudgetShortcut && \(/);
+ assert.match(settings,/data-view="obligations"/);
+ assert.match(settings,/data-view="budgets"/);
  assert.ok(cards.includes('bank-statement-import'));
  assert.match(settings,/data-view="bank-import"/);
  assert.equal(cards.filter(id=>id==='finance-accounts').length,1);
