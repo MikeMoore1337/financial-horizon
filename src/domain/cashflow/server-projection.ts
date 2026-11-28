@@ -230,11 +230,13 @@ export function projectAuthorizedCashflow(
     let previousPayment = asOfDate;
     for (let n = cycle; n <= 10_000; n++) {
       const due = dueFor(n);
-      if (due > end) break;
+      // The next cycle may require contributions inside this horizon even
+      // when the payment itself is outside it. Process its funding schedule
+      // before deciding whether the payment is included.
       const current = n === cycle;
       if (!current && due <= asOfDate)
         return fail('Незакрытый резерв имеет несколько прошедших циклов');
-      if (!current) plan(obligation.id, due, 'obligation', target, true);
+      if (!current && due <= end) plan(obligation.id, due, 'obligation', target, true);
       const paid = current ? currentPaid : paidByOccurrence.get(occurrenceKey(obligation.id, due)) ?? 0;
       if (!current && paid !== 0) return fail('Предоплата будущего цикла требует сверки');
       const remaining = target - paid;
@@ -243,10 +245,12 @@ export function projectAuthorizedCashflow(
         calculateReserve({...def, openedOn: previousPayment, firstDueDate: due,
           openingReservedCents: modeledLocked, targetCents: target}, [], previousPayment).schedule;
       for (const slot of schedule) {
+        if (slot.date > end) break;
         const amount = Math.min(slot.amountCents, Math.max(0, remaining - modeledLocked));
         movement('reserve-plan:' + row.id + ':' + n + ':' + slot.date, slot.date, amount, 'planned');
         modeledLocked = addCents(modeledLocked, amount);
       }
+      if (due > end) break;
       const paymentDate = due < asOfDate ? asOfDate : due;
       const release = Math.min(modeledLocked, remaining);
       movement('reserve-use:' + row.id + ':' + n, paymentDate, -release, 'planned');
