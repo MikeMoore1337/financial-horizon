@@ -133,7 +133,6 @@ it('preserves access to loans when budgets occupy one of five mobile navigation 
   expect(screen.getByRole('button', { name: 'Кредиты' }).getAttribute('data-view')).toBe('loans');
 });
 
-
 it('adds planning shortcuts only for a reachable forecast and never removes the eight base cards', () => {
   const { rerender } = render(<Settings {...empty} />);
   expect(document.querySelector('[data-settings-card="finance-planning"]')).toBeNull();
