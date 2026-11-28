@@ -11,6 +11,8 @@ import type { FinanceStateV2 } from '../../types/finance.ts';
 import type { BookedFlowDto, CashflowResult, CashflowSourcesDto, HorizonMonths, PlannedFlowDto } from './types.ts';
 
 type Account = CashflowSourcesDto['accounts'][number];
+type Movement = {id:string; date:string; kind:'income'|'expense'|'transfer'; amountCents:number;
+  accountId:string; targetAccountId:string | null; voidedAt:string | null};
 export interface GuestPaymentLink {
   readonly kind: 'settlement' | 'loan-payment';
   readonly factId: string;
@@ -78,15 +80,17 @@ export function projectGuestCashflow(
         (b.cancelledStateRevision !== null && b.cancelledStateRevision > state.revision))
       return reject('Журнал содержит будущую ревизию');
   }
-  const movements = guestBankMovements(bank).filter((m: {voidedAt: string | null}) => m.voidedAt===null);
+  const movements: Movement[] = guestBankMovements(bank).filter((m: Movement) => m.voidedAt===null);
   const byMovement = unique(movements);
   const balances = new Map([...accounts].map(([id,a])=>[id,a.openingBalanceCents]));
   for (const m of movements) {
     if (dayNumber(m.date)>dayNumber(asOfDate)) return reject('Будущая проводка не подтверждена');
     if (m.date < opening) continue;
     balances.set(m.accountId, addCents(balances.get(m.accountId)!, m.kind==='income'?m.amountCents:-m.amountCents));
-    if (m.kind==='transfer')
+    if (m.kind==='transfer') {
+      if (!m.targetAccountId) return reject('Неизвестный счёт перевода');
       balances.set(m.targetAccountId,addCents(balances.get(m.targetAccountId)!,m.amountCents));
+    }
   }
   let confirmed=0;
   for (const [id,balance] of balances) {
