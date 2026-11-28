@@ -3119,3 +3119,100 @@ test('#36 authenticated forecast uses the encrypted snapshot and recalculates af
     expect(errors).toEqual([]);
   }finally{await context.close();}
 });
+
+
+test('#36 real reserve, partial payment, reversal and goal update recalculate without double cash',async({browser})=>{
+  test.setTimeout(120000);
+  if(process.env.FH_E2E_REAL_FINANCE!=='yes')test.skip();
+  const context=await browser.newContext({baseURL:ORIGIN,serviceWorkers:'block',timezoneId:'UTC'});
+  try{
+    expect((await context.request.post('/__e2e__/personal-session')).status()).toBe(200);
+    await bootstrap(context);
+    const now=new Date(),day=offset=>new Date(now.getTime()+offset*86400000).toISOString().slice(0,10);
+    const today=day(0),due=day(2),salary=day(10);
+    const account=randomUUID(),reserveId=randomUUID(),goalId=randomUUID();
+    const command=async(action,payload,ids=[],version=2,mutation=randomUUID())=>{
+      const s=await state(context);
+      const response=await submit(context,s,action,payload,
+        Object.fromEntries(ids.map(id=>[id,versionOf(s,id)])),version,mutation);
+      expect(response.status(),action).toBe(201);
+      return await response.json();
+    };
+    await command('account.create',{id:account,name:'FH36 test account',kind:'cash',currency:'RUB',opening_minor:2000000});
+    const title='FH36 <img src=x onerror=alert(1)> expense';
+    const expense=await command('obligation.create',{title,direction:'expense',amount_minor:2500000,
+      starts_on:due,timezone:'UTC',recurrence_unit:'month',recurrence_every:1},[],1);
+    const bill=expense.changes[0].entity_id;
+    await command('obligation.create',{title:'FH36 salary',direction:'income',amount_minor:5000000,
+      starts_on:salary,timezone:'UTC',recurrence_unit:'none',recurrence_every:1},[],1);
+    await command('reserve.create',{id:reserveId,obligation_id:bill,account_id:account,
+      title:'FH36 reserve',target_minor:2500000,opened_on:today,first_due_on:due,
+      period_months:1,due_day:Number(due.slice(-2)),contribution_mode:'fixed',
+      fixed_monthly_minor:100000,opening_reserved_minor:200000},[account,bill]);
+    const page=await context.newPage(),errors=[],alerts=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.on('dialog',d=>{alerts.push(d.type());void d.dismiss();});
+    await page.clock.setFixedTime(now);
+    await page.goto('/?fh_cashflow_e2e=1');
+    await view(page,'cashflow');
+    await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH36 reserve test phrase');
+    await page.getByRole('button',{name:'Создать копию'}).click();
+    await page.getByLabel('Я сохранил ключ вне браузера').check();
+    await page.getByRole('button',{name:'Разблокировать'}).click();
+    const screen=page.locator('.fh-cashflow'),form=screen.getByRole('form',{name:'Подтверждение начального остатка'});
+    await form.getByLabel('Дата начального остатка').fill(today);
+    await form.getByLabel('FH36 test account · ₽').fill('20000');
+    await form.getByLabel(/Я подтверждаю/).check();
+    await form.getByRole('button',{name:'Сверить и рассчитать'}).click();
+    const gap=amount=>expect(screen.getByRole('heading',{name:new RegExp('Кассовый разрыв: '+amount+'.000,00 ₽')})).toBeVisible({timeout:20000});
+    const detail=screen.locator('.fh-cf-detail');
+    const value=(label,re)=>expect(detail.locator('dt').filter({hasText:label}).locator('xpath=following-sibling::dd[1]')).toHaveText(re);
+    const refresh=async()=>{
+      const revision=(await state(context)).revision;
+      await page.getByRole('button',{name:'Обновить с сервера'}).click();
+      await expect(screen.locator('.subtitle')).toContainText('ревизия '+revision,{timeout:20000});
+    };
+    await gap(5);
+    await value('Зарезервировано',/2.000,00 ₽/);
+    await screen.getByRole('button',{name:'Посмотреть день'}).click();
+    await expect(detail.getByText(title,{exact:true})).toBeVisible();
+    await expect(detail.locator('img')).toHaveCount(0);
+    await screen.getByLabel('Дата детализации').fill(today);
+    const receipt=await command('settlement.payment.record',{account_id:account,obligation_id:bill,
+      amount_minor:300000,paid_on:today,occurrence_on:due,reserve_id:reserveId,reserved_used_minor:100000},
+      [account,bill,reserveId]);
+    const afterPay=await state(context);
+    expect(entity(afterPay,account).data.balance_minor).toBe(1700000);
+    expect(entity(afterPay,account).data.reserved_minor).toBe(100000);
+    await refresh();
+    await gap(5);
+    await value('Зарезервировано',/1.000,00 ₽/);
+    await expect(screen.locator('.fh-cf-planfact')).toContainText(/3.000,00 ₽/);
+    const tx=receipt.changes[0].entity_id,fact=receipt.changes[1].entity_id;
+    await command('settlement.payment.void',{account_id:account,transaction_id:tx,
+      fact_id:fact,reserve_id:reserveId,reason:'Synthetic reversal'},[account,tx,fact,reserveId]);
+    await refresh();
+    await gap(5);
+    await value('Зарезервировано',/2.000,00 ₽/);
+    const afterVoid=await state(context);
+    expect(entity(afterVoid,account).data.balance_minor).toBe(2000000);
+    expect(entity(afterVoid,account).data.reserved_minor).toBe(200000);
+    const event=randomUUID();
+    await command('goal.append',{goal_id:goalId,account_id:account,event:{
+      id:event,type:'create',on:today,title:'FH36 goal',category:'other',
+      targetCents:100000,targetDate:day(30),openingCents:100000,monthlyCents:0,plannedFunding:'virtual',
+    }},[account],2,event);
+    await refresh();
+    await gap(6);
+    await value('Зарезервировано',/3.000,00 ₽/);
+    await command('reserve.allocate',{reserve_id:reserveId,account_id:account,delta_minor:-100000,occurred_on:today},[account,reserveId]);
+    await refresh();
+    await gap(6);
+    await value('Зарезервировано',/2.000,00 ₽/);
+    const final=await state(context);
+    expect(entity(final,account).data.balance_minor).toBe(2000000);
+    expect(entity(final,account).data.reserved_minor).toBe(200000);
+    expect(errors).toEqual([]);
+    expect(alerts).toEqual([]);
+  }finally{await context.close();}
+});
