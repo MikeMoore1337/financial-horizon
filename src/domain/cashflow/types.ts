@@ -19,6 +19,8 @@ export interface PlannedFlowDto {
    * the existing loan calendar. Only for a non-recurring loan plan; never
    * combines with linked actuals. The original cash facts remain separate. */
   loanCoveredCents?: number;
+  /** Approximate outstanding exposure cap; never manufactures a paid fact. */
+  loanExposureCents?: number;
 }
 
 export interface OccurrenceOverrideDto {
