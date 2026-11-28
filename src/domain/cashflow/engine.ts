@@ -92,6 +92,15 @@ export function forecastCashflow(input: CashflowInputDto): CashflowResult {
       cents(plan.loanCoveredCents, 'plan.loanCoveredCents', true);
       if (plan.loanCoveredCents > plan.amountCents) throw new RangeError('Loan coverage exceeds plan');
     }
+    if (plan.loanExposureCents !== undefined) {
+      if (plan.kind !== 'loan' || plan.loanCoveredCents === undefined || plan.everyMonths !== undefined) {
+        throw new RangeError('Loan exposure requires an explicit single loan coverage');
+      }
+      cents(plan.loanExposureCents, 'plan.loanExposureCents', true);
+      if (plan.loanExposureCents > plan.amountCents - plan.loanCoveredCents) {
+        throw new RangeError('Loan exposure exceeds unpaid plan');
+      }
+    }
     if (plans.has(plan.id)) throw new RangeError('Duplicate plan ID');
     if (!['income', 'obligation', 'irregular', 'loan'].includes(plan.kind)) {
       throw new RangeError('Unknown plan kind');
@@ -121,6 +130,7 @@ export function forecastCashflow(input: CashflowInputDto): CashflowResult {
     }
     const key = keyed(edit.planId, edit.occurrenceDate);
     if (overrides.has(key)) throw new RangeError('Duplicate occurrence override');
+    if (plan.loanExposureCents !== undefined) throw new RangeError('Explicit loan exposure cannot be overridden');
     if (edit.date !== undefined) dayNumber(edit.date);
     if (edit.amountCents !== undefined) cents(edit.amountCents, 'override.amountCents', true);
     overrides.set(key, edit);
@@ -257,7 +267,7 @@ export function forecastCashflow(input: CashflowInputDto): CashflowResult {
       const amount = edit?.amountCents ?? plan.amountCents;
       const settled = plan.loanCoveredCents ?? settlementTotals.get(key) ?? 0;
       if (settled > amount) throw new RangeError('Booked settlement exceeds planned occurrence');
-      const remaining = addCents(amount, -settled);
+      const remaining = Math.min(addCents(amount, -settled), plan.loanExposureCents ?? Number.MAX_SAFE_INTEGER);
       if (dueNumber >= opening && dueNumber <= end) {
         occurrences.push({
           planId: plan.id, occurrenceDate: anchor, date: due, kind: plan.kind,
