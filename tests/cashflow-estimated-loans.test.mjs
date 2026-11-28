@@ -67,6 +67,10 @@ test('unknown schedule, invalid or ambiguous facts cannot become zero debt',()=>
   assert.throws(()=>project([loan()],[fact('2026-11-06',10000,{strategy:'amount'}),
     fact('2026-11-06',10000,{id:'different'})]));
   assert.throws(()=>project([loan({openingCents:Number.MAX_SAFE_INTEGER+1})]));
+  assert.throws(()=>project([loan({openingCents:1_000_000_000_001})]));
+  assert.throws(()=>project([loan({paymentCents:1_000_000_000_001})]));
+  assert.throws(()=>project([loan()],[fact('2026-11-06',1_000_000_000_001)]));
+  assert.throws(()=>project([loan({asOfDate:'0099-11-01'})]));
 });
 test('loan exposure cannot fabricate facts or be applied to other plans',()=>{
   const base={openingDate:'2026-11-01',asOfDate:'2026-11-10',horizonMonths:1,
