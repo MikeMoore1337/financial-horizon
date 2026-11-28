@@ -1,35 +1,52 @@
-# Issue #36 — confirmed ledger bridge (partial, not enabled)
+# Issue #36 - Cashflow integration and release evidence
 
-Base main: dfe5200ebc0a037556821a2b1a60c083fc205b1c.
+Base main: dfe5200ebc0a037556821a2b1a60c083fc205b1c. Integration PR: #216.
+Status: staged, forecast feature flag disabled. This document is not a deployment receipt.
 
-## Implemented scope
+## Implemented contract
 
-- Reuse the existing integer-kopek forecast engine and authoritative complete-snapshot decoder (#33/#67); never mutate the ledger.
-- Require an explicit independently confirmed start-of-day checkpoint for every account, bound to the same profile and revision. Check the account set, per-account replay, exact aggregate and final available amount. This validates consistency, not the independent provenance of the checkpoint.
-- Consume a posted payment once, validating its amount, date and obligation/fact relationship; link using the original occurrence date. A live settlement with no linked posting fails closed rather than inventing a cash movement.
-- Keep confirmed loan-payment facts separate from future schedule calculation. Never infer installment identity from a prepayment.
-- Preserve original cash posting and compensation on their actual dates using a single logical void with optional reversedOn. A voided payment does not settle its plan. Legacy undated void behavior is unchanged.
-- Exclude own-account transfers from consolidated external cash flow. Keep fees as their own expense postings; separate balance adjustments from earned income and spending.
+- Pure integer-kopeck engine, 1/3/6/12-month calendar, dated initial balance, earliest shortage, minimum available balance, and plan versus confirmed fact.
+- Read-only server and guest projection. An explicitly owner-confirmed dated start-of-day checkpoint is required per account, matching scope and revision. Each account's replay is reconciled against the confirmed balance and allocated totals. A revision match alone does not prove provenance. The confirmation is kept in memory, not in financial storage.
+- Real payment facts are consumed once using a verified posting identity and original occurrence. Partial payments reduce the residual only. A dated reversal compensates on its actual date and no longer settles a plan. Own-account transfers do not count as consolidated external income or expense. Balance adjustments remain separate.
+- Mandatory reserve cycles (#6), voluntary goals (#37), and pre-due contributions within the selected horizon are earmarking operations, not additional spending. Their allocations are reconciled against each account.
+- The existing approximate loanLedger monthly model supplies the starting debt and actual coverage. Hypothetical future and overdue repayments are capped by the remaining modeled debt, including the last partial installment. No simulated repayment is a real posting or settlement. No claim of #39 contractual or bank parity.
+- Guest inputs use the existing isolated v2 guest bank journal and explicit payment links. Matching amount/date alone does not establish identity. Old backups lacking required bank history remain readable and show insufficient data; no balances are invented.
+- React workspace integrates the chart, daily calendar, shortage warning, horizon controls, plan/fact and approved visual design. No backend changes, database migrations or new dependencies. Existing profile-scoped snapshots and encrypted vault paths are reused. The offline view is explicitly stale: the snapshot receipt date is not persisted by the existing contract.
+- Unsupported or ambiguous historical reserve journals (including certain archived reserves with payments), future facts, incompatible snapshots, missing payment links and invalid balances fail closed. They are not interpreted as zero. These cases remain a coverage limitation; no silent migration or historical reconstruction is introduced.
 
-## Source projection — server and guest, not connected to the product UI
+## Owner design decision
 
-- Server: assemble regular/one-off obligations and income, preserve occurrence anchors, carry explicitly evidenced older unpaid expenses, map linked payments, replay mandatory reserve cycles (#6) and goal journals (#37), reconcile per-account allocated totals. Use the existing approximate loan calendar with explicitly covered monthly amounts; confirmed early payoff removes obsolete future payments. No bank parity claim.
-- Unsupported legacy reserve histories, conflicting reserve schedules and unverified future/archived reserve payments fail closed. Those are remaining product coverage gaps, not accepted zero amounts.
-- Guest: read only the isolated v2 guest state and canonical bank journal, reconcile every confirmed account and revision. A legacy settlement or loan payment must be explicitly linked to an existing validated bank movement (identity, direction, date and amount); equality of date/amount alone is not evidence. Missing account/checkpoint or unresolved payment links give insufficient-data. No silent migration, backup modification or invented balance. Guest virtual goals use the existing journal bridge.
-- Neither adapter writes to PostgreSQL, IndexedDB, the finance ledger or an outbox.
+The owner replied "Согласовано" to the proposed visual design and manual confirmation of the dated opening balance. Recorded in https://github.com/MikeMoore1337/financial-horizon/issues/36#issuecomment-7245545725.
 
-## Open integration contracts — do not enable the feature
+Approved standalone preview SHA-256:
+6610f99a166e293cb708bc1fd9f24d0f129716e177099351de7cf8e5a0b246ef.
 
-The current account snapshot publishes opening_minor (undated), balance_minor, reserved_minor and available_minor, not an independently confirmed start-of-day balance/date for the forecasting window. A checkpoint must be obtained from authoritative dated data or explicitly confirmed and reconciled by the owner inside the isolated profile. Never infer a historical opening from an undated value. A revision match alone does not establish provenance.
+The preview was rendered at desktop and mobile sizes in both themes. Owner UX approval is distinct from production functional acceptance. Native independent ALL_THREE design tool execution is not verified.
 
-The application still needs the real checkpoint and guest reconciliation workflows, read-only projection wiring, approved visual design, complete unsupported-history handling, offline/stale/conflict behavior, app-level E2E, old-backup restore, independent/security review, exact-head CI including security scans, deployment, rollback and acceptance. #39's bank accuracy is not necessary for a clearly marked approximate loan calendar; #70's relevant multi-profile/sync acceptance remains necessary.
+## Critical self-review and security pass
 
-## Executed checks
+A separate critical self-review (not independent approval) identified and corrected:
+- Settings test counted the optional forecast navigation card as a mandatory base card. Verify the eight base cards and separately gated planning shortcuts, including rendered React behavior.
+- Reserve contributions disappeared when the due date fell outside a short forecast horizon. Include in-window funding for the existing and following cycle.
+- The legacy repeating loan calendar could project full payments beyond debt payoff and retain obsolete overdue exposure. Cap the debt model, keep actual and planned values independent, and reject ambiguous, out-of-range or unsafe input.
+- Offline calculation date could be mistaken for a bank snapshot freshness date. Explicitly distinguish the two.
+- Normalize the Settings component test formatting; do not suppress format, lint or test checks.
 
-Node 24.22.0 isolated pinned-source workspace, verified changed blobs; command `node --test tests/*cashflow*.test.mjs`: **87 passed, 0 failed** at code/test commit 041a4952fad38a6b253c83ae06e24989ef3aa5de (28 new integration tests across confirmed ledger, server and guest, existing 12,000 adversarial and 2,000 property scenarios). The synthetic oracle reports 500,000 kopecks shortage on 2026-11-12 for all four horizons. These are not real-data, production or full feature browser E2E tests.
+Security review of the changed paths is a self-review only. The forecast does not add endpoints, credentials, storage writes, financial mutations or external requests. It uses the existing scoped, confirmed snapshots; checks account identity/revision and rejects incomplete histories. React renders user-supplied titles as text. The new real PostgreSQL E2E includes a hostile synthetic title, partial settlement, reversal, reserve release and goal allocation. Existing vault checks are triggered for forecast changes. No independent review/CodeQL success is asserted.
 
-Previous workflow 1340 at the same code/test commit: app-tests, finance-postgres, email-auth-tests succeeded when checked; finance-sync-browser was still running. Do not carry CI results forward to another HEAD as exact-HEAD evidence.
+## Executed evidence (historical SHA, not final-head CI)
 
-A standalone synthetic preview was rendered in Chromium at 1440, 390 and 320 px, light/dark, with horizon and day interactions, theme, missing-data state, no JS errors or external network requests. Preview SHA-256 6610f99a166e293cb708bc1fd9f24d0f129716e177099351de7cf8e5a0b246ef. This is a preliminary visual candidate, not implemented app UI or approved original-design orchestration. Native ALL_THREE original execution and owner approval are not confirmed. Do not mark visual gate passed.
+- SHA 237b7af7066e4cf214e1476d8ab8513222a16f2a: finance-sync-browser 144 passed; ordinary E2E 117 passed per Chromium and WebKit (80 intended real-finance skips per browser); two-browser SQL 176 passed. The #36 guest and authenticated cases passed in Chromium/WebKit, including the 5,000 RUB oracle, revision refresh and offline behavior. PostgreSQL and email/auth jobs succeeded. App unit 1109 passed, 1 Settings source-count test failed.
+  - https://github.com/MikeMoore1337/financial-horizon/actions/runs/46188744051
+  - https://github.com/MikeMoore1337/financial-horizon/actions/runs/46188744096
+- SHA a9367daa4052acb33d8a68192fa518e3ce0075ed: app-tests succeeded after the Settings source test fix (run 46191274852).
+- SHA fc0b69da3571ea49fcc15c9fe93aa4f839d948c8: pinned-source isolated Node 24.22.0 run of `node --test tests/*cashflow*.test.mjs tests/settings-ui.test.mjs` returned 103 passed, 0 failed. Exact-head GitHub lint and typecheck succeeded; format failed on an extra blank line in the new Settings component test, subsequently corrected. Isolated crypto succeeded (run 46192130813).
+- Additional real-browser legacy v1 encrypted restore and actual PostgreSQL reserve/payment/reversal/goal scenarios have been added. Their results must be checked on the release candidate SHA; source presence is not execution.
 
-This PR is deliberately draft and must not close #36 or deploy an incomplete forecast.
+## Release boundary
+
+Check all required CI jobs on the actual final PR SHA, record the available independent review and security evidence, and resolve blocking findings before merge. Do not label absent review or CodeQL as successful. Review all legacy-history limitations against the acceptance criteria. Keep the forecast disabled until release gates pass.
+
+The existing static-only CD can deploy the feature without changing backend/PostgreSQL. Verify current production release, runtime/API compatibility, backups and rollback baseline before activation. Verify exact deployed SHA, release receipt, public HTTPS/assets/PWA/auth, guest/account forecast, old sections and preservation of data after activation. The previous release must be available for compatible rollback; do not perform destructive rollback of real finance data. Direct production VPS execution was not available in this review session. No merge, flag activation, production deployment, live data acceptance or closure has been performed.
+
+Issue #36 remains open until all mandatory release gates and real owner acceptance are evidenced.
