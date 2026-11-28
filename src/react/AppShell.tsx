@@ -10,11 +10,13 @@ export function AppShell({
   variant,
   budgetsEnabled = false,
   goalsEnabled = false,
+  cashflowEnabled = false,
 }: {
   view: FinanceView;
   variant: NavigationVariant;
   budgetsEnabled?: boolean;
   goalsEnabled?: boolean;
+  cashflowEnabled?: boolean;
 }) {
   return (
     <Navigation
@@ -22,6 +24,7 @@ export function AppShell({
       variant={variant}
       budgetsEnabled={budgetsEnabled}
       goalsEnabled={goalsEnabled}
+      cashflowEnabled={cashflowEnabled}
     />
   );
 }
@@ -54,6 +57,7 @@ export function createAppShellRoots(
               variant="sidebar"
               budgetsEnabled={options.budgetsEnabled}
               goalsEnabled={options.goalsEnabled}
+              cashflowEnabled={options.cashflowEnabled}
             />
           </StrictMode>,
         );
@@ -64,6 +68,7 @@ export function createAppShellRoots(
               variant="bottom"
               budgetsEnabled={options.budgetsEnabled}
               goalsEnabled={options.goalsEnabled}
+              cashflowEnabled={options.cashflowEnabled}
             />
           </StrictMode>,
         );
