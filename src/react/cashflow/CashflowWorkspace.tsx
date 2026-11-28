@@ -77,6 +77,7 @@ function model(props:CashflowWorkspaceProps):Model {
       m.date===date&&m.amountCents===amount&&m.kind===kind);
     for(const f of s.settlements) {
       if(f.voidedAt) continue;
+      dayNumber(f.date);
       const e=entries.get(f.entryId);
       matches.push({key:factKey('settlement',f.id),kind:'settlement',factId:f.id,
         title:e?.title||'Оплата',date:f.date,amount:f.amountCents,
@@ -84,6 +85,7 @@ function model(props:CashflowWorkspaceProps):Model {
     }
     for(const f of s.loanPayments) {
       if(f.voidedAt) continue;
+      dayNumber(f.date);
       matches.push({key:factKey('loan-payment',f.id),kind:'loan-payment',factId:f.id,
         title:loans.get(f.loanId)?.title||'Кредит',date:f.date,amount:f.amountCents,
         candidates:candidates(f.date,f.amountCents,'expense')});
@@ -245,11 +247,11 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
   const [error,setError]=useState(false);
   const [selected,setSelected]=useState(props.asOfDate);
   const blocked=props.mode==='account'&&props.blocked;
-  let projection:Calculation|null=null;
-  let invalid=false;
-  if(confirmed&&!editing&&!blocked) {
-    try { projection=calculate(props,m,confirmed,horizon); } catch { invalid=true; }
-  }
+  const {projection,invalid}=useMemo(()=>{
+    if(!confirmed||editing||blocked) return {projection:null,invalid:false};
+    try { return {projection:calculate(props,m,confirmed,horizon),invalid:false}; }
+    catch { return {projection:null,invalid:true}; }
+  },[props,m,confirmed,editing,blocked,horizon]);
   const submit=(e:FormEvent<HTMLFormElement>)=>{
     e.preventDefault();setError(false);
     try {
