@@ -9,7 +9,7 @@ const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
  new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
 const validTime=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
 
-export function projectServerBudgetLoans(entities,month){
+export function readServerBudgetLoanInputs(entities){
  const loans=[],payments=[],seen=new Set(),skipped=new Set(),posted=new Map(),ambiguous=new Set();
  for(const row of entities){
   const d=row.data;
@@ -56,6 +56,11 @@ export function projectServerBudgetLoans(entities,month){
  }
  for(const id of ambiguous)skipped.add(id);
  const available=loans.filter(l=>!skipped.has(l.id));
- const events=getMonthEvents({entries:[],settlements:[],loans:available,loanPayments:payments},month);
- return {events,missing:skipped.size>0};
+ return {loans:available,loanPayments:payments,missing:skipped.size>0};
+}
+
+export function projectServerBudgetLoans(entities,month){
+ const {loans,loanPayments,missing}=readServerBudgetLoanInputs(entities);
+ const events=getMonthEvents({entries:[],settlements:[],loans,loanPayments},month);
+ return {events,missing};
 }
