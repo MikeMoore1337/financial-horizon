@@ -1,7 +1,8 @@
 /** Guest-only, read-only projection. The caller must obtain the state from
  * the isolated guest store and supply an independently confirmed checkpoint
  * and explicitly reconciled payment links. No state or backup is changed. */
-import { validateState, getMonthEvents, guestBankBalance, entryDueDate } from '../../../finance.js';
+import { validateState, guestBankBalance, entryDueDate } from '../../../finance.js';
+import { projectEstimatedLoanOccurrences } from './estimated-loans.ts';
 import { readGuestBankLedger, guestBankMovements } from '../../importers/bank-statements/guest-ledger.js';
 import { addCents, adaptCashflowSources, cents } from './adapters.ts';
 import { addMonthsAnchored, dayNumber } from './calendar.ts';
@@ -33,8 +34,6 @@ export type GuestProjection =
 const reject = (reason: string): never => { throw Error('GUEST_CASHFLOW: ' + reason); };
 const key = (kind: string, id: string) => JSON.stringify([kind,id]);
 const planId = (id: string, due: string) => 'guest-entry:' + key(id,due);
-const monthIndex = (day: string) => Number(day.slice(0,4))*12 + Number(day.slice(5,7))-1;
-const monthText = (i: number) => String(Math.floor(i/12)).padStart(4,'0')+'-'+String(i%12+1).padStart(2,'0');
 function active(stamp: unknown): boolean {
   if (stamp === null || stamp === undefined) return true;
   if (typeof stamp !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(stamp) || !Number.isFinite(Date.parse(stamp)))
@@ -175,28 +174,12 @@ export function projectGuestCashflow(
   }
   if ([...linkedPlans].some(id=>!planIds.has(id))) return reject('Связанное обязательство не найдено');
   const activeLoans=[...loans.values()].filter(l=>active(l.deletedAt));
-  if (activeLoans.length) {
-    for (const l of activeLoans) {
-      dayNumber(l.asOfDate);
-      cents(l.openingCents,'loan.openingCents',true); cents(l.paymentCents,'loan.paymentCents',true);
-      if (!Number.isFinite(l.apr)||l.apr<0||l.apr>1000||!Number.isSafeInteger(l.termMonths)||
-          l.termMonths<1||l.termMonths>1200||!Number.isSafeInteger(l.dueDay)||l.dueDay<1||l.dueDay>31)
-        return reject('Некорректный кредитный график');
-    }
-    const first=Math.min(...activeLoans.map(l=>monthIndex(l.asOfDate)),monthIndex(opening));
-    const last=monthIndex(end);
-    if (last-first>1200||(last-first+1)*activeLoans.length*(loanPayments.size+1)>10_000_000)
-      return reject('История кредитов слишком велика');
-    for (let m=first;m<=last;m++) {
-      const rows=getMonthEvents({...state,entries:[],settlements:[],loans:activeLoans},monthText(m));
-      for (const row of rows) {
-        dayNumber(row.date);
-        if (row.date>end) continue;
-        cents(row.plannedCents,'loan.plannedCents',true); cents(row.paidCents,'loan.paidCents',true);
-        add({id:'guest-loan:'+key(row.id,row.date),dueDate:row.date,kind:'loan',
-          amountCents:row.plannedCents,loanCoveredCents:Math.min(row.plannedCents,row.paidCents),
-          carryUnpaidBeforeOpening:true,confidence:'estimated'});
-      }
+  if(activeLoans.length){
+    const facts=[...loanPayments.values()].filter(f=>active(f.voidedAt));
+    for(const row of projectEstimatedLoanOccurrences(activeLoans,facts,asOfDate,end)){
+      add({id:'guest-loan:'+key(row.loanId,row.date),dueDate:row.date,kind:'loan',
+        amountCents:row.plannedCents,loanCoveredCents:row.paidCents,loanExposureCents:row.remainingCents,
+        carryUnpaidBeforeOpening:true,confidence:'estimated'});
     }
   }
 
