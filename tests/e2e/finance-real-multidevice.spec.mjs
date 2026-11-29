@@ -3175,7 +3175,12 @@ test('#36 real reserve, partial payment, reversal and goal update recalculate wi
     await gap(5);
     await value('Зарезервировано',/2.000,00 ₽/);
     await screen.getByRole('button',{name:'Посмотреть день'}).click();
-    await expect(detail.getByText(title,{exact:true})).toBeVisible();
+    const eventRow=detail.locator('.fh-cf-event').filter({hasText:title});
+    await expect(eventRow).toHaveCount(1);
+    await expect(eventRow).toBeVisible();
+    // Assert literal text and absence of a parsed image independently of nested date/amount labels.
+    await expect(eventRow).toContainText(title);
+    await expect(screen.getByLabel('Дата детализации')).toHaveValue(due);
     await expect(detail.locator('img')).toHaveCount(0);
     await screen.getByLabel('Дата детализации').fill(today);
     const receipt=await command('settlement.payment.record',{account_id:account,obligation_id:bill,
