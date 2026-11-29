@@ -3090,8 +3090,13 @@ test('#36 authenticated forecast uses the encrypted snapshot and recalculates af
     const page=await context.newPage(),errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.clock.setFixedTime(new Date('2026-11-10T12:00:00Z'));
-    await page.goto('/?fh_cashflow_e2e=1');
+    // Exercise the complete production feature combination, not an isolated forecast flag.
+    await page.goto('/?fh_cashflow_e2e=1&fh_budgets_e2e=1&fh_goals_e2e=1&fh_reserves_e2e=1');
     await view(page,'cashflow');
+    await expect(page.locator('.sidebar-nav [data-view]')).toHaveCount(8);
+    await expect(page.locator('.bottom-nav [data-view]')).toHaveCount(5);
+    await expect(page.locator('.bottom-nav [data-view="cashflow"]')).toHaveAttribute('aria-current','page');
+    await expect(page.locator('.bottom-nav [data-view="goals"]')).toHaveCount(1);
     await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic forecast account passphrase');
     await page.getByRole('button',{name:'Создать копию'}).click();
     await page.getByLabel('Я сохранил ключ вне браузера').check();
