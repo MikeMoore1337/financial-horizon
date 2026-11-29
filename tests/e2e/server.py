@@ -348,6 +348,15 @@ def local_app(directory):
                 goal_disabled if goal_test else goal_enabled,
                 goal_enabled if goal_test else goal_disabled,
             )
+            forecast_enabled = '<meta name="fh-finance-cashflow" content="enabled">'
+            forecast_disabled = '<meta name="fh-finance-cashflow" content="disabled">'
+            if contents.count(forecast_enabled) + contents.count(forecast_disabled) != 1:
+                raise HTTPException(503)
+            forecast_test = request.query_params.get("fh_cashflow_e2e") == "1"
+            contents = contents.replace(
+                forecast_disabled if forecast_test else forecast_enabled,
+                forecast_enabled if forecast_test else forecast_disabled,
+            )
             if real_finance and (
                 contents.count(bank_enabled) != 1
                 or contents.count('<meta name="fh-finance-accounts" content="enabled">') != 1

@@ -1,7 +1,7 @@
 import { Icon } from './Calendar';
 
 export type FinanceView =
-  'overview' | 'calendar' | 'obligations' | 'loans' | 'settings' | 'budgets' | 'goals';
+  'overview' | 'calendar' | 'obligations' | 'loans' | 'settings' | 'budgets' | 'goals' | 'cashflow';
 export type NavigationVariant = 'sidebar' | 'bottom';
 type NavigationItem = {
   view: FinanceView;
@@ -13,6 +13,7 @@ type NavigationItem = {
 const items: readonly NavigationItem[] = [
   { view: 'overview', title: 'Обзор', shortTitle: 'Обзор', icon: 'home' },
   { view: 'calendar', title: 'Календарь', shortTitle: 'Календарь', icon: 'calendar' },
+  { view: 'cashflow', title: 'Прогноз', shortTitle: 'Прогноз', icon: 'chart' },
   { view: 'obligations', title: 'Обязательства', shortTitle: 'Обязательства', icon: 'layers' },
   { view: 'budgets', title: 'Бюджеты', shortTitle: 'Бюджеты', icon: 'tag' },
   { view: 'goals', title: 'Финансовые цели', shortTitle: 'Цели', icon: 'goal' },
@@ -25,11 +26,13 @@ export function Navigation({
   variant,
   budgetsEnabled = false,
   goalsEnabled = false,
+  cashflowEnabled = false,
 }: {
   view: FinanceView;
   variant: NavigationVariant;
   budgetsEnabled?: boolean;
   goalsEnabled?: boolean;
+  cashflowEnabled?: boolean;
 }) {
   return (
     <>
@@ -38,6 +41,12 @@ export function Navigation({
           (item) =>
             (item.view !== 'budgets' || budgetsEnabled) &&
             (item.view !== 'goals' || goalsEnabled) &&
+            (item.view !== 'cashflow' || cashflowEnabled) &&
+            !(
+              cashflowEnabled &&
+              variant === 'bottom' &&
+              (item.view === 'obligations' || item.view === 'budgets' || item.view === 'loans')
+            ) &&
             !(budgetsEnabled && variant === 'bottom' && item.view === 'loans'),
         )
         .map((item) => {

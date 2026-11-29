@@ -22,6 +22,8 @@ export interface SettingsProps {
   showFinanceImport?: boolean;
   showBankStatementImport?: boolean;
   showLoansShortcut?: boolean;
+  showCashflowShortcuts?: boolean;
+  showBudgetShortcut?: boolean;
 }
 
 function SettingsCard({
@@ -59,6 +61,8 @@ export function Settings({
   showFinanceImport = false,
   showBankStatementImport = false,
   showLoansShortcut = false,
+  showCashflowShortcuts = false,
+  showBudgetShortcut = false,
 }: SettingsProps) {
   return (
     <>
@@ -77,6 +81,21 @@ export function Settings({
         </div>
       </header>
       <div className="settings-grid">
+        {showCashflowShortcuts && (
+          <SettingsCard id="finance-planning" icon="layers">
+            <h2>Планирование</h2>
+            <div className="setting-actions">
+              <button type="button" className="button-secondary" data-view="obligations">
+                <Icon name="layers" /> Обязательства
+              </button>
+              {showBudgetShortcut && (
+                <button type="button" className="button-secondary" data-view="budgets">
+                  <Icon name="tag" /> Бюджеты
+                </button>
+              )}
+            </div>
+          </SettingsCard>
+        )}
         {showFinanceAccounts && (
           <SettingsCard id="finance-accounts" icon="credit">
             <h2>Счета и кошельки</h2>

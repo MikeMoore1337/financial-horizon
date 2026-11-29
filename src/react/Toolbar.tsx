@@ -6,6 +6,7 @@ export interface ToolbarProps {
   localSnapshot?: boolean;
   budgetsEnabled?: boolean;
   goalsEnabled?: boolean;
+  cashflowEnabled?: boolean;
   hideGlobalAdd?: boolean;
   theme: 'light' | 'dark';
   signedIn: boolean;

@@ -12,6 +12,7 @@ import { AuthBoundary, type AuthAccess } from './AuthBoundary';
 import { Accounts, type AccountsProps } from './Accounts';
 import { ConnectedAccounts, type ConnectedAccountsProps } from './ConnectedAccounts';
 import { OfflineSyncAccounts } from './OfflineSyncAccounts';
+import { CashflowWorkspace, type CashflowWorkspaceProps } from './cashflow/CashflowWorkspace';
 import { Budgets } from './Budgets';
 import { GoalWorkspace, type GoalWorkspaceProps } from './goals/GoalWorkspace';
 import { BankImport, type BankImportProps } from '../importers/bank-statements/BankImport';
@@ -26,6 +27,7 @@ export type ScreenView =
   | { view: 'accounts-connected'; props: ConnectedAccountsProps }
   | { view: 'bank-import'; props: BankImportProps }
   | { view: 'goals'; props: GoalWorkspaceProps }
+  | { view: 'cashflow'; props: Extract<CashflowWorkspaceProps, { mode: 'guest' }> }
   | { view: 'budgets'; props: Extract<ComponentProps<typeof Budgets>, { mode: 'guest' }> };
 
 /** Separate local-key entry: never mounts the legacy account or guest ledger. */
@@ -37,9 +39,10 @@ export function createOfflineSyncRoot(
   onSessionRevoked?: () => void,
   allowOfflineBudgets = false,
   allowOfflineGoals = false,
+  allowOfflineCashflow = false,
 ) {
   const root = createRoot(host);
-  const render = (budgetMode = false, goalMode = false) =>
+  const render = (budgetMode = false, goalMode = false, cashflowMode = false) =>
     flushSync(() =>
       root.render(
         <StrictMode>
@@ -48,6 +51,8 @@ export function createOfflineSyncRoot(
             offlineOnly={offlineOnly}
             budgetMode={budgetMode}
             goalMode={goalMode}
+            cashflowMode={cashflowMode}
+            allowOfflineCashflow={allowOfflineCashflow}
             allowOfflineGoals={allowOfflineGoals}
             allowOfflineBudgets={allowOfflineBudgets}
             onBack={onBack}
@@ -88,6 +93,8 @@ export function createScreenRoot(
                   key={screen.props.verifiedActorUserId ?? 'locked'}
                   {...screen.props}
                 />
+              ) : screen.view === 'cashflow' ? (
+                <CashflowWorkspace key="guest-cashflow" {...screen.props} />
               ) : screen.view === 'goals' ? (
                 <GoalWorkspace {...screen.props} />
               ) : screen.view === 'budgets' ? (
