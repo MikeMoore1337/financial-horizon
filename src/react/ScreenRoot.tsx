@@ -14,6 +14,7 @@ import { ConnectedAccounts, type ConnectedAccountsProps } from './ConnectedAccou
 import { OfflineSyncAccounts } from './OfflineSyncAccounts';
 import { CashflowWorkspace, type CashflowWorkspaceProps } from './cashflow/CashflowWorkspace';
 import { Budgets } from './Budgets';
+import { AnalyticsWorkspace, type AnalyticsWorkspaceProps } from './analytics/AnalyticsWorkspace';
 import { GoalWorkspace, type GoalWorkspaceProps } from './goals/GoalWorkspace';
 import { BankImport, type BankImportProps } from '../importers/bank-statements/BankImport';
 
@@ -28,6 +29,7 @@ export type ScreenView =
   | { view: 'bank-import'; props: BankImportProps }
   | { view: 'goals'; props: GoalWorkspaceProps }
   | { view: 'cashflow'; props: Extract<CashflowWorkspaceProps, { mode: 'guest' }> }
+  | { view: 'analytics'; props: Extract<AnalyticsWorkspaceProps, { mode: 'guest' }> }
   | { view: 'budgets'; props: Extract<ComponentProps<typeof Budgets>, { mode: 'guest' }> };
 
 /** Separate local-key entry: never mounts the legacy account or guest ledger. */
@@ -40,9 +42,15 @@ export function createOfflineSyncRoot(
   allowOfflineBudgets = false,
   allowOfflineGoals = false,
   allowOfflineCashflow = false,
+  allowOfflineAnalytics = false,
 ) {
   const root = createRoot(host);
-  const render = (budgetMode = false, goalMode = false, cashflowMode = false) =>
+  const render = (
+    budgetMode = false,
+    goalMode = false,
+    cashflowMode = false,
+    analyticsMode = false,
+  ) =>
     flushSync(() =>
       root.render(
         <StrictMode>
@@ -52,6 +60,8 @@ export function createOfflineSyncRoot(
             budgetMode={budgetMode}
             goalMode={goalMode}
             cashflowMode={cashflowMode}
+            analyticsMode={analyticsMode}
+            allowOfflineAnalytics={allowOfflineAnalytics}
             allowOfflineCashflow={allowOfflineCashflow}
             allowOfflineGoals={allowOfflineGoals}
             allowOfflineBudgets={allowOfflineBudgets}
@@ -93,6 +103,8 @@ export function createScreenRoot(
                   key={screen.props.verifiedActorUserId ?? 'locked'}
                   {...screen.props}
                 />
+              ) : screen.view === 'analytics' ? (
+                <AnalyticsWorkspace key="guest-analytics" {...screen.props} />
               ) : screen.view === 'cashflow' ? (
                 <CashflowWorkspace key="guest-cashflow" {...screen.props} />
               ) : screen.view === 'goals' ? (

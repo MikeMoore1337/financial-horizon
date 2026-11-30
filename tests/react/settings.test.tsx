@@ -146,3 +146,13 @@ it('adds planning shortcuts only for a reachable forecast and never removes the 
   expect(card?.querySelector('[data-view="budgets"]')).not.toBeNull();
   expect(screen.getByRole('button', { name: 'Кредиты' }).getAttribute('data-view')).toBe('loans');
 });
+
+it('analytics is a single independently gated mobile shortcut', () => {
+  const { rerender } = render(<Settings {...empty} />);
+  expect(screen.queryByRole('button', { name: 'Аналитика' })).toBeNull();
+  rerender(<Settings {...empty} showAnalyticsShortcut />);
+  expect(document.querySelectorAll('[data-settings-card]')).toHaveLength(9);
+  expect(screen.getByRole('button', { name: 'Аналитика' }).getAttribute('data-view')).toBe(
+    'analytics',
+  );
+});

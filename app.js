@@ -29,7 +29,7 @@ const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<
 const formatDate=date=>new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',year:'numeric'}).format(new Date(`${date}T12:00:00`));
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 const uuid=()=>crypto.randomUUID();
-const titles={overview:'Обзор',calendar:'Календарь',obligations:'Обязательства',loans:'Кредиты',budgets:'Бюджеты',goals:'Финансовые цели',cashflow:'Прогноз',settings:'Настройки','accounts-connected':'Счета и кошельки','bank-import':'Импорт выписки'};
+const titles={overview:'Обзор',calendar:'Календарь',obligations:'Обязательства',loans:'Кредиты',budgets:'Бюджеты',goals:'Финансовые цели',cashflow:'Прогноз',analytics:'Аналитика',settings:'Настройки','accounts-connected':'Счета и кошельки','bank-import':'Импорт выписки'};
 // Only an explicit reviewed release can present the optional server-backed accounts view.
 // FastAPI authentication and profile scoping remain the sole authorization boundary.
 const financeAccountsEnabled=document.querySelector('meta[name="fh-finance-accounts"]')?.content==='enabled';
@@ -37,6 +37,7 @@ const financeSyncEnabled=financeAccountsEnabled&&document.querySelector('meta[na
 const financeBudgetsEnabled=financeSyncEnabled&&document.querySelector('meta[name="fh-finance-budgets"]')?.content==='enabled';
 const financeGoalsEnabled=document.querySelector('meta[name="fh-finance-goals"]')?.content==='enabled';
 const financeCashflowEnabled=document.querySelector('meta[name="fh-finance-cashflow"]')?.content==='enabled';
+const financeAnalyticsEnabled=document.querySelector('meta[name="fh-finance-analytics"]')?.content==='enabled';
 const financeImportEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-import"]')?.content==='enabled';
 // #38 signed bank import needs an independently approved production backend.
 const bankImportEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-bank-import"]')?.content==='enabled';
@@ -103,9 +104,9 @@ function startOfflineSync(actor){
   const element=$(selector);if(element)element.style.display='none';
  }
  const main=$('#main');main.replaceChildren();
- screenRoot=createOfflineSyncRoot(main,actor,()=>window.location.replace('./account.html'),true,undefined,financeBudgetsEnabled,financeGoalsEnabled,financeCashflowEnabled);
+ screenRoot=createOfflineSyncRoot(main,actor,()=>window.location.replace('./account.html'),true,undefined,financeBudgetsEnabled,financeGoalsEnabled,financeCashflowEnabled,financeAnalyticsEnabled);
 }
-function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false){
+function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false,analyticsMode=false){
  if(!financeSyncEnabled||guestMode||!activeUserId||emailSession.userId!==activeUserId)return;
  if(!backgroundSyncRoot){
   const main=$('#main');
@@ -117,7 +118,7 @@ function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false){
    forgetOfflineActor(actor);revokeDisplayedLedger();window.location.replace('./account.html');
   });
  }
- backgroundSyncRoot.setBudgetMode(budgetMode===true,goalMode===true,cashflowMode===true);
+ backgroundSyncRoot.setBudgetMode(budgetMode===true,goalMode===true,cashflowMode===true,analyticsMode===true);
  $('#main').style.display='none';backgroundSyncHost.style.display='';
  offlineSyncView=true;syncStorageContext();syncAccountControls();
 }
@@ -152,8 +153,8 @@ function syncStorageContext(){
  const serverPayments=eligible&&ui.view==='obligations'&&ui.obligationsSection==='due'&&ui.paymentSource==='server';
  const serverCalendar=eligible&&ui.view==='calendar'&&ui.calendarSource==='server';
  const serverOverview=eligible&&ui.view==='overview'&&ui.overviewSource==='server';
- const serverAccounts=eligible&&((ui.view==='accounts-connected'||ui.view==='bank-import'||ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow')||serverPayments||serverCalendar||serverOverview);
- const syncView=serverAccounts&&(ui.view==='accounts-connected'||ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow')&&offlineSyncView;
+ const serverAccounts=eligible&&((ui.view==='accounts-connected'||ui.view==='bank-import'||ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow'||ui.view==='analytics')||serverPayments||serverCalendar||serverOverview);
+ const syncView=serverAccounts&&(ui.view==='accounts-connected'||ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow'||ui.view==='analytics')&&offlineSyncView;
  const labels=[
   ['storage-context-chip',syncView?'Локальная копия':serverAccounts?'На сервере':'Локально'],
   ['storage-context-title',syncView?'Офлайн-синхронизация':serverOverview?'Обзор аккаунта':serverCalendar?'Календарь аккаунта':serverPayments?'Оплаты в аккаунте':serverAccounts?'Счета в аккаунте':'Хранится на устройстве'],
@@ -175,6 +176,7 @@ function syncStorageContext(){
  }
 }
 function navigation(view){
+ if(view==='analytics'&&(!financeAnalyticsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='cashflow'&&(!financeCashflowEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='goals'&&(!financeGoalsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='budgets'&&(!financeBudgetsEnabled||(!guestMode&&(!activeUserId||emailSession.userId!==activeUserId))))return;
@@ -189,6 +191,12 @@ function render(){
  if(!state)return;
  syncStorageContext();
  const main=$('#main');
+ if(ui.view==='analytics'){
+  if(!guestMode){openBackgroundSync(false,false,false,true);return;}
+  if(!screenRoot){main.replaceChildren();screenRoot=createScreenRoot(main,getAuthAccess);}
+  screenRoot.render({view:'analytics',props:{mode:'guest',guestState:state,asOfDate:today()}});
+  syncAccountControls();return;
+ }
  if(ui.view==='cashflow'){
   if(!guestMode){openBackgroundSync(false,false,true);return;}
   if(!screenRoot){main.replaceChildren();screenRoot=createScreenRoot(main,getAuthAccess);}
@@ -327,6 +335,7 @@ function render(){
     showFinanceImport:financeImportEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId,
     showBankStatementImport:guestMode||(bankImportEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showLoansShortcut:financeBudgetsEnabled||financeCashflowEnabled,
+    showAnalyticsShortcut:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showCashflowShortcuts:financeCashflowEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showBudgetShortcut:financeBudgetsEnabled&&(guestMode||Boolean(activeUserId)&&emailSession.userId===activeUserId),
    }});
@@ -348,8 +357,9 @@ function syncAccountControls(){
   localSnapshot:lastSyncContext,
   budgetsEnabled:financeBudgetsEnabled&&(guestMode||Boolean(activeUserId)&&emailSession.userId===activeUserId),
   goalsEnabled:financeGoalsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
+  analyticsEnabled:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
   cashflowEnabled:financeCashflowEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
-  hideGlobalAdd:ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow',
+  hideGlobalAdd:ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow'||ui.view==='analytics',
  });
 }
 async function refreshEmailSession(){
