@@ -36,7 +36,7 @@ export function parseSchedule(text,{allowMissingBalance=false}={}){
  let last='';const items=rows.slice(1).map((r,i)=>{
  // Nonempty cells without a header can hide shifted money columns. Extra
  // named bank columns and harmless trailing empty cells remain supported.
- if(r.slice(header.length).some(Boolean))throw Error(`Лишние значения без заголовка, строка ${i+2}`);
+ if(r.some((value,column)=>value&&!header[column]))throw Error(`Лишние значения без заголовка, строка ${i+2}`);
  const date=dateFrom(r[index.date]);if(last && date<=last)throw Error(`Даты графика не возрастают, строка ${i+2}`);last=date;
  const amountCents=cents(r[index.amount]);const balanceRaw=index.balance>=0?r[index.balance]:undefined;
  const balanceCents=allowMissingBalance&&(balanceRaw===undefined||!String(balanceRaw).trim())?null:cents(balanceRaw);

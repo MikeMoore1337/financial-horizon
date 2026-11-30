@@ -116,6 +116,9 @@ test('CSV rejects nonempty unlabelled cells but permits named extra fields and t
   const row = '2026-02-01;5074,10;101,92;4972,18;5027,82';
   for (const options of [{}, { allowMissingBalance: true }]) {
     assert.throws(() => parseSchedule(header + '\n' + row + ';999', options), /Лишние значения/);
+    assert.throws(() => parseSchedule(header + ';\n' + row + ';999', options), /Лишние значения/);
+    assert.throws(() => parseSchedule('Date;;Payment;Interest;Principal;Balance\n2026-02-01;999;5074,10;101,92;4972,18;5027,82', options), /Лишние значения/);
+    assert.deepEqual(parseSchedule(header + ';\n' + row + ';', options), [reference[0]]);
     assert.deepEqual(parseSchedule(header + '\n' + row + ';;', options), [reference[0]]);
     assert.deepEqual(parseSchedule(header + ';Commission\n' + row + ';15', options), [reference[0]]);
   }
