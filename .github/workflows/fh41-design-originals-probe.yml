@@ -1,0 +1,102 @@
+name: FH41 isolated original design execution
+on:
+  push:
+    branches: [task/fh41-design-originals-probe-20261130]
+permissions: {}
+jobs:
+  impeccable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Native Impeccable context and surface concept seed
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          root="$(mktemp -d)"
+          mkdir -p "$root/project" "$root/home" "$root/cache"
+          src="$root/impeccable"
+          sha=89dd7ea1627fa5a68fc528212293fa9e46ee8972
+          git init -q "$src"
+          git -C "$src" -c core.hooksPath=/dev/null fetch --depth=1 --filter=blob:none https://github.com/pbakaus/impeccable.git "$sha"
+          git -C "$src" -c core.hooksPath=/dev/null sparse-checkout set --no-cone '/.agents/skills/impeccable/' '/LICENSE' '/NOTICE.md'
+          git -C "$src" -c core.hooksPath=/dev/null checkout --detach "$sha"
+          test "$(git -C "$src" rev-parse HEAD)" = "$sha"
+          skill="$src/.agents/skills/impeccable"
+          test "$(git hash-object "$skill/SKILL.md")" = 2692176a835c57255c42b2b7849ae6fada912d63
+          test "$(git hash-object "$skill/scripts/impeccable")" = 16086b9047568fba26d45f02c123494b4c9a845e
+          test "$(git hash-object "$skill/scripts/engine-checksums.txt")" = 7a810e399122b94c5f22530d1a3bcc68931b7446
+          cd "$root/project"
+          cat > PRODUCT.md <<'EOF'
+          # Financial Horizon
+          Isolated synthetic design brief derived from the public Issue #41, AGENTS.md, approved budget UI and current main styles. Not a claim that the product contains this file.
+          Russian personal-finance PWA. Local-first, private, no external analytics or paid API. Users inspect verified income, expenses, net flow, categories, budget consumption and confirmed history of goals/reserves; debt gaps must stay unknown. Export aggregate CSV only by explicit action. Keep guest and authenticated scopes isolated. Mobile and desktop, light/dark themes, keyboard and text alternatives. Main action: select an interval and understand what changed. No new design world; inherit existing app shell.
+          EOF
+          cat > DESIGN.md <<'EOF'
+          # Existing Financial Horizon visual identity
+          Source: public main c094e01d905552f0122e2b3aabe25ba6cd976134 styles.css, cashflow.css and Navigation.tsx; approved budgets design contract.
+          System UI font, tabular numbers. Light: bg #f5f7fc, surface #ffffff, ink #192434, sub #5c6c83, line #e3eaf4, accent #2870eb, green #0d8461, red #be3f57. Dark: bg #0e1624, surface #172336, ink #eef4ff, sub #adbed6, line #304057, accent #6c9dff, green #66d9af, red #ff8e9d. Rounded surfaces and controls, blue accent, app's existing SVG sprite, 44px keyboard/touch controls. Preserve shell, no visual-world replacement. Analytics is a new Operate surface, not a landing page.
+          EOF
+          curl -fsSL "https://raw.githubusercontent.com/MikeMoore1337/financial-horizon/c094e01d905552f0122e2b3aabe25ba6cd976134/styles.css" -o styles.css
+          echo "ORIGINAL_SOURCE=$sha"
+          env -i PATH="$PATH" HOME="$root/home" IMPECCABLE_HOME="$root/cache" timeout 100 sh "$skill/scripts/impeccable" context --target analytics
+          echo IMPECCABLE_CONTEXT_EXIT=0
+          env -i PATH="$PATH" HOME="$root/home" IMPECCABLE_HOME="$root/cache" timeout 100 sh "$skill/scripts/impeccable" concept-seed --scope surface --mode operate
+          echo IMPECCABLE_SURFACE_CONCEPT_EXIT=0
+  taste:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Native Taste design direction draw
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          root="$(mktemp -d)"
+          mkdir -p "$root/project" "$root/home"
+          src="$root/taste"
+          sha=952435f63acece7d2fcb4b4d3c1786c1c43603e0
+          git init -q "$src"
+          git -C "$src" -c core.hooksPath=/dev/null fetch --depth=1 --filter=blob:none https://github.com/Leonxlnx/taste-skill.git "$sha"
+          git -C "$src" -c core.hooksPath=/dev/null sparse-checkout set --no-cone '/skills/taste-skill/' '/LICENSE'
+          git -C "$src" -c core.hooksPath=/dev/null checkout --detach "$sha"
+          test "$(git -C "$src" rev-parse HEAD)" = "$sha"
+          skill="$src/skills/taste-skill"
+          test "$(git hash-object "$skill/SKILL.md")" = 7dc7a9fed097364515581a28ec45ef955620eede
+          test "$(git hash-object "$skill/scripts/start.mjs")" = 8ad292b7a6641ee8548a767b8583296750e8f428
+          test "$(git hash-object "$skill/assets/layout/deal.mjs")" = 6724bbeac9fd2a89adae6d77a240ea7ab44352d8
+          test "$(git hash-object "$skill/scripts/gate.mjs")" = c5b13d0cd7fbd7c616aeaa0325656a524d0b93cd
+          node -v
+          node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)'
+          cd "$root/project"
+          echo "ORIGINAL_SOURCE=$sha"
+          env -i PATH="$PATH" HOME="$root/home" node "$skill/scripts/gate.mjs" --start index.html --kind software --category "Personal finance analytics dashboard" --primary "Choose a reporting interval"
+          env -i PATH="$PATH" HOME="$root/home" node "$skill/assets/layout/deal.mjs" --type software --has ui --history .taste-skill/layout-history.json
+          env -i PATH="$PATH" HOME="$root/home" node "$skill/scripts/start.mjs" deal --page software --trade fintech --history .taste-skill/history.json
+          echo TASTE_NATIVE_DIRECTION_EXIT=0
+  uiux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Native UI UX Pro Max design-system search
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          root="$(mktemp -d)"
+          mkdir -p "$root/project" "$root/home"
+          src="$root/uiux"
+          sha=8dcc92c1970fa40d204dcdcce42bda9862371501
+          git init -q "$src"
+          git -C "$src" -c core.hooksPath=/dev/null fetch --depth=1 --filter=blob:none https://github.com/nextlevelbuilder/ui-ux-pro-max-skill.git "$sha"
+          git -C "$src" -c core.hooksPath=/dev/null sparse-checkout set --no-cone '/.claude/skills/ui-ux-pro-max/' '/LICENSE'
+          git -C "$src" -c core.hooksPath=/dev/null checkout --detach "$sha"
+          test "$(git -C "$src" rev-parse HEAD)" = "$sha"
+          skill="$src/.claude/skills/ui-ux-pro-max"
+          test "$(git hash-object "$skill/SKILL.md")" = 64366d50b96911a3d9f29d898371fa4b29d28c3e
+          test "$(git hash-object "$skill/scripts/search.py")" = e11ee8af1d856cfb3e655b38ac777bd5372f5159
+          test "$(git hash-object "$skill/scripts/core.py")" = 1b3f1b019a24431ff1222f4d82ef362d6415078d
+          test "$(git hash-object "$skill/scripts/design_system.py")" = f9ab78836ec65a0aa11d26777f17d26ff8bdf759
+          cd "$root/project"
+          echo "ORIGINAL_SOURCE=$sha"
+          env -i PATH="$PATH" HOME="$root/home" python3 "$skill/scripts/search.py" "personal finance dashboard accessible" --design-system -p "Financial Horizon analytics"
+          env -i PATH="$PATH" HOME="$root/home" python3 "$skill/scripts/search.py" "accessible financial comparison chart" --domain chart
+          env -i PATH="$PATH" HOME="$root/home" python3 "$skill/scripts/search.py" "responsive dashboard interaction" --stack react
+          echo UIUX_NATIVE_SEARCH_EXIT=0
