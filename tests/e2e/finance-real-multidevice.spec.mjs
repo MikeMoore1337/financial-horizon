@@ -3246,8 +3246,8 @@ test('#41 authenticated analytics uses verified PostgreSQL snapshot, excludes tr
     }
     const transferBase=await state(context);
     expect((await submit(context,transferBase,'account.transfer',{
-      id:randomUUID(),from_account_id:a,to_account_id:b,amount_minor:30000,occurred_on:'2026-11-12',
-    },{[a]:versionOf(transferBase,a),[b]:versionOf(transferBase,b)})).status()).toBe(200);
+      from_account_id:a,to_account_id:b,amount_minor:30000,occurred_on:'2026-11-12',
+    },{[a]:versionOf(transferBase,a),[b]:versionOf(transferBase,b)})).status()).toBe(201);
     const baseline=await state(context);
     const page=await context.newPage(),errors=[],writes=[],external=[];
     page.on('pageerror',e=>errors.push(e.message));
