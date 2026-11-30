@@ -2,6 +2,7 @@
  * The caller must supply an authenticated, complete snapshot bound to the current
  * actor and profile, and discard this projection whenever its revision changes.
  */
+import type { Cents, ISODate } from '../../types/finance.ts';
 import { decodeCompleteFinanceState } from '../accounts/server-snapshot.ts';
 import { calculateLoan } from './engine.ts';
 import { prepareLegacyLoanPreview, type ExplicitLoanTermsSelection, type StoredLoanSnapshot } from './legacy-preview.ts';
@@ -44,19 +45,19 @@ export interface ConfirmedLoanReplay {
 function fail(): never {
   throw new Error('Недостаточно подтверждённых данных кредита для расчёта');
 }
-function money(value: unknown, positive = false): number {
+function money(value: unknown, positive = false): Cents {
   if (typeof value !== 'number') return fail();
   assertMoney(value, 'loan amount', positive);
-  return value;
+  return value as Cents;
 }
 function integer(value: unknown, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) return fail();
   return value;
 }
-function date(value: unknown): string {
+function date(value: unknown): ISODate {
   if (typeof value !== 'string') return fail();
   parseDate(value);
-  return value;
+  return value as ISODate;
 }
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
