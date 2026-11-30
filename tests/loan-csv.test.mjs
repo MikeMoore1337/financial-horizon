@@ -100,3 +100,26 @@ test('comparison handles blank bank balance cells as unknown rather than zero', 
   assert.equal(result.exactMatch, false);
   assert.deepEqual(result.rows[1].missingFields, ['balanceCents']);
 });
+
+test('CSV rejects ambiguous aliases for each financial field in both import modes', () => {
+  const header = 'Date;Payment;Interest;Principal;Balance';
+  const row = '2026-02-01;5074,10;101,92;4972,18;5027,82';
+  for (const alias of ['Дата платежа', 'Сумма платежа', 'Проценты', 'Тело кредита', 'Остаток долга']) {
+    const csv = header + ';' + alias + '\n' + row + ';999';
+    assert.throws(() => parseSchedule(csv), /Неоднозначные колонки/);
+    assert.throws(() => parseSchedule(csv, { allowMissingBalance: true }), /Неоднозначные колонки/);
+  }
+});
+
+test('CSV rejects nonempty unlabelled cells but permits named extra fields and trailing blanks', () => {
+  const header = 'Date;Payment;Interest;Principal;Balance';
+  const row = '2026-02-01;5074,10;101,92;4972,18;5027,82';
+  for (const options of [{}, { allowMissingBalance: true }]) {
+    assert.throws(() => parseSchedule(header + '\n' + row + ';999', options), /Лишние значения/);
+    assert.throws(() => parseSchedule(header + ';\n' + row + ';999', options), /Лишние значения/);
+    assert.throws(() => parseSchedule('Date;;Payment;Interest;Principal;Balance\n2026-02-01;999;5074,10;101,92;4972,18;5027,82', options), /Лишние значения/);
+    assert.deepEqual(parseSchedule(header + ';\n' + row + ';', options), [reference[0]]);
+    assert.deepEqual(parseSchedule(header + '\n' + row + ';;', options), [reference[0]]);
+    assert.deepEqual(parseSchedule(header + ';Commission\n' + row + ';15', options), [reference[0]]);
+  }
+});

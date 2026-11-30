@@ -186,6 +186,10 @@ function minimumInstallment(state: Ledger, futureDues: readonly string[], terms:
   return upper;
 }
 
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function sortedEvents(events: readonly LoanEvent[], options: LoanRunOptions): LoanEvent[] {
   // Contract changes are applied before actual cash movements on the same
   // date; an explicit installment override wins over automatic repricing.
@@ -196,7 +200,9 @@ function sortedEvents(events: readonly LoanEvent[], options: LoanRunOptions): Lo
     (options.mode !== 'plan' || e.type !== 'payment') &&
     (options.mode !== 'actual' || e.date <= options.asOfDate! ) &&
     (e.type !== 'payment' || e.date <= options.asOfDate!))
-    .sort((a, b) => a.date.localeCompare(b.date) || precedence(a) - precedence(b) || a.id.localeCompare(b.id));
+    // IDs are opaque audit keys. Use a total, locale-independent string order:
+    // localeCompare can equate distinct Unicode IDs and make replay depend on input order.
+    .sort((a, b) => compareText(a.date, b.date) || precedence(a) - precedence(b) || compareText(a.id, b.id));
 }
 
 /**

@@ -25,9 +25,18 @@ export function parseSchedule(text,{allowMissingBalance=false}={}){
  const rows=parseCsv(text);if(rows.length<2||rows.length>1500)throw Error('Ожидается CSV с заголовком и 1-1499 строками');
  const fields={date:['дата','датаплатежа','date'],amount:['платеж','суммаплатежа','amount','payment'],interest:['проценты','interest'],principal:['основнойдолг','телокредита','principal'],balance:['остаток','остатокдолга','balance']};
  const header=rows[0].map(normalize);const index={};
- for(const [key,names] of Object.entries(fields))index[key]=header.findIndex(h=>names.includes(h));
+ // A recognized field must have exactly one source column. Do not silently
+ // choose the first of conflicting aliases (e.g. Payment and Платёж).
+ for(const [key,names] of Object.entries(fields)){
+  const matches=header.flatMap((h,i)=>names.includes(h)?[i]:[]);
+  if(matches.length>1)throw Error('Неоднозначные колонки графика: '+key);
+  index[key]=matches[0]??-1;
+ }
  if(index.date<0||index.amount<0||(!allowMissingBalance&&index.balance<0))throw Error(allowMissingBalance?'Не найдены колонки «Дата» и «Платёж»':'Не найдены колонки «Дата», «Платёж» и «Остаток»');
  let last='';const items=rows.slice(1).map((r,i)=>{
+ // Nonempty cells without a header can hide shifted money columns. Extra
+ // named bank columns and harmless trailing empty cells remain supported.
+ if(r.some((value,column)=>value&&!header[column]))throw Error(`Лишние значения без заголовка, строка ${i+2}`);
  const date=dateFrom(r[index.date]);if(last && date<=last)throw Error(`Даты графика не возрастают, строка ${i+2}`);last=date;
  const amountCents=cents(r[index.amount]);const balanceRaw=index.balance>=0?r[index.balance]:undefined;
  const balanceCents=allowMissingBalance&&(balanceRaw===undefined||!String(balanceRaw).trim())?null:cents(balanceRaw);

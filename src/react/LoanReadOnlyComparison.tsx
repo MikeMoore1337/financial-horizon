@@ -14,12 +14,18 @@ import type {
   ScheduleDifference,
   ScheduleType,
 } from '../domain/loans/types.ts';
+import {
+  replayConfirmedServerLoan,
+  type ConfirmedLoanReplay,
+  type ServerLoanReplaySource,
+} from '../domain/loans/server-replay.ts';
 import { parseSchedule } from '../../schedule.js';
 import './loan-comparison.css';
 
 export interface LoanReadOnlyComparisonProps {
   snapshot: StoredLoanSnapshot;
   bankSchedule: readonly BankScheduleRow[];
+  serverReplay?: ServerLoanReplaySource;
   rubles: (cents: number) => string;
   formatDate: (date: string) => string;
 }
@@ -137,12 +143,14 @@ function DifferenceRow({
 export function LoanReadOnlyComparison({
   snapshot,
   bankSchedule,
+  serverReplay,
   rubles,
   formatDate,
 }: LoanReadOnlyComparisonProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [accepted, setAccepted] = useState<ExplicitLoanTermsSelection | null>(null);
   const [result, setResult] = useState<ReadOnlyLoanComparison | null>(null);
+  const [replay, setReplay] = useState<ConfirmedLoanReplay | null>(null);
   const [localRows, setLocalRows] = useState<readonly BankScheduleRow[] | null>(null);
   const [error, setError] = useState('');
   const [fileError, setFileError] = useState('');
@@ -185,27 +193,42 @@ export function LoanReadOnlyComparison({
     openButtonRef.current?.focus();
   };
 
-  const run = (rules: ExplicitLoanTermsSelection, bankRows: readonly BankScheduleRow[] | null) => {
-    const comparison = prepareReadOnlyLoanComparison(snapshot, rules, bankRows);
-    setResult(comparison);
-    setRowsVisible(25);
-    return comparison;
-  };
-
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
       const rules = approvedRules(event.currentTarget);
-      const comparison = run(rules, rows);
+      const comparison = prepareReadOnlyLoanComparison(snapshot, rules, rows);
       if (comparison.status === 'needs-confirmation')
         throw new Error('Недостаточно договорных условий');
+      const fields = new FormData(event.currentTarget);
+      let nextReplay: ConfirmedLoanReplay | null = null;
+      if (serverReplay && fields.get('replayConfirmed') === 'on') {
+        if (serverReplay.history.status !== 'ready') throw new Error('Нет подтверждённой истории');
+        nextReplay = replayConfirmedServerLoan(
+          serverReplay,
+          rules,
+          true,
+          serverReplay.history.facts.map((fact) => ({
+            id: fact.id,
+            kind: selectedValue(fields, 'loanFact:' + fact.id, ['regular', 'extra'] as const),
+          })),
+        );
+      }
+      setResult(comparison);
+      setRowsVisible(25);
+      setReplay(nextReplay);
       acceptedRef.current = rules;
       setAccepted(rules);
       setError('');
       close();
     } catch {
       // Validation messages must never echo private banking inputs or CSV cells.
-      setError('Проверьте условия договора, дату первого платежа, ставку и подтверждения.');
+      setError(
+        'Проверьте условия договора, дату первого платежа, ставку и подтверждения.' +
+          (serverReplay
+            ? ' Для расчёта по оплатам проверьте полноту истории и тип каждого платежа.'
+            : ''),
+      );
     }
   }
 
@@ -408,11 +431,60 @@ export function LoanReadOnlyComparison({
               </>
             ) : null}
             <p className="small-hint">
-              Фактические платежи не переносились в новый расчёт. Банковская идентичность не
-              подтверждена.
+              {serverReplay
+                ? 'Банковская сверка относится к исходному плану, без фактических платежей.'
+                : 'Фактические платежи не переносились в новый расчёт.'}{' '}
+              Банковская идентичность не подтверждена.
             </p>
           </>
         ) : null}
+
+        {serverReplay?.history.status === 'blocked' && (
+          <p role="status" className="small-hint">
+            Расчёт по оплатам недоступен: история содержит неоднозначные даты или платежи без
+            подтверждённой проводки. Исходный план можно сверить отдельно.
+          </p>
+        )}
+        {serverReplay && replay && (
+          <div className="loan-comparison-status" data-testid="loan-confirmed-replay">
+            <h4>Расчёт по подтверждённым списаниям</h4>
+            <p className="small-hint">
+              Остаток по выбранной математической модели на {formatDate(serverReplay.asOfDate)}.
+              Проценты и тело рассчитаны, а не получены из банковской выписки.
+            </p>
+            <div className="loan-comparison-metrics">
+              <div>
+                <span>Основной долг</span>
+                <strong>{rubles(replay.actual.principalBalanceCents)}</strong>
+              </div>
+              <div>
+                <span>Долг с процентами</span>
+                <strong>{rubles(replay.actual.remainingDebtCents)}</strong>
+              </div>
+              <div>
+                <span>Уплачено процентов по модели</span>
+                <strong>{rubles(replay.paidInterestCents)}</strong>
+              </div>
+              <div>
+                <span>Прогноз погашения</span>
+                <strong>
+                  {replay.forecast.paidOffDate
+                    ? formatDate(replay.forecast.paidOffDate)
+                    : 'Не определён'}
+                </strong>
+              </div>
+              <div>
+                <span>Проценты в будущих платежах</span>
+                <strong>{rubles(replay.forecastInterestCents)}</strong>
+              </div>
+              <div>
+                <span>Банковская точность</span>
+                <strong>Не подтверждена</strong>
+              </div>
+            </div>
+            <p className="small-hint">Новые проводки не создаются; история и счета не изменены.</p>
+          </div>
+        )}
       </section>
 
       <dialog
@@ -525,6 +597,35 @@ export function LoanReadOnlyComparison({
               Сохранённый исходный остаток - чистый основной долг на указанную дату, без комиссий и
               просроченных процентов.
             </label>
+            {serverReplay?.history.status === 'ready' && (
+              <>
+                <label className="loan-comparison-confirm">
+                  <input type="checkbox" name="replayConfirmed" />
+                  Дополнительно рассчитать по подтверждённым списаниям. Подтверждаю, что с даты
+                  исходного остатка условия договора не менялись и все оплаты учтены.
+                </label>
+                {serverReplay.history.facts.length > 0 && (
+                  <div className="loan-comparison-fields">
+                    {serverReplay.history.facts.map((fact) => (
+                      <label key={fact.id}>
+                        {formatDate(fact.date)} · {rubles(fact.amountCents)} · {fact.accountName}
+                        <select name={'loanFact:' + fact.id} defaultValue="">
+                          <option value="">Укажите тип платежа</option>
+                          {fact.strategy === 'term' && (
+                            <option value="regular">Обычный платёж</option>
+                          )}
+                          <option value="extra">
+                            {fact.strategy === 'amount'
+                              ? 'Досрочный: уменьшить платёж'
+                              : 'Досрочный: сократить срок'}
+                          </option>
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
             {error ? (
               <p className="loan-comparison-error" role="alert">
                 {error}
