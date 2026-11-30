@@ -50,7 +50,8 @@ test('#41 guest report is local, accurate, accessible, responsive and exports on
   await screen.getByLabel('Конец',{exact:true}).fill('2026-11-02');
   await screen.getByRole('button',{name:'Применить'}).click();
   await expect(screen.locator('.fh-an-period strong')).toContainText('02.11.2026');
-  await expect(screen.getByText('Неполный месяц',{exact:true})).toHaveCount(1);
+  await screen.getByText('План / факт по месяцам',{exact:true}).click();
+  await expect(screen.getByText('Неполный месяц',{exact:true})).toBeVisible();
   await screen.getByRole('button',{name:'3 мес.',exact:true}).click();
   await screen.locator('.fh-an-custom summary').click();
   const d=page.waitForEvent('download');
