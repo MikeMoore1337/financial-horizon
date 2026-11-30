@@ -106,26 +106,40 @@ export function readServerLoanReplaySource(
   const postingById = new Map(view.ledger.postings.map(p => [p.transactionId, p]));
   const linkByFact = new Map(view.ledger.paymentLinks.flatMap(link =>
     typeof link.loanPaymentId === 'string' ? [[link.loanPaymentId, link.transactionId] as const] : []));
-  const reversed = new Set(view.ledger.transactions.filter(tx => tx.kind === 'reversal')
-    .map(tx => tx.reversedTransactionId));
+  const reversalByOriginal = new Map(view.ledger.transactions.filter(tx => tx.kind === 'reversal')
+    .map(tx => [tx.reversedTransactionId, tx]));
   const facts: ConfirmedLoanFact[] = [];
   const dates = new Set<string>();
   for (const entity of entities) {
     if (entity.kind !== 'loan_payment' || entity.data.loan_id !== loanId) continue;
     const f = entity.data;
     const on = date(f.paid_on);
-    // Earlier events are outside the explicitly attested opening snapshot.
-    if (on < snapshot.asOfDate) continue;
-    if (f.voided_at !== null) continue;
-    if (on === snapshot.asOfDate || on > asOfDate || dates.has(on)) return blocked('ambiguous-date');
     const transactionId = linkByFact.get(entity.id);
+    const reversal = transactionId ? reversalByOriginal.get(transactionId) : undefined;
+    if (on > asOfDate) return blocked('ambiguous-date');
+    if (f.voided_at !== null) {
+      // A cancellation straddling the opening checkpoint cannot be represented
+      // by ignoring the original payment. Never reconstruct a historical
+      // balance from a snapshot whose cancellation occurred after asOfDate.
+      if (typeof f.voided_at !== 'string' || !Number.isFinite(Date.parse(f.voided_at))) return blocked('unlinked-or-inconsistent');
+      const voidOn = new Date(f.voided_at).toISOString().slice(0,10);
+      if (voidOn > asOfDate || (reversal && (reversal.occurredOn > asOfDate || reversal.occurredOn < on)) ||
+          (on < snapshot.asOfDate && (voidOn >= snapshot.asOfDate ||
+            (reversal && reversal.occurredOn >= snapshot.asOfDate)))) return blocked('ambiguous-date');
+      if (on < snapshot.asOfDate) continue;
+    } else if (on < snapshot.asOfDate) {
+      // Earlier active events belong to the separately attested opening snapshot.
+      continue;
+    }
     const tx = transactionId ? txById.get(transactionId) : undefined;
     const posting = transactionId ? postingById.get(transactionId) : undefined;
     const account = posting ? accountById.get(posting.accountId) : undefined;
     const amount = money(f.amount_minor, true);
     if (!tx || tx.kind !== 'payment' || tx.occurredOn !== on || !posting || !account ||
-        posting.signedMinor !== -amount || reversed.has(tx.id) ||
+        posting.signedMinor !== -amount || Boolean(reversal) !== (f.voided_at !== null) ||
         (f.strategy !== 'term' && f.strategy !== 'amount')) return blocked('unlinked-or-inconsistent');
+    if (reversal) continue; // Validated linked compensation, never a second repayment.
+    if (on === snapshot.asOfDate || dates.has(on)) return blocked('ambiguous-date');
     dates.add(on);
     facts.push({id: entity.id, date: on, amountCents: amount,
       accountId: account.id, accountName: account.name, strategy: f.strategy});

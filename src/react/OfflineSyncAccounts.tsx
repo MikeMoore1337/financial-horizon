@@ -1473,6 +1473,14 @@ export function OfflineSyncAccounts({
       </section>
     );
 
+  const canCompareServerLoan =
+    online &&
+    !offlineOnly &&
+    !needsVerification &&
+    state.onlineVerified &&
+    state.status !== 'CONFLICT' &&
+    !state.outbox.length &&
+    !state.conflicts.length;
   const leave = () => {
     if (
       state.outbox.length &&
@@ -2653,13 +2661,7 @@ export function OfflineSyncAccounts({
               </button>
             </form>
             {loanId &&
-              (online &&
-              !offlineOnly &&
-              !needsVerification &&
-              state.onlineVerified &&
-              state.status !== 'CONFLICT' &&
-              !state.outbox.length &&
-              !state.conflicts.length ? (
+              (canCompareServerLoan ? (
                 <ServerLoanComparison
                   actor={actor}
                   profileId={state.cloud.profileId}

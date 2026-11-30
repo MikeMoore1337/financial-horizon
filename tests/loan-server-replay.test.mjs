@@ -112,3 +112,13 @@ test('full imported bank schedule stays a separate read-only source with nullabl
   assert.equal(source.bankSchedule[0].interestCents,null);
   assert.equal(source.bankSchedule[1].principalCents,25_000);
 });
+
+test('a compensation across the opening checkpoint or after asOf is not silently discarded',()=>{
+  const voided='2026-02-02T12:00:00Z';
+  assert.deepEqual(read(wire([fact(F,'2025-12-01',25_000,'term',voided),
+    tx(T,F,'2025-12-01'),reversal()])).history,{status:'blocked',reason:'ambiguous-date'});
+  assert.deepEqual(read(wire([fact(F,'2026-02-01',25_000,'term',voided),
+    tx(),reversal()]),'2026-02-01').history,{status:'blocked',reason:'ambiguous-date'});
+  assert.deepEqual(read(wire([fact(F,'2026-02-01',25_000,'term',voided)]))
+    .history,{status:'blocked',reason:'unlinked-or-inconsistent'});
+});

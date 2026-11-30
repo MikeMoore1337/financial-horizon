@@ -317,7 +317,44 @@ test('#68 offline credit payment and compensation each post exactly once', async
   expect(facts[0].data.strategy).toBe('amount');
   expect(payments).toHaveLength(1);
   expect(payments[0].data.postings).toEqual([{account_id:accountId, signed_minor:-1200}]);
+
+  // #39: exercise the exact, read-only replay on the real confirmed SQL fact.
+  const loanPanel = page.locator('details').filter({has:page.getByText('Записать платёж по кредиту', {exact:true})});
+  await loanPanel.getByRole('button',{name:'Уточнить условия банка'}).click();
+  const contract = page.locator('.loan-comparison-dialog');
+  await contract.locator('[name="firstDueDate"]').fill('2026-12-08');
+  await contract.locator('[name="dueDayAnchor"]').fill('8');
+  await contract.locator('[name="annualRate"]').fill('12');
+  await contract.locator('[name="dayCount"]').selectOption('ACT/365F');
+  await contract.locator('[name="rounding"]').selectOption('HALF_UP');
+  await contract.locator('[name="scheduleType"]').selectOption('annuity');
+  await contract.locator('[name="installmentBasis"]').selectOption('fixed-contractual');
+  await contract.locator('[name="agreementConfirmed"]').check();
+  await contract.locator('[name="openingBalanceDateConfirmed"]').check();
+  await contract.locator('[name="replayConfirmed"]').check();
+  const classification = contract.locator('[name="loanFact:'+facts[0].id+'"]');
+  await expect(classification).toBeVisible();
+  await contract.getByRole('button',{name:'Рассчитать и сравнить'}).click();
+  await expect(contract.getByRole('alert')).toContainText('тип каждого платежа');
+  await classification.selectOption('extra');
+  const beforePreview = await state(context);
+  const writes = [];
+  const trackWrite = request => {
+    if(request.method()==='POST' && /\/api\/finance\/v[12]\/commands$/.test(request.url())) writes.push(request.url());
+  };
+  page.on('request',trackWrite);
+  try {
+    await contract.getByRole('button',{name:'Рассчитать и сравнить'}).click();
+    const replay = page.getByTestId('loan-confirmed-replay');
+    await expect(replay).toContainText('488,66');
+    await expect(replay).toContainText('Не подтверждена');
+    const afterPreview = await state(context);
+    expect(afterPreview.body.revision).toBe(beforePreview.body.revision);
+    expect(afterPreview.body.entities).toEqual(beforePreview.body.entities);
+    expect(writes).toEqual([]);
+  } finally {page.off('request',trackWrite);}
   await context.setOffline(true);
+  await expect(page.getByTestId('loan-confirmed-replay')).toHaveCount(0);
   try {
     await page.getByText('Отменить подтверждённую операцию').click();
     await page.getByLabel('Операция для отмены').selectOption(payments[0].id);

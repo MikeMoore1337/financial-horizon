@@ -225,7 +225,9 @@ export function LoanReadOnlyComparison({
       // Validation messages must never echo private banking inputs or CSV cells.
       setError(
         'Проверьте условия договора, дату первого платежа, ставку и подтверждения.' +
-          (serverReplay ? ' Для расчёта по оплатам проверьте полноту истории и тип каждого платежа.' : ''),
+          (serverReplay
+            ? ' Для расчёта по оплатам проверьте полноту истории и тип каждого платежа.'
+            : ''),
       );
     }
   }
@@ -443,11 +445,11 @@ export function LoanReadOnlyComparison({
             подтверждённой проводки. Исходный план можно сверить отдельно.
           </p>
         )}
-        {replay && (
+        {serverReplay && replay && (
           <div className="loan-comparison-status" data-testid="loan-confirmed-replay">
             <h4>Расчёт по подтверждённым списаниям</h4>
             <p className="small-hint">
-              Остаток по выбранной математической модели на {formatDate(serverReplay!.asOfDate)}.
+              Остаток по выбранной математической модели на {formatDate(serverReplay.asOfDate)}.
               Проценты и тело рассчитаны, а не получены из банковской выписки.
             </p>
             <div className="loan-comparison-metrics">
@@ -472,7 +474,7 @@ export function LoanReadOnlyComparison({
                 </strong>
               </div>
               <div>
-                <span>Будущие проценты по графику</span>
+                <span>Проценты в будущих платежах</span>
                 <strong>{rubles(replay.forecastInterestCents)}</strong>
               </div>
               <div>
