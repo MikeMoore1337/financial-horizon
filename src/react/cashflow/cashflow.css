@@ -1,0 +1,73 @@
+/* #36 - approved forecast layout. Reuse the shell's semantic theme tokens. */
+.fh-cashflow{min-width:0;display:grid;gap:14px;max-width:1440px;width:100%;margin-inline:auto}
+.fh-cashflow h1,.fh-cashflow h2,.fh-cashflow h3,.fh-cashflow p{margin:0}
+.fh-cashflow .page-header{margin:0;flex-wrap:wrap;align-items:flex-end}
+.fh-cashflow .subtitle{margin-top:6px}
+.fh-cashflow .surface{min-width:0;border-radius:18px;padding:17px;overflow-wrap:anywhere}
+.fh-cf-horizons{display:flex;gap:3px;padding:4px;border:1px solid var(--line);background:var(--soft);border-radius:13px}
+.fh-cf-horizons button{min-height:44px;padding:8px 13px;border:1px solid transparent;background:transparent;color:var(--sub);font:inherit;font-size:13px;border-radius:9px;white-space:nowrap}
+.fh-cf-horizons button[aria-pressed=true]{color:var(--accent-deep);background:var(--surface);border-color:var(--line);font-weight:750}
+.fh-cf-summary,.fh-cf-planfact{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.fh-cf-planfact{grid-template-columns:repeat(3,minmax(0,1fr))}
+.fh-cf-metric{display:grid;align-content:start;gap:8px}
+.fh-cf-metric span,.fh-cf-metric small{color:var(--sub);font-size:12px;line-height:1.4}
+.fh-cf-metric strong{font-size:clamp(20px,2vw,29px);letter-spacing:-.5px;line-height:1.2;overflow-wrap:anywhere}
+.fh-cf-planfact .fh-cf-metric strong{font-size:clamp(16px,1.5vw,22px)}
+.fh-cf-confirmed,.fh-cf-head,.fh-cf-warning{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.fh-cf-warning{border:1px solid color-mix(in srgb,var(--red) 35%,var(--line));border-radius:15px;padding:13px 15px;background:color-mix(in srgb,var(--red) 8%,var(--surface))}
+.fh-cf-warning h3{color:var(--red);font-size:15px;margin-bottom:4px}
+.fh-cf-warning p,.fh-cf-head small{color:var(--sub);font-size:12px;line-height:1.5}
+.fh-cf-warning button{color:var(--red);white-space:normal;max-width:100%}
+.fh-cf-workspace{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(285px,1fr);gap:14px;align-items:start}
+.fh-cf-head h2{font-size:18px}
+.fh-cf-chart{min-width:0}
+.fh-cf-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--sub);margin-top:14px}
+.fh-cf-legend span{display:inline-flex;gap:5px;align-items:center}
+.fh-cf-legend span::before{content:'';width:19px;border-top:2px solid var(--sub)}
+.fh-cf-legend .projected::before{border-color:var(--accent)}
+.fh-cf-legend .available::before{border-color:var(--green);border-top-style:dashed}
+.fh-cf-plot{width:100%;height:auto;display:block;margin:12px 0;cursor:crosshair;min-width:0}
+.fh-cf-plot text{fill:var(--sub);stroke:none;font-size:13px}
+.fh-cf-gridline{stroke:var(--line);stroke-width:1}
+.fh-cf-negative-zone{fill:var(--red);fill-opacity:.07;stroke:none}
+.fh-cf-zero{stroke:var(--sub);stroke-width:1;stroke-dasharray:4 4}
+.fh-cf-past,.fh-cf-projected,.fh-cf-available{fill:none;stroke-width:2.5;vector-effect:non-scaling-stroke}
+.fh-cf-past{stroke:var(--sub)}
+.fh-cf-projected{stroke:var(--accent)}
+.fh-cf-available{stroke:var(--green);stroke-dasharray:5 4}
+.fh-cf-selection{stroke:var(--sub);stroke-dasharray:3 3;stroke-width:1}
+.fh-cf-gap-point{fill:var(--red);stroke:var(--surface);stroke-width:1}
+.fh-cf-date{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px;color:var(--sub);font-size:12px}
+.fh-cf-date input{min-height:44px;max-width:100%;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);padding:5px 8px;font:inherit}
+.fh-cf-month{display:flex;gap:4px;align-items:center;justify-content:space-between;flex:1}
+.fh-cf-month strong{font-size:12px;text-align:center;min-width:0}
+.fh-cf-month .mini-action{min-width:44px;min-height:44px;padding:0;flex-shrink:0}
+.fh-cf-prev svg{transform:rotate(180deg)}
+.fh-cf-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin-top:12px}
+.fh-cf-days>small{text-align:center;font-size:10px;color:var(--sub)}
+.fh-cf-days button{min-width:0;min-height:44px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;font:inherit;font-size:12px;gap:3px;padding:2px}
+.fh-cf-days button[aria-pressed=true]{border-color:var(--accent);background:var(--shade);color:var(--accent-deep);font-weight:700}
+.fh-cf-days .fh-cf-day-gap{box-shadow:inset 0 -2px var(--red);color:var(--red)}
+.fh-cf-dots{display:flex;justify-content:center;gap:3px;min-height:5px}
+.fh-cf-dots i{display:block;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+.fh-cf-dots .income{background:var(--green)}
+.fh-cf-dots .expense{background:var(--red)}
+.fh-cf-detail{border-top:1px solid var(--line);padding-top:12px;margin-top:14px;display:grid;gap:10px}
+.fh-cf-event{display:flex;justify-content:space-between;align-items:start;gap:8px;font-size:12px;min-width:0}
+.fh-cf-event small{display:block;color:var(--sub);font-size:11px;margin-top:3px}
+.fh-cf-event b{text-align:right;overflow-wrap:anywhere}
+.fh-cf-values{border-top:1px solid var(--line);padding-top:10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0;font-size:12px}
+.fh-cf-values dt{color:var(--sub)}
+.fh-cf-values dd{margin:0;font-weight:700;text-align:right;overflow-wrap:anywhere;max-width:100%}
+.fh-cf-assumptions{display:grid;gap:7px;color:var(--sub);font-size:12px;line-height:1.55}
+.fh-cf-assumptions h3{color:var(--ink)}
+.fh-cf-checkpoint{display:grid;gap:14px;max-width:760px}
+.fh-cf-checkpoint h2{font-size:20px}
+.fh-cf-checkpoint-accounts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.fh-cf-links{display:grid;gap:10px;min-width:0}
+.fh-cf-confirm{display:flex;gap:10px;align-items:flex-start;line-height:1.5;font-size:13px;cursor:pointer}
+.fh-cf-confirm input{flex-shrink:0;width:20px;height:20px;accent-color:var(--accent)}
+.fh-cashflow :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+@media(max-width:1150px){.fh-cf-workspace{grid-template-columns:minmax(0,1fr)}.fh-cf-calendar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 16px}.fh-cf-calendar>.fh-cf-head{grid-column:1/-1}.fh-cf-detail{border-top:0;border-left:1px solid var(--line);padding:12px 0 0 14px}}
+@media(max-width:760px){.fh-cashflow{gap:11px}.fh-cashflow .page-header{display:grid;width:100%}.fh-cashflow .page-header h1{font-size:26px;line-height:1.14}.fh-cf-horizons{width:100%;min-width:0}.fh-cf-horizons button{flex:1;min-width:0;padding:8px 2px;font-size:12px}.fh-cf-summary,.fh-cf-planfact{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.fh-cf-planfact>.surface:last-child{grid-column:1/-1}.fh-cashflow .surface{padding:13px;border-radius:15px}.fh-cf-metric strong{font-size:20px}.fh-cf-metric small,.fh-cf-metric span{font-size:11px}.fh-cf-calendar{display:block}.fh-cf-detail{border-left:0;border-top:1px solid var(--line);padding:12px 0 0}.fh-cf-checkpoint-accounts{grid-template-columns:1fr}.fh-cf-days button{min-height:40px}.fh-cf-warning{align-items:flex-start}.fh-cf-date input{font-size:16px}.fh-cf-head h2{font-size:16px}.fh-cf-plot text{font-size:17px}}
+@media(max-width:360px){.fh-cf-values{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.fh-cf-metric strong{font-size:18px}.fh-cf-head{gap:6px}.fh-cf-days{gap:1px}}

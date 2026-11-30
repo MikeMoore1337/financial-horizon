@@ -7,10 +7,13 @@ export type {
   AnalyticsTransaction, CashflowDirection, CategorySummary, ChangeSummary, MonthlySummary,
   PeriodComparison, PeriodTotals, TransactionKind,
 } from './types.ts';
-export { toAnalyticsTransactions, buildLedgerAnalyticsReport } from './ledger-adapter.ts';
+export { toAnalyticsTransactions, toAuthoritativeAnalyticsTransactions, buildLedgerAnalyticsReport } from './ledger-adapter.ts';
 export type { LedgerAnalyticsSnapshot, AnalyticsCategoryAssignment, LedgerAnalyticsInput } from './ledger-adapter.ts';
 export { compareAnalyticsToBudgets } from './budget-comparison.ts';
 export type {
   AnalyticsBudgetComparison, BudgetCategoryComparison, BudgetMonthComparison,
   BudgetUsageSnapshot, MonthlyBudgetSnapshot,
 } from './budget-comparison.ts';
+
+export { buildServerAnalyticsReport } from './server-report.ts';
+export type { ServerAnalyticsInput } from './server-report.ts';

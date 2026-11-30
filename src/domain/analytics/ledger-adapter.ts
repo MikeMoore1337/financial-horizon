@@ -2,9 +2,11 @@
  * Isolated read-only projection of #33's append-only RUB journal into analytics.
  * This adapter is NOT an authorization or snapshot-integrity boundary:
  * callers must first enforce tenant/session ownership and assertLedgerState.
- * No direct import from #33 while its PR is unmerged.
+ * The authoritative entry point validates the complete current #33 ledger.
  */
 import { buildAnalyticsReport } from './engine.ts';
+import { assertLedgerState } from '../accounts/invariants.ts';
+import type { LedgerState } from '../accounts/ledger.ts';
 import type { AnalyticsCategory, AnalyticsInput, AnalyticsPlan, AnalyticsReport,
   AnalyticsSnapshot, AnalyticsTransaction } from './types.ts';
 
@@ -84,6 +86,32 @@ export function toAnalyticsTransactions(
   snapshot: LedgerAnalyticsSnapshot,
   expectedProfileId: string,
   assignments: readonly AnalyticsCategoryAssignment[] = [],
+): AnalyticsTransaction[] {
+  return projectAnalyticsTransactions(snapshot, expectedProfileId, assignments, new Map());
+}
+
+/** The trusted caller must bind the complete ledger to the authenticated session.
+ * A linked payment reversal is accepted only after validating the full #33
+ * ledger, including its exact atomic fact-void proof. Both cash postings remain
+ * in their own effective periods; budget consumption is a separate projection.
+ */
+export function toAuthoritativeAnalyticsTransactions(
+  snapshot: LedgerState,
+  expectedProfileId: string,
+  assignments: readonly AnalyticsCategoryAssignment[] = [],
+): AnalyticsTransaction[] {
+  assertLedgerState(snapshot);
+  const voided = new Map((snapshot.linkedPaymentVoids ?? []).map(
+    proof => [proof.transactionId, proof.reversedByTransactionId],
+  ));
+  return projectAnalyticsTransactions(snapshot, expectedProfileId, assignments, voided);
+}
+
+function projectAnalyticsTransactions(
+  snapshot: LedgerAnalyticsSnapshot,
+  expectedProfileId: string,
+  assignments: readonly AnalyticsCategoryAssignment[],
+  voided: ReadonlyMap<string, string>,
 ): AnalyticsTransaction[] {
   if (!snapshot || typeof snapshot !== 'object' || !Array.isArray(snapshot.accounts)
       || !Array.isArray(snapshot.transactions) || !Array.isArray(snapshot.postings)
@@ -166,8 +194,9 @@ export function toAnalyticsTransactions(
     if (tx.kind === 'reversal' && (!original || original.kind === 'reversal')) {
       bad('нет исходной проводки для отмены');
     }
-    // Until #67 can atomically void a linked payment fact, #33 prohibits this.
-    if (tx.kind === 'reversal' && original?.kind === 'payment') {
+    // Structural inputs cannot authorize a linked fact cancellation.
+    if (tx.kind === 'reversal' && original?.kind === 'payment' &&
+        voided.get(original.id) !== tx.id) {
       bad('отмена связанного платежа без аннулирования факта');
     }
     if (tx.kind === 'reversal') {

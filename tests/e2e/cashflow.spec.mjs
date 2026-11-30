@@ -1,0 +1,112 @@
+import {test,expect} from '@playwright/test';
+import {observe,view,scopedState,nativeDb} from './helpers.mjs';
+import {encryptBackup} from '../../backup.js';
+
+const fixed=new Date('2026-11-10T12:00:00Z');
+async function entry(page,title,kind,amount,date){
+ await view(page,'overview');
+ await page.locator('#top-add').click();
+ const f=page.locator('#entry-form');
+ await f.locator('[name="title"]').fill(title);
+ await f.locator('[name="kind"]').selectOption(kind);
+ await f.locator('[name="amount"]').fill(amount);
+ await f.locator('[name="date"]').fill(date);
+ await f.locator('[name="recurrence"]').selectOption('once');
+ await f.locator('button[type="submit"]').click();
+ await expect(page.locator('#entry-dialog')).not.toBeVisible();
+ await expect.poll(async()=>(await scopedState(page,'state'))?.entries.some(e=>e.title===title)).toBe(true);
+}
+
+test('#36 guest forecast needs explicit balance, catches deficit, changes horizon and works offline without writes',async({browser},testInfo)=>{
+ const context=await browser.newContext({baseURL:'http://127.0.0.1:8791',serviceWorkers:'block'});
+ try{
+  const page=await context.newPage();
+  const observer=await observe(context,page),financeCalls=[];
+  page.on('request',req=>{if(req.url().includes('/api/finance/'))financeCalls.push(req.url());});
+  await page.clock.setFixedTime(fixed);
+  await page.goto('/?guest=1&fh_cashflow_e2e=1');
+  await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
+  await view(page,'cashflow');
+  const screen=page.locator('.fh-cashflow');
+  await expect(screen.getByRole('heading',{name:'Недостаточно данных'})).toBeVisible();
+  await expect(screen.getByRole('heading',{name:'Динамика остатка'})).toHaveCount(0);
+  await screen.getByRole('button',{name:'Импорт выписки'}).click();
+  await page.getByRole('textbox',{name:'Название'}).fill('Основной');
+  await page.getByRole('textbox',{name:/Начальный остаток/}).fill('20000');
+  await page.getByRole('button',{name:'Добавить счёт'}).click();
+  await expect.poll(async()=>(await scopedState(page,'state'))?.bankStatements?.accounts?.length).toBe(1);
+  await entry(page,'Синтетический платёж','expense','25000','2026-11-12');
+  await entry(page,'Синтетическая зарплата','income','50000','2026-11-20');
+  await view(page,'cashflow');
+  const before=await nativeDb(page);
+  const confirm=screen.getByRole('form',{name:'Подтверждение начального остатка'});
+  await confirm.getByLabel('Дата начального остатка').fill('2026-11-01');
+  await confirm.getByLabel('Основной · ₽').fill('19000');
+  await confirm.getByLabel(/Я подтверждаю/).check();
+  await confirm.getByRole('button',{name:'Сверить и рассчитать'}).click();
+  await expect(confirm.getByRole('alert')).toContainText('Не удалось сверить');
+  await confirm.getByLabel('Основной · ₽').fill('20000');
+  await confirm.getByLabel(/Я подтверждаю/).check();
+  await confirm.getByRole('button',{name:'Сверить и рассчитать'}).click();
+  await expect(screen.getByRole('heading',{name:/Кассовый разрыв: 5.000,00 ₽/})).toBeVisible();
+  await expect(screen.locator('.fh-cf-warning')).toContainText('12 нояб.');
+  await screen.getByRole('button',{name:'Посмотреть день'}).click();
+  await expect(screen.getByLabel('Дата детализации')).toHaveValue('2026-11-12');
+  await expect(screen.locator('.fh-cf-detail')).toContainText('Синтетический платёж');
+  for(const h of [1,3,6,12]){
+   await screen.getByRole('button',{name:h+' мес.',exact:true}).click();
+   await expect(screen.getByRole('button',{name:h+' мес.',exact:true})).toHaveAttribute('aria-pressed','true');
+   await expect(screen.locator('.fh-cf-warning')).toContainText('12 нояб.');
+  }
+  await context.setOffline(true);
+  await screen.getByRole('button',{name:'1 мес.',exact:true}).click();
+  await expect(screen.getByRole('heading',{name:/Кассовый разрыв/})).toBeVisible();
+  for(const width of [320,390,1440]){
+   await page.setViewportSize({width,height:900});
+   for(const theme of ['light','dark']){
+    if(await page.locator('body').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+    await page.screenshot({path:testInfo.outputPath('cashflow-'+width+'-'+theme+'.png'),fullPage:true});
+   }
+  }
+  expect(await nativeDb(page)).toEqual(before);
+  expect(financeCalls).toEqual([]);
+  observer.assertClean();
+ }finally{await context.close();}
+});
+
+
+test('#36 restored encrypted version-1 backup keeps records and never invents missing bank balances',async({browser})=>{
+ const context=await browser.newContext({baseURL:'http://127.0.0.1:8791',serviceWorkers:'block'});
+ try{
+  const page=await context.newPage();
+  const watcher=await observe(context,page);
+  const password='Synthetic FH36 legacy backup phrase';
+  const legacy={version:1,entries:[{id:'legacy-plan',title:'Старое обязательство',
+    kind:'expense',amountCents:2500000,date:'2026-11-12',recurrence:'once',category:'Другое'}],
+    loans:[],settlements:[],loanPayments:[],categories:['Другое'],audit:[],settings:{currency:'RUB'}};
+  const encrypted=await encryptBackup(legacy,password);
+  await page.clock.setFixedTime(fixed);
+  await page.goto('/?guest=1&fh_cashflow_e2e=1');
+  await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
+  await view(page,'settings');
+  await page.locator('[data-action="restore"]').click();
+  await page.locator('#restore-file').setInputFiles({name:'legacy-encrypted.json',mimeType:'application/json',
+    buffer:Buffer.from(encrypted)});
+  await expect(page.locator('#password-dialog')).toBeVisible();
+  await page.locator('#password-form [name="password"]').fill(password);
+  await page.locator('#password-form button[type="submit"]').click();
+  await expect(page.locator('#confirmation-dialog')).toBeVisible();
+  await page.locator('#confirm-yes').click();
+  await expect.poll(async()=>(await scopedState(page,'state'))?.entries?.[0]?.id).toBe('legacy-plan');
+  const before=await nativeDb(page);
+  expect((await scopedState(page,'state')).entries).toEqual(legacy.entries);
+  await view(page,'cashflow');
+  const screen=page.locator('.fh-cashflow');
+  await expect(screen.getByRole('heading',{name:'Недостаточно данных'})).toBeVisible();
+  await expect(screen.getByRole('heading',{name:'Динамика остатка'})).toHaveCount(0);
+  for(const h of [3,6,12]) await screen.getByRole('button',{name:h+' мес.',exact:true}).click();
+  expect(await nativeDb(page)).toEqual(before);
+  watcher.assertClean();
+ }finally{await context.close();}
+});
