@@ -345,3 +345,22 @@ test('differentiated contractual due includes interest even when paid in full on
     assert.equal(result.actualOpenPeriod,null,mode);
   }
 });
+
+test('same-day event replay uses a total locale-independent order for distinct IDs', () => {
+  // These two IDs are distinct strings, but Unicode collation may consider
+  // them equal. The order of reduce-payment and shorten-term affects the plan.
+  const first = {
+    id: 'e\u0301', date: '2026-01-10', type: 'payment',
+    paymentKind: 'extra', strategy: 'reduce-payment', amountCents: 10_000,
+  };
+  const second = {
+    id: '\u00e9', date: '2026-01-10', type: 'payment',
+    paymentKind: 'extra', strategy: 'shorten-term', amountCents: 20_000,
+  };
+  const options = { mode: 'forecast', asOfDate: '2026-01-15' };
+  const result = calculateLoan(terms, [first, second], options);
+  assert.deepEqual(result, calculateLoan(terms, [second, first], options));
+  assert.deepEqual(result.history.map(event => event.id), [first.id, second.id]);
+  assert.equal(result.scheduledPaymentCents, 22_500);
+  assert.equal(result.history.at(-1).balanceCents, 70_000);
+});
