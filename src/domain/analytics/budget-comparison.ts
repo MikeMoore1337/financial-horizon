@@ -33,9 +33,10 @@ export interface BudgetCategoryComparison {
   categoryId: string;
   spentMinor: number;
   limitMinor: number;
-  plannedMinor: number;
+  plannedMinor: number | null;
   remainingMinor: number;
   overrunMinor: number;
+  percentUsed: number | null;
 }
 export interface BudgetMonthComparison {
   month: string;
@@ -50,6 +51,7 @@ export interface BudgetMonthComparison {
   limitMinor: number | null;
   remainingMinor: number | null;
   overrunMinor: number | null;
+  percentUsed: number | null;
   /** Budget spent minus budget limit; negative means headroom. */
   budgetVarianceMinor: number | null;
   categoryBudgets: BudgetCategoryComparison[];
@@ -149,6 +151,7 @@ export function compareAnalyticsToBudgets(
   report: AnalyticsReport,
   expectedProfileId: string,
   budgetSnapshots: readonly MonthlyBudgetSnapshot[],
+  plannedEventsIncluded = true,
 ): AnalyticsBudgetComparison {
   checkedId(expectedProfileId);
   if (!report || !report.period || !Array.isArray(report.monthly) ||
@@ -180,19 +183,21 @@ export function compareAnalyticsToBudgets(
         ledgerCashflowExpenseMinor: month.hasActual ? month.expenseMinor : null,
         status: !complete ? 'partial' as const : !budget ? 'absent' as const : 'complete' as const,
         budgetSpentMinor: budget?.confirmedExpenseMinor ?? null,
-        plannedEventsMinor: budget?.plannedExpenseMinor ?? null,
+        plannedEventsMinor: plannedEventsIncluded ? budget?.plannedExpenseMinor ?? null : null,
         limitMinor: limit,
         remainingMinor: budget?.total?.remainingMinor ?? null,
         overrunMinor: budget?.total?.overrunMinor ?? null,
+        percentUsed: budget?.total?.percentUsed ?? null,
         budgetVarianceMinor: limit === null || !budget ? null
           : toSafe(BigInt(budget.confirmedExpenseMinor) - BigInt(limit)),
         categoryBudgets: (budget?.categories ?? []).map(u => ({
           categoryId: (u.scope as { categoryId: string }).categoryId,
           spentMinor: u.spentMinor,
           limitMinor: u.limitMinor,
-          plannedMinor: u.plannedMinor,
+          plannedMinor: plannedEventsIncluded ? u.plannedMinor : null,
           remainingMinor: u.remainingMinor,
           overrunMinor: u.overrunMinor,
+          percentUsed: u.percentUsed,
         })).sort((a, b) => a.categoryId < b.categoryId ? -1 : a.categoryId > b.categoryId ? 1 : 0),
       };
     }),

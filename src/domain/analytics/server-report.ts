@@ -37,7 +37,7 @@ export function buildServerAnalyticsReport(input: ServerAnalyticsInput) {
   }));
   return {
     profileId: ledger.profileId, revision: ledger.revision, report,
-    budgetComparison: compareAnalyticsToBudgets(report, ledger.profileId, budgets),
+    budgetComparison: compareAnalyticsToBudgets(report, ledger.profileId, budgets, false),
     plannedEventsIncluded: false as const,
   };
 }
