@@ -34,6 +34,7 @@ export interface AnalyticsTextAlternatives {
   expenseShares: ChartTextAlternative<CategoryTextRow>;
   debt: ChartTextAlternative<BalanceTextRow>;
   savings: ChartTextAlternative<BalanceTextRow>;
+  reserves: ChartTextAlternative<BalanceTextRow>;
 }
 
 /** Format *only* safe integer kopecks; never round or use runtime locale state. */
@@ -77,6 +78,7 @@ export function buildAnalyticsTextAlternatives(report: AnalyticsReport): Analyti
   const debt = report.charts.debt.map(item => ({
     date: item.date, balance: formatKopecks(item.balanceMinor),
   }));
+  const reserves = report.charts.reserves.map(item => ({date:item.date,balance:formatKopecks(item.balanceMinor)}));
   const savings = report.charts.savings.map(item => ({
     date: item.date, balance: formatKopecks(item.balanceMinor),
   }));
@@ -99,6 +101,12 @@ export function buildAnalyticsTextAlternatives(report: AnalyticsReport): Analyti
       description: 'Только подтверждённые снимки остатка долга. Отсутствующие даты не интерполируются.',
       emptyMessage: debt.length ? null : 'Нет подтверждённой истории задолженности за период.',
       rows: debt,
+    },
+    reserves: {
+      title: 'Обязательные резервы',
+      description: 'История выделенных средств из подтверждённых журналов обязательств, без добровольных целей.',
+      emptyMessage: reserves.length ? null : 'Нет подтверждённой истории обязательных резервов за период.',
+      rows: reserves,
     },
     savings: {
       title: 'Добровольные накопления',

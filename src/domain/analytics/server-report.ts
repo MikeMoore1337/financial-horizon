@@ -6,9 +6,10 @@
 import { decodeCompleteFinanceState } from '../accounts/server-snapshot.ts';
 import { calculateBudgetReport } from '../budgets/index.ts';
 import { toAuthoritativeBudgetOperations } from '../budgets/ledger-adapter.ts';
-import { buildAnalyticsReport } from './engine.ts';
+import { buildAnalyticsReport, buildPreviousPeriodComparison } from './engine.ts';
 import { toAuthoritativeAnalyticsTransactions } from './ledger-adapter.ts';
 import { compareAnalyticsToBudgets } from './budget-comparison.ts';
+import { analyticsServerAsOf, projectServerAnalyticsHistory } from './history.ts';
 
 export interface ServerAnalyticsInput {
   raw: unknown;
@@ -23,13 +24,18 @@ export interface ServerAnalyticsInput {
  * The UI must not display confirmed-only plannedEventsMinor as a complete plan.
  */
 export function buildServerAnalyticsReport(input: ServerAnalyticsInput) {
-  const { ledger, budget } = decodeCompleteFinanceState(
+  const view = decodeCompleteFinanceState(
     input.raw, input.expectedProfileId, input.verifiedActorUserId,
   );
+  const {ledger,budget}=view;
+  const history=projectServerAnalyticsHistory(input.raw,view,{from:input.from,to:input.to});
+  const transactions=toAuthoritativeAnalyticsTransactions(ledger,input.expectedProfileId,budget.assignments);
   const report = buildAnalyticsReport({
     from: input.from, to: input.to,
-    transactions: toAuthoritativeAnalyticsTransactions(ledger, input.expectedProfileId, budget.assignments),
+    transactions,
     categories: budget.categories,
+    savingsSnapshots: history.savings,
+    reserveSnapshots: history.reserves,
   });
   const operations = toAuthoritativeBudgetOperations(ledger, budget.assignments);
   const budgets = report.monthly.map(({ month }) => calculateBudgetReport({
@@ -37,6 +43,8 @@ export function buildServerAnalyticsReport(input: ServerAnalyticsInput) {
   }));
   return {
     profileId: ledger.profileId, revision: ledger.revision, report,
+    history, categories:budget.categories,
+    comparison:buildPreviousPeriodComparison(report,transactions,analyticsServerAsOf(input.raw)),
     budgetComparison: compareAnalyticsToBudgets(report, ledger.profileId, budgets, false),
     plannedEventsIncluded: false as const,
   };

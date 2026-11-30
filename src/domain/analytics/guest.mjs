@@ -2,10 +2,12 @@
 import { guestBankMovements, readGuestBankLedger } from '../../importers/bank-statements/guest-ledger.js';
 import { projectGuestBudget } from '../budgets/guest.mjs';
 import { calculateBudgetReport } from '../budgets/index.ts';
-import { buildAnalyticsReport } from './engine.ts';
+import { buildAnalyticsReport, buildPreviousPeriodComparison } from './engine.ts';
 import { compareAnalyticsToBudgets } from './budget-comparison.ts';
+import { projectGuestGoals } from '../goals/guest.mjs';
+import { projectGoalAnalyticsHistory } from './history.ts';
 
-export function buildGuestAnalyticsReport(state, from, to) {
+export function buildGuestAnalyticsReport(state, from, to, asOf = null) {
   if (state?.version !== 2 || !Number.isSafeInteger(state.revision) || state.revision < 0) {
     throw new Error('Некорректное локальное финансовое состояние');
   }
@@ -32,13 +34,17 @@ export function buildGuestAnalyticsReport(state, from, to) {
           ? aliases.get(row.category.toLocaleLowerCase('ru-RU')) ?? null : null,
       };
     });
-  const report = buildAnalyticsReport({ from, to, transactions, categories: first.categories });
+  const goalHistory=projectGoalAnalyticsHistory(projectGuestGoals(state).goals,{from,to},asOf);
+  const history={...goalHistory,reserves:[],reserveStatus:'no_history',debtStatus:'no_verified_snapshots'};
+  const report = buildAnalyticsReport({ from, to, transactions, categories: first.categories,
+    savingsSnapshots:history.savings });
   const budgets = report.monthly.map(({ month }) => {
     const model = month === firstMonth ? first : projectGuestBudget(state, month);
     return calculateBudgetReport({ ...model, month });
   });
   return {
-    revision: state.revision, report,
+    revision: state.revision, report, history, categories:first.categories,
+    comparison:buildPreviousPeriodComparison(report,transactions,asOf),
     budgetComparison: compareAnalyticsToBudgets(report, first.profileId, budgets),
     plannedEventsIncluded: true,
   };

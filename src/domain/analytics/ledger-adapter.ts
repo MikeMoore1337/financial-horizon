@@ -57,6 +57,7 @@ export interface LedgerAnalyticsInput {
   plans?: readonly AnalyticsPlan[];
   debtSnapshots?: readonly AnalyticsSnapshot[];
   savingsSnapshots?: readonly AnalyticsSnapshot[];
+  reserveSnapshots?: readonly AnalyticsSnapshot[];
 }
 
 function bad(reason: string): never {
@@ -241,6 +242,7 @@ export function buildLedgerAnalyticsReport(input: LedgerAnalyticsInput): Analyti
     from: input.from, to: input.to, transactions,
     categories: input.categories, plans: input.plans,
     debtSnapshots: input.debtSnapshots, savingsSnapshots: input.savingsSnapshots,
+    reserveSnapshots: input.reserveSnapshots,
   };
   return buildAnalyticsReport(normalized);
 }

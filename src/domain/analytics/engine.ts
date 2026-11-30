@@ -150,7 +150,7 @@ function validateSnapshots(input: readonly AnalyticsSnapshot[]): AnalyticsSnapsh
   const seen = new Set<string>();
   const output = input.map(point => {
     isoDate(point.date);
-    money(point.balanceMinor, false);
+    money(point.balanceMinor, false, Number.MAX_SAFE_INTEGER);
     if (seen.has(point.date)) throw new RangeError('Дублированный снимок остатка');
     seen.add(point.date);
     return { date: point.date, balanceMinor: point.balanceMinor };
@@ -183,7 +183,8 @@ function positiveShares(rows: CategorySummary[]): void {
 export function buildAnalyticsReport(input: AnalyticsInput): AnalyticsReport {
   if (!input || !Array.isArray(input.transactions) || (input.categories && !Array.isArray(input.categories))
       || (input.plans && !Array.isArray(input.plans)) || (input.debtSnapshots && !Array.isArray(input.debtSnapshots))
-      || (input.savingsSnapshots && !Array.isArray(input.savingsSnapshots))) {
+      || (input.savingsSnapshots && !Array.isArray(input.savingsSnapshots))
+      || (input.reserveSnapshots && !Array.isArray(input.reserveSnapshots))) {
     throw new TypeError('Неверный набор финансовых данных');
   }
   isoDate(input.from);
@@ -201,6 +202,7 @@ export function buildAnalyticsReport(input: AnalyticsInput): AnalyticsReport {
   }
   const debt = validateSnapshots(input.debtSnapshots ?? []).filter(x => x.date >= input.from && x.date <= input.to);
   const savings = validateSnapshots(input.savingsSnapshots ?? []).filter(x => x.date >= input.from && x.date <= input.to);
+  const reserves = validateSnapshots(input.reserveSnapshots ?? []).filter(x => x.date >= input.from && x.date <= input.to);
   const monthMap = new Map<string, MonthlySummary>(months.map(month => [month, {
     month, hasActual: false, incomeMinor: 0, expenseMinor: 0, netMinor: 0,
     plannedIncomeMinor: fullCalendarMonth(month, input.from, input.to)
@@ -279,7 +281,8 @@ export function buildAnalyticsReport(input: AnalyticsInput): AnalyticsReport {
   };
   return {
     period: { from: input.from, to: input.to }, totals, monthly, categories, topExpenses,
-    debt, savings, hasDebtHistory: debt.length > 0, hasSavingsHistory: savings.length > 0,
+    debt, savings, reserves, hasDebtHistory: debt.length > 0, hasSavingsHistory: savings.length > 0,
+    hasReserveHistory: reserves.length > 0,
     charts: {
       cashflow: monthly.map(row => ({ month: row.month, incomeMinor: row.hasActual ? row.incomeMinor : null,
         expenseMinor: row.hasActual ? row.expenseMinor : null, netMinor: row.hasActual ? row.netMinor : null })),
@@ -287,6 +290,7 @@ export function buildAnalyticsReport(input: AnalyticsInput): AnalyticsReport {
         name: row.name, categoryId: row.categoryId, amountMinor: row.expenseMinor, shareBps: row.expenseShareBps!,
       })),
       debt: debt.map(x => ({ ...x })), savings: savings.map(x => ({ ...x })),
+      reserves: reserves.map(x => ({ ...x })),
     },
   };
 }
@@ -317,7 +321,8 @@ export function compareReportPeriods(current: AnalyticsReport, previous: Analyti
   const hasCompleteActual = (report: AnalyticsReport): boolean =>
     report.totals.hasActual && report.monthly.length > 0 && report.monthly.every(row =>
       row.hasActual && fullCalendarMonth(row.month, report.period.from, report.period.to));
-  const comparable = hasCompleteActual(current) && hasCompleteActual(previous);
+  const comparable = current.monthly.length === previous.monthly.length &&
+    previous.period.to < current.period.from && hasCompleteActual(current) && hasCompleteActual(previous);
   return {
     hasComparableHistory: comparable,
     income: change(current.totals.incomeMinor, previous.totals.incomeMinor, comparable),
@@ -332,9 +337,50 @@ export function compareReportMonths(report: AnalyticsReport, current: string, pr
   const b = report.monthly.find(x => x.month === previous);
   if (!a || !b) throw new RangeError('Месяц вне отчётного периода');
   return compareReportPeriods(
-    { ...report, monthly: [a], totals: { ...report.totals, hasActual: a.hasActual,
+    { ...report, period: monthBounds(current, report.period), monthly: [a], totals: { ...report.totals, hasActual: a.hasActual,
       incomeMinor: a.incomeMinor, expenseMinor: a.expenseMinor, netMinor: a.netMinor } },
-    { ...report, monthly: [b], totals: { ...report.totals, hasActual: b.hasActual,
+    { ...report, period: monthBounds(previous, report.period), monthly: [b], totals: { ...report.totals, hasActual: b.hasActual,
       incomeMinor: b.incomeMinor, expenseMinor: b.expenseMinor, netMinor: b.netMinor } },
   );
+}
+
+/** Intersect one calendar month with the original report; preserve partial coverage. */
+function monthBounds(month: string, period: {from:string;to:string}) {
+  const first=month+'-01';
+  const end=new Date(first+'T00:00:00Z');
+  end.setUTCMonth(end.getUTCMonth()+1);
+  const last=new Date(end.getTime()-86_400_000).toISOString().slice(0,10);
+  return {from:period.from>first?period.from:first,to:period.to<last?period.to:last};
+}
+
+/** Previous adjacent period with the same number of full calendar months,
+ * or the same number of calendar days for a partial period. No local TZ math.
+ */
+export function previousAnalyticsPeriod(from:string,to:string): {from:string;to:string} {
+  isoDate(from); isoDate(to);
+  if (from>to) throw new RangeError('Дата начала позже окончания периода');
+  const months=monthsBetween(from,to);
+  const first=new Date(from+'T00:00:00Z');
+  const priorEnd=new Date(first.getTime()-86_400_000).toISOString().slice(0,10);
+  let priorStart: string;
+  if (months.every(m=>fullCalendarMonth(m,from,to))) {
+    first.setUTCMonth(first.getUTCMonth()-months.length);
+    priorStart=first.toISOString().slice(0,10);
+  } else {
+    const days=(Date.parse(to+'T00:00:00Z')-first.getTime())/86_400_000+1;
+    priorStart=new Date(first.getTime()-days*86_400_000).toISOString().slice(0,10);
+  }
+  isoDate(priorStart); isoDate(priorEnd);
+  return {from:priorStart,to:priorEnd};
+}
+
+/** The previous interval comes from the same validated transaction set.
+ * Unavailable coverage must never surface a fictitious absolute delta.
+ */
+export function buildPreviousPeriodComparison(report: AnalyticsReport,
+  transactions: readonly AnalyticsTransaction[], asOf: string | null = null) {
+  const period=previousAnalyticsPeriod(report.period.from,report.period.to);
+  const previous=buildAnalyticsReport({...period,transactions});
+  const values=compareReportPeriods(report,previous);
+  return {period,values:values.hasComparableHistory && asOf!==null && report.period.to<=asOf?values:null};
 }

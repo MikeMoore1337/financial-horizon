@@ -44,6 +44,7 @@ export interface AnalyticsInput {
   /** Already-aggregated, verified TOTAL balances; not individual loan/goal rows. */
   debtSnapshots?: readonly AnalyticsSnapshot[];
   savingsSnapshots?: readonly AnalyticsSnapshot[];
+  reserveSnapshots?: readonly AnalyticsSnapshot[];
 }
 
 export interface MonthlySummary {
@@ -88,13 +89,16 @@ export interface AnalyticsReport {
   /** Explicit snapshots only: gaps are unknown, not zero or interpolated. */
   debt: AnalyticsSnapshot[];
   savings: AnalyticsSnapshot[];
+  reserves: AnalyticsSnapshot[];
   hasDebtHistory: boolean;
   hasSavingsHistory: boolean;
+  hasReserveHistory: boolean;
   charts: {
     cashflow: Array<{ month: string; incomeMinor: number | null; expenseMinor: number | null; netMinor: number | null }>;
     expenseShares: Array<{ name: string; categoryId: string | null; amountMinor: number; shareBps: number }>;
     debt: AnalyticsSnapshot[];
     savings: AnalyticsSnapshot[];
+    reserves: AnalyticsSnapshot[];
   };
 }
 

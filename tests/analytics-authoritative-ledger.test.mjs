@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decodeCompleteFinanceState } from '../src/domain/accounts/server-snapshot.ts';
 import { monthlyCashFlowMinor } from '../src/domain/accounts/ledger.ts';
-import { buildServerAnalyticsReport, toAnalyticsTransactions, toAuthoritativeAnalyticsTransactions } from '../src/domain/analytics/index.ts';
+import { buildServerAnalyticsReport, toAnalyticsTransactions, toAuthoritativeAnalyticsTransactions, exportAnalyticsCsv } from '../src/domain/analytics/index.ts';
 
 const P = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const USER = 'a'.repeat(32);
@@ -88,4 +88,22 @@ test('partial calendar month does not use full month budget limit',()=>{
   assert.equal(result.report.totals.expenseMinor,-20_000);
   assert.equal(result.budgetComparison.months[0].status,'partial');
   assert.equal(result.budgetComparison.months[0].limitMinor,null);
+});
+
+test('combined CSV includes authoritative budgets and safe category names without identifiers',()=>{
+  const raw=wire();
+  raw.entities.find(e=>e.id===CAT).data.name='=danger';
+  const out=buildServerAnalyticsReport(query(raw));
+  const csv=exportAnalyticsCsv(out.report,{budget:out.budgetComparison,categories:out.categories});
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.match(csv,/"Лимит бюджета, коп\."/);
+  assert.match(csv,/"бюджет категории";"'=danger"/);
+  const rows=csv.trimEnd().split('\r\n').map(row=>row.split(';'));
+  assert.ok(rows.every(row=>row.length===18));
+  const jan=rows.find(row=>row[0]==='"2026-01"'&&row[1]==='"бюджет"');
+  assert.deepEqual(jan.slice(11,17),['100000','0','100000','0','0.00','']);
+  assert.ok(!csv.includes(P)&&!csv.includes(CAT)&&!csv.includes(RULE)&&!csv.includes(USER));
+  assert.throws(()=>exportAnalyticsCsv(out.report,{budget:{...out.budgetComparison,period:{from:'2025-01-01',to:'2025-02-28'}}}));
+  const partial=buildServerAnalyticsReport(query(raw,'2026-02-02','2026-02-20'));
+  assert.match(exportAnalyticsCsv(partial.report,{budget:partial.budgetComparison}),/"неполный месяц"/);
 });
