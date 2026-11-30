@@ -16,6 +16,7 @@ import './offline-sync.css';
 import { Budgets } from './Budgets';
 import { GoalWorkspace } from './goals/GoalWorkspace';
 import { CashflowWorkspace } from './cashflow/CashflowWorkspace';
+import { AnalyticsWorkspace } from './analytics/AnalyticsWorkspace';
 import { localCalendarDate } from '../domain/cashflow/in-app-reminders.ts';
 
 type Command = {
@@ -50,6 +51,7 @@ type SyncState = {
   canBudget?: boolean;
   canGoal?: boolean;
   onlineVerified: boolean;
+  confirmedServerAt?: string | null;
 };
 const isSyncBusy = (error: unknown): boolean =>
   error instanceof Error && (error as Error & { code?: string }).code === 'SYNC_BUSY';
@@ -164,6 +166,8 @@ export function OfflineSyncAccounts({
   allowOfflineGoals = false,
   cashflowMode: initialCashflowMode = false,
   allowOfflineCashflow = false,
+  analyticsMode: initialAnalyticsMode = false,
+  allowOfflineAnalytics = false,
 }: {
   actor: string;
   onBack: () => void;
@@ -175,6 +179,8 @@ export function OfflineSyncAccounts({
   allowOfflineGoals?: boolean;
   cashflowMode?: boolean;
   allowOfflineCashflow?: boolean;
+  analyticsMode?: boolean;
+  allowOfflineAnalytics?: boolean;
 }) {
   const controller = useRef<FinanceSyncController | null>(null);
   const mounted = useRef(true);
@@ -189,11 +195,16 @@ export function OfflineSyncAccounts({
   const [localBudgetMode, setLocalBudgetMode] = useState(false);
   const [localGoalMode, setLocalGoalMode] = useState(false);
   const [localCashflowMode, setLocalCashflowMode] = useState(false);
+  const [localAnalyticsMode, setLocalAnalyticsMode] = useState(false);
+  const analyticsMode =
+    initialAnalyticsMode || (offlineOnly && allowOfflineAnalytics && localAnalyticsMode);
   const cashflowMode =
-    initialCashflowMode || (offlineOnly && allowOfflineCashflow && localCashflowMode);
+    !analyticsMode && (initialCashflowMode || (offlineOnly && allowOfflineCashflow && localCashflowMode));
   const goalMode =
+    !analyticsMode &&
     !cashflowMode && (initialGoalMode || (offlineOnly && allowOfflineGoals && localGoalMode));
   const budgetMode =
+    !analyticsMode &&
     !cashflowMode &&
     !goalMode &&
     (initialBudgetMode || (offlineOnly && allowOfflineBudgets && localBudgetMode));
@@ -1363,8 +1374,10 @@ export function OfflineSyncAccounts({
           Назад
         </button>
         <h2 id="sync-unlock-title">
-          {cashflowMode
-            ? 'Прогноз денежных потоков'
+          {analyticsMode
+            ? 'Финансовая аналитика'
+            : cashflowMode
+              ? 'Прогноз денежных потоков'
             : goalMode
               ? 'Финансовые цели'
               : budgetMode
@@ -1496,7 +1509,7 @@ export function OfflineSyncAccounts({
   });
   return (
     <section className="fh-sync">
-      {!budgetMode && !goalMode && !cashflowMode && (
+      {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <p>
           Синхронизация счетов, переводов, отдельных доходов и расходов, обязательств и платежей по
           кредитам и распределения существующих резервов. Остальные операции с резервами и разделы
@@ -1558,6 +1571,7 @@ export function OfflineSyncAccounts({
           onClick={() => {
             setLocalGoalMode(false);
             setLocalCashflowMode(false);
+            setLocalAnalyticsMode(false);
             setLocalBudgetMode((v) => !v);
           }}
         >
@@ -1571,6 +1585,7 @@ export function OfflineSyncAccounts({
           onClick={() => {
             setLocalBudgetMode(false);
             setLocalCashflowMode(false);
+            setLocalAnalyticsMode(false);
             setLocalGoalMode((v) => !v);
           }}
         >
@@ -1584,11 +1599,46 @@ export function OfflineSyncAccounts({
           onClick={() => {
             setLocalBudgetMode(false);
             setLocalGoalMode(false);
+            setLocalAnalyticsMode(false);
             setLocalCashflowMode((v) => !v);
           }}
         >
           {cashflowMode ? 'Счета и кошельки' : 'Прогноз'}
         </button>
+      )}
+      {offlineOnly && allowOfflineAnalytics && (
+        <button
+          type="button"
+          className="button-secondary"
+          onClick={() => {
+            setLocalBudgetMode(false);
+            setLocalGoalMode(false);
+            setLocalCashflowMode(false);
+            setLocalAnalyticsMode((v) => !v);
+          }}
+        >
+          {analyticsMode ? 'Счета и кошельки' : 'Аналитика'}
+        </button>
+      )}
+      {analyticsMode && (
+        <AnalyticsWorkspace
+          key={actor + ':' + state.cloud.profileId}
+          mode="account"
+          asOfDate={localCalendarDate(new Date())}
+          profileId={state.cloud.profileId}
+          actor={actor}
+          revision={state.cloud.revision}
+          entities={state.cloud.entities}
+          serverAt={state.confirmedServerAt ?? null}
+          stale={offlineOnly || !online || needsVerification || !state.onlineVerified}
+          blocked={
+            state.status === 'CONFLICT' ||
+            state.outbox.length > 0 ||
+            state.conflicts.length > 0 ||
+            (online && !offlineOnly && (needsVerification || !state.onlineVerified))
+          }
+          onRefresh={() => void refresh()}
+        />
       )}
       {cashflowMode && (
         <CashflowWorkspace
@@ -1647,7 +1697,7 @@ export function OfflineSyncAccounts({
           }
         />
       )}
-      {!budgetMode && !goalMode && !cashflowMode && (
+      {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <>
           <details>
             <summary>Записать доход или расход</summary>
@@ -2756,7 +2806,7 @@ export function OfflineSyncAccounts({
           </button>
         </section>
       )}
-      {!budgetMode && !goalMode && !cashflowMode && (
+      {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <Accounts
           snapshot={view.ledger}
           activeProfileId={state.cloud.profileId}
@@ -2772,7 +2822,7 @@ export function OfflineSyncAccounts({
           onTransfer={transfer}
         />
       )}
-      {(budgetMode || goalMode || cashflowMode) && (
+      {(budgetMode || goalMode || cashflowMode || analyticsMode) && (
         <button type="button" className="button-secondary" onClick={leave}>
           Назад
         </button>

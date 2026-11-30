@@ -124,3 +124,33 @@ it('adds the budget entry only with the explicit flag and retains five mobile ac
   expect(screen.getByRole('button', { name: 'Кредиты' })).toBeTruthy();
   expect(document.querySelectorAll('[data-view]')).toHaveLength(6);
 });
+
+
+it('shows analytics in the desktop rail without adding an extra mobile dock action', () => {
+  const { rerender } = render(
+    <Navigation
+      variant="sidebar"
+      view="analytics"
+      analyticsEnabled
+      cashflowEnabled
+      budgetsEnabled
+      goalsEnabled
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'Аналитика' }).getAttribute('aria-current')).toBe(
+    'page',
+  );
+  expect(document.querySelectorAll('[data-view]')).toHaveLength(9);
+  rerender(
+    <Navigation
+      variant="bottom"
+      view="analytics"
+      analyticsEnabled
+      cashflowEnabled
+      budgetsEnabled
+      goalsEnabled
+    />,
+  );
+  expect(document.querySelectorAll('[data-view]')).toHaveLength(5);
+  expect(screen.queryByRole('button', { name: 'Аналитика' })).toBeNull();
+});

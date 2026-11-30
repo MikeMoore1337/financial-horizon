@@ -7,6 +7,7 @@ export interface ToolbarProps {
   budgetsEnabled?: boolean;
   goalsEnabled?: boolean;
   cashflowEnabled?: boolean;
+  analyticsEnabled?: boolean;
   hideGlobalAdd?: boolean;
   theme: 'light' | 'dark';
   signedIn: boolean;

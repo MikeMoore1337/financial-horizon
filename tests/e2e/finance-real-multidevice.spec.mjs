@@ -3226,3 +3226,66 @@ test('#36 real reserve, partial payment, reversal and goal update recalculate wi
     expect(alerts).toEqual([]);
   }finally{await context.close();}
 });
+
+
+test('#41 authenticated analytics uses verified PostgreSQL snapshot, excludes transfers and revokes on logout',async({browser},testInfo)=>{
+  test.setTimeout(120000);
+  if(process.env.FH_E2E_REAL_FINANCE!=='yes')test.skip();
+  const context=await browser.newContext({baseURL:ORIGIN,serviceWorkers:'block'});
+  try{
+    expect((await context.request.post('/__e2e__/personal-session')).status()).toBe(200);
+    const profile=await bootstrap(context),a=randomUUID(),b=randomUUID();
+    for(const id of [a,b])expect((await submit(context,await state(context),'account.create',{
+      id,name:'Synthetic FH41 account',kind:'cash',currency:'RUB',opening_minor:1000000,
+    })).status()).toBe(201);
+    for(const [kind,signed_minor] of [['income',250000],['expense',-150000]]){
+      const before=await state(context);
+      expect((await submit(context,before,'transaction.record',{
+        id:randomUUID(),account_id:a,kind,signed_minor,occurred_on:'2026-11-12',
+      },{[a]:versionOf(before,a)})).status()).toBe(201);
+    }
+    const transferBase=await state(context);
+    expect((await submit(context,transferBase,'account.transfer',{
+      id:randomUUID(),from_account_id:a,to_account_id:b,amount_minor:30000,occurred_on:'2026-11-12',
+    },{[a]:versionOf(transferBase,a),[b]:versionOf(transferBase,b)})).status()).toBe(200);
+    const baseline=await state(context);
+    const page=await context.newPage(),errors=[],writes=[],external=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.on('request',req=>{if(req.url().includes('/commands')&&req.method()!=='GET')writes.push(req.url());if(new URL(req.url()).origin!==ORIGIN)external.push(req.url());});
+    await page.clock.setFixedTime(new Date('2026-11-30T12:00:00Z'));
+    await page.goto('/?fh_analytics_e2e=1&fh_cashflow_e2e=1&fh_budgets_e2e=1&fh_goals_e2e=1');
+    if(await page.locator('.sidebar-nav [data-view="analytics"]').isVisible())await view(page,'analytics');
+    else{await view(page,'settings');await page.locator('[data-settings-card="finance-analytics"] [data-view="analytics"]').click();}
+    await expect(page.locator('#toolbar-title')).toHaveText('Аналитика');
+    await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH41 independent local phrase');
+    await page.getByRole('button',{name:'Создать копию'}).click();
+    await page.getByLabel('Я сохранил ключ вне браузера').check();
+    await page.getByRole('button',{name:'Разблокировать'}).click();
+    const screen=page.locator('.fh-analytics');
+    await expect(screen.getByRole('heading',{name:'Аналитика',exact:true})).toBeVisible({timeout:20000});
+    await expect(screen.locator('.fh-an-metric strong')).toHaveText(['2 500,00 ₽','1 500,00 ₽','1 000,00 ₽']);
+    const downloadEvent=page.waitForEvent('download');
+    await screen.getByRole('button',{name:'Экспортировать CSV'}).click();
+    const download=await downloadEvent;
+    const csv=readFileSync(await download.path(),'utf8');
+    expect(csv).toContain('150000');expect(csv).not.toContain(profile);expect(csv).not.toContain(a);
+    expect((await state(context)).body.entities).toEqual(baseline.body.entities);
+    expect((await state(context)).revision).toBe(baseline.revision);
+    for(const width of [320,390,1440]){
+      await page.setViewportSize({width,height:900});
+      for(const theme of ['light','dark']){
+        if(await page.locator('body').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+        await page.screenshot({path:testInfo.outputPath('analytics-account-'+width+'-'+theme+'.png'),fullPage:true});
+      }
+    }
+    await context.setOffline(true);
+    await expect(screen.getByText(/Офлайн или нет подтверждения сети/)).toBeVisible();
+    await expect(screen.locator('.fh-an-metric strong')).toHaveText(['2 500,00 ₽','1 500,00 ₽','1 000,00 ₽']);
+    await context.setOffline(false);
+    await expect(page.getByText('Синхронизировано',{exact:true})).toBeVisible({timeout:20000});
+    expect(writes).toEqual([]);expect(external).toEqual([]);expect(errors).toEqual([]);
+    await logoutViaUi(page);
+    await expect(page.locator('.fh-analytics')).toHaveCount(0);
+  }finally{await context.close();}
+});

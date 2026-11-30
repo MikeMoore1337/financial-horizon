@@ -23,6 +23,7 @@ export class FinanceSyncController {
   #cancelSupported = false; #budgetAllowed = false; #goalAllowed = false;
   #offlineStart = false; #onlineVerified = false;
   #connectivityGeneration = 0;
+  #analyticsObservation = null;
 
   /** @param {{verifiedActorUserId?: string, lastVerifiedActorUserId?: string,
    * origin?: string, fetchImpl?: typeof fetch, onClose?: () => void}} options */
@@ -225,6 +226,9 @@ export class FinanceSyncController {
         cloud.epoch !== this.#identity.epoch) fail('Профиль копии не совпадает');
     return {status:bundle.conflicts.some(x => x?.kind === 'finance_sync_hold') ? 'CONFLICT' :
       bundle.outbox.length ? 'PENDING' : this.#onlineVerified ? 'SYNCHRONIZED' : 'LOCAL',
+      confirmedServerAt:this.#analyticsObservation?.profileId===cloud.profileId &&
+        this.#analyticsObservation.revision===cloud.revision && this.#analyticsObservation.etag===cloud.serverEtag
+        ? this.#analyticsObservation.serverAt : null,
       cloud:structuredClone(cloud), outbox:structuredClone(bundle.outbox),
       conflicts:structuredClone(bundle.conflicts), bundleEpoch:bundle.epoch,
       canCancel:this.#cancelSupported, canBudget:this.#budgetAllowed, canGoal:this.#goalAllowed, onlineVerified:this.#onlineVerified};
@@ -271,6 +275,14 @@ export class FinanceSyncController {
       await initializeEncryptedCloudCacheCandidate({...input, confirmedAccountCacheInitialization:true});
     } else await refreshEncryptedCloudSnapshot(input);
     this.#active(generation);
+    // Only the downloaded, verified full snapshot proves an observation date.
+    // Keep this receipt in memory, never in a new persistent field. A later
+    // command/delta or cold offline unlock has no matching dated receipt.
+    const observed=pulled.pages?.[0]?.body;
+    this.#analyticsObservation=typeof observed?.server_at==='string' ? {
+      profileId:identity.profileId, revision:observed.revision, etag:pulled.etag,
+      serverAt:observed.server_at,
+    } : null;
   }
   async #revalidateOnline(generation) {
     if (this.#onlineVerified) return;
@@ -357,7 +369,7 @@ export class FinanceSyncController {
   close() {
     if (this.#closed) return;
     this.#closed = true; this.#generation++; this.#abort.abort();
-    this.#session.logout(); this.#identity = null;
+    this.#session.logout(); this.#identity = null; this.#analyticsObservation = null;
     this.#cancelSupported = false; this.#budgetAllowed = false; this.#goalAllowed = false;
     this.#channel?.close(); this.#channel = null;
     this.#onClose();

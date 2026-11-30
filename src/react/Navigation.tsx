@@ -1,7 +1,15 @@
 import { Icon } from './Calendar';
 
 export type FinanceView =
-  'overview' | 'calendar' | 'obligations' | 'loans' | 'settings' | 'budgets' | 'goals' | 'cashflow';
+  | 'overview'
+  | 'calendar'
+  | 'obligations'
+  | 'loans'
+  | 'settings'
+  | 'budgets'
+  | 'goals'
+  | 'cashflow'
+  | 'analytics';
 export type NavigationVariant = 'sidebar' | 'bottom';
 type NavigationItem = {
   view: FinanceView;
@@ -14,6 +22,7 @@ const items: readonly NavigationItem[] = [
   { view: 'overview', title: 'Обзор', shortTitle: 'Обзор', icon: 'home' },
   { view: 'calendar', title: 'Календарь', shortTitle: 'Календарь', icon: 'calendar' },
   { view: 'cashflow', title: 'Прогноз', shortTitle: 'Прогноз', icon: 'chart' },
+  { view: 'analytics', title: 'Аналитика', shortTitle: 'Аналитика', icon: 'chart' },
   { view: 'obligations', title: 'Обязательства', shortTitle: 'Обязательства', icon: 'layers' },
   { view: 'budgets', title: 'Бюджеты', shortTitle: 'Бюджеты', icon: 'tag' },
   { view: 'goals', title: 'Финансовые цели', shortTitle: 'Цели', icon: 'goal' },
@@ -27,12 +36,14 @@ export function Navigation({
   budgetsEnabled = false,
   goalsEnabled = false,
   cashflowEnabled = false,
+  analyticsEnabled = false,
 }: {
   view: FinanceView;
   variant: NavigationVariant;
   budgetsEnabled?: boolean;
   goalsEnabled?: boolean;
   cashflowEnabled?: boolean;
+  analyticsEnabled?: boolean;
 }) {
   return (
     <>
@@ -42,6 +53,7 @@ export function Navigation({
             (item.view !== 'budgets' || budgetsEnabled) &&
             (item.view !== 'goals' || goalsEnabled) &&
             (item.view !== 'cashflow' || cashflowEnabled) &&
+            (item.view !== 'analytics' || (analyticsEnabled && variant === 'sidebar')) &&
             !(
               cashflowEnabled &&
               variant === 'bottom' &&
