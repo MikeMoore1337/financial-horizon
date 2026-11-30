@@ -18,6 +18,7 @@ import { GoalWorkspace } from './goals/GoalWorkspace';
 import { CashflowWorkspace } from './cashflow/CashflowWorkspace';
 import { AnalyticsWorkspace } from './analytics/AnalyticsWorkspace';
 import { localCalendarDate } from '../domain/cashflow/in-app-reminders.ts';
+import { ServerLoanComparison } from './ServerLoanComparison';
 
 type Command = {
   schema_version: number;
@@ -2651,6 +2652,25 @@ export function OfflineSyncAccounts({
                 Сохранить платёж в очередь
               </button>
             </form>
+            {loanId &&
+              (online &&
+              !offlineOnly &&
+              !needsVerification &&
+              state.onlineVerified &&
+              state.status !== 'CONFLICT' &&
+              !state.outbox.length &&
+              !state.conflicts.length ? (
+                <ServerLoanComparison
+                  actor={actor}
+                  profileId={state.cloud.profileId}
+                  revision={state.cloud.revision}
+                  entities={state.cloud.entities}
+                  loanId={loanId}
+                  asOfDate={localCalendarDate(new Date())}
+                />
+              ) : (
+                <p className="small-hint">Сверка доступна после подтверждения серверного снимка.</p>
+              ))}
           </details>
           <details>
             <summary>Отменить подтверждённую операцию</summary>
