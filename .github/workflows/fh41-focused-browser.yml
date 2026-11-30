@@ -1,0 +1,61 @@
+name: FH41 focused exact-source browser QA (isolated)
+on:
+  push:
+    branches: [task/fh41-focused-browser-20261130]
+permissions:
+  contents: read
+jobs:
+  fh41-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      pg:
+        image: postgres:17@sha256:5b96f1a16bd9768b060dd2ffe55cb6225c4d9ef4d214a8b21eb08134869a97e4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_admin_password_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PYTHONPATH: ${{ github.workspace }}/backend:${{ github.workspace }}
+      FH_FINANCE_CI_ALLOW_BOOTSTRAP: "yes"
+      FH_FINANCE_MIGRATION_URL: postgresql+psycopg://fh_finance_migrator:ci_migration_password_only@127.0.0.1:5432/fh_finance_ci
+      FH_FINANCE_DATABASE_URL: postgresql+psycopg://fh_finance_runtime:ci_runtime_password_only@127.0.0.1:5432/fh_finance_ci
+      FH_E2E_REAL_FINANCE: "yes"
+      FH_E2E_PYTHON: python3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 7728a6afe63ddbafdf2d223b947900cc4779a80f
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify exact tested source
+        run: test "$(git rev-parse HEAD)" = 7728a6afe63ddbafdf2d223b947900cc4779a80f
+      - run: npm ci
+      - run: python -m pip install -r backend/requirements-finance.txt -r backend/requirements-test.txt
+      - run: npx playwright install --with-deps chromium webkit
+      - run: python backend/finance_db/tests/bootstrap_ci.py
+      - run: alembic -c backend/finance_db/alembic.ini upgrade head
+      - run: npm run build
+      - name: Run real finance sync browser integration
+        run: npx playwright test tests/e2e/finance-real-multidevice.spec.mjs tests/e2e/analytics.spec.mjs --grep '#41' --project=chromium-desktop --project=webkit-mobile
+      - name: Upload synthetic-only analytics screenshots and test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fh41-exact-source-browser
+          path: test-results/e2e/
+          if-no-files-found: ignore
+          retention-days: 7
