@@ -45,7 +45,12 @@ export function createOfflineSyncRoot(
   allowOfflineAnalytics = false,
 ) {
   const root = createRoot(host);
-  const render = (budgetMode = false, goalMode = false, cashflowMode = false, analyticsMode = false) =>
+  const render = (
+    budgetMode = false,
+    goalMode = false,
+    cashflowMode = false,
+    analyticsMode = false,
+  ) =>
     flushSync(() =>
       root.render(
         <StrictMode>

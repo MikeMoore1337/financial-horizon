@@ -107,8 +107,8 @@ function CategoryPanel({report}:{report:AnalyticsReport}) {
 function BudgetPanel({data}:{data:ReportData}) {
   const b=summarizeAnalyticsBudgets(data.budgetComparison);
   return <Panel title="План / факт по бюджетам" subtitle={b.months+' из '+b.selectedMonths+' полных месяцев с бюджетным отчётом'}>
-    <div className="fh-an-budgetline"><strong>{money(b.spent)}</strong><span className="fh-an-sub">{b.limit===null?'Общий лимит не задан':'из '+money(b.limit)}</span></div>
-    {b.limit!==null&&b.spent!==null&&<Track value={b.spent} max={b.limit}/>}
+    <div className="fh-an-budgetline"><strong>{money(b.spent)}</strong><span className="fh-an-sub">{b.limit===null?(b.months?'Нет полного общего лимита':'Нет сопоставимых месяцев'):'из '+money(b.limit)}</span></div>
+    {b.limit!==null&&b.limit>0&&b.spent!==null&&<Track value={b.spent} max={b.limit}/>}
     <div className="fh-an-budgetline fh-an-note"><span>Исполнение: {percent(b.percent)}</span><span className={b.remaining!==null&&b.remaining<0?'neg':'pos'}>{b.remaining===null?'Остаток неизвестен':(b.remaining<0?'Перерасход ':'Осталось ')+money(Math.abs(b.remaining))}</span></div>
     <div className="fh-an-mini"><div><span>Перерасход категорий</span><strong className={b.categoryOverrun?'neg':undefined}>{money(b.categoryOverrun)}</strong></div>
       <div><span>Категории с лимитом</span><strong>{b.months?b.categories.length:'Нет данных'}</strong></div></div>
@@ -210,6 +210,7 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
     </div>
     {error&&<p role="alert" className="fh-an-note neg">{error}</p>}
     {exportError&&<p role="alert" className="fh-an-note neg">{exportError}</p>}
+    {props.mode==='account'&&!props.stale&&!observation&&<p role="status" className="fh-an-notice">Дата снимка неизвестна; история остатков и сравнение недоступны. Обновите данные с сервера.</p>}
     {props.mode==='account'&&props.stale&&<p role="status" className="fh-an-notice">Офлайн или нет подтверждения сети: показан последний доступный подтверждённый снимок. {observation?'Дата снимка: '+labelDate(observation)+'.':'Дата снимка неизвестна; история остатков и сравнение недоступны.'}</p>}
     {message&&<section className="surface fh-an-empty" role="status"><h2>Отчёт недоступен</h2><p>{message}</p>
       {props.mode==='account'&&<button type="button" className="button-secondary" disabled={props.stale} onClick={props.onRefresh}>Обновить с сервера</button>}</section>}

@@ -199,10 +199,12 @@ export function OfflineSyncAccounts({
   const analyticsMode =
     initialAnalyticsMode || (offlineOnly && allowOfflineAnalytics && localAnalyticsMode);
   const cashflowMode =
-    !analyticsMode && (initialCashflowMode || (offlineOnly && allowOfflineCashflow && localCashflowMode));
+    !analyticsMode &&
+    (initialCashflowMode || (offlineOnly && allowOfflineCashflow && localCashflowMode));
   const goalMode =
     !analyticsMode &&
-    !cashflowMode && (initialGoalMode || (offlineOnly && allowOfflineGoals && localGoalMode));
+    !cashflowMode &&
+    (initialGoalMode || (offlineOnly && allowOfflineGoals && localGoalMode));
   const budgetMode =
     !analyticsMode &&
     !cashflowMode &&
@@ -1378,11 +1380,11 @@ export function OfflineSyncAccounts({
             ? 'Финансовая аналитика'
             : cashflowMode
               ? 'Прогноз денежных потоков'
-            : goalMode
-              ? 'Финансовые цели'
-              : budgetMode
-                ? 'Бюджеты'
-                : 'Офлайн-синхронизация'}
+              : goalMode
+                ? 'Финансовые цели'
+                : budgetMode
+                  ? 'Бюджеты'
+                  : 'Офлайн-синхронизация'}
         </h2>
         {offlineOnly && (
           <p>

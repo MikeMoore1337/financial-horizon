@@ -125,7 +125,6 @@ it('adds the budget entry only with the explicit flag and retains five mobile ac
   expect(document.querySelectorAll('[data-view]')).toHaveLength(6);
 });
 
-
 it('shows analytics in the desktop rail without adding an extra mobile dock action', () => {
   const { rerender } = render(
     <Navigation

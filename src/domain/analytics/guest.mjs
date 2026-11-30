@@ -7,6 +7,7 @@ import { compareAnalyticsToBudgets } from './budget-comparison.ts';
 import { projectGuestGoals } from '../goals/guest.mjs';
 import { projectGoalAnalyticsHistory } from './history.ts';
 
+/** @param {string | null} [asOf] - Verified observation date, when available. */
 export function buildGuestAnalyticsReport(state, from, to, asOf = null) {
   if (state?.version !== 2 || !Number.isSafeInteger(state.revision) || state.revision < 0) {
     throw new Error('Некорректное локальное финансовое состояние');
