@@ -15,8 +15,8 @@ const labels:Record<Kind,string>={income:'Дополнительный дохо�
 const money=(value:number|null)=>value===null?'Нет данных':formatRubMinor(value);
 const date=(value:string|null)=>value===null?'Не определена':value.split('-').reverse().join('.');
 const delta=(a:number,b:number)=>{const d=BigInt(a)-BigInt(b);if(d>BigInt(Number.MAX_SAFE_INTEGER)||d<BigInt(Number.MIN_SAFE_INTEGER))return 'Вне диапазона';return (d>0n?'+':'')+money(Number(d));};
-const amount=(value:string)=>{const m=/^(-?)(\d{1,13})(?:[,.](\d{1,2}))?$/.exec(value.trim());
-  if(!m)throw Error('amount');const n=(BigInt(m[2]!)*100n+BigInt((m[3]??'').padEnd(2,'0')))*(m[1]? -1n:1n);
+const amount=(value:string)=>{const m=/^([+-]?)(\d{1,13})(?:[,.](\d{1,2}))?$/.exec(value.trim());
+  if(!m)throw Error('amount');const n=(BigInt(m[2]!)*100n+BigInt((m[3]??'').padEnd(2,'0')))*(m[1]==='-'? -1n:1n);
   if(n>1_000_000_000_000n||n< -1_000_000_000_000n)throw Error('amount');return Number(n);};
 const rate=(value:string)=>{const m=/^(\d{1,4})(?:[,.](\d{1,6}))?$/.exec(value.trim());if(!m)throw Error('rate');return Number(m[1])*1_000_000+Number((m[2]??'').padEnd(6,'0'));};
 const integer=(value:string,min:number,max:number)=>{if(!/^\d+$/.test(value))throw Error('integer');const n=Number(value);if(!Number.isSafeInteger(n)||n<min||n>max)throw Error('integer');return n;};

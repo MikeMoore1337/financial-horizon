@@ -269,6 +269,15 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
       setConfirmed(proof);setEditing(false);setSelected(props.asOfDate);
     } catch { setError(true); }
   };
+  const scenarioBasis=useMemo(()=>{
+    if(!scenarioMode||!projection||!confirmed)return null;
+    // Keep source anchors across all supported horizons. A moved occurrence
+    // must not disappear merely because its original date was outside the selected interval.
+    try{
+      const full=horizon===12?projection.scenarioBasis:calculate(props,m,confirmed,12).scenarioBasis;
+      return {...full,cashflow:{...full.cashflow,horizonMonths:horizon}};
+    }catch{return null;}
+  },[scenarioMode,projection,confirmed,horizon,props,m]);
   const r=projection?.result;
   const chosen=r?(selected<r.openingDate||selected>r.endDate?r.asOfDate:selected):props.asOfDate;
   return <section className="fh-cashflow" aria-label="Прогноз денежных потоков">
@@ -348,6 +357,6 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
         <p>Будущие циклы резервов рассчитаны при неизменной цели и периодичности. Операции из очереди синхронизации не включены.</p>
       </div>
     </>}
-    <ScenarioWorkspace key={props.mode==='guest'?'guest':JSON.stringify([props.actor,props.profileId])} visible={scenarioMode} basis={projection?.scenarioBasis??null}/>
+    <ScenarioWorkspace key={props.mode==='guest'?'guest':JSON.stringify([props.actor,props.profileId])} visible={scenarioMode} basis={scenarioBasis}/>
   </section>;
 }

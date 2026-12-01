@@ -61,7 +61,7 @@ export function editableScenarioFlows(basis:ScenarioBasis) {
   return basis.flows.flatMap(f=>{
     const p=plans.get(f.id);
     return p && !p.cancelled && p.kind!=='loan' && p.dueDate>basis.cashflow.asOfDate &&
-      !linked.has(p.id) && p.everyMonths===undefined ? [{...f,plan:p}] : [];
+      !linked.has(p.id) && p.everyMonths===undefined ? [{...f,plan:structuredClone(p)}] : [];
   });
 }
 export function scenarioLoanSignature(basis:ScenarioBasis,id:string):string {
@@ -72,6 +72,7 @@ export function scenarioLoanSignature(basis:ScenarioBasis,id:string):string {
     basis.loanFacts.filter(f=>f.loanId===id).map(f=>[f.id,f.date,f.amountCents,f.strategy,f.createdAt,f.voidedAt??null]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))]);
 }
 function loanModel(terms:LoanTerms, edit:LoanEdit['change']|null,end:string) {
+  if(edit&&!['extra','rate','payment','date'].includes(edit.kind))return fail();
   const model=structuredClone(terms);
   const events:LoanEvent[]=[];
   if(edit?.kind==='rate') model.annualRateMicroPercent=edit.annualRateMicroPercent;
@@ -125,10 +126,7 @@ export function compareScenario(basis:ScenarioBasis, edits:readonly ScenarioEdit
         if(edit.amountCents>1_000_000_000_000) return fail();
       }
       const anchor=allowed.find(f=>f.id===edit.sourceId&&f.plan.dueDate===edit.anchor);
-      if(!anchor) {
-        if(edit.anchor>end) continue;
-        return fail();
-      }
+      if(!anchor) return fail();
       const selected=edit.series?allowed.filter(f=>f.seriesId===anchor.seriesId&&f.plan.dueDate>=edit.anchor):[anchor];
       const offset=edit.date===undefined?0:dayNumber(future(edit.date,asOf))-dayNumber(edit.anchor);
       for(const row of selected) {

@@ -137,21 +137,28 @@ test('#42 real guest scenarios remain isolated, reset, reload and offline',async
   await screen.getByRole('button',{name:'Добавить параметр'}).click();
   let form=screen.getByRole('form',{name:'Параметры изменения'});
   await form.getByLabel('Тип изменения').selectOption('change');
-  await form.getByLabel('Плановая запись').selectOption({label:'Сценарная зарплата · 20.11.2026 · 40.000,00 ₽'});
+  await form.getByLabel('Плановая запись').selectOption(await form.getByRole('option',{name:/Сценарная зарплата/}).getAttribute('value'));
   await form.getByLabel('Изменение',{exact:true}).selectOption('date');await form.getByLabel('Новая дата').fill('2026-11-13');
   await form.getByRole('button',{name:'Добавить изменение'}).click();
   const minimum=screen.getByRole('row',{name:/Минимум доступных средств/});
-  await expect(minimum.locator('td').nth(1)).toContainText('20.000,00 ₽');
+  await expect(minimum.locator('td').nth(1)).toHaveText(/20[\s.]000,00 ₽/);
   await screen.getByRole('button',{name:'Создать сценарий'}).click();
   await screen.getByRole('button',{name:'Добавить параметр'}).click();form=screen.getByRole('form',{name:'Параметры изменения'});
   await form.getByLabel('Тип изменения').selectOption('expense');await form.getByLabel('Сумма, ₽').fill('7000');await form.getByLabel('Дата',{exact:true}).fill('2026-11-14');
   await form.getByRole('button',{name:'Добавить изменение'}).click();
-  await expect(minimum.locator('td').nth(1)).toContainText('12.000,00 ₽');
+  await expect(minimum.locator('td').nth(1)).toHaveText(/−12[\s.]000,00 ₽/);
   await screen.getByRole('button',{name:'Сценарий 1',exact:true}).click();
-  await expect(minimum.locator('td').nth(1)).toContainText('20.000,00 ₽');
+  await expect(minimum.locator('td').nth(1)).toHaveText(/20[\s.]000,00 ₽/);
+  for(const width of [320,390,1440]){
+   await page.setViewportSize({width,height:900});
+   for(const theme of ['light','dark']){
+    if(await page.locator('body').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+   }
+  }
   await context.setOffline(true);
   await screen.getByRole('button',{name:'3 мес.',exact:true}).click();
-  await expect(minimum.locator('td').nth(1)).toContainText('20.000,00 ₽');
+  await expect(minimum.locator('td').nth(1)).toHaveText(/20[\s.]000,00 ₽/);
   await screen.getByRole('button',{name:'Сбросить сценарий'}).click();
   await expect(minimum.locator('td').nth(1)).toHaveText(await minimum.locator('td').nth(0).innerText());
   await screen.getByRole('button',{name:'Удалить сценарий'}).click();
