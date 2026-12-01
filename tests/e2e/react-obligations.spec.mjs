@@ -2,6 +2,8 @@ import {test,expect} from '@playwright/test';
 import {observe,visitGuest,view,addEntry,scopedState,nativeDb} from './helpers.mjs';
 
 test('React obligations filtering and single settlement preserve IndexedDB',async({page,context})=>{
+ // The fixtures use November 2026; the runner's current month is irrelevant.
+ await page.clock.setFixedTime(new Date('2026-11-20T12:00:00'));
  const watch=await observe(context,page);
  await page.setViewportSize({width:1280,height:800});
  await visitGuest(page);

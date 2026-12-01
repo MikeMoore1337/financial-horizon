@@ -207,3 +207,16 @@ test('next reserve cycle begins funding within the horizon after the current pay
   assert.equal(p.result.expectedClosingReservedCents,400_000);
   assert.equal(p.result.expectedClosingBalanceCents,1_500_000);
 });
+
+import {compareScenario,editableScenarioFlows} from '../src/domain/cashflow/scenarios.ts';
+test('FH42 authorized scenario uses full verified snapshot and protects linked reserves',()=>{
+ const raw=wire([baseBill(),reserve(),goal(),obligation(SALARY,'income','2026-11-20',4_000_000)],600_000);
+ const original=structuredClone(raw),projection=project(raw,12),basis={...projection.scenarioBasis,cashflow:{...projection.scenarioBasis.cashflow,horizonMonths:1}};
+ const base=project(raw,1).result;
+ const flows=editableScenarioFlows(basis);assert.ok(!flows.some(f=>f.seriesId===BILL));
+ const salary=flows.find(f=>f.seriesId===SALARY);assert.ok(salary);
+ const c=compareScenario(basis,[{kind:'change-flow',sourceId:salary.id,anchor:salary.plan.dueDate,date:'2026-11-13',series:false}]);
+ assert.deepEqual(c.baseline,base);assert.equal(c.scenario.firstCashGap,null);
+ assert.equal(c.scenario.expectedClosingBalanceCents,base.expectedClosingBalanceCents);
+ assert.equal(c.scenario.confirmedAsOfReservedCents,600_000);assert.deepEqual(raw,original);
+});

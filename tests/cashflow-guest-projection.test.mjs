@@ -92,3 +92,13 @@ test('future bank movements and future batch revisions are rejected',()=>{
  const b=bank([op(1,'expense','2026-11-06',100)]); b.batches[0].committedStateRevision=21;
  assert.throws(()=>project(state({bankStatements:b})));
 });
+
+import {compareScenario,editableScenarioFlows} from '../src/domain/cashflow/scenarios.ts';
+test('FH42 guest future anchor can be moved inside a shorter horizon without mutation',()=>{
+ const s=state({entries:[entry(),entry(uuid(99),'income','2027-01-20',4_000_000)]}),before=structuredClone(s);
+ const p=project(s,cp(),12),basis={...p.scenarioBasis,cashflow:{...p.scenarioBasis.cashflow,horizonMonths:1}};
+ const salary=editableScenarioFlows(basis).find(f=>f.seriesId===uuid(99));assert.ok(salary);
+ const c=compareScenario(basis,[{kind:'change-flow',sourceId:salary.id,anchor:salary.plan.dueDate,date:'2026-11-11',series:false}]);
+ assert.deepEqual(c.baseline,project(s,cp(),1).result);assert.equal(c.scenario.firstCashGap,null);
+ assert.equal(c.scenario.expectedClosingBalanceCents,3_500_000);assert.deepEqual(s,before);
+});

@@ -3326,3 +3326,87 @@ test('#41 authenticated analytics uses verified PostgreSQL snapshot, excludes tr
     await expect(page.locator('.fh-analytics')).toHaveCount(0);
   }finally{await context.close();}
 });
+
+test('#42 authenticated what-if leaves the verified SQL revision and command queue unchanged',async({browser},testInfo)=>{
+ test.setTimeout(120000);
+ if(process.env.FH_E2E_REAL_FINANCE!=='yes')test.skip();
+ const context=await browser.newContext({baseURL:ORIGIN,serviceWorkers:'block'});
+ try{
+  expect((await context.request.post('/__e2e__/personal-session')).status()).toBe(200);
+  await bootstrap(context);
+  const account=randomUUID();
+  expect((await submit(context,await state(context),'account.create',{
+   id:account,name:'FH42 synthetic account',kind:'cash',currency:'RUB',opening_minor:2000000,
+  })).status()).toBe(201);
+  for(const [title,direction,amount_minor,starts_on] of [
+   ['FH42 bill','expense',2500000,'2026-11-15'],['FH42 salary','income',4000000,'2026-11-20'],
+  ])expect((await submit(context,await state(context),'obligation.create',{
+   title,direction,amount_minor,starts_on,timezone:'UTC',recurrence_unit:'none',recurrence_every:1,
+  },{},1)).status()).toBe(201);
+  const before=await state(context);
+  const page=await context.newPage(),errors=[],writes=[];
+  page.setDefaultTimeout(10000);
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('request',req=>{if(/\/api\/finance\//.test(req.url())&&req.method()!=='GET')writes.push(req.url());});
+  await page.clock.setFixedTime(new Date('2026-11-10T12:00:00Z'));
+  await page.goto('/?fh_cashflow_e2e=1&fh_budgets_e2e=1&fh_goals_e2e=1&fh_reserves_e2e=1');
+  await view(page,'cashflow');
+  await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH42 isolated scenario phrase');
+  await page.getByRole('button',{name:'Создать копию'}).click();
+  await page.getByLabel('Я сохранил ключ вне браузера').check();
+  await page.getByRole('button',{name:'Разблокировать'}).click();
+  const screen=page.locator('.fh-cashflow'),proof=screen.getByRole('form',{name:'Подтверждение начального остатка'});
+  await proof.getByLabel('Дата начального остатка').fill('2026-11-01');
+  await proof.getByLabel('FH42 synthetic account · ₽').fill('20000');
+  await proof.getByLabel(/Я подтверждаю/).check();
+  await proof.getByRole('button',{name:'Сверить и рассчитать'}).click();
+  await screen.getByRole('button',{name:'Что будет, если?'}).click();
+  const min=screen.getByRole('row',{name:/Минимум доступных средств/});
+  await expect(min.locator('td').nth(0)).toHaveText(/−5[\s.]000,00 ₽/);
+  const writesBefore=writes.length;
+  await screen.getByRole('button',{name:'Создать сценарий'}).click();
+  await screen.getByRole('button',{name:'Добавить параметр'}).click();
+  const form=screen.getByRole('form',{name:'Параметры изменения'});
+  await form.getByLabel('Тип изменения').selectOption('change');
+  await form.getByLabel('Плановая запись').selectOption(await form.getByRole('option',{name:/FH42 salary/}).getAttribute('value'));
+  await form.getByRole('combobox',{name:'Изменение',exact:true}).selectOption('date');
+  await expect(form.getByRole('combobox',{name:'Изменение',exact:true})).toHaveValue('date');
+  await form.getByLabel('Новая дата').fill('2026-11-13');
+  await form.getByRole('button',{name:'Добавить изменение'}).click();
+  await expect(min.locator('td').nth(1)).toHaveText(/20[\s.]000,00 ₽/);
+  for(const width of [320,390,1440]){
+   await page.setViewportSize({width,height:900});
+   for(const theme of ['light','dark']){
+    if(await page.locator('body').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+    await page.screenshot({path:testInfo.outputPath('fh42-'+width+'-'+theme+'.png'),fullPage:true});
+   }
+  }
+  await context.setOffline(true);
+  await screen.getByRole('button',{name:'12 мес.',exact:true}).click();
+  await expect(min.locator('td').nth(1)).toHaveText(/20[\s.]000,00 ₽/);
+  await context.setOffline(false);
+  await expect(page.getByText('Синхронизировано',{exact:true})).toBeVisible({timeout:20000});
+  expect(writes.slice(writesBefore)).toEqual([]);
+  const after=await state(context);
+  expect(after.revision).toBe(before.revision);expect(after.body.entities).toEqual(before.body.entities);
+  // A real synthetic posting on another client changes the verified snapshot.
+  // The current scenario must rebase, without creating any browser command.
+  const posted=await submit(context,after,'transaction.record',{
+    id:randomUUID(),account_id:account,kind:'income',signed_minor:100000,occurred_on:'2026-11-10',
+  },{[account]:versionOf(after,account)});
+  expect(posted.status()).toBe(201);
+  const updated=await state(context);
+  expect(updated.revision).toBe(after.revision+1);
+  await page.getByRole('button',{name:'Обновить с сервера'}).click();
+  await expect(screen.locator('.subtitle')).toContainText('ревизия '+updated.revision,{timeout:20000});
+  await expect(min.locator('td').nth(0)).toHaveText(/−4[\s.]000,00 ₽/);
+  await expect(min.locator('td').nth(1)).toHaveText(/21[\s.]000,00 ₽/);
+  await expect(page.getByText(/В очереди: 0/)).toBeVisible();
+  expect(writes.slice(writesBefore)).toEqual([]);
+  const final=await state(context);
+  expect(final.revision).toBe(updated.revision);expect(final.body.entities).toEqual(updated.body.entities);
+  await logoutViaUi(page);await expect(page.locator('.fh-sc-workspace')).toHaveCount(0);
+  expect(errors).toEqual([]);
+ }finally{await context.close();}
+});

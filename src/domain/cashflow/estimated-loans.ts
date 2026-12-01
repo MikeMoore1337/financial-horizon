@@ -41,8 +41,12 @@ function debtAt(loan:EstimatedLoanInput,payments:readonly EstimatedLoanPayment[]
  * does not create a phantom overdue instalment from an older unpaid month.
  * Original posting dates/amounts are still consumed separately by #36.
  */
-export function projectEstimatedLoanOccurrences(loans:readonly EstimatedLoanInput[],
-  facts:readonly EstimatedLoanPayment[],asOfDate:string,endDate:string):EstimatedLoanOccurrence[] {
+export function projectEstimatedLoanSchedule(loans:readonly EstimatedLoanInput[],
+  facts:readonly EstimatedLoanPayment[],asOfDate:string,endDate:string,includeDebt=true):{
+    occurrences:EstimatedLoanOccurrence[]; debts:{loanId:string;amountCents:number}[]; closingDebtCents:number|null
+  } {
+  const debts:{loanId:string;amountCents:number}[]=[];
+  let unknown=false;
   dayNumber(asOfDate);dayNumber(endDate);
   if(endDate<asOfDate) return fail();
   const result:EstimatedLoanOccurrence[]=[];
@@ -73,7 +77,7 @@ export function projectEstimatedLoanOccurrences(loans:readonly EstimatedLoanInpu
     if([...sameDay.values()].some(a=>a.length>1&&a.some(p=>p.strategy==='amount')&&
         new Set(a.map(p=>p.createdAt)).size!==a.length)) return fail();
     const count=month(endDate)-month(loan.asOfDate)+1;
-    if(count<=0) continue;
+    if(count<=0) {unknown=true;continue;}
     work+=count*(actual.length+15);
     if(count>1200||work>10_000_000) return fail();
     const openingMonth=loan.asOfDate.slice(0,7)+'-01';
@@ -119,6 +123,16 @@ export function projectEstimatedLoanOccurrences(loans:readonly EstimatedLoanInpu
       append(due,planned,covered,remaining);
       simulate(due,remaining);
     }
+    if(includeDebt){
+      if(!catchUpApplied) simulate(asOfDate,catchUp);
+      debts.push({loanId:loan.id,amountCents:debtAt(loan,modeled,endDate)});
+    }
   }
-  return result;
+  return {occurrences:result,debts,closingDebtCents:unknown||!includeDebt?null:debts.reduce((sum,d)=>addCents(sum,d.amountCents),0)};
 }
+
+export function projectEstimatedLoanOccurrences(loans:readonly EstimatedLoanInput[],
+  facts:readonly EstimatedLoanPayment[],asOfDate:string,endDate:string):EstimatedLoanOccurrence[] {
+  return projectEstimatedLoanSchedule(loans,facts,asOfDate,endDate,false).occurrences;
+}
+

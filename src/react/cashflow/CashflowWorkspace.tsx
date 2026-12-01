@@ -12,6 +12,8 @@ import type { FinanceStateV2 } from '../../types/finance.ts';
 import { formatRubMinor } from '../accounts-view-model';
 import { Icon } from '../Calendar';
 import './cashflow.css';
+import { ScenarioWorkspace } from './ScenarioWorkspace';
+import type { ScenarioBasis } from '../../domain/cashflow/scenarios.ts';
 
 type Entity = { id: string; kind: string; entity_revision: number; data: unknown };
 type Account = { id: string; name: string };
@@ -97,7 +99,7 @@ function model(props:CashflowWorkspaceProps):Model {
   }
 }
 
-type Calculation = {result:CashflowResult; loanEstimated:boolean};
+type Calculation = {result:CashflowResult; loanEstimated:boolean; scenarioBasis:ScenarioBasis};
 function calculate(props:CashflowWorkspaceProps,m:Model,c:Confirmation,horizon:HorizonMonths):Calculation {
   if(m.reason||c.revision>m.revision||!m.accounts.length) throw Error('snapshot changed');
   // The previously owner-confirmed date and amounts may be reused ONLY if
@@ -107,14 +109,14 @@ function calculate(props:CashflowWorkspaceProps,m:Model,c:Confirmation,horizon:H
     const p=projectGuestCashflow(props.guestState,'guest-state-v2',
       {...common,scope:'guest-state-v2',paymentLinks:c.links},props.asOfDate,horizon);
     if(p.status!=='ready') throw Error('guest reconciliation required');
-    return {result:p.result,loanEstimated:p.loanProjection!=='none'};
+    return {result:p.result,loanEstimated:p.loanProjection!=='none',scenarioBasis:p.scenarioBasis};
   }
   if(props.blocked) throw Error('snapshot not ready');
   const raw={schema_version:1,profile_id:props.profileId,currency:'RUB',revision:props.revision,
     entities:props.entities,next_cursor:null};
   const p=projectAuthorizedCashflow(raw,props.profileId,props.actor,
     {...common,profileId:props.profileId},props.asOfDate,horizon);
-  return {result:p.result,loanEstimated:p.loanProjection!=='none'};
+  return {result:p.result,loanEstimated:p.loanProjection!=='none',scenarioBasis:p.scenarioBasis};
 }
 
 function Metric({label,value,note,negative=false}:{label:string;value:string;note:string;negative?:boolean}) {
@@ -238,6 +240,7 @@ function DailyCalendar({result,selected,select,titles}:{result:CashflowResult;se
 export function CashflowWorkspace(props:CashflowWorkspaceProps) {
   const m=useMemo(()=>model(props),[props]);
   const [horizon,setHorizon]=useState<HorizonMonths>(1);
+  const [scenarioMode,setScenarioMode]=useState(false);
   const [date,setDate]=useState(props.asOfDate.slice(0,7)+'-01');
   const [draft,setDraft]=useState<Record<string,string>>({});
   const [links,setLinks]=useState<Record<string,string>>({});
@@ -266,12 +269,22 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
       setConfirmed(proof);setEditing(false);setSelected(props.asOfDate);
     } catch { setError(true); }
   };
+  const scenarioBasis=useMemo(()=>{
+    if(!scenarioMode||!projection||!confirmed)return null;
+    // Keep source anchors across all supported horizons. A moved occurrence
+    // must not disappear merely because its original date was outside the selected interval.
+    try{
+      const full=horizon===12?projection.scenarioBasis:calculate(props,m,confirmed,12).scenarioBasis;
+      return {...full,cashflow:{...full.cashflow,horizonMonths:horizon}};
+    }catch{return null;}
+  },[scenarioMode,projection,confirmed,horizon,props,m]);
   const r=projection?.result;
   const chosen=r?(selected<r.openingDate||selected>r.endDate?r.asOfDate:selected):props.asOfDate;
   return <section className="fh-cashflow" aria-label="Прогноз денежных потоков">
     <header className="page-header">
-      <div><div className="eyebrow">Планирование</div><h1>Прогноз денежных потоков</h1>
+      <div><div className="eyebrow">Планирование</div><h1>{scenarioMode?'Что будет, если?':'Прогноз денежных потоков'}</h1>
         <p className="subtitle">Расчёт на {dateLabel(props.asOfDate)} · RUB · ревизия {m.revision}</p></div>
+      <button type="button" className="button-secondary" aria-pressed={scenarioMode} onClick={()=>setScenarioMode(v=>!v)}>{scenarioMode?'К реальному прогнозу':'Что будет, если?'}</button>
       <div className="fh-cf-horizons" role="group" aria-label="Горизонт прогноза">
         {horizons.map(h=><button type="button" key={h} aria-pressed={h===horizon} onClick={()=>setHorizon(h)}>{h} мес.</button>)}
       </div>
@@ -308,7 +321,7 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
           Я подтверждаю указанные остатки на начало дня и выбранные связи оплат.</label>
         {error&&<p role="alert" className="neg">Не удалось сверить данные. Проверьте суммы, даты, связи и полноту журнала. Прогноз не рассчитан.</p>}
         <button type="submit" className="button-primary" disabled={!checked}>Сверить и рассчитать</button>
-      </form>:<>
+      </form>:scenarioMode?null:<>
       <div className="fh-cf-confirmed"><span className="small-hint">Начальные остатки подтверждены на {dateLabel(r.openingDate)}</span>
         <button type="button" className="button-secondary" onClick={()=>{setEditing(true);setChecked(false);setError(false);}}>Изменить остатки</button></div>
       <div className="fh-cf-summary">
@@ -344,5 +357,6 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
         <p>Будущие циклы резервов рассчитаны при неизменной цели и периодичности. Операции из очереди синхронизации не включены.</p>
       </div>
     </>}
+    <ScenarioWorkspace key={props.mode==='guest'?'guest':JSON.stringify([props.actor,props.profileId])} visible={scenarioMode} basis={scenarioBasis}/>
   </section>;
 }

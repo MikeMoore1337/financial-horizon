@@ -4,6 +4,8 @@ import {
 } from './helpers.mjs';
 
 test('React calendar honors account logout, guest isolation and subsequent re-login',async({page,context})=>{
+ // The fixtures use November 2026; the runner's current month is irrelevant.
+ await page.clock.setFixedTime(new Date('2026-11-20T12:00:00'));
  const watcher=await observe(context,page);
  const title='E2E account-only React calendar entry';
  // Real browser HttpOnly cookie + real auth app, but do not consume the

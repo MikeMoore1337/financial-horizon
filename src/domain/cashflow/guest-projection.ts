@@ -8,6 +8,7 @@ import { addCents, adaptCashflowSources, cents } from './adapters.ts';
 import { addMonthsAnchored, dayNumber } from './calendar.ts';
 import { forecastCashflow } from './engine.ts';
 import { withGoalCashflowSources } from '../goals/cashflow-bridge.ts';
+import type { ScenarioBasis } from './scenarios.ts';
 import type { FinanceStateV2 } from '../../types/finance.ts';
 import type { BookedFlowDto, CashflowResult, CashflowSourcesDto, HorizonMonths, PlannedFlowDto } from './types.ts';
 
@@ -29,7 +30,7 @@ export interface GuestCashflowCheckpoint {
 }
 export type GuestProjection =
   | {status: 'insufficient-data'; reason: 'missing-checkpoint' | 'missing-accounts' | 'unreconciled-payments'}
-  | {status: 'ready'; revision: number; result: CashflowResult; loanProjection: 'none' | 'estimated-calendar'};
+  | {status: 'ready'; revision: number; result: CashflowResult; scenarioBasis: ScenarioBasis; loanProjection: 'none' | 'estimated-calendar'};
 
 const reject = (reason: string): never => { throw Error('GUEST_CASHFLOW: ' + reason); };
 const key = (kind: string, id: string) => JSON.stringify([kind,id]);
@@ -190,6 +191,7 @@ export function projectGuestCashflow(
   });
   const goals=state.guestGoals?.goals??[];
   if (goals.some(g=>g.data.event_log.some(e=>e.on>asOfDate))) return reject('Будущее событие цели');
+  const goalSources=goals.map(g=>({record:{version:1 as const,id:g.id,events:g.data.event_log},accountId:g.data.account_id}));
   const source=withGoalCashflowSources({
     openingDate:opening,asOfDate,horizonMonths,accounts:[...accounts.values()],
     reserves:[],actuals,plans,
@@ -199,5 +201,18 @@ export function projectGuestCashflow(
   const reserved=goals.reduce((sum,g)=>addCents(sum,g.data.saved_minor),0);
   if (result.confirmedAsOfBalanceCents!==confirmed||result.confirmedAsOfReservedCents!==reserved)
     return reject('Итог не совпадает с подтверждёнными данными');
-  return {status:'ready',revision:state.revision,result,loanProjection:activeLoans.length?'estimated-calendar':'none'};
+  const scenarioBasis: ScenarioBasis = {
+    cashflow: source,
+    flows: plans.flatMap(p=>{
+      if(!p.id.startsWith('guest-entry:')) return [];
+      const [id]=JSON.parse(p.id.slice('guest-entry:'.length)) as [string,string];
+      return [{id:p.id,seriesId:id,title:entries.get(id)?.title??'Плановая операция'}];
+    }),
+    goals:goalSources,
+    loans:activeLoans.map(loan=>({loan,title:loan.title,planIds:plans.filter(p=>
+      p.kind==='loan'&&p.id.startsWith('guest-loan:')&&
+      (JSON.parse(p.id.slice('guest-loan:'.length)) as [string,string])[0]===loan.id).map(p=>p.id)})),
+    loanFacts:[...loanPayments.values()].filter(f=>active(f.voidedAt)),
+  };
+  return {status:'ready',revision:state.revision,result,scenarioBasis,loanProjection:activeLoans.length?'estimated-calendar':'none'};
 }

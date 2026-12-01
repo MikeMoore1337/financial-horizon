@@ -2,6 +2,8 @@ import {test,expect} from '@playwright/test';
 import {observe,visitGuest,view,addEntry,scopedState} from './helpers.mjs';
 
 test('React calendar settlement saves exactly once and survives reload',async({page,context})=>{
+ // The fixtures use November 2026; the runner's current month is irrelevant.
+ await page.clock.setFixedTime(new Date('2026-11-20T12:00:00'));
  const watcher=await observe(context,page);
  await visitGuest(page);
  await addEntry(page,'E2E React calendar expense',{amount:'199.75'});
@@ -48,6 +50,8 @@ test('calendar confirmed flow follows actual payment date across months',async({
 });
 
 test('React calendar loan payment dispatches the original domain operation only once',async({page,context})=>{
+ // The fixtures use November 2026; the runner's current month is irrelevant.
+ await page.clock.setFixedTime(new Date('2026-11-20T12:00:00'));
  const watcher=await observe(context,page);
  await visitGuest(page);
  await view(page,'loans');

@@ -1,0 +1,32 @@
+/* #42: forecast-local workspace, existing theme tokens and touch targets. */
+.fh-sc-workspace{display:grid;gap:14px;min-width:0}
+.fh-sc-notice{display:grid;gap:5px;border-color:var(--line)}
+.fh-sc-notice strong{color:var(--accent-deep)}
+.fh-sc-notice p,.fh-sc-comparison p{font-size:13px;line-height:1.55;color:var(--sub)}
+.fh-sc-tabs,.fh-sc-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.fh-sc-tabs button,.fh-sc-actions button{white-space:normal;overflow-wrap:anywhere;max-width:100%;min-height:44px}
+.fh-sc-tabs button[aria-pressed=true]{color:var(--accent-deep);border-color:var(--accent);background:var(--shade)}
+.fh-sc-columns{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px;align-items:start}
+.fh-sc-chart,.fh-sc-editor,.fh-sc-comparison,.fh-sc-form{display:grid;gap:12px;min-width:0;align-content:start}
+.fh-sc-editor h2,.fh-sc-chart h2,.fh-sc-comparison h2{font-size:18px}
+.fh-sc-chart svg{display:block;width:100%;height:auto;min-width:0;stroke:none}
+.fh-sc-chart svg text{font-size:13px;fill:var(--sub);stroke:none}
+.fh-sc-chart .fh-sc-gridline{stroke:var(--line);stroke-width:1}
+.fh-sc-chart .fh-sc-zero{stroke:var(--sub);stroke-width:1;stroke-dasharray:3 4}
+.fh-sc-chart .fh-sc-base{stroke:var(--sub);stroke-width:2;fill:none;stroke-dasharray:5 4;vector-effect:non-scaling-stroke}
+.fh-sc-chart .fh-sc-variant{stroke:var(--accent);stroke-width:2.5;fill:none;vector-effect:non-scaling-stroke}
+.fh-sc-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--sub)}
+.fh-sc-legend span:before{content:'';display:inline-block;width:20px;vertical-align:middle;border-top:2px dashed var(--sub);margin-right:5px}
+.fh-sc-legend span+span:before{border-top:2px solid var(--accent)}
+.fh-sc-edit-row{display:grid;gap:6px;border-bottom:1px solid var(--line);padding-bottom:10px;font-size:13px;overflow-wrap:anywhere}
+.fh-sc-form{border-top:1px solid var(--line);padding-top:12px}
+.fh-sc-form .field,.fh-sc-editor .field{min-width:0}
+.fh-sc-form input,.fh-sc-form select,.fh-sc-editor input{min-width:0;max-width:100%;min-height:44px}
+.fh-sc-form input[type=checkbox]{min-height:20px}
+.fh-sc-comparison table{border-collapse:collapse;table-layout:fixed;width:100%;font-size:13px}
+.fh-sc-comparison th,.fh-sc-comparison td{text-align:right;border-bottom:1px solid var(--line);padding:11px 6px;overflow-wrap:anywhere;vertical-align:top}
+.fh-sc-comparison th:first-child{text-align:left;width:42%}
+.fh-sc-comparison tbody th{font-weight:500;color:var(--sub)}
+.fh-sc-comparison td{font-weight:650}
+@media(max-width:1050px){.fh-sc-columns{grid-template-columns:minmax(0,1fr)}.fh-sc-editor{order:-1}}
+@media(max-width:760px){.fh-sc-workspace{gap:10px}.fh-sc-tabs{gap:6px}.fh-sc-tabs button{font-size:12px}.fh-sc-comparison table{font-size:11px}.fh-sc-comparison th,.fh-sc-comparison td{padding:9px 3px}.fh-sc-form input,.fh-sc-form select,.fh-sc-editor input{font-size:16px}}

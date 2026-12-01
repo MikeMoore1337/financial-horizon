@@ -13,6 +13,7 @@ import { addMonthsAnchored, dayNumber } from './calendar.ts';
 import { addCents, adaptCashflowSources } from './adapters.ts';
 import { forecastCashflow } from './engine.ts';
 import { readConfirmedCashflowLedger, type ConfirmedCashflowCheckpoint } from './confirmed-ledger.ts';
+import type { ScenarioBasis } from './scenarios.ts';
 import type { BookedFlowDto, CashflowResult, CashflowSourcesDto, HorizonMonths,
   PlannedFlowDto, ReserveMovementDto } from './types.ts';
 
@@ -64,6 +65,7 @@ function deltaOf(event: ReserveEvent): number {
 
 export interface ServerCashflowProjection {
   readonly result: CashflowResult;
+  readonly scenarioBasis: ScenarioBasis;
   readonly profileId: string;
   readonly revision: number;
   readonly loanProjection: 'none' | 'estimated-calendar';
@@ -305,8 +307,8 @@ export function projectAuthorizedCashflow(
   }
 
   const loans = entities.filter(e => e.kind === 'loan' && active(e, 'deleted_at'));
+  const normalized=loans.length?readServerBudgetLoanInputs(entities):{loans:[],loanPayments:[],missing:false};
   if (loans.length) {
-    const normalized = readServerBudgetLoanInputs(entities);
     if (normalized.missing) return fail('Недостаточно данных кредитного графика');
     for (const row of projectEstimatedLoanOccurrences(normalized.loans, normalized.loanPayments, asOfDate, end)) {
       plan('loan:' + row.loanId, row.date, 'loan', row.plannedCents, true, false,
@@ -317,7 +319,22 @@ export function projectAuthorizedCashflow(
   if (result.confirmedAsOfBalanceCents !== ledger.confirmedAsOfBalanceCents ||
       result.confirmedAsOfReservedCents !== ledger.confirmedAsOfReservedCents)
     return fail('Итог расчёта не совпадает с подтверждённым снимком');
-  return {result, profileId: ledger.profileId, revision: ledger.revision,
+  const ordinaryTitles=new Map(entities.filter(e=>e.kind==='obligation').map(e=>[e.id,e.data.title]));
+  const scenarioBasis:ScenarioBasis={
+    cashflow:base,
+    flows:plans.flatMap(p=>{
+      if(p.kind==='loan') return [];
+      const [id]=JSON.parse(p.id.slice('occ:'.length)) as [string,string];
+      if(reserveObligations.has(id)) return [];
+      const title=ordinaryTitles.get(id);
+      return [{id:p.id,seriesId:id,title:typeof title==='string'?title:'Плановая операция'}];
+    }),
+    goals:view.goals.map(g=>({record:g.record,accountId:g.accountId})),
+    loans:normalized.loans.map(loan=>({loan,title:loan.title,planIds:plans.filter(p=>
+      p.kind==='loan'&&(JSON.parse(p.id.slice('occ:'.length)) as [string,string])[0]==='loan:'+loan.id).map(p=>p.id)})),
+    loanFacts:normalized.loanPayments,
+  };
+  return {result, scenarioBasis, profileId: ledger.profileId, revision: ledger.revision,
     loanProjection: loans.length ? 'estimated-calendar' : 'none',
     assumptions: [
       'Будущие поступления и взносы являются оценкой. Подтверждённые остатки относятся к финансовому журналу, а не к банковской выписке.',
