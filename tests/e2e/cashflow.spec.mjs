@@ -114,7 +114,7 @@ test('#36 restored encrypted version-1 backup keeps records and never invents mi
 test('#42 real guest scenarios remain isolated, reset, reload and offline',async({browser})=>{
  const context=await browser.newContext({baseURL:'http://127.0.0.1:8791',serviceWorkers:'block'});
  try{
-  const page=await context.newPage();const watcher=await observe(context,page);const financeCalls=[];
+  const page=await context.newPage();page.setDefaultTimeout(10000);const watcher=await observe(context,page);const financeCalls=[];
   page.on('request',req=>{if(req.url().includes('/api/finance/'))financeCalls.push(req.url());});
   await page.clock.setFixedTime(fixed);await page.goto('/?guest=1&fh_cashflow_e2e=1');
   await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
@@ -138,7 +138,8 @@ test('#42 real guest scenarios remain isolated, reset, reload and offline',async
   let form=screen.getByRole('form',{name:'Параметры изменения'});
   await form.getByLabel('Тип изменения').selectOption('change');
   await form.getByLabel('Плановая запись').selectOption(await form.getByRole('option',{name:/Сценарная зарплата/}).getAttribute('value'));
-  await form.getByLabel('Изменение',{exact:true}).selectOption('date');await form.getByLabel('Новая дата').fill('2026-11-13');
+  await form.getByRole('combobox',{name:'Изменение',exact:true}).selectOption('date');
+  await expect(form.getByRole('combobox',{name:'Изменение',exact:true})).toHaveValue('date');await form.getByLabel('Новая дата').fill('2026-11-13');
   await form.getByRole('button',{name:'Добавить изменение'}).click();
   const minimum=screen.getByRole('row',{name:/Минимум доступных средств/});
   await expect(minimum.locator('td').nth(1)).toHaveText(/20[\s.]000,00 ₽/);
@@ -147,7 +148,18 @@ test('#42 real guest scenarios remain isolated, reset, reload and offline',async
   await form.getByLabel('Тип изменения').selectOption('expense');await form.getByLabel('Сумма, ₽').fill('7000');await form.getByLabel('Дата',{exact:true}).fill('2026-11-14');
   await form.getByRole('button',{name:'Добавить изменение'}).click();
   await expect(minimum.locator('td').nth(1)).toHaveText(/−12[\s.]000,00 ₽/);
+  await screen.getByRole('button',{name:'Добавить параметр'}).click();
+  form=screen.getByRole('form',{name:'Параметры изменения'});
+  await form.getByRole('combobox',{name:'Тип изменения',exact:true}).selectOption('income');
+  await form.getByLabel('Сумма, ₽',{exact:true}).fill('10000');
+  await form.getByLabel('Дата',{exact:true}).fill('2026-11-16');
+  await form.getByRole('button',{name:'Добавить изменение'}).click();
+  const income=screen.getByRole('row',{name:/Ожидаемые доходы/});
+  await expect(income.locator('td').nth(0)).toHaveText(/40[\s.]000,00 ₽/);
+  await expect(income.locator('td').nth(1)).toHaveText(/50[\s.]000,00 ₽/);
+  await expect(minimum.locator('td').nth(1)).toHaveText(/−12[\s.]000,00 ₽/);
   await screen.getByRole('button',{name:'Сценарий 1',exact:true}).click();
+  await expect(income.locator('td').nth(1)).toHaveText(/40[\s.]000,00 ₽/);
   await expect(minimum.locator('td').nth(1)).toHaveText(/20[\s.]000,00 ₽/);
   for(const width of [320,390,1440]){
    await page.setViewportSize({width,height:900});

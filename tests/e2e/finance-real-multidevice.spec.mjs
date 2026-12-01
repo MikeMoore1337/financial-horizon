@@ -3345,6 +3345,7 @@ test('#42 authenticated what-if leaves the verified SQL revision and command que
   },{},1)).status()).toBe(201);
   const before=await state(context);
   const page=await context.newPage(),errors=[],writes=[];
+  page.setDefaultTimeout(10000);
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',req=>{if(/\/api\/finance\//.test(req.url())&&req.method()!=='GET')writes.push(req.url());});
   await page.clock.setFixedTime(new Date('2026-11-10T12:00:00Z'));
@@ -3368,7 +3369,8 @@ test('#42 authenticated what-if leaves the verified SQL revision and command que
   const form=screen.getByRole('form',{name:'Параметры изменения'});
   await form.getByLabel('Тип изменения').selectOption('change');
   await form.getByLabel('Плановая запись').selectOption(await form.getByRole('option',{name:/FH42 salary/}).getAttribute('value'));
-  await form.getByLabel('Изменение',{exact:true}).selectOption('date');
+  await form.getByRole('combobox',{name:'Изменение',exact:true}).selectOption('date');
+  await expect(form.getByRole('combobox',{name:'Изменение',exact:true})).toHaveValue('date');
   await form.getByLabel('Новая дата').fill('2026-11-13');
   await form.getByRole('button',{name:'Добавить изменение'}).click();
   await expect(min.locator('td').nth(1)).toHaveText(/20[\s.]000,00 ₽/);
@@ -3388,6 +3390,22 @@ test('#42 authenticated what-if leaves the verified SQL revision and command que
   expect(writes.slice(writesBefore)).toEqual([]);
   const after=await state(context);
   expect(after.revision).toBe(before.revision);expect(after.body.entities).toEqual(before.body.entities);
+  // A real synthetic posting on another client changes the verified snapshot.
+  // The current scenario must rebase, without creating any browser command.
+  const posted=await submit(context,after,'transaction.record',{
+    id:randomUUID(),account_id:account,kind:'income',signed_minor:100000,occurred_on:'2026-11-10',
+  },{[account]:versionOf(after,account)});
+  expect(posted.status()).toBe(201);
+  const updated=await state(context);
+  expect(updated.revision).toBe(after.revision+1);
+  await page.getByRole('button',{name:'Обновить с сервера'}).click();
+  await expect(screen.locator('.subtitle')).toContainText('ревизия '+updated.revision,{timeout:20000});
+  await expect(min.locator('td').nth(0)).toHaveText(/−4[\s.]000,00 ₽/);
+  await expect(min.locator('td').nth(1)).toHaveText(/21[\s.]000,00 ₽/);
+  await expect(page.getByText(/В очереди: 0/)).toBeVisible();
+  expect(writes.slice(writesBefore)).toEqual([]);
+  const final=await state(context);
+  expect(final.revision).toBe(updated.revision);expect(final.body.entities).toEqual(updated.body.entities);
   await logoutViaUi(page);await expect(page.locator('.fh-sc-workspace')).toHaveCount(0);
   expect(errors).toEqual([]);
  }finally{await context.close();}

@@ -56,11 +56,11 @@ function Editor({basis,existing,onSave,onCancel}:{basis:ScenarioBasis;existing:S
   const kind=v('kind') as Kind;
   const tomorrow=nextDay(basis.cashflow.asOfDate);
   const input=(key:string,label:string,opts:{type?:string;required?:boolean;placeholder?:string;min?:string;inputMode?:'decimal'|'numeric'}={})=>
-    <label className="field"><span>{label}</span><input type={opts.type??'text'} required={opts.required??true}
+    <label className="field"><span>{label}</span><input aria-label={label} type={opts.type??'text'} required={opts.required??true}
       min={opts.min} inputMode={opts.inputMode} autoComplete="off" placeholder={opts.placeholder}
       maxLength={24} value={v(key)} onChange={e=>set(key,e.target.value)}/></label>;
   const select=(key:string,label:string,options:readonly {value:string;label:string}[],required=true)=>
-    <label className="field"><span>{label}</span><select required={required} value={v(key)} onChange={e=>set(key,e.target.value)}>
+    <label className="field"><span>{label}</span><select aria-label={label} required={required} value={v(key)} onChange={e=>set(key,e.target.value)}>
       {options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>;
   const choices=(pairs:readonly (readonly [string,string])[])=>pairs.map(([value,label])=>({value,label}));
   const repeat=()=>select('monthly','Повторение',choices([['no','Разово'],['yes','Каждый месяц']]));

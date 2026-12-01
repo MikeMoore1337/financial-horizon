@@ -198,7 +198,8 @@ export function compareScenario(basis:ScenarioBasis, edits:readonly ScenarioEdit
     const history=forecastCashflow(adaptCashflowSources(base)).occurrences.filter(o=>ids.has(o.planId));
     if(edit.confirmed!==true||edit.sourceSignature!==scenarioLoanSignature(basis,id)||edit.terms.startDate!==asOf||history.some(o=>
       o.date<=asOf&&o.remainingCents>0 || o.date>asOf&&o.settledCents>0)) return fail();
-    if(base.actuals.some(a=>a.planId&&ids.has(a.planId))) return fail();
+    if(base.actuals.some(a=>a.planId&&ids.has(a.planId))||
+      base.plans.some(p=>ids.has(p.id)&&p.dueDate>asOf&&(p.loanCoveredCents??0)>0)) return fail();
     const reference=loanModel(edit.terms,null,end);
     const candidate=loanModel(edit.terms,edit.change,end);
     const prior=debt.debts.find(d=>d.loanId===id)?.amountCents;

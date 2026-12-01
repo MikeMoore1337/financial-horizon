@@ -78,3 +78,17 @@ test('hypothetical goal funding changes only projected reserves',()=>{
  const a=compareScenario(frozen(b),[{kind:'goal',goalId:'g',changes:{},savedDeltaCents:200_000}]);assert.equal(a.scenario.confirmedAsOfReservedCents,100_000);assert.equal(a.scenario.expectedClosingReservedCents,300_000);assert.equal(a.scenario.expectedClosingBalanceCents,a.baseline.expectedClosingBalanceCents);assert.deepEqual(b,before);
  assert.throws(()=>compareScenario(b,[{kind:'goal',goalId:'g',changes:{},savedDeltaCents:-200_000}]));
 });
+
+
+test('FH42 separate income assumptions, zero balance and unchanged baseline',()=>{
+ const b=frozen(source()),before=structuredClone(b);
+ const a=compareScenario(b,[{...move,date:'2026-12-03',amountCents:500_000}]);
+ const c=compareScenario(b,[{...move,date:'2026-12-03',amountCents:1_000_000}]);
+ assert.equal(a.scenario.minimumExpectedAvailableCents,0);
+ assert.equal(a.scenario.firstCashGap,null);
+ assert.equal(c.scenario.minimumExpectedAvailableCents,500_000);
+ assert.equal(c.scenario.firstCashGap,null);
+ assert.deepEqual(a.baseline,c.baseline);
+ assert.deepEqual(compareScenario(b,[]).scenario,a.baseline);
+ assert.deepEqual(b,before);
+});
