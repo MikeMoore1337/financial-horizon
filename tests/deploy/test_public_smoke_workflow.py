@@ -107,7 +107,17 @@ class TestProductionPublicSmoke(unittest.TestCase):
     def test_main_exact_sha_and_required_workflows_remain_mandatory(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn('[[ "$GITHUB_REF" == refs/heads/main ]]', workflow)
-        self.assertIn("for workflow in tests.yml security-vault.yml", workflow)
+        self.assertIn('TARGET_SHA="$TARGET_SHA" python3 deploy/wait_static_ci.py', workflow)
+        gate_source = (ROOT / "deploy/wait_static_ci.py").read_text(encoding="utf-8")
+        assignments = [
+            node for node in ast.parse(gate_source).body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "WORKFLOWS"
+                    for target in node.targets)
+        ]
+        self.assertEqual(len(assignments), 1)
+        self.assertEqual(ast.literal_eval(assignments[0].value),
+                         ("tests.yml", "security-vault.yml"))
         self.assertIn('[[ "$latest" == "$TARGET_SHA" ]]', workflow)
         self.assertIn("PRODUCTION_DEPLOYED=$TARGET_SHA", workflow)
 
