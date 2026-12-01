@@ -110,3 +110,57 @@ test('#36 restored encrypted version-1 backup keeps records and never invents mi
   watcher.assertClean();
  }finally{await context.close();}
 });
+
+test('#42 real guest scenarios remain isolated, reset, reload and offline',async({browser})=>{
+ const context=await browser.newContext({baseURL:'http://127.0.0.1:8791',serviceWorkers:'block'});
+ try{
+  const page=await context.newPage();const watcher=await observe(context,page);const financeCalls=[];
+  page.on('request',req=>{if(req.url().includes('/api/finance/'))financeCalls.push(req.url());});
+  await page.clock.setFixedTime(fixed);await page.goto('/?guest=1&fh_cashflow_e2e=1');
+  await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
+  await view(page,'cashflow');const screen=page.locator('.fh-cashflow');
+  await screen.getByRole('button',{name:'Импорт выписки'}).click();
+  await page.getByRole('textbox',{name:'Название'}).fill('Основной');
+  await page.getByRole('textbox',{name:/Начальный остаток/}).fill('20000');
+  await page.getByRole('button',{name:'Добавить счёт'}).click();
+  await expect.poll(async()=>(await scopedState(page,'state'))?.bankStatements?.accounts?.length).toBe(1);
+  await entry(page,'Сценарная зарплата','income','40000','2026-11-20');
+  await entry(page,'Сценарный платёж','expense','25000','2026-11-15');
+  await view(page,'cashflow');const before=await nativeDb(page);
+  const confirm=screen.getByRole('form',{name:'Подтверждение начального остатка'});
+  await confirm.getByLabel('Дата начального остатка').fill('2026-11-01');
+  await confirm.getByLabel('Основной · ₽').fill('20000');await confirm.getByLabel(/Я подтверждаю/).check();
+  await confirm.getByRole('button',{name:'Сверить и рассчитать'}).click();
+  await screen.getByRole('button',{name:'Что будет, если?'}).click();
+  await expect(screen.getByRole('heading',{name:'Что будет, если?'})).toBeVisible();
+  await screen.getByRole('button',{name:'Создать сценарий'}).click();
+  await screen.getByRole('button',{name:'Добавить параметр'}).click();
+  let form=screen.getByRole('form',{name:'Параметры изменения'});
+  await form.getByLabel('Тип изменения').selectOption('change');
+  await form.getByLabel('Плановая запись').selectOption({label:'Сценарная зарплата · 20.11.2026 · 40.000,00 ₽'});
+  await form.getByLabel('Изменение',{exact:true}).selectOption('date');await form.getByLabel('Новая дата').fill('2026-11-13');
+  await form.getByRole('button',{name:'Добавить изменение'}).click();
+  const minimum=screen.getByRole('row',{name:/Минимум доступных средств/});
+  await expect(minimum.locator('td').nth(1)).toContainText('20.000,00 ₽');
+  await screen.getByRole('button',{name:'Создать сценарий'}).click();
+  await screen.getByRole('button',{name:'Добавить параметр'}).click();form=screen.getByRole('form',{name:'Параметры изменения'});
+  await form.getByLabel('Тип изменения').selectOption('expense');await form.getByLabel('Сумма, ₽').fill('7000');await form.getByLabel('Дата',{exact:true}).fill('2026-11-14');
+  await form.getByRole('button',{name:'Добавить изменение'}).click();
+  await expect(minimum.locator('td').nth(1)).toContainText('12.000,00 ₽');
+  await screen.getByRole('button',{name:'Сценарий 1',exact:true}).click();
+  await expect(minimum.locator('td').nth(1)).toContainText('20.000,00 ₽');
+  await context.setOffline(true);
+  await screen.getByRole('button',{name:'3 мес.',exact:true}).click();
+  await expect(minimum.locator('td').nth(1)).toContainText('20.000,00 ₽');
+  await screen.getByRole('button',{name:'Сбросить сценарий'}).click();
+  await expect(minimum.locator('td').nth(1)).toHaveText(await minimum.locator('td').nth(0).innerText());
+  await screen.getByRole('button',{name:'Удалить сценарий'}).click();
+  await expect(screen.getByRole('button',{name:'Сценарий 1',exact:true})).toHaveCount(0);
+  expect(await nativeDb(page)).toEqual(before);expect(financeCalls).toEqual([]);
+  await context.setOffline(false);await page.reload();
+  await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
+  await view(page,'cashflow');await screen.getByRole('button',{name:'Что будет, если?'}).click();
+  await expect(screen.getByRole('button',{name:'Сценарий 2',exact:true})).toHaveCount(0);
+  expect(await nativeDb(page)).toEqual(before);watcher.assertClean();
+ }finally{await context.close();}
+});

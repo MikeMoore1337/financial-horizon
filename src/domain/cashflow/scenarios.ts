@@ -24,9 +24,9 @@ type FlowChange = { kind: 'change-flow'; sourceId: string; anchor: string; serie
   amountCents?: number; date?: string; cancelled?: boolean };
 type NewFlow = { kind: 'add-flow'; direction: 'income' | 'expense'; amountCents: number; date: string; monthly: boolean };
 type NewReserve = { kind: 'reserve'; amountCents: number; date: string; monthly: boolean };
-type GoalEdit = { kind: 'goal'; goalId: string; changes: Pick<GoalChanges,'targetCents'|'targetDate'|'monthlyCents'> };
+type GoalEdit = { kind: 'goal'; goalId: string; changes: Pick<GoalChanges,'targetCents'|'targetDate'|'monthlyCents'>; savedDeltaCents?:number };
 /** Separate explicitly entered future assumption, never a conversion of legacy history. */
-export type LoanEdit = {kind: 'loan'; loanId: string; terms: LoanTerms; confirmed: true;
+export type LoanEdit = {kind: 'loan'; loanId: string; sourceSignature:string; terms: LoanTerms; confirmed: true;
   change: {kind:'extra'; amountCents:number; strategy:RepaymentStrategy} |
     {kind:'rate'; annualRateMicroPercent:number} |
     {kind:'payment'; amountCents:number} |
@@ -63,6 +63,13 @@ export function editableScenarioFlows(basis:ScenarioBasis) {
     return p && !p.cancelled && p.kind!=='loan' && p.dueDate>basis.cashflow.asOfDate &&
       !linked.has(p.id) && p.everyMonths===undefined ? [{...f,plan:p}] : [];
   });
+}
+export function scenarioLoanSignature(basis:ScenarioBasis,id:string):string {
+  const source=basis.loans.find(l=>l.loan.id===id);
+  if(!source)return fail();
+  const l=source.loan;
+  return JSON.stringify([[l.id,l.openingCents,l.paymentCents,l.apr,l.termMonths,l.dueDay,l.asOfDate],
+    basis.loanFacts.filter(f=>f.loanId===id).map(f=>[f.id,f.date,f.amountCents,f.strategy,f.createdAt,f.voidedAt??null]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))]);
 }
 function loanModel(terms:LoanTerms, edit:LoanEdit['change']|null,end:string) {
   const model=structuredClone(terms);
@@ -155,15 +162,26 @@ export function compareScenario(basis:ScenarioBasis, edits:readonly ScenarioEdit
     const original=calculateGoal(g.record,asOf);
     const edit=goalEdits.get(g.record.id);
     if(!edit) return {id:g.record.id,title:original.title,baselineDate:original.projectedCompletionDate,scenarioDate:original.projectedCompletionDate};
-    if(original.status!=='active'||!Object.keys(edit.changes).length||
+    if(original.status!=='active'||(!Object.keys(edit.changes).length&&!edit.savedDeltaCents)||
       Object.keys(edit.changes).some(k=>!['targetCents','targetDate','monthlyCents'].includes(k))) return fail();
     const binding=[{goalId:g.record.id,accountId:g.accountId}];
     const previous=buildGoalCashflowBundle([g.record],base,binding);
     const goal=structuredClone(g.record);
     const eventId=uniqueId(new Set(goal.events.map(e=>e.id)),'scenario:goal');
-    const changed=applyGoalEvent(goal,{type:'update',id:eventId,on:asOf,changes:structuredClone(edit.changes)});
+    let changed=Object.keys(edit.changes).length?applyGoalEvent(goal,{type:'update',id:eventId,on:asOf,changes:structuredClone(edit.changes)}):goal;
+    const savedDelta=edit.savedDeltaCents??0;
+    cents(savedDelta,'scenario savings');
+    if(savedDelta!==0){
+      const size=positive(Math.abs(savedDelta));
+      const fundingId=uniqueId(new Set(changed.events.map(e=>e.id)),'scenario:funding');
+      changed=applyGoalEvent(changed,savedDelta>0
+        ?{type:'contribution',id:fundingId,on:asOf,amountCents:size,funding:'virtual'}
+        :{type:'use',id:fundingId,on:asOf,amountCents:size,usage:'virtual-release'});
+      reserveMovements.push({id:uniqueId(used,'scenario:saving:'+g.record.id),date:asOf,amountCents:size,
+        kind:savedDelta>0?'allocate':'release',status:'planned'});
+    }
     const next=calculateGoal(changed,asOf);
-    if(next.savedCents!==original.savedCents) return fail();
+    if(next.savedCents!==addCents(original.savedCents,savedDelta)) return fail();
     const after=buildGoalCashflowBundle([changed],base,binding);
     const oldIds=new Set(previous.movements.filter(m=>m.status==='planned').map(m=>m.id));
     for(let i=reserveMovements.length-1;i>=0;i--)
@@ -180,7 +198,7 @@ export function compareScenario(basis:ScenarioBasis, edits:readonly ScenarioEdit
     const source=basis.loans.find(l=>l.loan.id===id)!;
     const ids=new Set(source.planIds);
     const history=forecastCashflow(adaptCashflowSources(base)).occurrences.filter(o=>ids.has(o.planId));
-    if(edit.confirmed!==true||edit.terms.startDate!==asOf||history.some(o=>
+    if(edit.confirmed!==true||edit.sourceSignature!==scenarioLoanSignature(basis,id)||edit.terms.startDate!==asOf||history.some(o=>
       o.date<=asOf&&o.remainingCents>0 || o.date>asOf&&o.settledCents>0)) return fail();
     if(base.actuals.some(a=>a.planId&&ids.has(a.planId))) return fail();
     const reference=loanModel(edit.terms,null,end);

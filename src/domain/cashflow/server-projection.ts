@@ -307,8 +307,8 @@ export function projectAuthorizedCashflow(
   }
 
   const loans = entities.filter(e => e.kind === 'loan' && active(e, 'deleted_at'));
+  const normalized=loans.length?readServerBudgetLoanInputs(entities):{loans:[],loanPayments:[],missing:false};
   if (loans.length) {
-    const normalized = readServerBudgetLoanInputs(entities);
     if (normalized.missing) return fail('Недостаточно данных кредитного графика');
     for (const row of projectEstimatedLoanOccurrences(normalized.loans, normalized.loanPayments, asOfDate, end)) {
       plan('loan:' + row.loanId, row.date, 'loan', row.plannedCents, true, false,
@@ -319,7 +319,6 @@ export function projectAuthorizedCashflow(
   if (result.confirmedAsOfBalanceCents !== ledger.confirmedAsOfBalanceCents ||
       result.confirmedAsOfReservedCents !== ledger.confirmedAsOfReservedCents)
     return fail('Итог расчёта не совпадает с подтверждённым снимком');
-  const normalized=readServerBudgetLoanInputs(entities);
   const ordinaryTitles=new Map(entities.filter(e=>e.kind==='obligation').map(e=>[e.id,e.data.title]));
   const scenarioBasis:ScenarioBasis={
     cashflow:base,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compareScenario} from '../src/domain/cashflow/scenarios.ts';
+import {compareScenario,scenarioLoanSignature} from '../src/domain/cashflow/scenarios.ts';
 import {createGoal} from '../src/domain/goals/engine.ts';
 import {withGoalCashflowSources} from '../src/domain/goals/cashflow-bridge.ts';
 const salary={id:'salary',kind:'income',amountCents:4_000_000,dueDate:'2026-12-10'};
@@ -64,11 +64,17 @@ test('explicit future daily loan model compares both sides without history write
  b.loans=[{loan,title:'Кредит',planIds:['l1']}];
  const terms={principalCents:1_000_000,startDate:'2026-12-01',firstDueDate:'2026-12-15',dueDayAnchor:15,
   termMonths:10,annualRateMicroPercent:0,dayCount:'ACT/365F',rounding:'HALF_UP',scheduleType:'annuity',paymentCents:100_000};
- const edit={kind:'loan',loanId:'l',terms,confirmed:true,change:{kind:'extra',amountCents:200_000,strategy:'shorten-term'}};
+ const edit={kind:'loan',loanId:'l',sourceSignature:scenarioLoanSignature(b,'l'),terms,confirmed:true,change:{kind:'extra',amountCents:200_000,strategy:'shorten-term'}};
  const a=compareScenario(frozen(b),[edit]);
  assert.equal(a.loanBasisChanged,true);assert.equal(a.baselineDebtCents,900_000);assert.equal(a.scenarioDebtCents,700_000);
  assert.equal(a.scenario.expectedClosingBalanceCents,a.baseline.expectedClosingBalanceCents-200_000);
  assert.equal(a.scenario.confirmedAsOfBalanceCents,a.baseline.confirmedAsOfBalanceCents);
  assert.throws(()=>compareScenario(b,[{...edit,confirmed:false}]));
  assert.throws(()=>compareScenario(b,[{...edit,terms:{...terms,annualRateMicroPercent:undefined}}]));
+});
+
+test('hypothetical goal funding changes only projected reserves',()=>{
+ const b=source({horizonMonths:3});const g=createGoal({id:'g',eventId:'create',on:'2026-12-01',title:'Цель',targetCents:600_000,targetDate:'2027-06-01',monthlyCents:0,openingCents:100_000});b.goals=[{record:g,accountId:'a'}];b.cashflow=withGoalCashflowSources(b.cashflow,[g],[{goalId:'g',accountId:'a'}]);const before=structuredClone(b);
+ const a=compareScenario(frozen(b),[{kind:'goal',goalId:'g',changes:{},savedDeltaCents:200_000}]);assert.equal(a.scenario.confirmedAsOfReservedCents,100_000);assert.equal(a.scenario.expectedClosingReservedCents,300_000);assert.equal(a.scenario.expectedClosingBalanceCents,a.baseline.expectedClosingBalanceCents);assert.deepEqual(b,before);
+ assert.throws(()=>compareScenario(b,[{kind:'goal',goalId:'g',changes:{},savedDeltaCents:-200_000}]));
 });
