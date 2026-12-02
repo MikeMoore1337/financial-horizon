@@ -380,6 +380,9 @@ def create_app(
             sync_allowed_actor=finance_sync_allowed_actor,
             sync_test_allow_all=finance_sync_test_allow_all,
         )
+    from .health import mount_health_routes
+    mount_health_routes(app, auth_required=config.enabled,
+                        auth_path=getattr(store, "path", None), finance_engine=finance_engine)
     return app
 
 

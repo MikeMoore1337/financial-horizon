@@ -25,6 +25,7 @@ def create_finance_engine(url: str | None = None) -> Engine:
         pool_timeout=3,
         pool_pre_ping=True,
         connect_args={
+            "connect_timeout": 3,
             "options": "-csearch_path=finance,pg_catalog"
             " -cstatement_timeout=5000 -clock_timeout=1500"
             " -cidle_in_transaction_session_timeout=15000"
