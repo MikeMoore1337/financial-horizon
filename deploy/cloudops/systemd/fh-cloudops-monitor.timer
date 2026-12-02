@@ -1,0 +1,11 @@
+[Unit]
+Description=Sample Financial Horizon CloudOps every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+AccuracySec=15s
+Unit=fh-cloudops-monitor.service
+
+[Install]
+WantedBy=timers.target

@@ -81,6 +81,8 @@ def create_app(
         store=store or AuthStore(config.database_path)
     captcha=captcha or validate_token
     mailer=mailer or Mailer(config)
+    from .telemetry import Events
+    events=Events()
 
     @app.middleware("http")
     async def safe_headers(request:Request,call_next):
@@ -90,7 +92,15 @@ def create_app(
                 return JSONResponse({"detail":"Слишком большой запрос"},status_code=413)
             if len(await request.body())>4096:
                 return JSONResponse({"detail":"Слишком большой запрос"},status_code=413)
-        response=await call_next(request)
+        try:
+            response=await call_next(request)
+        except Exception as exc:
+            if request.url.path.startswith("/api/"):
+                events.record("HTTP_5XX")
+                if isinstance(exc, TimeoutError):
+                    events.record("HTTP_TIMEOUT")
+            raise
+        events.http(request.url.path,response.status_code)
         response.headers["Cache-Control"]=(
             "private, no-store" if request.url.path.startswith("/api/finance/")
             else "no-store"
@@ -169,10 +179,12 @@ def create_app(
             if result is False:raise RuntimeError("delivery failed")
         except Throttled:
             logger.warning("transactional_email_daily_budget_exceeded purpose=%s",purpose)
+            events.record("SMTP_QUOTA")
         except Exception:
             # Generic response prevents account probing through SMTP failures.
             # Resend endpoints allow recovery without exposing token to caller.
             logger.warning("transactional_email_delivery_failed purpose=%s",purpose)
+            events.record("SMTP_FAILURE")
 
     @app.get("/api/auth/email/config")
     def public_config():

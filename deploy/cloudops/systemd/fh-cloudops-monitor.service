@@ -1,0 +1,17 @@
+[Unit]
+Description=Financial Horizon personal CloudOps monitoring and bounded alerts
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/financial-horizon-ops
+EnvironmentFile=/etc/financial-horizon/email-auth.env
+EnvironmentFile=-/etc/financial-horizon/cloudops-alert.env
+StateDirectory=fh45-monitor
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=150
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ExecStart=/usr/bin/python3 -m scripts.fh45_monitor
