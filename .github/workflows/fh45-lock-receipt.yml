@@ -1,0 +1,43 @@
+name: fh45-temporary-lock-receipt
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/fh45-lock-receipt.yml'
+permissions:
+  contents: read
+jobs:
+  registry-lock-receipt:
+    if: github.head_ref == 'ops/issue-45-cloudops-current'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Generate candidate lock from the official npm registry only
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          temp="$(mktemp -d)"
+          trap 'rm -rf -- "$temp"' EXIT
+          cp package.json package-lock.json "$temp/"
+          cp package-lock.json "$temp/old.json"
+          cd "$temp"
+          npm pkg set overrides.minimatch=11.0.8
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const old = JSON.parse(fs.readFileSync('old.json'));
+          const next = JSON.parse(fs.readFileSync('package-lock.json'));
+          const changed = {};
+          for (const k of new Set([...Object.keys(old.packages), ...Object.keys(next.packages)])) {
+            if (JSON.stringify(old.packages[k]) !== JSON.stringify(next.packages[k])) changed[k] = next.packages[k] ?? null;
+          }
+          if (Object.keys(changed).length > 12) throw new Error('Review broader dependency changes separately');
+          console.log('FH45_NPM_LOCK_ENTRIES=' + JSON.stringify(changed));
+          NODE
+          npm audit --audit-level=high --package-lock-only
