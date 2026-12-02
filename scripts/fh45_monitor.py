@@ -75,7 +75,7 @@ def resources():
             mem[key] = int(value.split()[0]) * 1024
     disks = {}
     for key, path in (("root", "/"), ("postgres", "/srv/financial-horizon-finance/pgdata"),
-                      ("auth_backups", str(BACKUPS[1][0]))):
+                      ("auth_backups", str(BACKUPS[1][0] if BACKUPS[1][0].exists() else BACKUPS[1][0].parent))):
         st = os.statvfs(path)
         if not st.f_blocks:
             raise MonitorError("DISK_SAMPLE_INVALID")
@@ -180,10 +180,20 @@ def event_counts(lines):
 
 def recent_events():
     # Only the fixed event format is returned. No request URLs or bodies.
-    raw = command(["journalctl", "--unit=fh-email-auth.service", "--since=-6min",
-                   "--no-pager", "--output=cat", "--lines=1000",
-                   "--grep=FH45_EVENT [A-Z_]+$"], timeout=8)
-    return event_counts(raw)
+    if not active_service("systemd-journald.service"):
+        raise MonitorError("JOURNAL_UNAVAILABLE")
+    result = subprocess.run(
+        ["journalctl", "--unit=fh-email-auth.service", "--since=-6min",
+         "--no-pager", "--output=cat", "--lines=1000",
+         "--grep=FH45_EVENT [A-Z_]+$"],
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=8, check=False,
+    )
+    # grep mode exits 1 on an empty match set. Never treat a real error as zero.
+    if result.returncode == 1 and not result.stdout.strip() and not result.stderr.strip():
+        return dict.fromkeys(EVENTS, 0)
+    if result.returncode:
+        raise MonitorError("JOURNAL_QUERY_FAILED")
+    return event_counts(result.stdout.decode("utf-8", errors="strict"))
 
 
 def collect(now):
@@ -280,7 +290,9 @@ def evaluate(samples):
             warnings.add("CONFLICT_SURGE")
         if counts["RATE_LIMIT"] >= 10:
             warnings.add("RATE_LIMIT_SURGE")
-        if counts["SMTP_FAILURE"]:
+        if counts["SMTP_FAILURE"] >= 3:
+            critical.add("SMTP_FAILURE")
+        elif counts["SMTP_FAILURE"]:
             warnings.add("SMTP_FAILURE")
         if counts["SMTP_QUOTA"]:
             critical.add("SMTP_QUOTA_EXHAUSTED")
@@ -290,6 +302,8 @@ def evaluate(samples):
 
 
 def alert_plan(state, critical, now, test=False):
+    if any(t > now for t in state["attempts"]) or state["last_sent_at"] > now:
+        return None  # Clock rollback: retain budget and fail closed until time catches up.
     attempts = [t for t in state["attempts"] if now-86400 < t <= now]
     state["attempts"] = attempts
     if len(attempts) >= 3 or (attempts and now-max(attempts) < 1800):

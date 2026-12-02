@@ -146,3 +146,22 @@ def test_telemetry_fixed_codes_and_bounded_volume(caplog):
     assert counts["EVENT_OVERFLOW"] == 1
     assert counts["RATE_LIMIT"] == 1
     assert monitor.event_counts("arbitrary email private@example.invalid") == dict.fromkeys(monitor.EVENTS,0)
+
+
+def test_clock_rollback_does_not_reset_notification_budget():
+    state = monitor.initial_state()
+    state["attempts"] = [1000, 3000]
+    assert monitor.alert_plan(state, ["DISK_CRITICAL"], 2000) is None
+    assert state["attempts"] == [1000, 3000]
+
+
+def test_empty_journal_match_is_not_an_error(monkeypatch):
+    from subprocess import CompletedProcess
+    monkeypatch.setattr(monitor, "active_service", lambda _: True)
+    monkeypatch.setattr(monitor.subprocess, "run",
+                        lambda *a, **k: CompletedProcess([], 1, b"", b""))
+    assert monitor.recent_events() == dict.fromkeys(monitor.EVENTS, 0)
+    monkeypatch.setattr(monitor.subprocess, "run",
+                        lambda *a, **k: CompletedProcess([], 1, b"", b"private-error-marker"))
+    with pytest.raises(monitor.MonitorError, match="JOURNAL_QUERY_FAILED"):
+        monitor.recent_events()

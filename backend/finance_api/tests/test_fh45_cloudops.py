@@ -124,3 +124,72 @@ def test_readiness_pool_exhaustion_and_recovery(v2_env):
         assert snapshot(client).status_code == 200
     finally:
         client.close()
+
+
+def test_real_postgres_disconnect_rolls_back_uncommitted_revision(v2_env):
+    """Terminate only our own isolated CI runtime connection, never production."""
+    import psycopg
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+    from backend.finance_db.db import finance_transaction
+
+    verify_db(v2_env)
+    uid, token = v2_env["first"]
+    v2_env["account"](uid, opening=500)
+    scope = v2_env["scope"](uid)
+    client = v2_env["v2_client"](token)
+    try:
+        before = snapshot(client)
+        with pytest.raises(DBAPIError):
+            with finance_transaction(v2_env["engine"], verified_user_id=uid,
+                                     profile_id=scope.profile_id) as db:
+                pid = db.execute(text("SELECT pg_backend_pid()")).scalar_one()
+                db.execute(text("UPDATE finance_profiles SET revision=revision+1 WHERE id=:p"),
+                           {"p": scope.profile_id})
+                # Same literal synthetic credentials as the isolated CI bootstrap.
+                with psycopg.connect(host="127.0.0.1", port=5432, dbname="fh_finance_ci",
+                                     user="postgres", password="ci_admin_password_only",
+                                     autocommit=True, connect_timeout=3) as admin:
+                    result = admin.execute(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                        "WHERE pid=%s AND datname='fh_finance_ci' AND usename='fh_finance_runtime'",
+                        (pid,)).fetchone()
+                    assert result == (True,)
+                db.execute(text("SELECT 1"))
+        after = snapshot(client)
+        assert after.json()["revision"] == before.json()["revision"]
+        assert after.json()["entities"] == before.json()["entities"]
+        assert client.get("/readyz").status_code == 200
+    finally:
+        client.close()
+
+
+def test_real_sqlite_write_lock_never_acknowledges_finance_mutation(v2_env):
+    import sqlite3
+
+    verify_db(v2_env)
+    uid, token = v2_env["first"]
+    client = v2_env["v2_client"](token)
+    locked = sqlite3.connect(v2_env["store"].path, timeout=2)
+    try:
+        before = snapshot(client)
+        ident = str(uuid4())
+        body = request(before, "account.create", {
+            "id": ident, "name": "Synthetic locked auth", "kind": "cash",
+            "currency": "RUB", "opening_minor": 500,
+        })
+        locked.execute("BEGIN IMMEDIATE")
+        try:
+            denied = post(client, before, body)
+            assert denied.status_code >= 400
+            assert "Synthetic locked auth" not in denied.text
+        finally:
+            locked.rollback()
+        after = snapshot(client)
+        assert after.json()["revision"] == before.json()["revision"]
+        assert after.json()["entities"] == before.json()["entities"]
+        assert post(client, before, body).status_code == 201
+        assert balance(v2_env, uid, ident) == 500
+    finally:
+        locked.close()
+        client.close()
