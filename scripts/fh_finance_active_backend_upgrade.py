@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import time
 
@@ -284,7 +285,7 @@ def restore_service(
     print("FH_FINANCIAL_DATA_UNCHANGED=YES")
 
 
-def publish(sha: str) -> None:
+def publish(sha: str, *, encrypted_auth_backup: bool = False) -> None:
     previous = preflight(sha)
     target, python = source.release_ready(sha)
     source.check_staged_import(sha, target, python)
@@ -295,7 +296,15 @@ def publish(sha: str) -> None:
     if any(p.exists() or p.is_symlink() for p in (backup80, backup90)):
         refuse("BACKEND_BACKUP_ALREADY_EXISTS")
     # A consistent source-only rollback must be available BEFORE the switch.
-    source.backup_live_auth_db()
+    if encrypted_auth_backup:
+        from fh45_auth_backup import BackupError, verify_fresh_service_backup
+        try:
+            verify_fresh_service_backup()
+        except (BackupError, OSError, ValueError, subprocess.SubprocessError):
+            refuse("ENCRYPTED_AUTH_BACKUP_REQUIRED")
+        print("FH_AUTH_SQLITE_ENCRYPTED_PRE_SWITCH_BACKUP=PASS")
+    else:
+        source.backup_live_auth_db()
     source.checked(["test", "-r", str(finance.LAUNCHER_INSTALLED)],
                    code="FINANCE_LAUNCHER_UNAVAILABLE")
     finance.write_exclusive(backup80, prior80, mode=0o600)
@@ -369,14 +378,18 @@ def main() -> int:
     m = p.add_mutually_exclusive_group(required=True)
     for action in ("preflight", "stage", "publish", "rollback"):
         m.add_argument("--" + action, action="store_true")
+    p.add_argument("--encrypted-auth-backup", action="store_true",
+                   help="Require a new encrypted auth backup; valid only with --publish")
     args = p.parse_args()
+    if args.encrypted_auth_backup and not args.publish:
+        p.error("--encrypted-auth-backup requires --publish")
     try:
         if args.preflight:
             preflight(args.sha)
         elif args.stage:
             stage(args.sha)
         elif args.publish:
-            publish(args.sha)
+            publish(args.sha, encrypted_auth_backup=args.encrypted_auth_backup)
         else:
             rollback(args.sha)
         return 0

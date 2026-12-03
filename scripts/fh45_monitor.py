@@ -221,7 +221,12 @@ def collect(now):
                        "public": safe(lambda: probe("https://"+HOST+"/", False)),
                        "public_auth": safe(lambda: probe("https://"+HOST+"/api/auth/providers", True))},
             "mail_reservations_24h": safe(lambda: auth_mail_quota(now)),
-            "events_6m_lower_bound": safe(recent_events)}
+            "events_6m_lower_bound": safe(recent_events),
+            "docker_gc": {
+                "timer_active": safe(lambda: active_service("docker-gc.timer")),
+                "last_result_ok": safe(lambda: command(
+                    ["systemctl", "show", "-p", "Result", "--value", "docker-gc.service"]) == "success")
+            }}
 
 
 def evaluate(samples):
@@ -259,6 +264,9 @@ def evaluate(samples):
             warnings.add("POSTGRES_LOCK_WAITERS")
     if any(latest.get("services", {}).get(name) is not True for name in SERVICES):
         critical.add("SERVICE_INACTIVE")
+    gc = latest.get("docker_gc")
+    if gc is not None and (gc.get("timer_active") is not True or gc.get("last_result_ok") is not True):
+        critical.add("SHARED_DOCKER_GC_FAILED")
     if len(samples) >= 2:
         for name, count in latest.get("restarts", {}).items():
             old = samples[-2].get("restarts", {}).get(name)

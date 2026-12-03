@@ -103,3 +103,98 @@ def test_symlink_source_rejected(layout, keyring):
     with pytest.raises(backup.BackupError, match="UNSAFE_AUTH_SOURCE"):
         backup.run_backup(alias, archives, work, home, fingerprint)
     assert not list(archives.iterdir())
+
+
+def test_full_auth_schema_and_session_recovery(tmp_path, keyring):
+    from fh_email_auth.store import AuthStore, Throttled
+    from fh_auth.migrate import migrate_user_table
+    from fh_auth.store import OAuthStore
+
+    tmp_path.chmod(0o700)
+    source = tmp_path / "auth.sqlite3"
+    archives, work = tmp_path / "encrypted", tmp_path / "work"
+    archives.mkdir(mode=0o700)
+    work.mkdir(mode=0o700)
+    email = AuthStore(source)
+    raw = email.create_account("synthetic@example.test")
+    token = email.confirm_email(raw, "Synthetic-Password-12345")
+    original = email.current(token)
+    assert migrate_user_table(source, tmp_path / "fixture-before-migration.sqlite3")
+    oauth = OAuthStore(source)
+    other, oauth_token = oauth.complete_login("google", "synthetic-subject")
+    revoked = email.login("synthetic@example.test", "Synthetic-Password-12345")
+    email.logout(revoked)
+    email.reserve_transactional_email(max_per_24h=1)
+    assert email.current(revoked) is None
+    home, fingerprint = keyring
+    result = backup.run_backup(source, archives, work, home, fingerprint)
+    assert result["backup"] == result["restore"] == "PASS"
+    assert result["snapshot_started_utc"] <= result["snapshot_finished_utc"]
+    restored = work / "restored.sqlite3"
+    backup.restore(home, next(archives.iterdir()), restored)
+    recovered = OAuthStore(restored)
+    assert recovered.current(token) == original
+    assert recovered.current(oauth_token) == {"id": other, "email": None}
+    assert recovered.current(revoked) is None
+    with pytest.raises(Throttled):
+        recovered.reserve_transactional_email(max_per_24h=1)
+    assert oauth.current(oauth_token) == recovered.current(oauth_token)
+
+
+def test_failed_backup_publication_preserves_previous_archive(layout, keyring, monkeypatch):
+    import errno
+
+    source, archives, work = layout
+    home, fingerprint = keyring
+    backup.run_backup(source, archives, work, home, fingerprint)
+    prior = {p.name: backup.digest(p) for p in archives.iterdir()}
+
+    def enospc(*args):
+        raise OSError(errno.ENOSPC, "synthetic disk full at publication")
+
+    monkeypatch.setattr(backup.os, "link", enospc)
+    with pytest.raises(OSError) as exc:
+        backup.run_backup(source, archives, work, home, fingerprint)
+    assert exc.value.errno == errno.ENOSPC
+    assert {p.name: backup.digest(p) for p in archives.iterdir()} == prior
+    assert not list(work.iterdir())
+
+
+def test_restore_never_overwrites_or_leaves_failed_plaintext(layout, keyring):
+    source, archives, work = layout
+    home, fingerprint = keyring
+    backup.run_backup(source, archives, work, home, fingerprint)
+    archive = next(archives.iterdir())
+    existing = work / "existing.sqlite3"
+    existing.write_bytes(b"synthetic preserve")
+    with pytest.raises(FileExistsError):
+        backup.restore(home, archive, existing)
+    assert existing.read_bytes() == b"synthetic preserve"
+    archive.write_bytes(b"corrupt")
+    failed = work / "failed.sqlite3"
+    with pytest.raises(backup.BackupError):
+        backup.restore(home, archive, failed)
+    assert not failed.exists()
+
+
+def test_preswitch_service_requires_new_archive_not_old_success(layout, monkeypatch):
+    import time
+
+    _, archives, _ = layout
+    prior = archives / "fh-auth-20261202T100000000000Z-aabbccdd.sqlite3.gpg"
+    prior.write_bytes(b"synthetic encrypted fixture" * 4)
+    prior.chmod(0o600)
+    monkeypatch.setattr(backup.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(backup.subprocess, "check_output", lambda *a, **k: b"success\n")
+    with pytest.raises(backup.BackupError, match="FRESH_ENCRYPTED_BACKUP_NOT_PROVEN"):
+        backup.verify_fresh_service_backup(archives)
+
+    def fresh(*a, **k):
+        new = archives / "fh-auth-20261202T100001000000Z-aabbccde.sqlite3.gpg"
+        new.write_bytes(b"synthetic encrypted fixture" * 4)
+        new.chmod(0o600)
+        now = time.time()
+        os.utime(new, (now, now))
+
+    monkeypatch.setattr(backup.subprocess, "run", fresh)
+    backup.verify_fresh_service_backup(archives)

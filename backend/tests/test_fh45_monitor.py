@@ -165,3 +165,13 @@ def test_empty_journal_match_is_not_an_error(monkeypatch):
                         lambda *a, **k: CompletedProcess([], 1, b"", b"private-error-marker"))
     with pytest.raises(monitor.MonitorError, match="JOURNAL_QUERY_FAILED"):
         monitor.recent_events()
+
+
+def test_shared_docker_gc_failure_triggers_alert():
+    sample = healthy()
+    sample["docker_gc"] = {"timer_active": True, "last_result_ok": False}
+    assert monitor.evaluate([sample]) == (["SHARED_DOCKER_GC_FAILED"], [])
+    sample["docker_gc"]["last_result_ok"] = True
+    assert monitor.evaluate([sample]) == ([], [])
+    sample["docker_gc"]["timer_active"] = None
+    assert monitor.evaluate([sample]) == (["SHARED_DOCKER_GC_FAILED"], [])

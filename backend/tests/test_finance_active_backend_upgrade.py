@@ -206,3 +206,35 @@ def test_cli_fails_closed_under_github_actions_without_sudo():
     assert result.returncode != 0
     assert "FH_ACTIVE_BACKEND_UPGRADE=NO_GO" in result.stdout
     assert "AUTHORIZED_PRODUCTION_ROOT_REQUIRED" in result.stdout
+
+
+def test_encrypted_backup_failure_blocks_switch_and_never_uses_plaintext(monkeypatch):
+    m = load()
+    old, target, first, second = snapshots(m)
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        import fh45_auth_backup as encrypted
+    finally:
+        sys.path.remove(str(SCRIPTS))
+    monkeypatch.setattr(m, "preflight", lambda sha: old)
+    monkeypatch.setattr(m.source, "release_ready",
+                        lambda sha: (target, target / ".finance-venv/bin/python"))
+    monkeypatch.setattr(m.source, "check_staged_import", lambda *args: None)
+    monkeypatch.setattr(m, "protected",
+                        lambda path, mode: {m.DROP80: first, m.DROP90: second}[path])
+    monkeypatch.setattr(m, "backup_paths",
+                        lambda sha: (Path("/unused-first"), Path("/unused-second")))
+    def refuse_plaintext(*a, **k):
+        pytest.fail("plaintext fallback or mutation")
+    monkeypatch.setattr(m.source, "backup_live_auth_db", refuse_plaintext)
+    monkeypatch.setattr(m.finance, "write_exclusive", refuse_plaintext)
+    monkeypatch.setattr(m.source, "switch_current", refuse_plaintext)
+    def failed():
+        raise encrypted.BackupError("synthetic")
+    monkeypatch.setattr(encrypted, "verify_fresh_service_backup", failed)
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        with pytest.raises(m.Hold, match="ENCRYPTED_AUTH_BACKUP_REQUIRED"):
+            m.publish("2" * 40, encrypted_auth_backup=True)
+    finally:
+        sys.path.remove(str(SCRIPTS))

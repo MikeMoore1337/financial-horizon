@@ -18,7 +18,8 @@ import tempfile
 import time
 
 ARCHIVE = re.compile(r"fh-auth-\d{8}T\d{6}\d{6}Z-[0-9a-f]{8}\.sqlite3\.gpg\Z")
-TABLES = {"users", "sessions", "actions", "email_changes", "oauth_identities"}
+TABLES = {"users", "sessions", "actions", "email_changes", "oauth_identities",
+          "oauth_transactions", "counters", "mail_reservations", "login_backoff"}
 BACKUPS = Path("/var/backups/financial-horizon-auth-encrypted")
 WORK = Path("/run/fh45-auth-backup")
 
@@ -81,10 +82,18 @@ def gpg(home: Path, args: list[str]) -> None:
 
 def restore(home: Path, archive: Path, dest: Path) -> float:
     start = time.monotonic()
-    gpg(home, ["--output", str(dest), "--decrypt", str(archive)])
-    dest.chmod(0o600)
-    inspect_snapshot(dest)
-    return round(time.monotonic() - start, 3)
+    private(archive, directory=False, mode=0o600)
+    # Reserve exclusively before decrypting; never replace an existing DB.
+    fd = os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    os.close(fd)
+    try:
+        gpg(home, ["--yes", "--output", str(dest), "--decrypt", str(archive)])
+        private(dest, directory=False, mode=0o600)
+        inspect_snapshot(dest)
+        return round(time.monotonic() - start, 3)
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
 
 
 def fsync_dir(path: Path) -> None:
@@ -123,7 +132,9 @@ def run_backup(source: Path, directory: Path, work: Path, home: Path, recipient:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with tempfile.TemporaryDirectory(prefix="fh45-", dir=work) as tmp:
             plain, clone = Path(tmp) / "snapshot.sqlite3", Path(tmp) / "restore.sqlite3"
+            snapshot_started = datetime.now(timezone.utc)
             snapshot(source, plain)
+            snapshot_finished = datetime.now(timezone.utc)
             fd_partial, name = tempfile.mkstemp(prefix=".fh-auth-", suffix=".partial", dir=directory)
             os.close(fd_partial)
             partial = Path(name)
@@ -145,9 +156,39 @@ def run_backup(source: Path, directory: Path, work: Path, home: Path, recipient:
                 fsync_dir(directory)
         rotate(directory, time.time())
         return {"backup": "PASS", "restore": "PASS", "restore_seconds": seconds,
-                "backup_seconds": round(time.monotonic() - start, 3)}
+                "backup_seconds": round(time.monotonic() - start, 3),
+                "snapshot_started_utc": snapshot_started.isoformat(),
+                "snapshot_finished_utc": snapshot_finished.isoformat()}
     finally:
         os.close(fd)
+
+
+def verify_fresh_service_backup(directory: Path = BACKUPS) -> None:
+    """Require a newly published encrypted, verified archive before a source switch."""
+    private(directory, directory=True, mode=0o700)
+
+    def archives():
+        result = set()
+        for path in directory.iterdir():
+            if ARCHIVE.fullmatch(path.name):
+                private(path, directory=False, mode=0o600)
+                if path.stat().st_size < 32 or path.stat().st_nlink != 1:
+                    raise BackupError("INVALID_ENCRYPTED_ARCHIVE")
+                result.add(path.name)
+        return result
+
+    before = archives()
+    started = time.time()
+    cmd = ["systemctl", "start", "fh-auth-encrypted-backup.service"]
+    subprocess.run(cmd, check=True, timeout=435, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    result = subprocess.check_output(
+        ["systemctl", "show", "fh-auth-encrypted-backup.service", "-p", "Result", "--value"],
+        timeout=5, stderr=subprocess.DEVNULL).strip()
+    new = archives() - before
+    if (result != b"success" or len(new) != 1
+            or not started <= (directory / next(iter(new))).stat().st_mtime <= time.time()+1):
+        raise BackupError("FRESH_ENCRYPTED_BACKUP_NOT_PROVEN")
 
 
 def main() -> int:
