@@ -56,3 +56,17 @@ def test_real_operator_refuses_ci_or_wrong_host(monkeypatch):
     monkeypatch.setenv("GITHUB_ACTIONS","true")
     with pytest.raises(ops.Hold,match="AUTHORIZED_HOST_REQUIRED"):
         ops.preflight("a"*40)
+
+
+def test_publication_failure_never_leaves_partial_unit(tmp_path,monkeypatch):
+    prior=tmp_path/"old.service"
+    prior.write_bytes(b"old");prior.chmod(0o644)
+    monkeypatch.setattr(ops,"command",lambda *a,**k:b"")
+    def fail_link(*args):
+        import errno
+        raise OSError(errno.ENOSPC,"synthetic disk full")
+    monkeypatch.setattr(ops.os,"link",fail_link)
+    with pytest.raises(OSError):
+        ops.install_units({"old.service":b"old","new.service":b"new"},tmp_path)
+    assert {p.name for p in tmp_path.iterdir()}=={"old.service"}
+    assert prior.read_bytes()==b"old"

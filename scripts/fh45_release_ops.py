@@ -17,6 +17,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 import fh_finance_active_backend_upgrade as backend
@@ -125,13 +126,18 @@ def install_units(payloads, root=SYSTEMD):
     try:
         for name in missing:
             path = root / name
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o644)
-            created.append(name)
-            with os.fdopen(fd, "wb") as file:
-                os.fchmod(file.fileno(), 0o644)
-                file.write(payloads[name])
-                file.flush()
-                os.fsync(file.fileno())
+            fd, tempname = tempfile.mkstemp(prefix=".fh45-unit-", dir=root)
+            try:
+                with os.fdopen(fd, "wb") as file:
+                    os.fchmod(file.fileno(), 0o644)
+                    file.write(payloads[name])
+                    file.flush()
+                    os.fsync(file.fileno())
+                # Atomic publication, no clobber, even if a concurrent install occurs.
+                os.link(tempname, path)
+                created.append(name)
+            finally:
+                Path(tempname).unlink(missing_ok=True)
         auth.fsync_dir(root)
         command("systemd-analyze", "verify", *[str(root / name) for name in payloads])
         command("systemctl", "daemon-reload")
