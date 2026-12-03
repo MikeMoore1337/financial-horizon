@@ -106,6 +106,41 @@ def active_service(name):
     return command(["systemctl", "show", "-p", "ActiveState", "--value", name]) == "active"
 
 
+def shared_gc_status():
+    """Require a completed, recent GC execution, not systemd's default success.
+
+    Monotonic timestamps survive wall clock correction and are scoped to this
+    boot. A never-executed or stale unit is not evidence of working cleanup.
+    """
+    fields = ("Result", "ExecMainCode", "ExecMainStatus",
+              "ExecMainStartTimestampMonotonic", "ExecMainExitTimestampMonotonic",
+              "ActiveState")
+    raw = command(["systemctl", "show", "docker-gc.service",
+                   *["-p="+name for name in fields]])
+    values = {}
+    for line in raw.splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or key not in fields or key in values:
+            raise MonitorError("GC_STATUS_INVALID")
+        values[key] = value
+    if set(values) != set(fields):
+        raise MonitorError("GC_STATUS_INVALID")
+    if any(not values[key].isdigit() for key in fields[1:5]):
+        raise MonitorError("GC_STATUS_INVALID")
+    now_us = int(time.monotonic()*1_000_000)
+    began = int(values["ExecMainStartTimestampMonotonic"])
+    ended = int(values["ExecMainExitTimestampMonotonic"])
+    running = values["ActiveState"] == "activating"
+    running = running and 0 < began <= now_us and now_us-began <= 20*60*1_000_000
+    age = (now_us-ended)/3_600_000_000 if 0 < began <= ended <= now_us else None
+    completed = (values["Result"] == "success" and values["ExecMainCode"] == "1"
+                 and values["ExecMainStatus"] == "0" and values["ActiveState"] == "inactive"
+                 and age is not None and age <= 26)
+    return {"timer_active": active_service("docker-gc.timer"),
+            "last_result_ok": completed, "in_progress": running,
+            "completed_age_hours": round(age, 3) if age is not None else None}
+
+
 def restart_count(name):
     raw = command(["systemctl", "show", "-p", "NRestarts", "--value", name])
     return int(raw) if raw.isdigit() else None
@@ -222,11 +257,7 @@ def collect(now):
                        "public_auth": safe(lambda: probe("https://"+HOST+"/api/auth/providers", True))},
             "mail_reservations_24h": safe(lambda: auth_mail_quota(now)),
             "events_6m_lower_bound": safe(recent_events),
-            "docker_gc": {
-                "timer_active": safe(lambda: active_service("docker-gc.timer")),
-                "last_result_ok": safe(lambda: command(
-                    ["systemctl", "show", "-p", "Result", "--value", "docker-gc.service"]) == "success")
-            }}
+            "docker_gc": safe(shared_gc_status)}
 
 
 def evaluate(samples):
@@ -265,7 +296,11 @@ def evaluate(samples):
     if any(latest.get("services", {}).get(name) is not True for name in SERVICES):
         critical.add("SERVICE_INACTIVE")
     gc = latest.get("docker_gc")
-    if gc is not None and (gc.get("timer_active") is not True or gc.get("last_result_ok") is not True):
+    if not gc or gc.get("timer_active") is not True:
+        critical.add("SHARED_DOCKER_GC_FAILED")
+    elif gc.get("in_progress") is True:
+        warnings.add("SHARED_DOCKER_GC_RUNNING")
+    elif gc.get("last_result_ok") is not True:
         critical.add("SHARED_DOCKER_GC_FAILED")
     if len(samples) >= 2:
         for name, count in latest.get("restarts", {}).items():

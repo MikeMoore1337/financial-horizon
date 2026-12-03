@@ -98,10 +98,9 @@ def preflight(sha, *, installed_pin=False):
     if installed_pin:
         require(current_pin == sha, "FINANCE_OPS_REPIN_REQUIRED")
     backup_environment()
-    command("systemctl", "is-active", "--quiet", "docker-gc.timer")
-    require(command("systemctl", "show", "docker-gc.service",
-                    "-p", "Result", "--value").strip() == b"success",
-            "SHARED_DOCKER_GC_NOT_VERIFIED")
+    gc = monitor.shared_gc_status()
+    require(gc["timer_active"] is True and gc["last_result_ok"] is True
+            and gc["in_progress"] is False, "SHARED_DOCKER_GC_NOT_VERIFIED")
     print("FH45_OPERATOR_PREFLIGHT=PASS")
 
 
@@ -164,11 +163,28 @@ def pg_archives():
     return found
 
 
+def verify_restore_image():
+    # A registry manifest digest is not necessarily the local image config ID
+    # (classic Docker and containerd use different identities). Prove the exact
+    # pinned reference locally and match the actual live PostgreSQL image ID.
+    raw = command("docker", "image", "inspect", "--format",
+                  "[{{json .Id}},{{json .RepoDigests}}]", PG_IMAGE)
+    image_id, digests = json.loads(raw)
+    pinned_digest = PG_IMAGE.partition("@")[2]
+    allowed = {name+"@"+pinned_digest for name in
+               ("postgres", "library/postgres", "docker.io/library/postgres")}
+    require(isinstance(image_id, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", image_id)
+            and isinstance(digests, list) and all(isinstance(d,str) for d in digests)
+            and bool(allowed.intersection(digests)), "RESTORE_IMAGE_PIN_NOT_PROVEN")
+    raw = command("docker", "container", "inspect", "--format",
+                  "[{{json .Image}},{{json .Config.Image}}]", "fh-finance-postgres")
+    actual, configured = json.loads(raw)
+    require(actual == image_id and configured == PG_IMAGE, "RESTORE_IMAGE_LIVE_MISMATCH")
+
+
 def pg_backup_restore(env):
     # Require the immutable image already available; never fetch a new image.
-    require(command("docker", "image", "inspect", "--format", "{{.Id}}", PG_IMAGE).strip()
-            == b"sha256:5b96f1a16bd9768b060dd2ffe55cb6225c4d9ef4d214a8b21eb08134869a97e4",
-            "RESTORE_IMAGE_UNAVAILABLE")
+    verify_restore_image()
     before = pg_archives()
     start = time.time()
     command("systemctl", "start", "fh-finance-personal-backup.service", timeout=300)

@@ -193,3 +193,68 @@ def test_real_sqlite_write_lock_never_acknowledges_finance_mutation(v2_env):
     finally:
         locked.close()
         client.close()
+
+
+def test_real_transport_unavailability_and_exact_retry(v2_env):
+    """Refuse repeated writes across actual refused TCP connections; no live PG stop.
+
+    Only this disposable CI engine is redirected, to a reserved local TCP port
+    without a listener. Reconnect to the original real PostgreSQL and prove
+    both an acknowledged earlier mutation and a single retry survive.
+    """
+    import socket
+    from sqlalchemy import event
+    from sqlalchemy.exc import DBAPIError
+
+    verify_db(v2_env)
+    uid, token = v2_env["first"]
+    engine = v2_env["engine"]
+    client = v2_env["v2_client"](token)
+    try:
+        initial = snapshot(client)
+        confirmed_id = str(uuid4())
+        confirmed = request(initial, "account.create", {
+            "id": confirmed_id, "name": "Synthetic confirmed before transport fault",
+            "kind": "cash", "currency": "RUB", "opening_minor": 500})
+        assert post(client, initial, confirmed).status_code == 201
+        before = snapshot(client)
+        pending_id = str(uuid4())
+        pending = request(before, "account.create", {
+            "id": pending_id, "name": "Synthetic transport private marker",
+            "kind": "cash", "currency": "RUB", "opening_minor": 700})
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as unavailable:
+            unavailable.bind(("127.0.0.1", 0))
+            port = unavailable.getsockname()[1]
+            def disconnect(_dialect, _record, _args, params):
+                params["host"] = "127.0.0.1"
+                params["port"] = port
+                params.pop("hostaddr", None)
+
+            engine.dispose()
+            event.listen(engine, "do_connect", disconnect)
+            try:
+                with pytest.raises(DBAPIError):
+                    with engine.connect():
+                        pytest.fail("unexpected TCP listener")
+                for _ in range(3):
+                    failure = post(client, before, pending)
+                    assert 500 <= failure.status_code < 600
+                    assert "Synthetic transport private marker" not in failure.text
+                    assert "ci_runtime_password_only" not in failure.text
+                    assert client.get("/healthz").status_code == 200
+                    assert client.get("/readyz").status_code == 503
+            finally:
+                event.remove(engine, "do_connect", disconnect)
+                engine.dispose()
+        after = snapshot(client)
+        assert after.json()["revision"] == before.json()["revision"]
+        assert after.json()["entities"] == before.json()["entities"]
+        assert balance(v2_env, uid, confirmed_id) == 500
+        assert client.get("/readyz").status_code == 200
+        assert post(client, before, pending).status_code == 201
+        replay = post(client, before, pending)
+        assert replay.status_code == 200 and replay.json()["replayed"] is True
+        assert snapshot(client).json()["revision"] == before.json()["revision"]+1
+        assert balance(v2_env, uid, pending_id) == 700
+    finally:
+        client.close()

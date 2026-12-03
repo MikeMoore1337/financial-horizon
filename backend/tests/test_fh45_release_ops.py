@@ -70,3 +70,36 @@ def test_publication_failure_never_leaves_partial_unit(tmp_path,monkeypatch):
         ops.install_units({"old.service":b"old","new.service":b"new"},tmp_path)
     assert {p.name for p in tmp_path.iterdir()}=={"old.service"}
     assert prior.read_bytes()==b"old"
+
+
+@pytest.mark.parametrize("image_id", [
+    "sha256:"+"a"*64,  # classic Docker config ID may differ from registry digest
+    ops.PG_IMAGE.partition("@")[2],
+])
+def test_restore_requires_exact_local_and_live_pg_image(monkeypatch,image_id):
+    import json
+    digests=["postgres@"+ops.PG_IMAGE.partition("@")[2]]
+    replies=iter([json.dumps([image_id,digests]).encode(),
+                  json.dumps([image_id,ops.PG_IMAGE]).encode()])
+    calls=[]
+    def command(*args,**kwargs):
+        calls.append(args)
+        return next(replies)
+    monkeypatch.setattr(ops,"command",command)
+    ops.verify_restore_image()
+    assert [a[:3] for a in calls]==[("docker","image","inspect"),("docker","container","inspect")]
+
+
+@pytest.mark.parametrize("digests,live_id,config,reason", [
+    (["postgres@sha256:"+"b"*64],"a","pinned","RESTORE_IMAGE_PIN_NOT_PROVEN"),
+    (["other@"+ops.PG_IMAGE.partition("@")[2]],"a","pinned","RESTORE_IMAGE_PIN_NOT_PROVEN"),
+    (["docker.io/library/postgres@"+ops.PG_IMAGE.partition("@")[2]],"b","pinned","RESTORE_IMAGE_LIVE_MISMATCH"),
+    (["postgres@"+ops.PG_IMAGE.partition("@")[2]],"a","postgres:17","RESTORE_IMAGE_LIVE_MISMATCH"),
+])
+def test_restore_rejects_different_digest_or_live_image(monkeypatch,digests,live_id,config,reason):
+    import json
+    replies=iter([json.dumps(["sha256:"+"a"*64,digests]).encode(),
+                  json.dumps(["sha256:"+live_id*64,ops.PG_IMAGE if config=="pinned" else config]).encode()])
+    monkeypatch.setattr(ops,"command",lambda *a,**k:next(replies))
+    with pytest.raises(ops.Hold,match=reason):
+        ops.verify_restore_image()

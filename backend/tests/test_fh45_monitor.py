@@ -23,7 +23,9 @@ def healthy():
             "backups": [{"fresh": True, "last_result_ok": True} for _ in range(2)],
             "health": dict.fromkeys(("live", "ready", "public", "public_auth"), {"ok": True}),
             "mail_reservations_24h": 0,
-            "events_6m_lower_bound": dict.fromkeys(monitor.EVENTS, 0)}
+            "events_6m_lower_bound": dict.fromkeys(monitor.EVENTS, 0),
+            "docker_gc": {"timer_active": True, "last_result_ok": True,
+                          "in_progress": False, "completed_age_hours": 1.0}}
 
 
 def test_production_disk_observation_is_critical():
@@ -175,3 +177,36 @@ def test_shared_docker_gc_failure_triggers_alert():
     assert monitor.evaluate([sample]) == ([], [])
     sample["docker_gc"]["timer_active"] = None
     assert monitor.evaluate([sample]) == (["SHARED_DOCKER_GC_FAILED"], [])
+
+
+@pytest.mark.parametrize("started,ended,code,status,result,active,expected", [
+    (100, 200, 1, 0, "success", "inactive", True),
+    (0, 0, 0, 0, "success", "inactive", False),
+    (100, 200, 1, 2, "exit-code", "failed", False),
+    (100, 200, 2, 0, "success", "inactive", False),
+    (100, 200, 1, 0, "success", "activating", False),
+    (100, 101000, 1, 0, "success", "inactive", False),
+])
+def test_gc_receipt_requires_actual_completed_fresh_process(
+        monkeypatch, started, ended, code, status, result, active, expected):
+    def command(args):
+        if "docker-gc.timer" in args:
+            return "active"
+        return "\n".join(f"{key}={value}" for key,value in {
+            "Result":result, "ExecMainCode":code, "ExecMainStatus":status,
+            "ExecMainStartTimestampMonotonic":started*1_000_000,
+            "ExecMainExitTimestampMonotonic":ended*1_000_000, "ActiveState":active}.items())
+    monkeypatch.setattr(monitor,"command",command)
+    monkeypatch.setattr(monitor.time,"monotonic",lambda:1000)
+    assert monitor.shared_gc_status()["last_result_ok"] is expected
+    # The same successful result is stale after another 27h.
+    monkeypatch.setattr(monitor.time,"monotonic",lambda:1000+27*3600)
+    assert monitor.shared_gc_status()["last_result_ok"] is False
+
+
+def test_gc_missing_and_in_progress_are_distinguished():
+    sample=healthy()
+    sample["docker_gc"]=None
+    assert monitor.evaluate([sample]) == (["SHARED_DOCKER_GC_FAILED"],[])
+    sample["docker_gc"]={"timer_active":True,"last_result_ok":False,"in_progress":True}
+    assert monitor.evaluate([sample]) == ([],["SHARED_DOCKER_GC_RUNNING"])
