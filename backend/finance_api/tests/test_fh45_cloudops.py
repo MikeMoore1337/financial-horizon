@@ -225,10 +225,12 @@ def test_real_transport_unavailability_and_exact_retry(v2_env):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as unavailable:
             unavailable.bind(("127.0.0.1", 0))
             port = unavailable.getsockname()[1]
-            def disconnect(_dialect, _record, _args, params):
-                params["host"] = "127.0.0.1"
-                params["port"] = port
-                params.pop("hostaddr", None)
+            def disconnect(dialect, _record, args, params):
+                # SQLAlchemy may reuse its captured connect parameters after
+                # pool disposal. Never mutate the original DSN parameters.
+                redirected = dict(params, host="127.0.0.1", port=port)
+                redirected.pop("hostaddr", None)
+                return dialect.connect(*args, **redirected)
 
             engine.dispose()
             event.listen(engine, "do_connect", disconnect)
