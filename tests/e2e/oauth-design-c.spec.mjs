@@ -99,3 +99,28 @@ test('OAuth account and logout remain functional with public email-registration 
  await expect(page.locator('.oauth-provider-link')).toHaveCount(4);
  await expect(page.locator('#auth-feedback')).toContainText('Сеанс завершён');
 });
+
+test('authenticated account linking requires explicit confirmation and rejects unsafe redirects',async({page})=>{
+ await page.route('**/api/auth/providers',route=>route.fulfill({json:{enabled:true,providers:['google','yandex','vk','telegram']}}));
+ await page.route('**/api/auth/email/me',route=>route.fulfill({json:{authenticated:true,user:{id:'f'.repeat(32),email:'test@example.invalid'}}}));
+ let posts=0;
+ await page.route('**/api/auth/oauth/google/link/start',async route=>{
+  posts++;
+  expect(route.request().method()).toBe('POST');
+  expect(route.request().postDataJSON()).toEqual({confirm:true});
+  await route.fulfill({json:{authorization_url:'https://example.invalid/unsafe'}});
+ });
+ await page.goto('/account.html');
+ const link=page.getByRole('button',{name:'Привязать Google',exact:true});
+ await expect(link).toBeVisible();
+ await expect(page.locator('#oauth-login')).toBeHidden();
+ page.once('dialog',dialog=>dialog.dismiss());
+ await link.click();
+ expect(posts).toBe(0);
+ page.once('dialog',dialog=>dialog.accept());
+ await link.click();
+ await expect(page.locator('#oauth-link-status')).toContainText('Не удалось');
+ expect(posts).toBe(1);
+ await expect(link).toBeEnabled();
+ await expect(page).toHaveURL(/account\.html/);
+});

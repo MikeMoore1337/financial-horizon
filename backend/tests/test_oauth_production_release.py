@@ -86,6 +86,17 @@ class ReleaseContracts(unittest.TestCase):
         self.assertNotIn("/api/auth/email/register", updated)
         self.assertIn("/api/auth/oauth/telegram/start", updated)
         self.assertIn("/api/auth/oauth/telegram/callback", updated)
+        for provider in release.PROVIDERS:
+            self.assertEqual(updated.count(f"/api/auth/oauth/{provider}/link/start"), 1)
+        legacy = updated
+        for provider in release.PROVIDERS:
+            legacy = legacy.replace(f" /api/auth/oauth/{provider}/link/start", "")
+        self.assertEqual(release.add_public_link_routes(legacy), updated)
+        self.assertEqual(release.add_public_link_routes(updated), updated)
+        with self.assertRaises(release.Gate):
+            release.add_public_link_routes(legacy.replace("method POST", "method GET"))
+        with self.assertRaises(release.Gate):
+            release.add_public_link_routes(legacy + legacy)
         self.assertLess(updated.index("handle @fh_oauth_live_get"),
                         updated.index("handle @owner_oauth_canary"))
         with self.assertRaises(release.Gate):

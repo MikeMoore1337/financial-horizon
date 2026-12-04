@@ -298,7 +298,8 @@ def public_caddy_config(original: str, port: int) -> str:
     for provider in PROVIDERS:
         get_paths.extend((f"/api/auth/oauth/{provider}/start",
                           f"/api/auth/oauth/{provider}/callback"))
-        post_paths.append(f"/api/auth/oauth/{provider}/callback")
+        post_paths.extend((f"/api/auth/oauth/{provider}/callback",
+                           f"/api/auth/oauth/{provider}/link/start"))
     callback_paths = [f"/api/auth/oauth/{p}/callback" for p in PROVIDERS]
     route = (
         "    @fh_oauth_live_get {\n"
@@ -321,6 +322,26 @@ def public_caddy_config(original: str, port: int) -> str:
         "    log_skip @fh_oauth_callback_log_skip\n"
     )
     return original.replace(marker, route + "    " + marker, 1)
+
+
+def add_public_link_routes(original: str) -> str:
+    """Upgrade only the exact existing live POST matcher; never rerun initial rollout."""
+    legacy = ["/api/auth/email/logout", "/api/auth/email/logout-others"]
+    legacy.extend(f"/api/auth/oauth/{provider}/callback" for provider in PROVIDERS)
+    upgraded = ["/api/auth/email/logout", "/api/auth/email/logout-others"]
+    for provider in PROVIDERS:
+        upgraded.extend((f"/api/auth/oauth/{provider}/callback",
+                         f"/api/auth/oauth/{provider}/link/start"))
+    def matcher(paths):
+        return "    @fh_oauth_live_post {\n        method POST\n        path " + " ".join(paths) + "\n    }"
+    old, new = matcher(legacy), matcher(upgraded)
+    if original.count("@fh_oauth_live_post {") != 2 or original.count("handle @fh_oauth_live_post {") != 1:
+        raise Gate("PUBLIC_LINK_MATCHER_UNRECOGNIZED")
+    if original.count(new) == 1:
+        return original
+    if original.count(old) != 1 or any(f"/api/auth/oauth/{p}/link/start" in original for p in PROVIDERS):
+        raise Gate("PUBLIC_LINK_MATCHER_UNRECOGNIZED")
+    return original.replace(old, new, 1)
 
 
 def http_probe(port: int, path: str) -> tuple[int, bytes]:
