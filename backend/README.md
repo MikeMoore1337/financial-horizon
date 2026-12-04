@@ -1,6 +1,6 @@
 # Financial Horizon OAuth - Issue #9
 
-Статус: локальная реализация в PR, все реальные провайдеры отключены.
+Статус: OAuth опубликован; актуальную доступность провайдеров необходимо проверять на production. Привязка через интерфейс требует отдельной приёмки.
 Это независимые клиенты Financial Horizon, без общих сессий или секретов YFC.
 
 ## Единая учётная запись
@@ -26,7 +26,7 @@
   HttpOnly-маркер. Код интерфейса должен проверить HTTP 200 и разрешённый
   origin провайдера, затем выполнить window.location.assign(authorization_url).
   Нельзя переходить к провайдеру через fetch()-редирект: он упрётся в CORS.
-  Этот интерфейс пока не опубликован - нужен макет и approval.
+  Интерфейс добавлен в PR #222; публикация зависит от проверки Caddy и CI.
 
 ## Миграция схемы: явная, с резервной копией
 
@@ -82,18 +82,18 @@ docs/OAUTH_PRODUCTION_READINESS.md.
 Сравнение с YFC, безопасные перенесённые ограничения и статус проверки
 сетевой доступности: docs/OAUTH_YFC_REUSE_AUDIT.md.
 
-### OAuth account linking rollout (Issue #9)
+### Публикация интерфейса привязки (Issue #9)
 
-The account-link UI must not be published before the existing production Caddy
-POST allowlist is verified. For the already installed OAuth release, use
-`add_public_link_routes` from `scripts/fh_oauth_production_release.py` to prepare
-only the exact live POST matcher change, after reading the current configuration.
-Do not rerun the initial OAuth release, change provider credentials or open
-registration. The helper is deliberately a pure transformation, not a deployment
-command. Back up the current config, inspect the exact diff, validate the entire
-Caddy configuration and use the established controlled reload/rollback procedure.
-Verify that same-origin anonymous POST `link/start` with `confirm:true` returns
-401 for each enabled provider, and that the existing session and finance guards
-still work. Then publish the static UI through the normal exact-SHA CI/CD gate.
-Real authenticated linking and collisions still require acceptance with separate
-test accounts; synthetic tests do not establish production acceptance.
+До публикации интерфейса необходимо проверить действующий production Caddy.
+Для установленного OAuth-релиза функция `add_public_link_routes` из
+`scripts/fh_oauth_production_release.py` готовит изменение только точного
+POST matcher после чтения текущей конфигурации. Это чистое преобразование,
+а не команда развёртывания. Не запускать повторно первоначальный OAuth-релиз,
+не менять credentials и не открывать регистрацию. Сохранить резервную копию
+конфигурации, проверить точный diff, выполнить валидацию всего Caddyfile
+и контролируемый reload с предусмотренным откатом.
+Для каждого включённого провайдера проверить 401 на анонимный same-origin
+POST link/start с confirm:true, затем проверить прежние ограничения сессий
+и финансового API. Только после этого публиковать статику штатным CI/CD.
+Реальные привязки и конфликты требуют отдельных тестовых аккаунтов;
+синтетические проверки не подтверждают production-приёмку.
