@@ -82,3 +82,19 @@ CI старого HEAD d4e137cd4130b0a44ce5dc652d1b0b8b1f109219: real PostgreSQL
 GC freshness проверяется по реальному завершению процесса systemd (ExecMainCode=CLD_EXITED, ExecMainStatus=0, Result=success, ненулевые monotonic timestamps, возраст не более 26h и активный timer). Значение Result=success у никогда не запущенного unit не принимается. Активный запуск GC до 20 min отмечается предупреждением, но блокирует release. Отсутствующая/нечитаемая проба — critical. PostgreSQL restore preflight проверяет точный локальный registry digest и совпадение ID с live PG container; не приравнивает manifest digest к image config ID в classic Docker. Никаких новых pull или изменений deploy/postgres.
 
 В CI добавлен реальный TCP connection-refused сценарий: только выделенный CI engine направляется на локально зарезервированный порт без listener, PostgreSQL service не останавливается; три отказа v2 без ACK, readiness 503, повторная связь, сохранение прежнего подтверждённого изменения и один успешный retry с idempotency replay. Не считать его доказательством длительной полной остановки production PG. Все новые проверки требуют exact-HEAD CI.
+
+
+### Обязательная расширенная матрица реальных отказов в CI
+
+`ops/qa/fh45-ci-faults.sh` выполняется только в выделенном GitHub-hosted finance-postgres job. Перед разрушительными сценариями проверяются exact service-container ID, закреплённый PG image, loopback synthetic DSN и отдельный tmpfs не более 4 MiB. На production этот сценарий не запускается. Матрица дополняет, а не заменяет существующие тесты.
+
+| Сценарий | Метод проверки | Граница доказательства |
+|---|---|---|
+| Недоступность PG, повторная команда, перезапуск backend | Реальная остановка CI PG не менее 16 секунд, readiness 503, восстановление, два отдельных процесса Uvicorn, повтор с тем же idempotency key | Только выделенный CI; время не является production RTO |
+| ENOSPC | Фактически заполненный ограниченный tmpfs, отказ GPG backup и SQLite auth quota write, неизменность ранее подтверждённых данных, retry после освобождения места | Не заполняет production/runner root |
+| Прерывание backup | SIGKILL отдельного synthetic backup process после реального GPG encrypt до публикации; прежний архив расшифрован и проверен, aged partial обнаружен | В аварии plaintext может оставаться в приватном tmpfs до очистки; не заявлять устранение физического риска swap |
+| SMTP refusal/timeout | Реальный smtplib TCP к локальному зарезервированному порту и молчащему listener; проверка generic 202, квоты и отсутствия приватных данных в логах | Не проверяет внешний TLS relay и inbox |
+| Конкурентность, потеря соединения, replay, конфликт, RLS, guest/reconnect | Существующие real PG, auth, browser и two-device suites | Результаты exact SHA CI, не live user writes |
+| Rollback source | Существующий fault-injection rollback + проверка сохранённых source manifests на VPS | Фактический deployment/smoke остаются обязательными |
+
+При оставшейся `.partial` после прерванного backup проверить состояние соответствующего systemd service и отсутствие открытого файла; сохранить последний проверенный архив и выполнить свежий backup/restore. Не удалять завершённые архивы или ключи для устранения симптома. Все новые сценарии требуют подтверждения точным CI; реальная VPS-приёмка и RPO/RTO остаются отдельными.

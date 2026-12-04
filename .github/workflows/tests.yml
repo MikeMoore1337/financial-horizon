@@ -184,6 +184,11 @@ jobs:
         run: alembic -c backend/finance_db/alembic.ini upgrade head
       - name: Non-superuser RLS, finance HTTP and session security integration
         run: python -m pytest -q backend/finance_db/tests/ backend/finance_api/tests/
+      - name: FH45 real bounded outage, backend restart, SMTP and disk-full recovery
+        timeout-minutes: 5
+        env:
+          FH45_CI_PG_CONTAINER: ${{ job.services.pg.id }}
+        run: bash ops/qa/fh45-ci-faults.sh
       - name: Encrypted dump and isolated restore verification
         run: bash deploy/postgres/scripts/ci-restore.sh
         env:
