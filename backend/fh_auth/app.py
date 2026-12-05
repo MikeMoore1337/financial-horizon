@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import secrets
+import sqlite3
 from hashlib import sha256
 from typing import Awaitable, Callable
 from urllib.parse import parse_qsl
@@ -22,7 +23,7 @@ from fh_email_auth import SESSION_COOKIE
 from fh_email_auth.store import AuthFailure, Throttled
 from .config import Config
 from .providers import OAuthProvider
-from .exchange import exchange_provider
+from .exchange import exchange_provider, telegram_failure_reason
 from .store import OAuthStore
 
 _MARKER = "fh_oauth_marker"
@@ -228,9 +229,15 @@ def make_oauth_router(
                 response.set_cookie(SESSION_COOKIE, new_cookie, path="/api/auth",
                                     secure=not config.test_mode, httponly=True,
                                     samesite="lax", max_age=7 * 86400)
-        except Exception:
+        except Exception as error:
             # No raw code, id_token, provider response, email or subject in logs.
-            _logger.warning("OAuth callback rejected")
+            if provider == "telegram":
+                reason = ("account_conflict" if isinstance(error, AuthFailure) else
+                          "auth_storage" if isinstance(error, sqlite3.Error) else
+                          telegram_failure_reason(error))
+                _logger.warning("Telegram OAuth callback rejected reason=%s", reason)
+            else:
+                _logger.warning("OAuth callback rejected")
             response = RedirectResponse("/account.html?oauth=failed", status_code=303)
         finally:
             store.finish(state)
