@@ -101,7 +101,10 @@ jobs:
               phase='email-form';
               assert.ok(await page.locator('#auth-form').isVisible());
               phase='guest-link';
-              assert.ok(await page.locator('a[href="./?guest=1"]').first().isVisible());
+              const guestLinks=page.locator('a[href="./?guest=1"]');
+              metrics.guest_links=await guestLinks.count();
+              metrics.visible_guest_links=(await Promise.all((await guestLinks.all()).map(link=>link.isVisible()))).filter(Boolean).length;
+              assert.ok(metrics.visible_guest_links>=1);
               phase='viewport';
               Object.assign(metrics,await page.evaluate(()=>({scroll_width:document.documentElement.scrollWidth,inner_width:innerWidth})));
               assert.ok(metrics.scroll_width<=metrics.inner_width);
