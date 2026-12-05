@@ -603,3 +603,27 @@ def test_callback_rejects_oversized_content_length_number(tmp_path):
     )
     assert rejected.status_code == 400
     assert finish(browser, state, "good-after-invalid-length").status_code == 303
+
+
+@pytest.mark.parametrize("reason,expected", [
+    ("token_invalid_client", "token_invalid_client"),
+    ("PRIVATE_DETAILS\r\nFORGED_LOG", "token_rejected"),
+])
+def test_telegram_callback_logs_fixed_category_without_secrets(tmp_path, caplog, reason, expected):
+    from fh_auth.exchange import TelegramTokenRejected
+
+    async def rejected(*args, **kwargs):
+        raise TelegramTokenRejected(reason)
+
+    _, oauth, _, app = context(tmp_path, exchanger=rejected)
+    browser = client(app)
+    state, _ = start(browser, "telegram")
+    with caplog.at_level("WARNING", logger="fh.oauth"):
+        response = finish(browser, state, "SENSITIVE_TEST_AUTH_CODE", "telegram")
+    assert response.headers["location"] == "/account.html?oauth=failed"
+    assert SESSION_COOKIE not in browser.cookies
+    messages = [record.getMessage() for record in caplog.records if record.name == "fh.oauth"]
+    assert messages == ["Telegram OAuth callback rejected reason=" + expected]
+    assert "PRIVATE_DETAILS" not in caplog.text
+    assert "SENSITIVE_TEST_AUTH_CODE" not in caplog.text
+    assert oauth.user_id_for("telegram", "SENSITIVE_TEST_AUTH_CODE") is None

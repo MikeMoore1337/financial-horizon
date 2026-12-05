@@ -33,6 +33,73 @@ class ProviderError(RuntimeError):
     """Sanitized provider failure; raw tokens never enter exception text."""
 
 
+# Fixed diagnostic codes; do not log a provider response or exception text.
+_TELEGRAM_TOKEN_REASONS = {
+    "invalid_client": "token_invalid_client",
+    "invalid_grant": "token_invalid_grant",
+    "invalid_scope": "token_invalid_scope",
+    "invalid_request": "token_invalid_request",
+    "unauthorized_client": "token_unauthorized_client",
+    "unsupported_grant_type": "token_unsupported_grant",
+    "server_error": "token_server_error",
+    "temporarily_unavailable": "token_unavailable",
+}
+_TELEGRAM_FAILURES = {
+    "Missing authorization code": "code_missing",
+    "Provider rejected authorization": "provider_rejected",
+    "Oversized provider response": "response_oversized",
+    "Malformed provider response": "response_malformed",
+    "Invalid OIDC token": "oidc_token_missing_or_invalid",
+    "Invalid issuer JWKS": "oidc_jwks_invalid",
+    "Wrong OIDC issuer": "oidc_issuer",
+    "Wrong OIDC audience": "oidc_audience",
+    "Wrong OIDC authorized party": "oidc_authorized_party",
+    "Expired OIDC token": "oidc_expired",
+    "Invalid OIDC issue time": "oidc_issue_time",
+    "Missing OIDC nonce": "oidc_nonce_missing",
+    "Wrong OIDC nonce": "oidc_nonce_mismatch",
+    "Missing Telegram subject": "oidc_subject_invalid",
+    "Invalid Telegram subject": "oidc_subject_invalid",
+    "Could not validate signed OIDC claims": "oidc_signature_or_claims",
+    "Telegram token request timeout": "token_timeout",
+    "Telegram token request failed": "token_transport",
+    "Telegram JWKS request timeout": "jwks_timeout",
+    "Telegram JWKS request failed": "jwks_transport",
+    "Telegram JWKS response rejected": "jwks_response",
+}
+_TELEGRAM_SAFE_REASONS = frozenset({
+    *_TELEGRAM_TOKEN_REASONS.values(), *_TELEGRAM_FAILURES.values(),
+    "token_rejected", "provider_error", "transport_timeout",
+    "transport_error", "internal_error",
+})
+
+
+class TelegramTokenRejected(ProviderError):
+    """Retain only a finite error category, never the token response."""
+
+    def __init__(self, reason: str):
+        super().__init__("Provider rejected authorization")
+        self.reason = (reason if isinstance(reason, str) and
+                       reason in _TELEGRAM_SAFE_REASONS else "token_rejected")
+
+
+def telegram_failure_reason(error: Exception) -> str:
+    """Map failures to constant strings suitable for production diagnostics."""
+    if isinstance(error, TelegramTokenRejected):
+        reason = error.reason
+        return (reason if isinstance(reason, str) and
+                reason in _TELEGRAM_SAFE_REASONS else "token_rejected")
+    if isinstance(error, ProviderError):
+        message = error.args[0] if len(error.args) == 1 else None
+        return (_TELEGRAM_FAILURES.get(message, "provider_error")
+                if isinstance(message, str) else "provider_error")
+    if isinstance(error, httpx.TimeoutException):
+        return "transport_timeout"
+    if isinstance(error, httpx.RequestError):
+        return "transport_error"
+    return "internal_error"
+
+
 def normalize_subject(provider: str, claims: dict) -> str:
     """Keep only stable provider identity; never link accounts by email."""
     if not isinstance(claims, dict):
@@ -93,7 +160,9 @@ def verify_oidc(id_token: str, jwks: dict, provider: OAuthProvider, nonce: str, 
         if not isinstance(claims.get("iat"), int) or claims["iat"] > timestamp + 45:
             raise ProviderError("Invalid OIDC issue time")
         token_nonce = claims.get("nonce")
-        if not isinstance(token_nonce, str) or not compare_digest(token_nonce, nonce):
+        if not isinstance(token_nonce, str):
+            raise ProviderError("Missing OIDC nonce")
+        if not compare_digest(token_nonce, nonce):
             raise ProviderError("Wrong OIDC nonce")
         return normalize_subject(provider.name, dict(claims))
     except ProviderError:
@@ -119,6 +188,26 @@ def _json(response: httpx.Response) -> dict:
     if "error" in parsed and parsed["error"] not in (None, ""):
         raise ProviderError("Provider rejected authorization")
     return parsed
+
+
+def _telegram_token_json(response: httpx.Response) -> dict:
+    try:
+        return _json(response)
+    except ProviderError as failure:
+        if failure.args != ("Provider rejected authorization",):
+            raise
+        # HTTP 200 error envelopes and non-2xx responses both fail closed.
+        # Extract only exact, allowlisted OAuth error codes from bounded JSON.
+        reason = "token_rejected"
+        if len(response.content) <= 200000:
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = None
+            value = payload.get("error") if isinstance(payload, dict) else None
+            if isinstance(value, str):
+                reason = _TELEGRAM_TOKEN_REASONS.get(value, reason)
+        raise TelegramTokenRejected(reason) from None
 
 
 async def exchange_provider(
@@ -171,15 +260,21 @@ async def exchange_provider(
             "client_id": provider.client_id,
         }
         if provider.name == "telegram":
-            response = await client.post(
-                provider.token_url, data=params,
-                auth=httpx.BasicAuth(provider.client_id, provider.client_secret)
-            )
+            try:
+                response = await client.post(
+                    provider.token_url, data=params,
+                    auth=httpx.BasicAuth(provider.client_id, provider.client_secret)
+                )
+            except httpx.TimeoutException:
+                raise ProviderError("Telegram token request timeout") from None
+            except httpx.RequestError:
+                raise ProviderError("Telegram token request failed") from None
+            result = _telegram_token_json(response)
         else:
             response = await client.post(
                 provider.token_url, data={**params, "client_secret": provider.client_secret}
             )
-        result = _json(response)
+            result = _json(response)
         if provider.name == "yandex":
             token = result.get("access_token")
             if not isinstance(token, str) or not token:
@@ -193,5 +288,15 @@ async def exchange_provider(
                 raise ProviderError("Wrong Yandex client identifier")
             return normalize_subject("yandex", profile)
         id_token = result.get("id_token")
-        jwks = _json(await client.get(OIDC_JWKS[provider.name]))
+        if provider.name == "telegram":
+            try:
+                jwks = _json(await client.get(OIDC_JWKS[provider.name]))
+            except httpx.TimeoutException:
+                raise ProviderError("Telegram JWKS request timeout") from None
+            except httpx.RequestError:
+                raise ProviderError("Telegram JWKS request failed") from None
+            except ProviderError:
+                raise ProviderError("Telegram JWKS response rejected") from None
+        else:
+            jwks = _json(await client.get(OIDC_JWKS[provider.name]))
         return verify_oidc(id_token, jwks, provider, transaction.nonce)

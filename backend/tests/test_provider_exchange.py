@@ -14,7 +14,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from fh_auth.providers import OAuthProvider
-from fh_auth.exchange import verify_oidc, normalize_subject, exchange_provider, ProviderError
+from fh_auth.exchange import (
+    verify_oidc, normalize_subject, exchange_provider, ProviderError,
+    telegram_failure_reason,
+)
 from fh_auth.store import Claim
 
 
@@ -191,3 +194,61 @@ async def test_telegram_http_200_error_envelope_rejected_without_token_fetch(err
     assert requested == ["/token"]  # No JWKS or profile fetch after OAuth error.
     assert "synthetic sensitive" not in str(exc.value)
     assert "synthetic private" not in str(exc.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status,payload,expected", [
+    (200, {"error": "invalid_client"}, "token_invalid_client"),
+    (400, {"error": "invalid_grant"}, "token_invalid_grant"),
+    (401, {"error": "invalid_client"}, "token_invalid_client"),
+    (400, {"error": "invalid_scope"}, "token_invalid_scope"),
+    (400, {"error": "arbitrary-sensitive-value\r\nFORGED_LOG"}, "token_rejected"),
+    (200, {"error": {"code": "invalid_client"}}, "token_rejected"),
+])
+async def test_telegram_diagnostic_allowlisted_token_errors(status, payload, expected):
+    calls = []
+
+    def transport(request):
+        calls.append(request.url.path)
+        return httpx.Response(status, json={**payload, "error_description": "PRIVATE_DETAILS"})
+
+    claim = Claim("telegram", "v"*48, "n"*40, "https://fin-horizon.mikemoore.top/api/auth/oauth/telegram/callback")
+    provider = OAuthProvider("telegram", "123456789", "synthetic-secret")
+    with pytest.raises(ProviderError, match="^Provider rejected authorization$") as exc:
+        await exchange_provider(provider, claim, "synthetic-code", transport=httpx.MockTransport(transport))
+    assert calls == ["/token"]
+    assert telegram_failure_reason(exc.value) == expected
+    assert "PRIVATE_DETAILS" not in repr(exc.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stage,timeout,expected", [
+    ("token", True, "token_timeout"),
+    ("token", False, "token_transport"),
+    ("jwks", True, "jwks_timeout"),
+    ("jwks", False, "jwks_transport"),
+])
+async def test_telegram_diagnostic_transport_stages(stage, timeout, expected):
+    def transport(request):
+        if request.url.path == "/token" and stage == "jwks":
+            return httpx.Response(200, json={"id_token": "synthetic", "access_token": "private"})
+        error = httpx.ReadTimeout if timeout else httpx.ConnectError
+        raise error("PRIVATE_DETAILS", request=request)
+
+    claim = Claim("telegram", "v"*48, "n"*40, "https://fin-horizon.mikemoore.top/api/auth/oauth/telegram/callback")
+    with pytest.raises(ProviderError) as exc:
+        await exchange_provider(OAuthProvider("telegram", "123456789", "synthetic-secret"),
+                                claim, "synthetic-code", transport=httpx.MockTransport(transport))
+    assert telegram_failure_reason(exc.value) == expected
+    assert "PRIVATE_DETAILS" not in repr(exc.value)
+
+
+@pytest.mark.parametrize("nonce,expected", [(None, "oidc_nonce_missing"), ("different", "oidc_nonce_mismatch")])
+def test_telegram_nonce_remains_required(rsa_key, nonce, expected):
+    private, jwks = rsa_key
+    provider = OAuthProvider("telegram", "123456789", "synthetic-secret")
+    token = signed(private, iss="https://oauth.telegram.org", aud="123456789",
+                   sub="654321", nonce=nonce)
+    with pytest.raises(ProviderError) as exc:
+        verify_oidc(token, jwks, provider, "n"*40, now=1700000000)
+    assert telegram_failure_reason(exc.value) == expected
