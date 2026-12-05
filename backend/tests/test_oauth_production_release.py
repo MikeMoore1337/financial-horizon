@@ -86,10 +86,92 @@ class ReleaseContracts(unittest.TestCase):
         self.assertNotIn("/api/auth/email/register", updated)
         self.assertIn("/api/auth/oauth/telegram/start", updated)
         self.assertIn("/api/auth/oauth/telegram/callback", updated)
+        for provider in release.PROVIDERS:
+            self.assertEqual(updated.count(f"/api/auth/oauth/{provider}/link/start"), 1)
+        legacy = updated
+        for provider in release.PROVIDERS:
+            legacy = legacy.replace(f" /api/auth/oauth/{provider}/link/start", "")
+        self.assertEqual(release.add_public_link_routes(legacy), updated)
+        self.assertEqual(release.add_public_link_routes(updated), updated)
+        with self.assertRaises(release.Gate):
+            release.add_public_link_routes(legacy.replace("method POST", "method GET"))
+        with self.assertRaises(release.Gate):
+            release.add_public_link_routes(legacy + legacy)
         self.assertLess(updated.index("handle @fh_oauth_live_get"),
                         updated.index("handle @owner_oauth_canary"))
         with self.assertRaises(release.Gate):
             release.public_caddy_config(updated, 9141)
+
+
+    def test_link_route_rollout_preflight_is_read_only(self):
+        with mock.patch.object(release, "link_routes_preflight", return_value=(b"before", b"after", 9138)), \
+                mock.patch.object(release, "atomic_file") as write, \
+                mock.patch.object(release, "save_private_release_receipt") as backup, \
+                mock.patch.object(release, "reload_link_caddy") as reload:
+            release.link_routes_rollout(SHA)
+        write.assert_not_called()
+        backup.assert_not_called()
+        reload.assert_not_called()
+
+    def test_link_route_rollout_already_ready_does_not_reload(self):
+        with mock.patch.object(release, "link_routes_preflight", return_value=(b"same", b"same", 9138)), \
+                mock.patch.object(release, "verify_link_routes") as verify, \
+                mock.patch.object(release, "atomic_file") as write, \
+                mock.patch.object(release, "reload_link_caddy") as reload:
+            release.link_routes_rollout(SHA, apply=True)
+        verify.assert_called_once_with()
+        write.assert_not_called()
+        reload.assert_not_called()
+
+    def test_link_route_rollout_writes_only_caddy_and_rolls_back_on_failed_smoke(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail), ExitStack() as stack:
+                old, new = b"before", b"after"
+                current = [old]
+                stack.enter_context(mock.patch.object(release, "link_routes_preflight", return_value=(old, new, 9138)))
+                conn = stack.enter_context(mock.patch.object(release.http.client, "HTTPConnection")).return_value
+                conn.getresponse.return_value.status = 401
+                backup = stack.enter_context(mock.patch.object(release, "save_private_release_receipt"))
+                stack.enter_context(mock.patch.object(release, "link_caddy_snapshot", side_effect=lambda: current[0]))
+                write = stack.enter_context(mock.patch.object(release, "atomic_file", side_effect=lambda _path, content, _mode: current.__setitem__(0, content)))
+                reload = stack.enter_context(mock.patch.object(release, "reload_link_caddy"))
+                stack.enter_context(mock.patch.object(release, "link_routes_baseline"))
+                stack.enter_context(mock.patch.object(release, "verify_link_routes",
+                    side_effect=release.Gate("TEST_SMOKE_FAIL") if fail else None))
+                if fail:
+                    with self.assertRaises(release.Gate):
+                        release.link_routes_rollout(SHA, apply=True)
+                else:
+                    release.link_routes_rollout(SHA, apply=True)
+                self.assertEqual(current[0], old if fail else new)
+                backup.assert_called_once_with("link-routes-caddy", old)
+                self.assertEqual(write.call_args_list, [mock.call(release.CADDY_SITE, new, None)] +
+                                 ([mock.call(release.CADDY_SITE, old, None)] if fail else []))
+                self.assertEqual(reload.call_count, 2 if fail else 1)
+
+    def test_link_route_rollout_refuses_concurrent_edit(self):
+        with mock.patch.object(release, "link_routes_preflight", return_value=(b"before", b"after", 9138)), \
+                mock.patch.object(release.http.client, "HTTPConnection") as factory, \
+                mock.patch.object(release, "save_private_release_receipt"), \
+                mock.patch.object(release, "link_caddy_snapshot", return_value=b"other"), \
+                mock.patch.object(release, "atomic_file") as write:
+            factory.return_value.getresponse.return_value.status = 401
+            with self.assertRaisesRegex(release.Gate, "LINK_ROUTE_CONCURRENT_EDIT"):
+                release.link_routes_rollout(SHA, apply=True)
+            write.assert_not_called()
+
+    def test_link_route_smoke_checks_all_providers(self):
+        with mock.patch.object(release, "link_routes_baseline"), \
+                mock.patch.object(release, "link_origin_status", return_value=401) as probe:
+            release.verify_link_routes()
+        self.assertEqual(probe.call_args_list, [
+            mock.call(f"/api/auth/oauth/{provider}/link/start", data='{"confirm":true}')
+            for provider in release.PROVIDERS
+        ])
+        with mock.patch.object(release, "link_routes_baseline"), \
+                mock.patch.object(release, "link_origin_status", side_effect=[401, 403]):
+            with self.assertRaisesRegex(release.Gate, "LINK_ROUTE_ANONYMOUS_GUARD"):
+                release.verify_link_routes()
 
     def test_session_and_provider_readiness_have_explicit_negative_checks(self):
         def fake_http(_port, path):

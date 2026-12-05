@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="./styles.css?rev=auth-theme-v28">
 <link rel="stylesheet" href="./account.css?rev=auth-theme-v26">
 <script type="module" src="./account.js?rev=auth-theme-v25"></script>
-<script type="module" src="./account-oauth.js?rev=oauth-brand-originals-v1"></script>
+<script type="module" src="./account-oauth.js?rev=oauth-link-v2"></script>
 </head>
 <body data-theme="light">
 <main class="auth-layout">
@@ -58,6 +58,11 @@
         <button type="button" class="button-secondary" id="auth-logout-others" hidden>Выйти на других устройствах</button>
         <button type="button" class="button-secondary" id="auth-logout">Выйти из аккаунта</button>
       </div>
+      <section id="oauth-link" hidden aria-label="Привязка способов входа">
+        <p class="small-hint">Добавьте другой способ входа в этот аккаунт. Привязка не объединяет разные аккаунты.</p>
+        <div id="oauth-link-options" class="session-actions"></div>
+        <p id="oauth-link-status" class="small-hint" role="status" aria-live="polite"></p>
+      </section>
     </section>
     <section id="change-email-panel" hidden aria-label="Изменение email">
       <h3>Сменить email</h3>
