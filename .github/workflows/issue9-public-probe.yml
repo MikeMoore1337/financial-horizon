@@ -60,37 +60,55 @@ jobs:
           const ids=['google','yandex','vk','telegram'];
           for(const [name,engine,settings] of [
             ['CHROMIUM',chromium,{viewport:{width:1440,height:900}}],
-            ['WEBKIT',webkit,{viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:3}]
+            ['WEBKIT_390',webkit,{viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:3}],
+            ['WEBKIT_393',webkit,{viewport:{width:393,height:852},isMobile:true,hasTouch:true}]
           ]){
-            let browser;
+            let browser,phase='launch',metrics={};
             try{
               browser=await engine.launch({headless:true});
               const context=await browser.newContext(settings);
               const page=await context.newPage();
               const errors=[];
               page.on('pageerror',()=>errors.push(true));
+              phase='navigation';
               const response=await page.goto(base+'/account.html',{waitUntil:'domcontentloaded',timeout:30000});
-              assert.equal(response.status(),200);
+              metrics.http=response.status();
+              assert.equal(metrics.http,200);
+              phase='providers-visible';
               await page.locator('#oauth-login').waitFor({state:'visible',timeout:20000});
               const anchors=page.locator('.oauth-provider-link');
               await page.waitForFunction(()=>document.querySelectorAll('.oauth-provider-link').length===4);
+              phase='provider-list';
               const actual=await anchors.evaluateAll(nodes=>nodes.map(n=>({
                 href:n.getAttribute('href'),
                 text:n.textContent,
                 visible:!!(n.offsetWidth||n.offsetHeight||n.getClientRects().length)
               })));
+              metrics.provider_count=actual.length;
+              metrics.visible_providers=actual.filter(x=>x.visible).length;
               assert.deepEqual(actual.map(x=>x.href),ids.map(id=>'./api/auth/oauth/'+id+'/start'));
               assert.ok(actual.every(x=>x.visible));
               assert.deepEqual(actual.map(x=>x.text),['Войти через Google›','Войти через Яндекс ID›','Войти через VK ID›','Войти через Telegram›']);
+              phase='icons';
               await page.waitForFunction(()=>[...document.querySelectorAll('.oauth-provider-icon')].length===4&&
                 [...document.querySelectorAll('.oauth-provider-icon')].every(img=>img.complete&&img.naturalWidth>0));
-              assert.equal(await page.locator('#oauth-link').count(),1);
+              phase='link-section';
+              metrics.link_sections=await page.locator('#oauth-link').count();
+              assert.equal(metrics.link_sections,1);
               assert.ok(await page.locator('#oauth-link').isHidden());
+              phase='session';
               assert.ok(await page.locator('#session-panel').isHidden());
+              phase='email-form';
               assert.ok(await page.locator('#auth-form').isVisible());
+              phase='guest-link';
               assert.ok(await page.locator('a[href="./?guest=1"]').first().isVisible());
-              assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+              phase='viewport';
+              Object.assign(metrics,await page.evaluate(()=>({scroll_width:document.documentElement.scrollWidth,inner_width:innerWidth})));
+              assert.ok(metrics.scroll_width<=metrics.inner_width);
+              phase='page-errors';
+              metrics.page_errors=errors.length;
               assert.equal(errors.length,0);
+              phase='release-check';
               const release=await context.request.get(base+'/__release.json',{headers:{'Cache-Control':'no-store'}});
               assert.equal(release.status(),200);
               assert.equal((await release.json()).source_sha,process.env.EXPECTED_SHA);
@@ -100,7 +118,7 @@ jobs:
               console.log(name+'_GUEST_AND_EMAIL_UI=PASS');
               await context.close();
             }catch{
-              console.log(name+'_PUBLIC_OAUTH_UI=FAIL');
+              console.log(name+'_PUBLIC_OAUTH_UI=FAIL PHASE='+phase+' METRICS='+JSON.stringify(metrics));
               process.exitCode=1;
             }finally{
               if(browser) await browser.close();
