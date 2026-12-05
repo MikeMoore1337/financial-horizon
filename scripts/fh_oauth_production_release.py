@@ -774,6 +774,172 @@ def public_oauth_providers_over_verified_origin() -> bytes:
     return body
 
 
+
+def attest_link_routes_candidate(sha: str) -> None:
+    """The pre-merge Caddy-only step may use only the CI-passing #222 head."""
+    from fh_finance_auth_source_rollout import get_json
+
+    if os.geteuid() != 0 or os.getenv("GITHUB_ACTIONS") == "true" or not re.fullmatch(r"[a-f0-9]{40}", sha):
+        raise Gate("ROOT_OR_SHA_INVALID")
+    repo = Path(__file__).resolve().parents[1]
+    git = ["git", "-C", str(repo)]
+    if command(git + ["rev-parse", "HEAD"]).decode().strip() != sha or command(git + ["status", "--porcelain"]):
+        raise Gate("LINK_ROUTE_SOURCE_MISMATCH")
+    if command(git + ["remote", "get-url", "origin"]).decode().strip() not in {
+        "https://github.com/MikeMoore1337/financial-horizon.git",
+        "https://github.com/MikeMoore1337/financial-horizon",
+        "git@github.com:MikeMoore1337/financial-horizon.git",
+    }:
+        raise Gate("LINK_ROUTE_SOURCE_ORIGIN")
+    pr = get_json("pulls/222")
+    main_sha = get_json("branches/main")["commit"]["sha"]
+    head, base = pr["head"], pr["base"]
+    if (pr.get("state") != "open" or head["sha"] != sha or
+            head["ref"] != "fix/issue-9-oauth-account-linking" or
+            base["ref"] != "main" or base["sha"] != main_sha or
+            head["repo"]["full_name"] != "MikeMoore1337/financial-horizon" or
+            base["repo"]["full_name"] != head["repo"]["full_name"]):
+        raise Gate("LINK_ROUTE_PR_CHANGED")
+    required = {"app-tests", "email-auth-tests", "finance-postgres",
+                "finance-sync-browser", "e2e-real-browser"}
+    for run in get_json(f"actions/runs?head_sha={sha}&event=pull_request&per_page=50").get("workflow_runs", []):
+        if (run.get("name") != "tests" or run.get("head_sha") != sha or
+                run.get("status") != "completed" or run.get("conclusion") != "success"):
+            continue
+        jobs = get_json(f"actions/runs/{run['id']}/jobs?per_page=100").get("jobs", [])
+        if required <= {job["name"] for job in jobs if job.get("conclusion") == "success"}:
+            return
+    raise Gate("LINK_ROUTE_CI_INCOMPLETE")
+
+
+def link_caddy_snapshot() -> bytes:
+    info = CADDY_SITE.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or
+            info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) or not 0 < info.st_size <= 256_000):
+        raise Gate("LINK_ROUTE_CADDY_UNSAFE")
+    return CADDY_SITE.read_bytes()
+
+
+def link_origin_status(path: str, *, data: str | None = None) -> int:
+    """Trusted local HTTPS, never follow redirects or print response contents."""
+    args = [
+        "/usr/bin/curl", "--noproxy", "*", "--silent", "--show-error",
+        "--connect-timeout", "5", "--max-time", "12", "--max-redirs", "0",
+        "--cacert", str(verified_origin_ca()), "--resolve", f"{HOST}:{ORIGIN_PORT}:127.0.0.1",
+        "--header", "Cache-Control: no-store", "--output", "/dev/null", "--write-out", "%{http_code}",
+    ]
+    if data is not None:
+        args += ["--header", f"Origin: https://{HOST}", "--header", "Content-Type: application/json",
+                 "--data-binary", data]
+    result = command(args + [f"https://{HOST}:{ORIGIN_PORT}{path}"], timeout=16,
+                     failure_code="LINK_ROUTE_HTTPS_FAILED").decode("ascii").strip()
+    if not re.fullmatch(r"[1-5][0-9]{2}", result):
+        raise Gate("LINK_ROUTE_HTTPS_STATUS")
+    return int(result)
+
+
+def link_routes_baseline() -> None:
+    providers = json.loads(public_oauth_providers_over_verified_origin())
+    ids = providers.get("providers")
+    if (providers.get("enabled") is not True or not isinstance(ids, list) or
+            len(ids) != 4 or set(ids) != set(PROVIDERS)):
+        raise Gate("LINK_ROUTE_OAUTH_BASELINE")
+    for path, status in (
+        ("/api/auth/email/me", 200), ("/api/finance/v1/state", 401),
+        ("/api/finance/v1/changes", 401),
+    ):
+        if link_origin_status(path) != status:
+            raise Gate("LINK_ROUTE_EXISTING_API_BASELINE")
+    if link_origin_status("/api/finance/v2/commands", data="{}") != 401:
+        raise Gate("LINK_ROUTE_FINANCE_COMMAND_GUARD")
+
+
+def link_routes_preflight(sha: str) -> tuple[bytes, bytes, int]:
+    attest_link_routes_candidate(sha)
+    if (BACKUPS.is_symlink() or not BACKUPS.is_dir() or BACKUPS.stat().st_uid != 0 or
+            stat.S_IMODE(BACKUPS.stat().st_mode) != 0o700):
+        raise Gate("BACKUP_DIRECTORY_INVALID")
+    for service in ("caddy.service", SERVICE):
+        command(["systemctl", "is-active", "--quiet", service], timeout=15)
+    original = link_caddy_snapshot()
+    text = original.decode("utf-8")
+    patched = add_public_link_routes(text).encode("utf-8")
+    pid = command(["systemctl", "show", "--value", "-p", "MainPID", SERVICE], timeout=15).decode().strip()
+    if not pid.isdecimal() or int(pid) <= 1:
+        raise Gate("AUTH_SERVICE_NOT_RUNNING")
+    argv = [x.decode("utf-8") for x in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if x]
+    port = proxy_port(argv, text)
+    # Both existing OAuth handlers must point to the running auth service, not a canary.
+    for method in ("get", "post"):
+        if text.count(f"    handle @fh_oauth_live_{method} {{\n        reverse_proxy 127.0.0.1:{port}\n    }}") != 1:
+            raise Gate("LINK_ROUTE_LIVE_PROXY_UNRECOGNIZED")
+    verified_origin_ca()
+    link_routes_baseline()
+    return original, patched, port
+
+
+def verify_link_routes() -> None:
+    link_routes_baseline()
+    for provider in PROVIDERS:
+        if link_origin_status(f"/api/auth/oauth/{provider}/link/start", data='{"confirm":true}') != 401:
+            raise Gate("LINK_ROUTE_ANONYMOUS_GUARD")
+
+
+def reload_link_caddy() -> None:
+    command(["caddy", "validate", "--config", str(CADDY_MAIN)], timeout=30)
+    command(["systemctl", "reload", "caddy.service"], timeout=30)
+
+
+def link_routes_rollout(sha: str, *, apply: bool = False) -> None:
+    """Only add the four POST paths; no SQLite migration, credential or auth-service change."""
+    original, patched, port = link_routes_preflight(sha)
+    print("LINK_ROUTE_PREFLIGHT=PASS", flush=True)
+    if not apply:
+        print("LINK_ROUTE_CONFIG_WRITE=NO", flush=True)
+        return
+    if original == patched:
+        verify_link_routes()
+        print("LINK_ROUTE_ALREADY_READY=PASS", flush=True)
+        return
+    # Verify the running backend already implements the protected route.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("POST", "/api/auth/oauth/google/link/start", body='{"confirm":true}',
+                     headers={"Host": HOST, "Origin": f"https://{HOST}", "Content-Type": "application/json"})
+        response = conn.getresponse()
+        response.read(8192)
+        if response.status != 401:
+            raise Gate("LINK_ROUTE_BACKEND_UNAVAILABLE")
+    finally:
+        conn.close()
+    save_private_release_receipt("link-routes-caddy", original)
+    if link_caddy_snapshot() != original:
+        raise Gate("LINK_ROUTE_CONCURRENT_EDIT")
+    # The backup is retained; only restore it if nobody changed the candidate.
+    try:
+        atomic_file(CADDY_SITE, patched, None)
+        reload_link_caddy()
+        if link_caddy_snapshot() != patched:
+            raise Gate("LINK_ROUTE_CONCURRENT_EDIT")
+        verify_link_routes()
+    except Exception:
+        try:
+            current = link_caddy_snapshot()
+            if current == patched:
+                atomic_file(CADDY_SITE, original, None)
+                reload_link_caddy()
+                link_routes_baseline()
+            elif current != original:
+                raise Gate("LINK_ROUTE_CONCURRENT_EDIT")
+            print("LINK_ROUTE_ROLLBACK=PASS", flush=True)
+        except Exception:
+            print("LINK_ROUTE_ROLLBACK=FAILED_MANUAL_REVIEW_REQUIRED", flush=True)
+            raise
+        raise
+    print("LINK_ROUTE_DEPLOYED=PASS", flush=True)
+    print("LINK_ROUTE_AUTH_AND_FINANCE_GUARDS=PASS", flush=True)
+
+
 def preflight(sha: str):
     if os.geteuid() != 0 or not re.fullmatch("[a-f0-9]{40}", sha):
         raise Gate("ROOT_OR_SHA_INVALID")
@@ -1165,9 +1331,15 @@ def main() -> int:
     action.add_argument("--stage-only", action="store_true")
     parser.add_argument("--backend-only", action="store_true",
                         help="Re-use vetted live static UI without changing PWA")
+    parser.add_argument("--link-routes-only", action="store_true",
+                        help="Verify or publish only the four protected OAuth POST paths")
     args = parser.parse_args()
     try:
-        if args.apply:
+        if args.link_routes_only:
+            if args.stage_only or args.backend_only:
+                raise Gate("LINK_ROUTE_ACTION_CONFLICT")
+            link_routes_rollout(args.sha, apply=args.apply)
+        elif args.apply:
             rollout(args.sha, backend_only=args.backend_only)
         elif args.stage_only:
             rollout(args.sha, stage_only=True, backend_only=args.backend_only)
