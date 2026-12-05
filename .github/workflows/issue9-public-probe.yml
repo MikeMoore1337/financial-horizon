@@ -4,112 +4,43 @@ on:
     branches: [qa/issue-9-public-probe-20261205]
 permissions: {}
 jobs:
-  public-oauth:
+  public-finance-guards:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - name: Public HTTPS OAuth routing, icons and anonymous guards
+      - name: Confirm published finance routes deny anonymous access
         run: |
           python3 - <<'PY'
-          import hashlib, http.cookiejar, json, re, urllib.error, urllib.parse, urllib.request
-          from http.cookies import SimpleCookie
-          BASE = "https://fin-horizon.mikemoore.top"
-          PROVIDERS = {"google": "https://accounts.google.com/o/oauth2/v2/auth",
-                       "yandex": "https://oauth.yandex.ru/authorize",
-                       "vk": "https://id.vk.ru/authorize",
-                       "telegram": "https://oauth.telegram.org/auth"}
-          ICONS = {"google.svg":"c0669b38ff8d0b21fd6a0edbc1d2fddbe576d60f",
-                   "yandex.webp":"476663bcacd848b86ecb4e7ae5141bec097d2af7",
-                   "vk.svg":"03e50bd8914df1aea2fef2914e3258562aa5aa3d",
-                   "telegram.svg":"ae107ff4bc7e4e889a94b1fb2cf57c5ac6bf6c6d"}
+          import urllib.request, urllib.error
+          BASE="https://fin-horizon.mikemoore.top"
           class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, *args, **kwargs):
+              def redirect_request(self,*args,**kwargs):
                   return None
-          opener = urllib.request.build_opener(NoRedirect())
-          def get(path, method="GET", data=None, origin=None):
-              headers = {"User-Agent":"FH-issue9-public-acceptance/1.0", "Cache-Control":"no-cache"}
+          opener=urllib.request.build_opener(NoRedirect())
+          checks=[]
+          for path,method,data,label in (
+              ("/api/finance/v1/state","GET",None,"FINANCE_V1_STATE"),
+              ("/api/finance/v1/changes","GET",None,"FINANCE_V1_CHANGES"),
+              ("/api/finance/v2/commands","POST",b"{}","FINANCE_V2_COMMANDS"),
+          ):
+              headers={"Cache-Control":"no-cache","User-Agent":"FH-issue9-public-acceptance/1.0"}
               if data is not None:
-                  headers["Content-Type"]="application/json"
-              if origin is not None:
-                  headers["Origin"]=origin
-              req=urllib.request.Request(BASE+path, data=data, method=method, headers=headers)
+                  headers.update({"Origin":BASE,"Content-Type":"application/json"})
+              req=urllib.request.Request(BASE+path,method=method,data=data,headers=headers)
               try:
                   try:
-                      response=opener.open(req, timeout=12)
+                      response=opener.open(req,timeout=10)
                   except urllib.error.HTTPError as error:
                       response=error
                   with response:
-                      return response.status, response.headers, response.read(2*1024*1024+1)
-              except (OSError, ValueError):
-                  return 0, {}, b""
-          def obj(body):
-              try:
-                  data=json.loads(body)
-                  return data if isinstance(data,dict) else {}
-              except (ValueError,TypeError):
-                  return {}
-          def log(label, ok, status=None):
-              print(label+"="+("PASS" if ok else "FAIL")+
-                    ("" if status is None else " HTTP="+str(status)), flush=True)
-              return bool(ok)
-          def auth_json(path):
-              code, headers, body=get(path)
-              return code, obj(body)
-          checks=[]
-          for path,label in [("/","HOME"),("/account.html","ACCOUNT"),("/manifest.webmanifest","MANIFEST"),("/sw.js","SERVICE_WORKER")]:
-              code,_,body=get(path)
-              checks.append(log(label,code==200 and bool(body),code))
-          code, release=auth_json("/__release.json")
-          sha=release.get("source_sha")
-          ok=code==200 and isinstance(sha,str) and bool(re.fullmatch(r"[a-f0-9]{40}",sha)) and release.get("repository")=="MikeMoore1337/financial-horizon"
-          checks.append(log("PUBLIC_STATIC_RELEASE",ok,code))
-          if ok: print("PUBLIC_STATIC_SHA="+sha,flush=True)
-          code, advertised=auth_json("/api/auth/providers")
-          names=advertised.get("providers")
-          valid=isinstance(names,list) and all(isinstance(n,str) and n in PROVIDERS for n in names)
-          checks.append(log("EXACT_FOUR_PROVIDERS",code==200 and advertised.get("enabled") is True and valid and len(names)==4 and set(names)==set(PROVIDERS),code))
-          if valid: print("ADVERTISED_PROVIDERS="+",".join(sorted(names)),flush=True)
-          for path,digest in ICONS.items():
-              code,_,body=get("/assets/providers/"+path)
-              git_hash=hashlib.sha1(b"blob "+str(len(body)).encode()+b"\0"+body).hexdigest()
-              checks.append(log("ICON_"+path,code==200 and git_hash==digest,code))
-          code,me=auth_json("/api/auth/email/me")
-          checks.append(log("ANONYMOUS_SESSION",code==200 and me.get("authenticated") is False and me.get("user") is None,code))
-          for version in ("v1","v2"):
-              code,headers,body=get("/api/finance/"+version+"/state")
-              checks.append(log("ANONYMOUS_FINANCE_"+version,code==401 and headers.get("Content-Type","").startswith("application/json"),code))
-          code,_,_=get("/api/auth/email/config")
-          print("EMAIL_CONFIG_HTTP="+str(code),flush=True)
-          links=[]
-          for provider,expected in PROVIDERS.items():
-              code,headers,_=get("/api/auth/oauth/"+provider+"/start")
-              try:
-                  url=urllib.parse.urlsplit(headers.get("Location",""))
-                  query=urllib.parse.parse_qs(url.query,keep_blank_values=True)
-                  endpoint=url.scheme+"://"+url.netloc+url.path
-                  valid_redirect=(endpoint==expected and not url.fragment and
-                     query.get("redirect_uri")==[BASE+"/api/auth/oauth/"+provider+"/callback"] and
-                     query.get("response_type")==["code"] and
-                     len(query.get("state",[""])[0])>=32 and
-                     len(query.get("code_challenge",[""])[0])==43 and
-                     query.get("code_challenge_method",[""])[0].upper()=="S256" and
-                     (provider not in ("google","telegram") or len(query.get("nonce",[""])[0])>=32))
-                  marker=SimpleCookie()
-                  for value in headers.get_all("Set-Cookie",[]) if hasattr(headers,"get_all") else []:
-                      marker.load(value)
-                  item=marker.get("fh_oauth_marker")
-                  marker_ok=bool(item and item["secure"] and item["httponly"] and item["samesite"].lower()=="lax")
-              except (ValueError,TypeError,IndexError):
-                  valid_redirect=marker_ok=False
-              checks.append(log(provider.upper()+"_START",code==303 and valid_redirect,code))
-              checks.append(log(provider.upper()+"_MARKER_COOKIE",marker_ok))
-              code,_,_=get("/api/auth/oauth/"+provider+"/callback")
-              checks.append(log(provider.upper()+"_MISSING_STATE_DENY",code==400,code))
-              code,_,_=get("/api/auth/oauth/"+provider+"/link/start",method="POST",data=b'{"confirm":true}',origin=BASE)
-              links.append(log(provider.upper()+"_LINK_ANONYMOUS_DENY",code==401,code))
-          print("PUBLIC_READINESS="+("PASS" if all(checks) else "FAIL"),flush=True)
-          print("LINK_ROUTE_READINESS="+("PASS" if all(links) else "FAIL"),flush=True)
-          print("REAL_OAUTH_LOGIN=NOT_RUN",flush=True)
-          print("PRODUCTION_CONFIG_WRITE=NO",flush=True)
-          raise SystemExit(0 if all(checks) and all(links) else 1)
+                      status=response.status
+                      content_type=response.headers.get("Content-Type","")
+                      ok=status==401 and content_type.startswith("application/json")
+              except OSError:
+                  status=0
+                  ok=False
+              checks.append(ok)
+              print(label+"="+("PASS" if ok else "FAIL")+" HTTP="+str(status),flush=True)
+          print("PRODUCTION_FINANCIAL_WRITE=NO")
+          raise SystemExit(0 if all(checks) else 1)
           PY
