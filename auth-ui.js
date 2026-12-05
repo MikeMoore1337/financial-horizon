@@ -81,12 +81,90 @@ const PROVIDER_ICONS=Object.freeze({
   telegram:'./assets/providers/telegram.svg'
 });
 
+
+const LINK_AUTHORIZE=Object.freeze({
+  google:'https://accounts.google.com/o/oauth2/v2/auth',
+  yandex:'https://oauth.yandex.ru/authorize',
+  vk:'https://id.vk.ru/authorize',
+  telegram:'https://oauth.telegram.org/auth'
+});
+const mountVersions=new WeakMap();
+
+function accountId(session){
+  return session?.authenticated===true&&typeof session.user?.id==='string'&&
+    /^[a-f0-9]{32}$/.test(session.user.id)?session.user.id:null;
+}
+
+export function linkAuthorizationURL(id,raw,origin){
+  if(!Object.prototype.hasOwnProperty.call(LINK_AUTHORIZE,id)||typeof raw!=='string')throw Error('Invalid provider');
+  const url=new URL(raw);
+  if(url.origin+url.pathname!==LINK_AUTHORIZE[id]||url.username||url.password||url.hash||
+     url.searchParams.getAll('redirect_uri').length!==1||
+     url.searchParams.get('redirect_uri')!==origin+'/api/auth/oauth/'+id+'/callback'||
+     url.searchParams.getAll('response_type').length!==1||
+     url.searchParams.get('response_type')!=='code')throw Error('Invalid authorization URL');
+  return url.href;
+}
+
+function renderAccountLink(section,providers,current,{fetcher,documentRef,confirmLink,navigate,origin,isCurrent}){
+  const options=section.querySelector('#oauth-link-options');
+  const status=section.querySelector('#oauth-link-status');
+  const expected=accountId(current);
+  if(!options||!status||!expected||!isCurrent())return;
+  const buttons=[];
+  let pending=false;
+  for(const id of providers){
+    const button=documentRef.createElement('button');
+    button.type='button';
+    button.className='button-secondary';
+    button.textContent=providerLabel(id).replace('Войти через','Привязать');
+    button.addEventListener('click',async()=>{
+      if(pending||!isCurrent()||section.hidden||!section.isConnected)return;
+      if(!confirmLink('Привязать '+providerLabel(id).replace('Войти через ','')+' к текущему аккаунту?'))return;
+      pending=true;
+      for(const item of buttons)item.disabled=true;
+      status.textContent='';
+      try{
+        const me=await fetcher('./api/auth/email/me',{credentials:'same-origin',cache:'no-store',redirect:'error'});
+        if(!me.ok||accountId(await me.json())!==expected||!isCurrent())throw Error('Session changed');
+        const res=await fetcher('./api/auth/oauth/'+id+'/link/start',{
+          method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})
+        });
+        if(!res.ok)throw Error('Link rejected');
+        const target=linkAuthorizationURL(id,(await res.json()).authorization_url,origin);
+        if(!isCurrent())return;
+        navigate(target);
+      }catch{
+        if(isCurrent())status.textContent='Не удалось начать привязку. Проверьте текущий сеанс и повторите попытку.';
+      }finally{
+        pending=false;
+        for(const item of buttons)item.disabled=false;
+      }
+    });
+    buttons.push(button);
+  }
+  options.replaceChildren(...buttons);
+  section.hidden=false;
+}
+
 /**
  * Reveal only server-advertised, configured providers to signed-out users.
  * Never reads financial data or stores provider tokens in browser storage.
  */
-export async function mountAccountOAuth(section,{fetcher=fetch,documentRef=document}={}){
+export async function mountAccountOAuth(section,{fetcher=fetch,documentRef=document,linkSection=null,
+  confirmLink=message=>window.confirm(message),navigate=url=>window.location.assign(url),
+  origin=typeof window==='undefined'?'':window.location.origin}={}){
   if(!section?.isConnected)return false;
+  const version={};
+  mountVersions.set(section,version);
+  const isCurrent=()=>section.isConnected&&mountVersions.get(section)===version;
+  if(linkSection){
+    linkSection.hidden=true;
+    linkSection.querySelector('#oauth-link-options')?.replaceChildren();
+    const status=linkSection.querySelector('#oauth-link-status');
+    if(status)status.textContent='';
+  }
   section.hidden=true;
   section.dataset.ready='false';
   const buttons=section.querySelector('#oauth-options');
@@ -98,13 +176,17 @@ export async function mountAccountOAuth(section,{fetcher=fetch,documentRef=docum
     });
     if(!response.ok)return false;
     const providers=allowedProviderIds(await response.json());
-    if(!providers.length||!section.isConnected)return false;
+    if(!providers.length||!isCurrent())return false;
     // A live email/OAuth session must not be shown another login menu.
     const me=await fetcher('./api/auth/email/me',{
       credentials:'same-origin',cache:'no-store'
     });
-    if(!me.ok||!section.isConnected)return false;
+    if(!me.ok||!isCurrent())return false;
     const current=await me.json();
+    if(!isCurrent())return false;
+    if(accountId(current)&&linkSection?.isConnected){
+      renderAccountLink(linkSection,providers,current,{fetcher,documentRef,confirmLink,navigate,origin,isCurrent});
+    }
     if(current?.authenticated!==false)return false;
     const fragment=documentRef.createDocumentFragment();
     for(const id of providers){
@@ -133,6 +215,8 @@ export async function mountAccountOAuth(section,{fetcher=fetch,documentRef=docum
     return !section.hidden;
   }catch{
     // Staged, disabled, offline or malformed OAuth configuration stays hidden.
+    if(!isCurrent())return false;
+    if(linkSection)linkSection.hidden=true;
     section.hidden=true;
     section.dataset.ready='false';
     buttons.replaceChildren();

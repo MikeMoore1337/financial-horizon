@@ -53,12 +53,12 @@ test('all four official brand assets are part of offline shell without caching A
   const bridge=utf8('account-oauth.js');
   const worker=utf8('sw.js');
   const style=utf8('account.css');
-  assert.match(account,/account-oauth\.js\?rev=oauth-brand-originals-v1/);
-  assert.match(bridge,/auth-ui\.js\?rev=oauth-brand-originals-v1/);
+  assert.match(account,/account-oauth\.js\?rev=oauth-link-v2/);
+  assert.match(bridge,/auth-ui\.js\?rev=oauth-link-v2/);
   for(const filename of Object.keys(authenticAssets)){
     assert.ok(worker.includes("'./assets/providers/"+filename+"'"),filename);
   }
-  assert.match(worker,/auth-ui\.js\?rev=oauth-brand-originals-v1/);
+  assert.match(worker,/auth-ui\.js\?rev=oauth-link-v2/);
   assert.match(worker,/url\.pathname\.startsWith\('\/api\/'\)/);
   assert.match(style,/\.oauth-provider-icon\[src\$="\/google\.svg"\]\{[^}]*background:#fff/);
 });
