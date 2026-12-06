@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import fh_commander_operator as op
 
 
@@ -19,13 +19,13 @@ class MarkerTests(unittest.TestCase):
 
     def test_valid_marker_consumed_once(self):
         self.marker.touch(mode=0o600)
-        self.assertTrue(op.claim_marker(self.marker, self.uid))
-        self.assertFalse(op.claim_marker(self.marker, self.uid))
+        self.assertTrue(op.claim_marker(self.marker, self.uid, self.root))
+        self.assertFalse(op.claim_marker(self.marker, self.uid, self.root))
 
     def test_contents_not_accepted(self):
         self.marker.write_text("arbitrary command")
         with self.assertRaises(op.Hold):
-            op.claim_marker(self.marker, self.uid)
+            op.claim_marker(self.marker, self.uid, self.root)
         self.assertFalse(self.marker.exists())
 
     def test_symlink_never_followed(self):
@@ -33,7 +33,7 @@ class MarkerTests(unittest.TestCase):
         target.write_text("retain")
         self.marker.symlink_to(target)
         with self.assertRaises(op.Hold):
-            op.claim_marker(self.marker, self.uid)
+            op.claim_marker(self.marker, self.uid, self.root)
         self.assertEqual(target.read_text(), "retain")
         self.assertFalse(self.marker.is_symlink())
 
@@ -42,24 +42,26 @@ class MarkerTests(unittest.TestCase):
         target.touch()
         os.link(target, self.marker)
         with self.assertRaises(op.Hold):
-            op.claim_marker(self.marker, self.uid)
+            op.claim_marker(self.marker, self.uid, self.root)
         self.assertTrue(target.exists())
 
     def test_directory_not_traversed(self):
         self.marker.mkdir()
         (self.marker / "retain").touch()
         with self.assertRaises(op.Hold):
-            op.claim_marker(self.marker, self.uid)
-        self.assertTrue((self.marker / "retain").exists())
+            op.claim_marker(self.marker, self.uid, self.root)
+        self.assertFalse(self.marker.exists())
+        claimed = list(self.root.glob("claimed-*/marker/retain"))
+        self.assertEqual(len(claimed), 1)
 
     def test_wrong_owner_and_writable_marker_rejected(self):
         self.marker.touch(mode=0o600)
         with self.assertRaises(op.Hold):
-            op.claim_marker(self.marker, self.uid + 1)
+            op.claim_marker(self.marker, self.uid + 1, self.root)
         self.marker.touch(mode=0o600)
         self.marker.chmod(0o666)
         with self.assertRaises(op.Hold):
-            op.claim_marker(self.marker, self.uid)
+            op.claim_marker(self.marker, self.uid, self.root)
 
     def test_receipt_fixed_path_and_mode(self):
         result = self.root / "results"
@@ -77,6 +79,18 @@ class MarkerTests(unittest.TestCase):
                 "Telegram OAuth callback rejected reason=arbitrary_secret")
         self.assertEqual(op.diagnostic_reason(text), "token_invalid_client")
         self.assertEqual(op.diagnostic_reason("private"), "NO_FAILURE_RECORDED")
+
+    def test_journal_empty_is_not_an_error(self):
+        for stdout in (b"", b"-- No entries --\n"):
+            with patch.object(op.subprocess, "run", return_value=SimpleNamespace(
+                    returncode=1, stdout=stdout, stderr=b"")):
+                self.assertEqual(op.run(["journalctl"], empty_journal_ok=True), "")
+
+    def test_journal_permission_error_not_hidden(self):
+        with patch.object(op.subprocess, "run", return_value=SimpleNamespace(
+                returncode=1, stdout=b"", stderr=b"access denied")):
+            with self.assertRaises(op.Hold):
+                op.run(["journalctl"], empty_journal_ok=True)
 
 
 class PublishTests(unittest.TestCase):

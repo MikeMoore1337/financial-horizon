@@ -56,7 +56,7 @@ def now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
-def run(args, timeout=30):
+def run(args, timeout=30, *, empty_journal_ok=False):
     env = {"PATH": SAFE_PATH, "LANG": "C", "HOME": str(PRIVATE),
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_TERMINAL_PROMPT": "0", "PYTHONDONTWRITEBYTECODE": "1"}
@@ -64,6 +64,12 @@ def run(args, timeout=30):
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             timeout=timeout, check=False)
     if result.returncode:
+        # journalctl --grep exits 1 on an empty match set. Never treat a
+        # permission, I/O or other reported journal failure as no matches.
+        if (empty_journal_ok and result.returncode == 1
+                and not result.stderr.strip()
+                and result.stdout.strip() in (b"", b"-- No entries --")):
+            return ""
         raise Hold("LOCAL_COMMAND_FAILED")
     return result.stdout.decode("utf-8").strip()
 
@@ -106,22 +112,33 @@ def receipt(operation, state, details, gid, queue=None):
             os.unlink(filename)
 
 
-def claim_marker(path, uid):
-    """Never open a request file. Only a fixed zero-byte marker is accepted."""
+def claim_marker(path, uid, claim_root=None):
+    """Atomically move a fixed request into the private root before inspection.
+
+    No request content is opened. An invalid directory is quarantined as-is,
+    without following any entry. It cannot continuously retrigger the watcher.
+    """
+    claim_root = PRIVATE if claim_root is None else claim_root
+    slot = Path(tempfile.mkdtemp(prefix="claimed-", dir=claim_root))
+    claimed = slot / "marker"
     try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return False
-    valid = (stat.S_ISREG(info.st_mode) and info.st_uid == uid
-             and info.st_nlink == 1 and info.st_size == 0
-             and not (info.st_mode & 0o022))
-    if stat.S_ISDIR(info.st_mode):
-        # Do not traverse or recursively remove an agent-controlled directory.
-        raise Hold("REQUEST_DIRECTORY_REFUSED")
-    path.unlink(missing_ok=True)  # unlink the entry, never follow a link
-    if not valid:
-        raise Hold("REQUEST_MARKER_REFUSED")
-    return True
+        try:
+            path.rename(claimed)
+        except FileNotFoundError:
+            return False
+        info = claimed.lstat()
+        valid = (stat.S_ISREG(info.st_mode) and info.st_uid == uid
+                 and info.st_nlink == 1 and info.st_size == 0
+                 and stat.S_IMODE(info.st_mode) == 0o600)
+        if stat.S_ISDIR(info.st_mode):
+            raise Hold("REQUEST_DIRECTORY_REFUSED")
+        claimed.unlink()  # unlink the entry, never follow a link
+        if not valid:
+            raise Hold("REQUEST_MARKER_REFUSED")
+        return True
+    finally:
+        if not os.path.lexists(claimed):
+            slot.rmdir()
 
 
 def diagnostic_reason(journal):
@@ -162,7 +179,7 @@ def publish_approved(release, source, oauth, private=None):
     if old == target:
         if changed:
             raise Hold("BACKEND_HASH_MISMATCH")
-        oauth.link_routes_baseline()
+        oauth.verify_link_routes()
         return {"backend_sha": sha, "result": "ALREADY_PUBLISHED"}
     if changed != EXPECTED_DIFF:
         raise Hold("UNEXPECTED_BACKEND_DIFF")
@@ -205,14 +222,15 @@ def perform(operation):
     if operation == "telegram-diagnostic":
         journal = run(["/usr/bin/journalctl", "-u", SERVICES[0], "--since",
                        "30 minutes ago", "--grep=Telegram OAuth callback rejected reason=",
-                       "-n", "30", "--no-pager", "-o", "cat"], timeout=20)
+                       "-n", "30", "--quiet", "--no-pager", "-o", "cat"],
+                      timeout=20, empty_journal_ok=True)
         return {"telegram_diagnostic": diagnostic_reason(journal)}
     release, source, oauth = helpers()
     if operation == "status":
         live = release.live_state()
         if not re.fullmatch(r"[a-f0-9]{40}", live.name):
             raise Hold("UNEXPECTED_BACKEND_SOURCE")
-        oauth.link_routes_baseline()
+        oauth.verify_link_routes()
         return {"backend_sha": live.name, "approved_sha": APPROVED_SHA,
                 "services": "ACTIVE", "anonymous_guards": "PASS",
                 "previous_publish_attempt": (PRIVATE / "publish-attempted").exists()}
@@ -265,6 +283,10 @@ WorkingDirectory={PRIVATE}
 Environment=PATH={SAFE_PATH}
 Environment=HOME={PRIVATE}
 Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=GIT_CONFIG_NOSYSTEM=1
+Environment=GIT_CONFIG_GLOBAL=/dev/null
+Environment=GIT_TERMINAL_PROMPT=0
+Environment=LANG=C
 ExecStart=/usr/bin/python3 -I -B {PRIVATE}/operator.py --serve
 NoNewPrivileges=yes
 PrivateTmp=yes
