@@ -25,6 +25,7 @@ ORIGIN = "https://github.com/MikeMoore1337/financial-horizon.git"
 AGENT = "hermes-commander-personal"
 PRIVATE = Path("/opt/financial-horizon-operator-private")
 QUEUE = Path("/opt/financial-horizon-operator")
+CLAIMS = QUEUE / ".claims"
 UNIT = "fh-commander-operator"
 UNITS = Path("/etc/systemd/system")
 ACTIONS = ("status", "publish-approved-backend", "telegram-diagnostic")
@@ -118,7 +119,9 @@ def claim_marker(path, uid, claim_root=None):
     No request content is opened. An invalid directory is quarantined as-is,
     without following any entry. It cannot continuously retrigger the watcher.
     """
-    claim_root = PRIVATE if claim_root is None else claim_root
+    # Keep the protected claim directory inside the same systemd bind mount:
+    # renaming between separate ReadWritePaths mounts can fail with EXDEV.
+    claim_root = CLAIMS if claim_root is None else claim_root
     slot = Path(tempfile.mkdtemp(prefix="claimed-", dir=claim_root))
     claimed = slot / "marker"
     try:
@@ -246,6 +249,7 @@ def serve():
     require_dir(PRIVATE, 0, 0o700)
     require_dir(QUEUE, 0, 0o1770, agent.pw_gid)
     require_dir(QUEUE / "results", 0, 0o750, agent.pw_gid)
+    require_dir(CLAIMS, 0, 0o700)
     for operation in ACTIONS:
         try:
             if not claim_marker(QUEUE / (operation + ".request"), agent.pw_uid):
@@ -337,6 +341,8 @@ def install():
         release.check_checkout(APPROVED_SHA)
         new_file(PRIVATE / "operator.py", Path(__file__).read_bytes(), 0o600)
         QUEUE.mkdir(mode=0o700)
+        CLAIMS.mkdir(mode=0o700)
+        os.chmod(CLAIMS, 0o700)
         results = QUEUE / "results"
         results.mkdir(mode=0o750)
         os.chown(results, 0, agent.pw_gid)

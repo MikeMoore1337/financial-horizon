@@ -170,6 +170,8 @@ class PublishTests(unittest.TestCase):
         self.assertIn(f"ExecStart=/usr/bin/python3 -I -B {op.PRIVATE}/operator.py --serve", service)
         self.assertEqual(watcher.count("PathExists="), len(op.ACTIONS))
         self.assertNotIn("financial-horizon-commander", service)
+        self.assertEqual(op.CLAIMS.parent, op.QUEUE)
+        self.assertNotEqual(op.CLAIMS, op.PRIVATE)
 
 
 if __name__ == "__main__":
