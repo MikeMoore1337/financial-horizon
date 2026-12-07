@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -498,6 +499,154 @@ def runtime_flags(source):
     return {k: v for k, v in source.safe_process()[1].items() if k.startswith("FH_")}
 
 
+# The two requirement files are unchanged for this source-only release.
+# Do not install or upgrade packages again. Copy only the trusted installed
+# site-packages into a fresh venv created by the same base interpreter.
+VENV_INFO = """import importlib.metadata as m,json,sys,sysconfig
+p=sysconfig.get_path('purelib')
+print(json.dumps({'prefix':sys.prefix,'purelib':p,
+'platlib':sysconfig.get_path('platlib'),
+'version':list(sys.version_info[:3]),'abi':sysconfig.get_config_var('SOABI'),
+'platform':sysconfig.get_platform(),'base':sys.base_prefix,
+'packages':sorted((d.metadata['Name'],d.version) for d in m.distributions(path=[p]))}))
+"""
+
+
+def venv_info(source, release_dir, *, as_user):
+    venv = release_dir / ".finance-venv"
+    python = source.verified_staged_python(release_dir)
+    raw = source.checked(
+        [str(python), "-I", "-B", "-c", VENV_INFO],
+        cwd=release_dir / "backend", env=source.python_env(release_dir),
+        as_user=as_user, timeout=30, code="OFFLINE_VENV_INSPECTION_FAILED",
+    )
+    try:
+        info = json.loads(raw)
+        site = Path(info["purelib"])
+        if (info["prefix"] != str(venv) or not site.is_absolute()
+                or info["platlib"] != str(site)
+                or not site.is_relative_to(venv)
+                or site.name != "site-packages"
+                or site.resolve(strict=True) != site):
+            raise ValueError()
+        # The site tree and every component below the approved release
+        # are immutable to the service identity and the Commander.
+        for directory in (release_dir, venv, *[
+                p for p in (site, *site.parents) if p.is_relative_to(venv)]):
+            require_dir(directory, os.geteuid())
+            if directory.stat().st_mode & 0o022:
+                raise ValueError()
+        if not isinstance(info["packages"], list):
+            raise ValueError()
+        return site, info
+    except (ValueError, KeyError, TypeError, OSError):
+        raise Hold("OFFLINE_VENV_LAYOUT_UNSAFE") from None
+
+
+def dependency_manifest(site, owner=None):
+    owner = os.geteuid() if owner is None else owner
+    require_dir(site, owner)
+    if site.stat().st_mode & 0o022:
+        raise Hold("DEPENDENCY_TREE_UNTRUSTED")
+    result = {}
+    def traversal_error(error):
+        raise Hold("DEPENDENCY_TREE_UNREADABLE") from None
+    for root, dirs, files in os.walk(site, followlinks=False, onerror=traversal_error):
+        for name in sorted(dirs + files):
+            path = Path(root) / name
+            info = path.lstat()
+            if (info.st_uid != owner or info.st_mode & 0o022
+                    or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+                    or (stat.S_ISREG(info.st_mode) and info.st_nlink != 1)):
+                raise Hold("DEPENDENCY_TREE_UNTRUSTED")
+            if stat.S_ISDIR(info.st_mode):
+                continue
+            if path.suffix == ".egg-link":
+                raise Hold("EDITABLE_DEPENDENCY_REFUSED")
+            if path.name == "direct_url.json":
+                value = json.loads(path.read_text(encoding="utf-8"))
+                if value.get("dir_info", {}).get("editable") is True:
+                    raise Hold("EDITABLE_DEPENDENCY_REFUSED")
+            if path.suffix == ".pth":
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if line.startswith(("import ", "import\t")):
+                        # Installed package bootstrap code remains exactly
+                        # the same; it will execute only as the service user.
+                        if str(site.parent.parent) in line:
+                            raise Hold("DEPENDENCY_OLD_PATH_REFERENCE")
+                    elif (Path(line).is_absolute()
+                          or not (path.parent / line).resolve().is_relative_to(site)):
+                        raise Hold("DEPENDENCY_OLD_PATH_REFERENCE")
+            with path.open("rb") as stream:
+                result[path.relative_to(site).as_posix()] = hashlib.file_digest(
+                    stream, "sha256").hexdigest()
+    return result
+
+
+def stage_from_live(release, source, sha, old):
+    if release.preflight(sha) != old:
+        raise Hold("OFFLINE_STAGE_LIVE_SOURCE_CHANGED")
+    target = release.release(sha)
+    if os.path.lexists(target) or target == old:
+        raise Hold("OFFLINE_STAGE_TARGET_EXISTS")
+    before = source.source_files(old / "backend")
+    candidate = source.source_files(source.REPO / "backend")
+    changed = {p for p in before.keys() | candidate.keys()
+               if before.get(p) != candidate.get(p)}
+    if changed != EXPECTED_DIFF:
+        raise Hold("UNEXPECTED_BACKEND_DIFF")
+    old_site, old_info = venv_info(source, old, as_user=True)
+    old_manifest = dependency_manifest(old_site)
+    if not old_info["packages"] or not old_manifest:
+        raise Hold("OFFLINE_DEPENDENCIES_EMPTY")
+    old_umask = os.umask(0o022)
+    created = False
+    try:
+        target.mkdir(mode=0o755)
+        created = True
+        shutil.copytree(source.REPO / "backend", target / "backend",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        source.checked([sys.executable, "-m", "venv", "--without-pip", "--copies",
+                        str(target / ".finance-venv")], timeout=120,
+                       code="ISOLATED_VENV_FAILED")
+        # No installed third-party packages are executed as root.
+        new_site, empty_info = venv_info(source, target, as_user=False)
+        keys = ("version", "abi", "platform", "base")
+        if (any(old_info[k] != empty_info[k] for k in keys)
+                or empty_info["packages"] or any(new_site.iterdir())):
+            raise Hold("OFFLINE_VENV_ABI_MISMATCH")
+        shutil.copytree(old_site, new_site, dirs_exist_ok=True, symlinks=False)
+        if (dependency_manifest(new_site) != old_manifest
+                or dependency_manifest(old_site) != old_manifest):
+            raise Hold("OFFLINE_DEPENDENCY_HASH_MISMATCH")
+        if source.source_files(target / "backend") != candidate:
+            raise Hold("STAGED_SOURCE_CHANGED")
+        new_file(target / "__finance_source.json", json.dumps(
+            {"sha": sha, "source_hashes": candidate},
+            separators=(",", ":"), sort_keys=True).encode("utf-8"), 0o600)
+        source.grant_staged_service_read_access(target)
+        _, new_info = venv_info(source, target, as_user=True)
+        if (any(old_info[k] != new_info[k] for k in keys)
+                or old_info["packages"] != new_info["packages"]):
+            raise Hold("OFFLINE_DEPENDENCY_INVENTORY_MISMATCH")
+        source.check_staged_import(sha, target, source.verified_staged_python(target))
+        if (dependency_manifest(new_site) != old_manifest
+                or dependency_manifest(old_site) != old_manifest):
+            raise Hold("OFFLINE_DEPENDENCY_HASH_MISMATCH")
+    except Exception:
+        if created and target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        raise
+    finally:
+        os.umask(old_umask)
+    print("FH_OFFLINE_DEPENDENCIES=PASS")
+    print("FH_ACTIVE_BACKEND_STAGED=PASS")
+    print("FH_SERVICE_NOT_RESTARTED=YES")
+
+
 def publish_approved(release, source, oauth, private=None):
     private = PRIVATE if private is None else private
     sha = APPROVED_SHA
@@ -520,7 +669,11 @@ def publish_approved(release, source, oauth, private=None):
     baseline = runtime_flags(source)
     oauth.link_routes_baseline()
     if not os.path.lexists(target):
-        release.stage(sha)
+        stage_from_live(release, source, sha, old)
+    else:
+        # A retained stage is not automatically trusted to have passed
+        # the offline package verification. An owner must inspect it.
+        raise Hold("PREEXISTING_STAGE_REQUIRES_OWNER_REVIEW")
     source.release_ready(sha)
     new_file(attempted, (sha + "\n").encode("ascii"), 0o600)
     # From here, a lost result must not trigger another source switch.

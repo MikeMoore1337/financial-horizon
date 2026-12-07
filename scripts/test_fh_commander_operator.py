@@ -3,6 +3,9 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
+import hashlib
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -118,7 +121,10 @@ class PublishTests(unittest.TestCase):
         self.release = Mock()
         self.release.live_state.return_value = self.old
         self.release.release.return_value = self.target
-        self.release.stage.side_effect = lambda _: self.target.mkdir()
+        self.stage = Mock(side_effect=lambda *args: self.target.mkdir())
+        patcher = patch.object(op, "stage_from_live", self.stage)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.release.publish.side_effect = lambda _: setattr(self.release.live_state, "return_value", self.target)
         self.release.rollback.side_effect = lambda _: setattr(self.release.live_state, "return_value", self.old)
         self.before = {"fh_auth/app.py": "old1", "fh_auth/exchange.py": "old2", "finance": "same"}
@@ -140,6 +146,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(result["result"], "DIAGNOSTICS_PUBLISHED")
         self.assertNotIn("hidden", repr(result))
         self.release.publish.assert_called_once_with(op.APPROVED_SHA)
+        self.stage.assert_called_once_with(self.release, self.source, op.APPROVED_SHA, self.old)
         self.assertTrue((self.private / "publish-attempted").exists())
 
     def test_already_published_no_restart(self):
@@ -152,7 +159,14 @@ class PublishTests(unittest.TestCase):
         with self.assertRaisesRegex(op.Hold, "UNEXPECTED_BACKEND_DIFF"):
             self.publish()
         self.release.publish.assert_not_called()
-        self.release.stage.assert_not_called()
+        self.stage.assert_not_called()
+
+    def test_unverified_preexisting_stage_refused(self):
+        self.target.mkdir()
+        with self.assertRaisesRegex(op.Hold, "PREEXISTING_STAGE"):
+            self.publish()
+        self.stage.assert_not_called()
+        self.release.publish.assert_not_called()
 
     def test_previous_attempt_never_repeated(self):
         (self.private / "publish-attempted").touch()
@@ -197,6 +211,92 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("financial-horizon-commander", service)
         self.assertEqual(op.CLAIMS.parent, op.QUEUE)
         self.assertNotEqual(op.CLAIMS, op.PRIVATE)
+
+
+class OfflineStageTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.site = self.root / "site-packages"
+        self.site.mkdir(mode=0o755)
+        self.file = self.site / "sample.py"
+        self.file.write_text("answer=42\n")
+        self.file.chmod(0o644)
+
+    def test_tree_hash_and_copy(self):
+        first = op.dependency_manifest(self.site)
+        self.assertEqual(first["sample.py"], hashlib.sha256(self.file.read_bytes()).hexdigest())
+        self.file.write_text("answer=43\n")
+        self.assertNotEqual(first, op.dependency_manifest(self.site))
+
+    def test_tree_rejects_symlink_hardlink_and_writable(self):
+        link = self.site / "link"
+        link.symlink_to(self.file)
+        with self.assertRaisesRegex(op.Hold, "DEPENDENCY_TREE_UNTRUSTED"):
+            op.dependency_manifest(self.site)
+        link.unlink()
+        os.link(self.file, link)
+        with self.assertRaisesRegex(op.Hold, "DEPENDENCY_TREE_UNTRUSTED"):
+            op.dependency_manifest(self.site)
+        link.unlink()
+        self.file.chmod(0o666)
+        with self.assertRaisesRegex(op.Hold, "DEPENDENCY_TREE_UNTRUSTED"):
+            op.dependency_manifest(self.site)
+
+    def test_external_pth_and_editable_refused(self):
+        pointer = self.site / "bad.pth"
+        pointer.write_text("/outside\n")
+        with self.assertRaisesRegex(op.Hold, "DEPENDENCY_OLD_PATH_REFERENCE"):
+            op.dependency_manifest(self.site)
+        pointer.unlink()
+        pointer = self.site / "editable.egg-link"
+        pointer.write_text("private\n")
+        with self.assertRaisesRegex(op.Hold, "EDITABLE_DEPENDENCY_REFUSED"):
+            op.dependency_manifest(self.site)
+
+    def test_stage_real_fresh_venv_no_network(self):
+        old = self.root / ("a" * 40)
+        target = self.root / op.APPROVED_SHA
+        repo = self.root / "repo"
+        for root, version in ((old, "old"), (repo, "new")):
+            backend = root / "backend"
+            (backend / "fh_auth").mkdir(parents=True)
+            for name in ("app.py", "exchange.py"):
+                (backend / "fh_auth" / name).write_text(version + "\n")
+            for name in ("requirements.txt", "requirements-finance.txt"):
+                (backend / name).write_text("sample==1.0\n")
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", "--copies",
+                        str(old / ".finance-venv")], check=True)
+        def checked(args, *, cwd=None, env=None, as_user=False, timeout=30, code=""):
+            return subprocess.check_output(args, cwd=cwd, env=env, timeout=timeout)
+        def sources(root):
+            return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in root.rglob("*") if p.is_file()}
+        source = SimpleNamespace(
+            REPO=repo, checked=checked, source_files=sources,
+            verified_staged_python=lambda root: root / ".finance-venv/bin/python",
+            python_env=lambda root: {"PATH": op.SAFE_PATH},
+            grant_staged_service_read_access=Mock(), check_staged_import=Mock())
+        site, _ = op.venv_info(source, old, as_user=True)
+        (site / "sample.py").write_text("answer=42\n")
+        dist = site / "sample-1.0.dist-info"
+        dist.mkdir()
+        (dist / "METADATA").write_text("Metadata-Version: 2.1\nName: sample\nVersion: 1.0\n")
+        first = op.dependency_manifest(site)
+        release = Mock()
+        release.preflight.return_value = old
+        release.release.return_value = target
+        op.stage_from_live(release, source, op.APPROVED_SHA, old)
+        new_site, info = op.venv_info(source, target, as_user=True)
+        self.assertEqual(info["packages"], [["sample", "1.0"]])
+        self.assertEqual(op.dependency_manifest(new_site), first)
+        self.assertEqual(op.dependency_manifest(site), first)
+        self.assertEqual(subprocess.check_output(
+            [str(target / ".finance-venv/bin/python"), "-I", "-B", "-c",
+             "import sample; print(sample.answer)"]), b"42\n")
+        self.assertEqual(sources(target / "backend"), sources(repo / "backend"))
+        source.check_staged_import.assert_called_once()
 
 
 if __name__ == "__main__":
