@@ -86,6 +86,20 @@ class MarkerTests(unittest.TestCase):
                     returncode=1, stdout=stdout, stderr=b"")):
                 self.assertEqual(op.run(["journalctl"], empty_journal_ok=True), "")
 
+    def test_helper_error_code_only(self):
+        known = type("NoGo", (Exception,), {"__module__": "fh_finance_auth_source_rollout"})
+        self.assertEqual(op.failure_reason(known("RELEASE_MAIN_CI_NOT_SUCCESSFUL")),
+                         "RELEASE_MAIN_CI_NOT_SUCCESSFUL")
+        self.assertEqual(op.failure_reason(known("SECRET_FROM_PROVIDER")),
+                         "HELPER_FAILURE_UNCLASSIFIED")
+        self.assertEqual(op.failure_reason(RuntimeError("RELEASE_MAIN_CI_NOT_SUCCESSFUL")),
+                         "OPERATION_FAILED")
+
+    def test_os_error_only_errno(self):
+        self.assertEqual(op.failure_reason(PermissionError(13, "private data")),
+                         "OS_EACCES")
+        self.assertEqual(op.failure_reason(OSError(30, "private data")), "OS_EROFS")
+
     def test_journal_permission_error_not_hidden(self):
         with patch.object(op.subprocess, "run", return_value=SimpleNamespace(
                 returncode=1, stdout=b"", stderr=b"access denied")):
@@ -163,6 +177,17 @@ class PublishTests(unittest.TestCase):
         with self.assertRaisesRegex(op.Hold, "PREVIOUS_PUBLISH"):
             self.publish()
         self.release.publish.assert_called_once()
+
+    def test_status_uses_no_oauth_start_budget(self):
+        with patch.object(op, "helpers", return_value=(self.release, self.source, self.oauth)), patch.object(op, "PRIVATE", self.private):
+            result = op.perform("status")
+        self.assertEqual(result["backend_sha"], self.old.name)
+        self.assertEqual(result["link_routes_verified"], "NOT_RUN")
+        self.assertFalse(result["previous_publish_attempt"])
+        self.assertFalse(result["staged_release_exists"])
+        self.oauth.link_routes_baseline.assert_called_once()
+        self.oauth.verify_link_routes.assert_not_called()
+        self.release.publish.assert_not_called()
 
     def test_units_do_not_run_writable_source(self):
         service, watcher = op.unit_text()
