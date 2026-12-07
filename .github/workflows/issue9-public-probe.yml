@@ -1,133 +1,53 @@
-name: Issue 9 public OAuth acceptance probe
+name: Issue 9 production health after operator HOLD
 on:
   push:
     branches: [qa/issue-9-public-probe-20261205]
-permissions:
-  contents: read
+permissions: {}
 jobs:
-  public-browser:
-    runs-on: ubuntu-24.04
-    container:
-      image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe
-      options: --ipc=host
-    timeout-minutes: 18
+  public-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 9816e7ec6e7fe706a12b37c4998b17b57eb95719
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - run: npm ci
-      - name: Confirm deployed exact SHA before real-browser public UI smoke
-        env:
-          EXPECTED_SHA: 9816e7ec6e7fe706a12b37c4998b17b57eb95719
+      - name: Read public version and verify unauthenticated guards
         run: |
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          const base='https://fin-horizon.mikemoore.top';
-          const expected=process.env.EXPECTED_SHA;
-          const previous='9ff3d9a2c8811b26ed9d61f1ec16fe55ac4dc139';
-          let found=false;
-          for(let n=0;n<36;n++){
-            let release;
-            try {
-              const res=await fetch(base+'/__release.json',{
-                cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)
-              });
-              if(res.ok) release=await res.json();
-            } catch {}
-            if(release){
-              assert.equal(release.repository,'MikeMoore1337/financial-horizon');
-              if(release.source_sha===expected){found=true;break;}
-              assert.equal(release.source_sha,previous,'Unrelated live release; no acceptance against wrong SHA');
-            }
-            if(n<35)await new Promise(resolve=>setTimeout(resolve,20000));
-          }
-          assert.ok(found,'Exact production release not yet observed');
-          console.log('PUBLIC_RELEASE_EXACT_SHA=PASS');
-          console.log('PUBLIC_RELEASE_SHA='+expected);
-          JS
-      - name: Actual production Chromium and WebKit without credentials or network mocks
-        env:
-          EXPECTED_SHA: 9816e7ec6e7fe706a12b37c4998b17b57eb95719
-        run: |
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import {chromium,webkit} from 'playwright';
-          const base='https://fin-horizon.mikemoore.top';
-          const ids=['google','yandex','vk','telegram'];
-          for(const [name,engine,settings] of [
-            ['CHROMIUM',chromium,{viewport:{width:1440,height:900}}],
-            ['WEBKIT_390',webkit,{viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:3}],
-            ['WEBKIT_393',webkit,{viewport:{width:393,height:852},isMobile:true,hasTouch:true}]
-          ]){
-            let browser,phase='launch',metrics={};
-            try{
-              browser=await engine.launch({headless:true});
-              const context=await browser.newContext(settings);
-              const page=await context.newPage();
-              const errors=[];
-              page.on('pageerror',()=>errors.push(true));
-              phase='navigation';
-              const response=await page.goto(base+'/account.html',{waitUntil:'domcontentloaded',timeout:30000});
-              metrics.http=response.status();
-              assert.equal(metrics.http,200);
-              phase='providers-visible';
-              await page.locator('#oauth-login').waitFor({state:'visible',timeout:20000});
-              const anchors=page.locator('.oauth-provider-link');
-              await page.waitForFunction(()=>document.querySelectorAll('.oauth-provider-link').length===4);
-              phase='provider-list';
-              const actual=await anchors.evaluateAll(nodes=>nodes.map(n=>({
-                href:n.getAttribute('href'),
-                text:n.textContent,
-                visible:!!(n.offsetWidth||n.offsetHeight||n.getClientRects().length)
-              })));
-              metrics.provider_count=actual.length;
-              metrics.visible_providers=actual.filter(x=>x.visible).length;
-              assert.deepEqual(actual.map(x=>x.href),ids.map(id=>'./api/auth/oauth/'+id+'/start'));
-              assert.ok(actual.every(x=>x.visible));
-              assert.deepEqual(actual.map(x=>x.text),['Войти через Google›','Войти через Яндекс ID›','Войти через VK ID›','Войти через Telegram›']);
-              phase='icons';
-              await page.waitForFunction(()=>[...document.querySelectorAll('.oauth-provider-icon')].length===4&&
-                [...document.querySelectorAll('.oauth-provider-icon')].every(img=>img.complete&&img.naturalWidth>0));
-              phase='link-section';
-              metrics.link_sections=await page.locator('#oauth-link').count();
-              assert.equal(metrics.link_sections,1);
-              assert.ok(await page.locator('#oauth-link').isHidden());
-              phase='session';
-              assert.ok(await page.locator('#session-panel').isHidden());
-              phase='email-form';
-              assert.ok(await page.locator('#auth-form').isVisible());
-              phase='guest-link';
-              const guestLinks=page.locator('a[href="./?guest=1"]');
-              metrics.guest_links=await guestLinks.count();
-              metrics.visible_guest_links=(await Promise.all((await guestLinks.all()).map(link=>link.isVisible()))).filter(Boolean).length;
-              assert.ok(metrics.visible_guest_links>=1);
-              phase='viewport';
-              Object.assign(metrics,await page.evaluate(()=>({scroll_width:document.documentElement.scrollWidth,inner_width:innerWidth})));
-              assert.ok(metrics.scroll_width<=metrics.inner_width);
-              phase='page-errors';
-              metrics.page_errors=errors.length;
-              assert.equal(errors.length,0);
-              phase='release-check';
-              const release=await context.request.get(base+'/__release.json',{headers:{'Cache-Control':'no-store'}});
-              assert.equal(release.status(),200);
-              assert.equal((await release.json()).source_sha,process.env.EXPECTED_SHA);
-              console.log(name+'_PUBLIC_OAUTH_UI=PASS');
-              console.log(name+'_FOUR_ORIGINAL_ICONS=PASS');
-              console.log(name+'_ANONYMOUS_LINK_HIDDEN=PASS');
-              console.log(name+'_GUEST_AND_EMAIL_UI=PASS');
-              await context.close();
-            }catch{
-              console.log(name+'_PUBLIC_OAUTH_UI=FAIL PHASE='+phase+' METRICS='+JSON.stringify(metrics));
-              process.exitCode=1;
-            }finally{
-              if(browser) await browser.close();
-            }
-          }
-          console.log('REAL_EXTERNAL_LOGIN=NOT_RUN');
-          console.log('REAL_AUTHENTICATED_LINKING=NOT_RUN');
-          console.log('FINANCIAL_WRITE=NO');
-          JS
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error
+          BASE="https://fin-horizon.mikemoore.top"
+          EXPECTED="e3a753d29c77537f429f5e08712bff060a192fce"
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          passed=[]
+          def request(path,data=None):
+              headers={"Cache-Control":"no-cache","User-Agent":"FH-issue9-operator-smoke/1.0"}
+              if data is not None:
+                  headers.update({"Origin":BASE,"Content-Type":"application/json"})
+              try:
+                  try: response=opener.open(urllib.request.Request(BASE+path,data=data,headers=headers),timeout=10)
+                  except urllib.error.HTTPError as error: response=error
+                  with response:
+                      body=response.read(32768)
+                      try: obj=json.loads(body)
+                      except (ValueError,TypeError): obj={}
+                      return response.status,obj
+              except OSError:
+                  return 0,{}
+          def check(label,status,want,extra=True):
+              ok=status==want and extra
+              passed.append(ok)
+              print(label+"="+("PASS" if ok else "FAIL")+" HTTP="+str(status),flush=True)
+          status,obj=request("/__release.json")
+          check("PUBLIC_STATIC_SHA",status,200,isinstance(obj,dict) and obj.get("source_sha")==EXPECTED)
+          status,obj=request("/api/auth/providers")
+          ids=obj.get("providers") if isinstance(obj,dict) else None
+          check("PUBLIC_PROVIDERS",status,200,isinstance(ids,list) and len(ids)==4 and set(ids)=={"google","yandex","vk","telegram"} and obj.get("enabled") is True)
+          status,obj=request("/api/auth/email/me")
+          check("PUBLIC_ANONYMOUS_SESSION",status,200,isinstance(obj,dict) and obj.get("authenticated") is False and obj.get("user") is None)
+          status,_=request("/api/auth/oauth/telegram/link/start",b'{"confirm":true}')
+          check("TELEGRAM_ANONYMOUS_LINK_DENY",status,401)
+          status,_=request("/api/finance/v1/state")
+          check("FINANCE_ANONYMOUS_DENY",status,401)
+          print("REAL_TELEGRAM_LOGIN=NOT_RUN")
+          print("FINANCIAL_WRITE=NO")
+          raise SystemExit(0 if all(passed) else 1)
+          PY
