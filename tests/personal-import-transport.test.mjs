@@ -116,6 +116,8 @@ test('no attempt to POST commit after foreign batch, unconfirmed stage or server
     reply({status:'UNVERIFIED_MANIFEST_STAGED',batch_id:BATCH,
       record_count:prepared.preview.recordCount+1,financial_write:false},202),
     reply({status:'error',code:'stale_revision'},412),
+    reply({status:'error',code:'conflict'},409),
+    reply({status:'error',code:'server_error'},500),
   ]) {
     let calls=0;
     await assert.rejects(executeConfirmedPersonalImportCandidate({
@@ -139,6 +141,21 @@ test('ambiguous commit and failed server restore preserve local original and for
     },
   }),/IMPORT_HOLD:/);
   assert.equal(calls,2);
+  // A timeout or HTTP 500 after dispatch is also ambiguous. Never retry.
+  for(const failure of ['timeout','500']){
+    calls=0;
+    await assert.rejects(executeConfirmedPersonalImportCandidate({
+      prepared,verifiedActorUserId:USER,currentLocalSnapshotMatches:true,
+      explicitFinalConsent:true,signal:req(),fetchImpl:async()=>{
+        calls++;
+        if(calls===1)return reply({status:'UNVERIFIED_MANIFEST_STAGED',batch_id:BATCH,
+          record_count:prepared.preview.recordCount,financial_write:false},202);
+        if(failure==='timeout')throw new DOMException('Synthetic timeout','TimeoutError');
+        return reply({status:'error',code:'server_error'},500);
+      },
+    }),/IMPORT_HOLD:/);
+    assert.equal(calls,2);
+  }
   // Even a misleading successful receipt is rejected if exact original
   // bytes are not retrievable from the authenticated owner profile.
   calls=0;
@@ -240,6 +257,8 @@ test('planner merge confirms actual readback, all projected fields and existing 
   const account = {id:'11111111-1111-4111-8111-111111111111',kind:'account',entity_revision:1,
     data:{name:'Existing synthetic account',type:'bank',currency:'RUB',
       opening_minor:500,balance_minor:500,reserved_minor:0,available_minor:500,archived_at:null}};
+  const goal={id:'33333333-3333-4333-8333-333333333333',kind:'goal',entity_revision:1,
+    data:{account_id:account.id,saved_minor:0,event_log:[]}};
   const row={id:'synthetic-one',title:'Safe imported expense',kind:'expense',
     amountCents:12345,date:'2026-11-01',recurrence:'once'};
   const added={id:'22222222-2222-4222-8222-222222222222',kind:'obligation',entity_revision:1,
@@ -252,7 +271,7 @@ test('planner merge confirms actual readback, all projected fields and existing 
     actor:USER,origin:ORIGIN,profileId:PROFILE,etag:ETAG,revision:3,
     preview:{status:'MERGE_PREVIEW_ONLY',sourceSha256:'c'.repeat(64),recordCount:1},
     snapshot:{entries:[row],loans:[],settlements:[],loanPayments:[]},
-    serverEntities:[account],mergeCounts:{add:addCounts,link:linkCounts},
+    serverEntities:[account,goal],mergeCounts:{add:addCounts,link:linkCounts},
     payload:{manifest:{schema_version:2,explicit_guest_transfer:false,
       rows:[{record_type:'entries',source_record_id:row.id,decision:'add'}]},
       source_canonical_json:original},
@@ -261,7 +280,9 @@ test('planner merge confirms actual readback, all projected fields and existing 
     source_sha256:prepared.preview.sourceSha256,source_original_preserved:true,
     cash_postings_created:0,created_counts:addCounts,linked_counts:linkCounts};
   const testResponse=async changed=>{
-    const entities=changed?[account,{...added,data:{...added.data,amount_minor:12346}}]:[account,added];
+    const entities=[account,
+      changed==='goal'?{...goal,data:{...goal.data,saved_minor:1}}:goal,
+      changed==='amount'?{...added,data:{...added.data,amount_minor:12346}}:added];
     const replies=[
       reply(commit,201),
       new Response(original,{status:200,headers:{'Content-Type':'application/json'}}),
@@ -282,6 +303,7 @@ test('planner merge confirms actual readback, all projected fields and existing 
       '/api/finance/v1/import/commit','/api/finance/v1/import/restore','/api/finance/v1/state',
     ]);
   };
-  await testResponse(false);
-  await testResponse(true);
+  await testResponse(null);
+  await testResponse('amount');
+  await testResponse('goal');
 });

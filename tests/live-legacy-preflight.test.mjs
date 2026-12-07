@@ -258,6 +258,8 @@ test('populated profile yields a verified read-only inventory, never an import c
     {id:'11111111-1111-4111-8111-111111111111',kind:'account',entity_revision:5,data:{}},
     {id:'22222222-2222-4222-8222-222222222222',kind:'obligation',entity_revision:1,data:{}},
     {id:'33333333-3333-4333-8333-333333333333',kind:'reserve',entity_revision:1,data:{}},
+    {id:'55555555-5555-4555-8555-555555555555',kind:'goal',entity_revision:1,
+      data:{account_id:'11111111-1111-4111-8111-111111111111',saved_minor:0,event_log:[]}},
   ];
   const calls=[];
   const fetchImpl=async (url,init)=>{
@@ -277,6 +279,7 @@ test('populated profile yields a verified read-only inventory, never an import c
   assert.equal(prepared.serverCounts.account,1);
   assert.equal(prepared.serverCounts.obligation,1);
   assert.equal(prepared.serverCounts.reserve,1);
+  assert.equal(prepared.serverCounts.goal,1);
   assert.equal(prepared.comparison.status,'NEEDS_OWNER_DECISIONS');
   assert.equal(prepared.comparison.groups.entries.local.length,source.entries.length);
   assert.deepEqual(prepared.comparison.groups.entries.serverIds,[entities[1].id]);

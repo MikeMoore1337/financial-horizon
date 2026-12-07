@@ -363,6 +363,44 @@ def _import_metadata_counts(engine, scope):
                      for table in ("import_batches", "import_record_map"))
 
 
+def test_existing_zero_funded_goal_requires_merge_and_is_preserved(context):
+    from backend.finance_db.tests.test_goal_candidate import create_goal
+    engine, scope = context
+    aid, _ = add_account(engine, scope, opening=0)
+    gid, _ = create_goal(engine, scope, aid)
+    before = get_finance_snapshot(engine, scope=scope)
+    by_id = {row["id"]: row for row in before.body["entities"]}
+    assert by_id[aid]["entity_revision"] == 1
+    assert by_id[gid]["kind"] == "goal"
+    assert by_id[gid]["data"]["saved_minor"] == 0
+    source = original()
+    raw = canonical(source)
+    revision = before.body["revision"]
+    shortcut = manifest_for(scope, source, raw, expected_server_revision=revision,
+                            preserve_zero_account_id=aid, confirm_preserve_zero_account=True)
+    metadata = _import_metadata_counts(engine, scope)
+    with pytest.raises(FinanceCommandError) as error:
+        stage_import_manifest_candidate(engine, scope=scope, manifest=shortcut)
+    assert error.value.status == 409
+    unchanged = get_finance_snapshot(engine, scope=scope)
+    assert unchanged.etag == before.etag and unchanged.body["entities"] == before.body["entities"]
+    assert _import_metadata_counts(engine, scope) == metadata
+
+    manifest = manifest_for(scope, source, raw, schema_version=2, expected_server_revision=revision)
+    for row in manifest["rows"]:
+        row["decision"] = "add"
+    done = atomic_verified_legacy_merge_candidate(engine, scope=scope, manifest=manifest,
+                                                  source_canonical_json=raw)
+    assert done["revision"] == revision + 1 and done["cash_postings_created"] == 0
+    after = get_finance_snapshot(engine, scope=scope)
+    after_by_id = {row["id"]: row for row in after.body["entities"]}
+    assert all(after_by_id[key] == value for key, value in by_id.items())
+    assert len(after_by_id) == len(by_id) + len(manifest["rows"])
+    assert restore_original_legacy_source_candidate(
+        engine, scope=scope, batch_id=done["batch_id"], source_sha256=manifest["source_sha256"]
+    ) == raw
+
+
 def test_atomic_merge_failure_leaves_no_staged_batch_or_new_financial_rows(context):
     engine, scope = context
     _, raw, manifest, _ = _previous_import_and_merge(engine, scope)
