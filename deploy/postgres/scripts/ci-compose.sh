@@ -5,6 +5,8 @@ if [ "$GITHUB_ACTIONS" != "true" ] || [ "$FH_FINANCE_CI_ALLOW_BOOTSTRAP" != "yes
   echo "Compose smoke is restricted to synthetic GitHub Actions runner" >&2
   exit 1
 fi
+# Run the root-private source regression before creating any CI secrets.
+bash deploy/postgres/scripts/ci-migrator-permissions.sh
 umask 077
 export FH_FINANCE_SECRETS_DIR
 FH_FINANCE_SECRETS_DIR="$(mktemp -d)"
