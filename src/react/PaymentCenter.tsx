@@ -105,17 +105,24 @@ function PaymentMethodAction({
     } catch {
       return <span className="small-hint">Ссылка недоступна. Проверьте способ оплаты.</span>;
     }
+    const destinationId = 'fh-center-destination-' + qrContentId;
     return (
-      <a
-        className="button-secondary fh-center-action"
-        href={url.href}
-        target="_blank"
-        rel="noopener noreferrer"
-        referrerPolicy="no-referrer"
-        aria-label={method.type === 'sbp_link' ? 'Перейти к оплате СБП' : 'Открыть личный кабинет'}
-      >
-        {method.type === 'sbp_link' ? 'Перейти к оплате' : 'Открыть ЛК'}
-      </a>
+      <span className="fh-center-link">
+        <a
+          className="button-secondary fh-center-action"
+          href={url.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          referrerPolicy="no-referrer"
+          aria-label={method.type === 'sbp_link' ? 'Перейти к оплате СБП' : 'Открыть личный кабинет'}
+          aria-describedby={destinationId}
+        >
+          {method.type === 'sbp_link' ? 'Перейти к оплате' : 'Открыть ЛК'}
+        </a>
+        <span id={destinationId} className="small-hint fh-center-link-destination">
+          {url.hostname}
+        </span>
+      </span>
     );
   }
   if (method.type === 'qr_image') {
