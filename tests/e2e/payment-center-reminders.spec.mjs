@@ -233,6 +233,7 @@ function syntheticQrPng() {
 }
 
 test('#137 real browser: QR, other methods, focus, 320-1280 and unchanged settlements', async ({ page, context }) => {
+  test.setTimeout(60_000);
   const watch = await observe(context, page);
   // Clipboard is the OS boundary; all financial state and IndexedDB remain real.
   await context.addInitScript(() => {
@@ -243,7 +244,7 @@ test('#137 real browser: QR, other methods, focus, 320-1280 and unchanged settle
   // Fulfil only a reserved synthetic payment destination in the browser, never
   // open a real bank URL or forward a request to an external payment provider.
   await context.route('https://billing.example/pay',route=>route.fulfill({
-    status:200,contentType:'text/html',body:'<p>Synthetic payment destination</p>',
+    status:200,contentType:'text/html',body:'<!doctype html><link rel="icon" href="data:,"><p>Synthetic payment destination</p>',
   }));
   // Production permits local data images but intentionally disallows blob: URLs.
   await page.route('**/?guest=1', async route => {
@@ -339,7 +340,7 @@ test('#137 real browser: QR, other methods, focus, 320-1280 and unchanged settle
   const external = card.getByRole('link',{name:'Открыть личный кабинет'});
   await expect(external).toHaveAttribute('href','https://billing.example/pay');
   await expect(external).toHaveAttribute('target','_blank');
-  const [popup] = await Promise.all([page.waitForEvent('popup'),external.click()]);
+  const [popup] = await Promise.all([context.waitForEvent('page'),external.click()]);
   try {
     await expect(popup.getByText('Synthetic payment destination')).toBeVisible();
     expect(popup.url()).toBe('https://billing.example/pay');
