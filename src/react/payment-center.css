@@ -24,6 +24,8 @@
 .fh-center-amount{font-size:16px;font-weight:790;white-space:nowrap}
 .fh-center-actions{display:flex;justify-content:flex-end;gap:7px;flex-wrap:wrap;align-items:center}
 .fh-center-action{min-height:44px;white-space:normal;text-align:center;font-size:12px;padding:6px 12px;border-radius:11px;text-decoration:none}
+.fh-center-link{display:grid;gap:3px;min-width:0;max-width:100%;text-align:center}
+.fh-center-link-destination{min-width:0;overflow-wrap:anywhere;line-height:1.3}
 .fh-center-qr{display:grid;gap:9px;justify-items:end;min-width:0;max-width:100%}
 .fh-center-qr-content{width:min(350px,100%);max-width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;text-align:center;background:var(--surface)}
 .fh-center-qr-content img{display:block;width:min(100%,320px);height:auto;max-height:340px;object-fit:contain;margin:8px auto}
