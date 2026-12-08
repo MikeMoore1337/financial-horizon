@@ -95,6 +95,10 @@ describe('#40 approved payment center', () => {
     const link = screen.getByRole('link', { name: 'Открыть личный кабинет' });
     expect(link.getAttribute('rel')).toContain('noreferrer');
     expect(link.getAttribute('href')).toBe('https://billing.example/pay');
+    const destination = screen.getByText('billing.example');
+    expect(destination.id).toBe(link.getAttribute('aria-describedby'));
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
     expect(pay).not.toHaveBeenCalled();
   });
   it('toggles 1/3/7 reminders through owner save callback without requesting push', async () => {
@@ -140,6 +144,8 @@ describe('#40 approved payment center', () => {
     expect(
       within(viewer).getByRole('link', { name: 'Перейти к оплате СБП' }).getAttribute('rel'),
     ).toContain('noreferrer');
+    const sbp = within(viewer).getByRole('link', { name: 'Перейти к оплате СБП' });
+    expect(within(viewer).getByText('qr.nspk.ru').id).toBe(sbp.getAttribute('aria-describedby'));
     const copy = within(viewer).getByRole('button', { name: 'Скопировать реквизиты' });
     expect(copy.getAttribute('data-method-id')).toBe('requisites');
     const close = screen.getByRole('button', { name: 'Закрыть QR' });
