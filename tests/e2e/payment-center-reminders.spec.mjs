@@ -234,6 +234,17 @@ function syntheticQrPng() {
 
 test('#137 real browser: QR, other methods, focus, 320-1280 and unchanged settlements', async ({ page, context }) => {
   const watch = await observe(context, page);
+  // Clipboard is the OS boundary; all financial state and IndexedDB remain real.
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText:async value=>{window.__fh135Copied=value;},
+    }});
+  });
+  // Fulfil only a reserved synthetic payment destination in the browser, never
+  // open a real bank URL or forward a request to an external payment provider.
+  await context.route('https://billing.example/pay',route=>route.fulfill({
+    status:200,contentType:'text/html',body:'<p>Synthetic payment destination</p>',
+  }));
   // Production permits local data images but intentionally disallows blob: URLs.
   await page.route('**/?guest=1', async route => {
     const response = await route.fetch();
@@ -265,6 +276,11 @@ test('#137 real browser: QR, other methods, focus, 320-1280 and unchanged settle
   await form.locator('[name="value"]').fill('ООО Пример, счёт 40817810000000000001');
   await form.locator('button[type="submit"]').click();
   await expect.poll(async () => (await scopedState(page, 'state')).entries[0].paymentMethods.length).toBe(3);
+  await form.locator('[name="type"]').selectOption('payment_url');
+  await form.locator('[name="label"]').fill('Синтетический личный кабинет');
+  await form.locator('[name="value"]').fill('https://billing.example/pay');
+  await form.locator('button[type="submit"]').click();
+  await expect.poll(async () => (await scopedState(page, 'state')).entries[0].paymentMethods.length).toBe(4);
   await page.locator('#payment-methods-dialog [data-action="close-payment-methods"]').first().click();
   await page.locator('#entry-form button[value="cancel"]').first().click();
   await openDue(page);
@@ -282,6 +298,8 @@ test('#137 real browser: QR, other methods, focus, 320-1280 and unchanged settle
     await expect(viewer.getByRole('link', { name: 'Перейти к оплате СБП' }))
       .toHaveAttribute('rel', /noreferrer/);
     await expect(viewer.getByRole('button', { name: 'Скопировать реквизиты' })).toBeVisible();
+    await expect(viewer.getByText('qr.nspk.ru',{exact:true})).toBeVisible();
+    await expect(viewer.getByText('billing.example',{exact:true})).toBeVisible();
     await expect(viewer.getByRole('button', { name: 'Закрыть QR' })).toBeFocused();
     const axe = await new AxeBuilder({ page })
       .include('.fh-center')
@@ -305,13 +323,30 @@ test('#137 real browser: QR, other methods, focus, 320-1280 and unchanged settle
     await page.keyboard.press('Escape');
     await expect(viewer).toHaveCount(0);
     await expect(trigger).toBeFocused();
-    await payment.getByText('Другие способы оплаты (2)').click();
+    await payment.getByText('Другие способы оплаты (3)').click();
     await expect(payment.getByRole('link', { name: 'Перейти к оплате СБП' })).toBeVisible();
     await expect(payment.getByRole('button', { name: 'Изменить' })).toHaveAttribute('data-action', 'edit-entry');
   }
-  const state = await scopedState(page, 'state');
-  expect(state.entries).toHaveLength(1);
-  expect(state.entries[0].paymentMethods).toHaveLength(3);
-  expect(state.settlements).toHaveLength(0); // External actions never mark payment as confirmed.
-  watch.assertClean();
+  const before = await scopedState(page, 'state');
+  expect(before.entries).toHaveLength(1);
+  expect(before.entries[0].paymentMethods).toHaveLength(4);
+  expect(before.settlements).toHaveLength(0);
+  watch.assertClean(); // No external traffic before an explicit user action.
+  await card.getByRole('button',{name:'Скопировать реквизиты'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__fh135Copied))
+    .toBe('ООО Пример, счёт 40817810000000000001');
+  expect(await scopedState(page,'state')).toEqual(before);
+  const external = card.getByRole('link',{name:'Открыть личный кабинет'});
+  await expect(external).toHaveAttribute('href','https://billing.example/pay');
+  await expect(external).toHaveAttribute('target','_blank');
+  const [popup] = await Promise.all([page.waitForEvent('popup'),external.click()]);
+  try {
+    await expect(popup.getByText('Synthetic payment destination')).toBeVisible();
+    expect(popup.url()).toBe('https://billing.example/pay');
+    expect(await popup.evaluate(()=>window.opener===null)).toBe(true);
+  } finally {await popup.close();}
+  expect(await scopedState(page,'state')).toEqual(before);
+  expect(watch.unplanned).toEqual(['https://billing.example']);
+  expect(watch.exceptions).toEqual([]);
+  expect(watch.consoleErrors).toEqual([]);
 });
