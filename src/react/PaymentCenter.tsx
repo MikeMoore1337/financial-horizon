@@ -114,7 +114,9 @@ function PaymentMethodAction({
           target="_blank"
           rel="noopener noreferrer"
           referrerPolicy="no-referrer"
-          aria-label={method.type === 'sbp_link' ? 'Перейти к оплате СБП' : 'Открыть личный кабинет'}
+          aria-label={
+            method.type === 'sbp_link' ? 'Перейти к оплате СБП' : 'Открыть личный кабинет'
+          }
           aria-describedby={destinationId}
         >
           {method.type === 'sbp_link' ? 'Перейти к оплате' : 'Открыть ЛК'}
