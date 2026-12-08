@@ -18,8 +18,8 @@ const STRONG_ETAG = /^"[^"\r\n]{1,254}"$/;
 const USER = /^[a-f0-9]{32}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const COUNT_KINDS = ['entries','loans','settlements','loanPayments'];
-const BUDGET_KINDS = ['budget_category', 'budget_rule', 'budget_assignment'];
-const SERVER_KINDS = [...['account', 'obligation', 'loan', 'reserve', 'transaction', 'settlement', 'loan_payment'], ...BUDGET_KINDS];
+const PRESERVED_KINDS = ['budget_category', 'budget_rule', 'budget_assignment', 'goal'];
+const SERVER_KINDS = [...['account', 'obligation', 'loan', 'reserve', 'transaction', 'settlement', 'loan_payment'], ...PRESERVED_KINDS];
 
 function matchingCounts(actual, expected) {
   return actual && expected && typeof actual === 'object' && !Array.isArray(actual) &&
@@ -387,7 +387,7 @@ async function verifyCommittedPlannerMerge(prepared,committed,fetchImpl,origin,s
   const allowedKinds=new Set(Object.values(serverKind));
   for(const [id,prior] of before){
     const current=after.get(id);
-    if(!current||((allowedKinds.has(prior.kind)||BUDGET_KINDS.includes(prior.kind))&&!sameFinancialJSON(prior,current)))
+    if(!current||((allowedKinds.has(prior.kind)||PRESERVED_KINDS.includes(prior.kind))&&!sameFinancialJSON(prior,current)))
       hold('Существующая серверная финансовая запись изменилась');
   }
   const available=new Map(state.entities.filter(entity=>

@@ -961,7 +961,7 @@ async function prepareCloudImport(password){
     ', обязательств '+prepared.serverCounts.obligation+', кредитов '+prepared.serverCounts.loan+
     ', резервов '+prepared.serverCounts.reserve+', операций '+prepared.serverCounts.transaction+
     ', фактических оплат '+prepared.serverCounts.settlement+
-    ', платежей по кредитам '+prepared.serverCounts.loan_payment+
+    ', платежей по кредитам '+prepared.serverCounts.loan_payment+', целей '+prepared.serverCounts.goal+
     '. Возможных совпадений: '+prepared.comparison.candidatePairs+
     '. Сходство не доказывает дубль. Выберите действие для каждой записи; данные пока не изменены.' : '')+
    (prepared.preservedZeroAccountId ? ' Существующий счёт «'+
@@ -1270,7 +1270,7 @@ async function prepareCloudMergeReview(){
    (reviewed.bankCounts?'. Счета: добавить '+reviewed.bankCounts.accountsAdded+', связать '+reviewed.bankCounts.accountsLinked+
     '; банковские операции: добавить '+reviewed.bankCounts.operationsAdded+', связать '+reviewed.bankCounts.operationsLinked+
     '; проводок '+reviewed.bankCounts.postings:'')+
-   '. Все существующие серверные счета, резервы и операции сохраняются. '+
+   '. Все существующие серверные счета, резервы, операции и цели сохраняются. '+
    'Исходная копия сохраняется целиком; дополнительные поля из неё могут быть доступны только в архиве. Сервер повторно проверит связи и ревизию до записи. Пока ничего не отправлено.';
   $('#cloud-import-final-consent').closest('label').hidden=false;
   $('#cloud-import-final-consent').checked=false;

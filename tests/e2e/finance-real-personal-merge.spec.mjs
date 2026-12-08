@@ -46,6 +46,15 @@ test('#69 real browser and PostgreSQL: review precedes a deduplicated merge',asy
   base_revision:before.body.revision,action:'account.create',expected_entity_revisions:{},
   payload:{id:accountId,name:'Synthetic kept account',kind:'bank',currency:'RUB',opening_minor:12345}}});
  expect(account.status()).toBe(201);
+ const goalId=randomUUID(),goalMutation=randomUUID(),goalBefore=await snapshot(context.request);
+ const goalAccount=goalBefore.body.entities.find(row=>row.id===accountId);
+ const goal=await context.request.post('/api/finance/v2/commands',{headers:{Origin:origin,
+  'If-Match':goalBefore.etag,'Idempotency-Key':goalMutation},data:{schema_version:2,client_mutation_id:goalMutation,
+  base_revision:goalBefore.body.revision,action:'goal.append',expected_entity_revisions:{[accountId]:goalAccount.entity_revision},
+  payload:{goal_id:goalId,account_id:accountId,event:{id:goalMutation,type:'create',on:'2026-01-01',
+   title:'Synthetic kept goal',category:'other',targetCents:120000,targetDate:'2027-01-01',
+   openingCents:0,monthlyCents:null,plannedFunding:'virtual'}}}});
+ expect(goal.status()).toBe(201);
  await addEntry(page,'Synthetic new obligation',{amount:'89.31'});
  const localBefore=await scopedState(page,'account-state-v2:'+owner.id);
  before=await snapshot(context.request);
@@ -62,6 +71,7 @@ test('#69 real browser and PostgreSQL: review precedes a deduplicated merge',asy
  await page.locator('#password-form [name="password"]').fill('Synthetic-passphrase-2026!');
  await page.locator('#password-form button[type="submit"]').click();
  await expect(page.locator('#cloud-import-heading')).toHaveText('Проверка профилей');
+ await expect(page.locator('#cloud-import-summary')).toContainText('целей 1');
  await page.locator('#cloud-import-comparison summary').first().click();
  const localIds=localBefore.entries.map(row=>row.id);
  await page.locator(`#cloud-import-comparison select[data-source-id="${localIds[0]}"]`).selectOption('link:'+existing.id);
@@ -80,6 +90,8 @@ test('#69 real browser and PostgreSQL: review precedes a deduplicated merge',asy
  expect(after.body.entities).toHaveLength(before.body.entities.length+1);
  expect(after.body.entities.find(row=>row.id===existing.id)).toEqual(existing);
  expect(after.body.entities.find(row=>row.id===accountId).data.balance_minor).toBe(12345);
+ expect(before.body.entities.find(row=>row.id===goalId)?.kind).toBe('goal');
+ expect(after.body.entities.find(row=>row.id===goalId)).toEqual(before.body.entities.find(row=>row.id===goalId));
  expect(await scopedState(page,'account-state-v2:'+owner.id)).toEqual(localBefore);
 });
 

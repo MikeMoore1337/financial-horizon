@@ -3410,3 +3410,149 @@ test('#42 authenticated what-if leaves the verified SQL revision and command que
   expect(errors).toEqual([]);
  }finally{await context.close();}
 });
+
+test('#69 lost response after real SQL commit preserves the local original and encrypted pending outbox', async ({browser}) => {
+  test.setTimeout(120_000);
+  if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();
+  // Use the existing synthetic PostgreSQL fixture and real encrypted queue.
+  // Block the SW only for the existing test-only ES module injection.
+  const context = await browser.newContext({baseURL:ORIGIN, serviceWorkers:'block'});
+  try {
+    await context.route('**/__e2e_138_*.js', route => route.fulfill({
+      status:200, contentType:'text/javascript',
+      body:testModuleSources.get(new URL(route.request().url()).pathname),
+      headers:{'Cache-Control':'no-store'},
+    }));
+    const created = await context.request.post('/__e2e__/personal-session');
+    expect(created.status()).toBe(200);
+    const actor = (await created.json()).user.id;
+    const page = await context.newPage();
+    // Discard the response only after the actual HTTP request returned.
+    // The browser receives a network error, but PostgreSQL has really committed.
+    await page.addInitScript(() => {
+      const nativeFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const response = await nativeFetch(input, init);
+        if (window.__fhDropImportResponse &&
+            String(input).endsWith('/api/finance/v1/import/commit') && init?.method === 'POST') {
+          window.__fhDropImportResponse = false;
+          window.__fhDroppedImport = {
+            httpStatus:response.status, receipt:await response.clone().json(),
+            payload:JSON.parse(init.body), etag:new Headers(init.headers).get('If-Match'),
+          };
+          throw new TypeError('Synthetic lost import response after SQL commit');
+        }
+        return response;
+      };
+    });
+    await page.goto('/?auth=success');
+    await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
+    await addEntry(page, 'Synthetic import after lost response', {amount:'89.31'});
+    const localKey = 'account-state-v2:' + actor;
+    const localBefore = await scopedState(page, localKey);
+    await bootstrap(context);
+    const accountId = randomUUID(), pendingId = randomUUID(), mutation = randomUUID();
+    const empty = await state(context);
+    expect((await submit(context, empty, 'account.create', {
+      id:accountId, name:'Synthetic existing account', kind:'bank', currency:'RUB', opening_minor:12345,
+    })).status()).toBe(201);
+    const before = await state(context);
+    const phrase = 'synthetic import lost response outbox phrase';
+    const helper = await context.newPage();
+    await helper.goto('/__e2e__/ready');
+    const pending = await helper.evaluate(async ({actor, phrase, pendingId, mutation}) => {
+      const {FinanceSyncController} = await import('/__e2e_138_controller__.js');
+      const controller = new FinanceSyncController({verifiedActorUserId:actor, origin:location.origin});
+      try {
+        await controller.createLocal(phrase, true);
+        const opened = await controller.unlock({passphrase:phrase});
+        const queued = await controller.enqueue({
+          schema_version:2, client_mutation_id:mutation, base_revision:opened.cloud.revision,
+          action:'account.create', expected_entity_revisions:{},
+          payload:{id:pendingId, name:'Synthetic undispatched account', kind:'cash', currency:'RUB', opening_minor:500},
+        });
+        const saved = await controller.read();
+        return {queued:queued.status, status:saved.status, epoch:saved.bundleEpoch, outbox:saved.outbox};
+      } finally {controller.close();}
+    }, {actor, phrase, pendingId, mutation});
+    expect(pending).toMatchObject({queued:'QUEUED_ENCRYPTED', status:'PENDING'});
+    expect(pending.outbox).toHaveLength(1);
+    expect(pending.outbox[0]).toMatchObject({mutationId:mutation, status:'pending'});
+    const posts = [];
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'POST' &&
+          (path.startsWith('/api/finance/v1/import/') || /\/api\/finance\/v[12]\/commands$/.test(path))) posts.push(path);
+    });
+    await view(page, 'settings');
+    await page.locator('[data-action="backup"]').click();
+    await page.locator('#password-form [name="password"]').fill('Synthetic-passphrase-2026!');
+    const downloading = page.waitForEvent('download');
+    await page.locator('#password-form button[type="submit"]').click();
+    const backup = await downloading;
+    await page.locator('[data-action="cloud-import"]').click();
+    await page.locator('#cloud-import-file').setInputFiles(await backup.path());
+    await page.locator('#password-form [name="password"]').fill('Synthetic-passphrase-2026!');
+    await page.locator('#password-form button[type="submit"]').click();
+    await expect(page.locator('#cloud-import-heading')).toHaveText('Проверка профилей');
+    await page.locator('#cloud-import-comparison summary').first().click();
+    await page.locator('select[data-merge-kind]').selectOption('add');
+    await page.locator('[data-action="prepare-cloud-merge"]').click();
+    await expect(page.locator('#cloud-import-heading')).toHaveText('Проверьте план переноса');
+    await expect(page.locator('#cloud-import-summary')).toContainText('Добавить: 1, связать с сервером: 0');
+    expect(posts).toEqual([]);
+    expect((await state(context)).body.entities).toEqual(before.body.entities);
+    await page.locator('#cloud-import-final-consent').check();
+    await page.evaluate(() => {window.__fhDropImportResponse = true;});
+    await page.locator('[data-action="confirm-cloud-import"]').click();
+    await expect(page.locator('#cloud-import-summary')).toContainText('Результат переноса неизвестен');
+    await expect(page.locator('[data-action="confirm-cloud-import"]')).toBeDisabled();
+    const lost = await page.evaluate(() => window.__fhDroppedImport);
+    expect(lost.httpStatus).toBe(201);
+    expect(lost.receipt).toMatchObject({status:'COMMITTED', source_original_preserved:true, cash_postings_created:0});
+    expect(posts).toEqual(['/api/finance/v1/import/commit']);
+    const after = await state(context);
+    expect(after.revision).toBe(before.revision + 1);
+    expect(after.body.entities).toHaveLength(before.body.entities.length + 1);
+    expect(entity(after, accountId)).toEqual(entity(before, accountId));
+    expect(after.body.entities.filter(row => row.kind === 'obligation')).toHaveLength(1);
+    expect(after.body.entities.find(row => row.kind === 'obligation').data.amount_minor).toBe(8931);
+    expect(after.body.entities.some(row => row.id === pendingId)).toBe(false);
+    expect(await scopedState(page, localKey)).toEqual(localBefore);
+    await page.reload();
+    await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
+    expect(await scopedState(page, localKey)).toEqual(localBefore);
+    expect(posts).toEqual(['/api/finance/v1/import/commit']);
+    // Explicit synthetic server replay, never an automatic browser retry.
+    const replay = await context.request.post('/api/finance/v1/import/commit', {
+      headers:{Origin:ORIGIN, 'If-Match':lost.etag}, data:lost.payload,
+    });
+    expect(replay.status()).toBe(200);
+    expect(await replay.json()).toMatchObject({replayed:true, batch_id:lost.receipt.batch_id});
+    const restored = await context.request.post('/api/finance/v1/import/restore', {
+      headers:{Origin:ORIGIN}, data:{
+        batch_id:lost.receipt.batch_id, source_sha256:lost.receipt.source_sha256, confirm_restore:true,
+      },
+    });
+    expect(restored.status()).toBe(200);
+    expect(await restored.text()).toBe(lost.payload.source_canonical_json);
+    const final = await state(context);
+    expect(final.revision).toBe(after.revision);
+    expect(final.body.entities).toEqual(after.body.entities);
+    // Reopen the persisted encrypted bundle with a fresh local session;
+    // do not refresh, dispatch, or reconcile it while testing preservation.
+    const saved = await helper.evaluate(async ({actor, phrase}) => {
+      const atomic = await import('/__e2e_138_atomic__.js');
+      const {LocalBudgetSession} = await import('/__e2e_138_session__.js');
+      const scope = 'account:' + actor, session = new LocalBudgetSession();
+      session.selectScope(scope);
+      try {
+        await session.unlock(await atomic.getAtomicEncryptedKeyset(scope), {passphrase:phrase});
+        const bundle = await atomic.readAtomicEncryptedCandidate(scope, session);
+        return {epoch:bundle.epoch, outbox:bundle.outbox};
+      } finally {session.logout();}
+    }, {actor, phrase});
+    expect(saved).toEqual({epoch:pending.epoch, outbox:pending.outbox});
+    expect(posts).toEqual(['/api/finance/v1/import/commit']);
+  } finally {await context.close();}
+});
