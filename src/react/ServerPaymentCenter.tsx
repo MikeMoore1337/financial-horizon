@@ -14,6 +14,7 @@ export function ServerPaymentCenter({
   actor,
   currentDate,
   settings,
+  reminderControls,
   rubles,
   formatDate,
   renderReserves,
@@ -21,6 +22,7 @@ export function ServerPaymentCenter({
   actor: string;
   currentDate: string;
   settings: ReminderSettings;
+  reminderControls: ReactNode;
   rubles: (value: number) => string;
   formatDate: (value: string) => string;
   renderReserves: (rows: readonly ReserveProjection[] | null, error: boolean) => ReactNode;
@@ -83,16 +85,19 @@ export function ServerPaymentCenter({
   }, [actor, currentDate, gateway]);
 
   let due: readonly DuePayment[] = [];
+  let reminderCount = 0;
   let projectionError = '';
   if (view) {
     try {
-      due = buildInAppReminders({
+      const reminders = buildInAppReminders({
         scopeKey: 'account:' + actor,
         currentDate,
         settings,
         payments: getReminderMonthEvents(view.planner, currentDate.slice(0, 7)),
         includeOneTime: true,
-      }).duePayments.filter((row) => row.daysUntilDue <= 7);
+      });
+      due = reminders.duePayments.filter((row) => row.daysUntilDue <= 7);
+      reminderCount = reminders.totalAlerts;
     } catch {
       projectionError = 'Не удалось рассчитать серверные обязательства.';
     }
@@ -246,6 +251,7 @@ export function ServerPaymentCenter({
         записи и их способы оплаты остаются на устройстве. Перенести записи можно в настройках после
         проверки копии.
       </p>
+      {reminderControls}
       {view && (
         <div className="fh-center-top">
           <button
@@ -361,6 +367,14 @@ export function ServerPaymentCenter({
         <section className="surface fh-center-payments" aria-label="Серверные обязательства">
           <div className="fh-center-heading">
             <h2>К оплате в аккаунте</h2>
+            <span className="small-hint">Напоминания:</span>
+            <span
+              className="fh-center-count"
+              role="status"
+              aria-label={`Актуальных напоминаний: ${reminderCount}`}
+            >
+              {reminderCount}
+            </span>
           </div>
           {due.length === 0 && <p>Нет ближайших неоплаченных обязательств.</p>}
           {due.map((row) => {
