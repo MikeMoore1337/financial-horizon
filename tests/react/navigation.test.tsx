@@ -153,3 +153,45 @@ it('shows analytics in the desktop rail without adding an extra mobile dock acti
   expect(document.querySelectorAll('[data-view]')).toHaveLength(5);
   expect(screen.queryByRole('button', { name: 'Аналитика' })).toBeNull();
 });
+
+it('renders a distinct decorative SVG for every enabled sidebar entry and reuses it on mobile', () => {
+  const { rerender } = render(
+    <Navigation
+      variant="sidebar"
+      view="overview"
+      analyticsEnabled
+      cashflowEnabled
+      budgetsEnabled
+      goalsEnabled
+    />,
+  );
+  const icons = new Map(
+    Array.from(document.querySelectorAll<HTMLButtonElement>('[data-view]'), (button) => {
+      const svg = button.querySelector('svg')!;
+      expect(svg.getAttribute('aria-hidden')).toBe('true');
+      expect(svg.getAttribute('focusable')).toBe('false');
+      const href = svg.querySelector('use')?.getAttribute('href');
+      expect(href).toMatch(/^#ico-[a-z-]+$/);
+      return [button.dataset.view, href] as const;
+    }),
+  );
+  expect(icons.size).toBe(9);
+  expect(new Set(icons.values()).size).toBe(9);
+  rerender(
+    <Navigation
+      variant="bottom"
+      view="overview"
+      analyticsEnabled
+      cashflowEnabled
+      budgetsEnabled
+      goalsEnabled
+    />,
+  );
+  const mobileButtons = document.querySelectorAll<HTMLButtonElement>('[data-view]');
+  expect(mobileButtons).toHaveLength(5);
+  for (const button of mobileButtons) {
+    expect(button.querySelector('svg use')?.getAttribute('href')).toBe(
+      icons.get(button.dataset.view),
+    );
+  }
+});

@@ -55,16 +55,22 @@
  <symbol id="ico-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></symbol>
  <symbol id="ico-smartphone" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2.5"/><path d="M10 18h4"/></symbol>
  <symbol id="ico-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+ <symbol id="ico-nav-overview" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+ <symbol id="ico-nav-forecast" viewBox="0 0 24 24"><path d="M3 19V5m0 14h18M6 15l4-4 3 2"/><path d="m13 13 8-8" stroke-dasharray="2.5 2.5"/><path d="M16 5h5v5"/></symbol>
+ <symbol id="ico-nav-analytics" viewBox="0 0 24 24"><path d="M3 3v18h18M7 17v-5m5 5V7m5 10v-8"/></symbol>
+ <symbol id="ico-nav-obligations" viewBox="0 0 24 24"><path d="M7 3h10a2 2 0 0 1 2 2v16l-3.5-2-3.5 2-3.5-2L5 21V5a2 2 0 0 1 2-2zM9 8h6M9 12h6M9 16h3"/></symbol>
+ <symbol id="ico-nav-budgets" viewBox="0 0 24 24"><path d="M20 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-2"/><path d="M5 8h15a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-4a4 4 0 0 1 0-8zM16 12h.01"/></symbol>
+ <symbol id="ico-nav-loans" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5H3zM5 11v7m5-7v7m4-7v7m5-7v7M3 21h18"/></symbol>
 </svg>
 <div class="app-shell">
   <aside class="sidebar" id="sidebar" aria-label="Навигация">
     <div class="brand"><span class="brand-mark" aria-hidden="true"><img src="./assets/brand/symbol.svg" alt="" width="40" height="40"></span><div><strong>Финансовый<br>горизонт</strong><span class="brand-sub">Личная бухгалтерия</span></div></div>
     <nav class="sidebar-nav" aria-label="Разделы">
-      <button class="nav-item active" data-view="overview"><svg><use href="#ico-home"/></svg><span>Обзор</span></button>
-      <button class="nav-item" data-view="calendar"><svg><use href="#ico-calendar"/></svg><span>Календарь</span></button>
-      <button class="nav-item" data-view="obligations"><svg><use href="#ico-layers"/></svg><span>Обязательства</span></button>
-      <button class="nav-item" data-view="loans"><svg><use href="#ico-credit"/></svg><span>Кредиты</span></button>
-      <button class="nav-item" data-view="settings"><svg><use href="#ico-settings"/></svg><span>Настройки</span></button>
+      <button class="nav-item active" data-view="overview"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-nav-overview"/></svg><span>Обзор</span></button>
+      <button class="nav-item" data-view="calendar"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-calendar"/></svg><span>Календарь</span></button>
+      <button class="nav-item" data-view="obligations"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-nav-obligations"/></svg><span>Обязательства</span></button>
+      <button class="nav-item" data-view="loans"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-nav-loans"/></svg><span>Кредиты</span></button>
+      <button class="nav-item" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-settings"/></svg><span>Настройки</span></button>
     </nav>
     <div class="side-bottom"><div class="privacy-dot"></div><div><strong id="storage-context-title">Хранится на устройстве</strong><span id="storage-context-detail">Без банковских подключений</span></div></div>
   </aside>
@@ -78,11 +84,11 @@
   </div>
 </div>
 <nav class="bottom-nav" aria-label="Основные разделы">
-  <button data-view="overview" class="active"><svg><use href="#ico-home"/></svg><span>Обзор</span></button>
-  <button data-view="calendar"><svg><use href="#ico-calendar"/></svg><span>Календарь</span></button>
-  <button data-view="obligations"><svg><use href="#ico-layers"/></svg><span>Обязательства</span></button>
-  <button data-view="loans"><svg><use href="#ico-credit"/></svg><span>Кредиты</span></button>
-  <button data-view="settings"><svg><use href="#ico-settings"/></svg><span>Настройки</span></button>
+  <button data-view="overview" class="active"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-nav-overview"/></svg><span>Обзор</span></button>
+  <button data-view="calendar"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-calendar"/></svg><span>Календарь</span></button>
+  <button data-view="obligations"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-nav-obligations"/></svg><span>Обязательства</span></button>
+  <button data-view="loans"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-nav-loans"/></svg><span>Кредиты</span></button>
+  <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-settings"/></svg><span>Настройки</span></button>
 </nav>
 <dialog class="dialog" id="entry-dialog" aria-labelledby="entry-heading"><form method="dialog" id="entry-form" class="dialog-body" novalidate>
   <div class="dialog-head"><div><span class="eyebrow">Доход или расход</span><h2 id="entry-heading">Новая запись</h2></div><button class="tool-icon" value="cancel" aria-label="Закрыть"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-close"/></svg></button></div>

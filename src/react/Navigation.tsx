@@ -19,14 +19,14 @@ type NavigationItem = {
 };
 
 const items: readonly NavigationItem[] = [
-  { view: 'overview', title: 'Обзор', shortTitle: 'Обзор', icon: 'home' },
+  { view: 'overview', title: 'Обзор', shortTitle: 'Обзор', icon: 'nav-overview' },
   { view: 'calendar', title: 'Календарь', shortTitle: 'Календарь', icon: 'calendar' },
-  { view: 'cashflow', title: 'Прогноз', shortTitle: 'Прогноз', icon: 'chart' },
-  { view: 'analytics', title: 'Аналитика', shortTitle: 'Аналитика', icon: 'chart' },
-  { view: 'obligations', title: 'Обязательства', shortTitle: 'Обязательства', icon: 'layers' },
-  { view: 'budgets', title: 'Бюджеты', shortTitle: 'Бюджеты', icon: 'tag' },
+  { view: 'cashflow', title: 'Прогноз', shortTitle: 'Прогноз', icon: 'nav-forecast' },
+  { view: 'analytics', title: 'Аналитика', shortTitle: 'Аналитика', icon: 'nav-analytics' },
+  { view: 'obligations', title: 'Обязательства', shortTitle: 'Обязательства', icon: 'nav-obligations' },
+  { view: 'budgets', title: 'Бюджеты', shortTitle: 'Бюджеты', icon: 'nav-budgets' },
   { view: 'goals', title: 'Финансовые цели', shortTitle: 'Цели', icon: 'goal' },
-  { view: 'loans', title: 'Кредиты', shortTitle: 'Кредиты', icon: 'credit' },
+  { view: 'loans', title: 'Кредиты', shortTitle: 'Кредиты', icon: 'nav-loans' },
   { view: 'settings', title: 'Настройки', shortTitle: 'Настройки', icon: 'settings' },
 ];
 

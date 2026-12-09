@@ -50,3 +50,20 @@ test('settings is a gear and dark-theme action has a crescent with a star', () =
   assert.match(app, /mode==='dark'\?'sun':'moon'/, 'Theme toggle behavior must stay unchanged');
   assert.match(app, /Включить тёмную тему/);
 });
+
+test('navigation uses distinct local SVG symbols and matching static fallbacks', () => {
+  const html = read('index.html');
+  const navigation = read('src/react/Navigation.tsx');
+  const items = [...navigation.matchAll(/view: '([a-z]+)', title: '[^']+', shortTitle: '[^']+', icon: '([a-z-]+)'/g)];
+  assert.equal(items.length, 9);
+  assert.equal(new Set(items.map(item => item[2])).size, 9);
+  for (const [, view, icon] of items) {
+    const symbol = new RegExp('<symbol id="ico-' + icon + '" viewBox="0 0 24 24">');
+    assert.match(html, symbol, 'Missing SVG for ' + view);
+    const fallbacks = [...html.matchAll(new RegExp('<button[^>]+data-view="' + view + '"[^>]*><svg[^>]*><use href="#(ico-[a-z-]+)"', 'g'))];
+    if (['overview', 'calendar', 'obligations', 'loans', 'settings'].includes(view)) {
+      assert.equal(fallbacks.length, 2, 'Missing static navigation for ' + view);
+      for (const fallback of fallbacks) assert.equal(fallback[1], 'ico-' + icon);
+    }
+  }
+});
