@@ -58,6 +58,7 @@ export interface AccountsProps {
   /** Supplied only after the caller verifies the ambiguous mutation's receipt and snapshot. */
   reconciliationToken?: string | null;
   onBack: () => void;
+  exitLocalCopy?: boolean;
   onRefresh: () => void;
   onCreate?: (input: AccountCreation) => Promise<void>;
   onUpdate?: (input: AccountModification) => Promise<void>;
@@ -92,6 +93,7 @@ export function Accounts({
   writable,
   reconciliationToken,
   onBack,
+  exitLocalCopy = false,
   onRefresh,
   onCreate,
   onUpdate,
@@ -397,7 +399,15 @@ export function Accounts({
         </div>
         <div className="header-tools">
           <button type="button" className="button-secondary" onClick={onBack}>
-            <Icon name="chevron" /> К обзору
+            {exitLocalCopy ? (
+              <>
+                <span className="lucide-logout-icon" aria-hidden="true" /> Выйти
+              </>
+            ) : (
+              <>
+                <Icon name="chevron" /> К обзору
+              </>
+            )}
           </button>
           <button
             type="button"
