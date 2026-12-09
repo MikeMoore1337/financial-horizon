@@ -6,7 +6,7 @@ import { Toolbar } from '../../src/react/Toolbar';
 afterEach(cleanup);
 
 describe('React toolbar presentation and delegated actions', () => {
-  it('hides account actions from guests and disables logout during a request', () => {
+  it('shows guest logout, hides account management and disables logout during a request', () => {
     const { rerender } = render(
       <StrictMode>
         <Toolbar title="Обзор" theme="light" signedIn={false} busy={false} serverAccounts={false} />
@@ -18,7 +18,9 @@ describe('React toolbar presentation and delegated actions', () => {
     expect(screen.getByRole('button', { name: 'Добавить запись' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Включить тёмную тему' })).toBeTruthy();
     expect(account.hidden).toBe(true);
-    expect(logout.hidden).toBe(true);
+    expect(logout.hidden).toBe(false);
+    expect(logout.disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Выйти из локального кабинета' })).toBe(logout);
 
     rerender(
       <StrictMode>
@@ -33,6 +35,7 @@ describe('React toolbar presentation and delegated actions', () => {
     expect(account.hidden).toBe(false);
     expect(logout.hidden).toBe(false);
     expect(logout.disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Выйти из аккаунта' })).toBe(logout);
 
     rerender(
       <StrictMode>

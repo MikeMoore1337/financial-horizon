@@ -49,8 +49,11 @@ function render(){if(!state)return;$('#toolbar-title').textContent=titles[ui.vie
 function syncAccountControls(){
  const signedIn=Boolean(emailSession.email);
  const toolbarButton=$('#account-logout-toolbar');
- toolbarButton.hidden=!signedIn;
+ toolbarButton.hidden=!signedIn&&!guestMode;
  toolbarButton.disabled=emailSession.busy;
+ const logoutLabel=guestMode?'Выйти из локального кабинета':'Выйти из аккаунта';
+ toolbarButton.setAttribute('aria-label',logoutLabel);
+ toolbarButton.title=logoutLabel;
  $('#account-entry-toolbar').hidden=!signedIn;
 }
 async function refreshEmailSession(){
@@ -73,6 +76,15 @@ async function refreshEmailSession(){
  finally{if(sessionValidation===pending)sessionValidation=null;}
 }
 async function logoutEmailAccount(){
+ if(guestMode){
+  if(busy||!state)return;
+  // Leaving the guest ledger must never delete its IndexedDB records or
+  // revoke an unrelated server session.
+  revokeDisplayedLedger();
+  try{sessionStorage.removeItem(GUEST_MODE_KEY);}catch{}
+  window.location.replace('./account.html');
+  return;
+ }
  if(busy||!emailSession.email||emailSession.busy)return;
  const pending=emailSession.logout();
  syncAccountControls();
@@ -516,7 +528,17 @@ function bindEvents(){
  window.addEventListener('focus',()=>{if(!guestMode&&activeUserId)void refreshEmailSession();});
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!guestMode&&activeUserId)void refreshEmailSession();});
  window.addEventListener('pageshow',event=>{
-  if(!event.persisted||guestMode||!activeUserId)return;
+  if(!event.persisted)return;
+  if(guestMode){
+   let stillGuest=false;
+   try{stillGuest=sessionStorage.getItem(GUEST_MODE_KEY)==='1';}catch{}
+   if(!stillGuest){
+    revokeDisplayedLedger();
+    window.location.replace('./account.html');
+   }
+   return;
+  }
+  if(!activeUserId)return;
   // A BFCache restore can contain stale rendered finance and modal values.
   // Revoke first; the full new navigation repeats authentication and rebuilds
   // forms from a clean document. Failed navigation remains blank, not stale.

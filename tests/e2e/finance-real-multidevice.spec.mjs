@@ -951,7 +951,7 @@ test('#68 offline restart never sends a queue after remote session revocation', 
   } finally {await context.setOffline(false);}
   const before = await state(other);
   expect(before.body.entities.filter(x => x.kind === 'account' && x.data.name === 'Ожидает подтверждения сессии')).toHaveLength(0);
-  await page.getByRole('button', {name:'Назад'}).click();
+  await page.getByRole('button', {name:'Выйти', exact:true}).click();
   await loginViaUi(page, user.email, undefined, {reuseAccountPage:true});
   await openAccounts(page);
   await page.getByRole('button', {name:'Офлайн-синхронизация'}).click();

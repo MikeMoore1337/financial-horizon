@@ -1374,7 +1374,8 @@ export function OfflineSyncAccounts({
     return (
       <section className="fh-sync" aria-labelledby="sync-unlock-title">
         <button type="button" className="button-secondary" onClick={onBack}>
-          Назад
+          {offlineOnly && <span className="lucide-logout-icon" aria-hidden="true" />}
+          {offlineOnly ? 'Выйти' : 'Назад'}
         </button>
         <h2 id="sync-unlock-title">
           {analyticsMode
@@ -2838,6 +2839,7 @@ export function OfflineSyncAccounts({
           status="ready"
           writable={!busy && state.status !== 'CONFLICT'}
           onBack={leave}
+          exitLocalCopy={offlineOnly}
           onRefresh={() => void read()}
           onCreate={createAccount}
           onUpdate={updateAccount}
@@ -2848,7 +2850,8 @@ export function OfflineSyncAccounts({
       )}
       {(budgetMode || goalMode || cashflowMode || analyticsMode) && (
         <button type="button" className="button-secondary" onClick={leave}>
-          Назад
+          {offlineOnly && <span className="lucide-logout-icon" aria-hidden="true" />}
+          {offlineOnly ? 'Выйти' : 'Назад'}
         </button>
       )}
     </section>
