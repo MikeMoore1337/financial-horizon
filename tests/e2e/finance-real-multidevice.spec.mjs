@@ -2407,6 +2407,100 @@ test('#68 true FH SQLite + PostgreSQL: two browser devices converge on money and
 });
 
 
+test('#70 personal online matrix: two users, two devices and two tabs each see their own confirmed accounts', async ({page, context, browser}) => {
+  test.setTimeout(180_000);
+  if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();
+  const extra = [];
+  const users = [];
+  const exceptions = [];
+  try {
+    for (const suffix of ['A', 'B']) {
+      const first = suffix === 'A' ? context : await browser.newContext();
+      if (first !== context) extra.push(first);
+      const second = await browser.newContext();
+      extra.push(second);
+      const firstPage = suffix === 'A' ? page : await first.newPage();
+      const secondPage = await second.newPage();
+      const watches = [await observe(first, firstPage), await observe(second, secondPage)];
+      const created = await first.request.post('/__e2e__/personal-session');
+      expect(created.status()).toBe(200);
+      const owner = (await created.json()).user;
+      await firstPage.goto('/');
+      await loginViaUi(secondPage, owner.email);
+      const profile = await bootstrap(first);
+      expect(await bootstrap(second)).toBe(profile);
+      expect((await state(first)).body.entities).toEqual([]);
+
+      const account = {id:randomUUID(), name:'Synthetic FH70 ' + suffix + ' initial',
+        kind:'bank', currency:'RUB', opening_minor:suffix === 'A' ? 12345 : 67890};
+      expect((await submit(first, await state(first), 'account.create', account)).status()).toBe(201);
+      const firstTab = await first.newPage();
+      const secondTab = await second.newPage();
+      for (const tab of [firstTab, secondTab]) {
+        tab.on('pageerror', error => exceptions.push(error.message));
+        await tab.goto('/');
+      }
+      users.push({profile, first, second, pages:[firstPage, firstTab, secondPage, secondTab],
+        watches, accounts:[account]});
+    }
+    expect(users[0].profile).not.toBe(users[1].profile);
+
+    const verify = async (user, other) => {
+      for (const device of [user.first, user.second]) {
+        const snapshot = await state(device);
+        expect(snapshot.body.entities.filter(e=>e.kind==='account').map(e=>e.id).sort())
+          .toEqual(user.accounts.map(a=>a.id).sort());
+        for (const account of user.accounts) {
+          expect(entity(snapshot, account.id).data.balance_minor).toBe(account.opening_minor);
+        }
+      }
+      for (const tab of user.pages) {
+        await tab.goto('/');
+        await openAccounts(tab);
+        for (const account of user.accounts) {
+          await expect(tab.locator('.fh-account-card').filter({hasText:account.name})).toBeVisible();
+        }
+        for (const account of other.accounts) {
+          await expect(tab.locator('.fh-account-card').filter({hasText:account.name})).toHaveCount(0);
+        }
+        await tab.evaluate(()=>navigator.serviceWorker.ready);
+        await expect.poll(()=>tab.evaluate(()=>Boolean(navigator.serviceWorker.controller))).toBe(true);
+        const privateCacheCount = await tab.evaluate(async()=>{
+          let count=0;
+          for (const key of await caches.keys()) {
+            const cache=await caches.open(key);
+            count+=(await cache.keys()).filter(request=>{
+              const url=new URL(request.url);
+              return url.origin===location.origin && url.pathname.startsWith('/api/');
+            }).length;
+          }
+          return count;
+        });
+        expect(privateCacheCount).toBe(0);
+      }
+    };
+    await verify(users[0],users[1]);
+    await verify(users[1],users[0]);
+
+    // Make an ordinary authorized change from each second device, then refresh
+    // all eight real pages. PostgreSQL remains the authority, not a local mock.
+    for (const [i,user] of users.entries()) {
+      const account={id:randomUUID(),name:'Synthetic FH70 ' + (i===0?'A':'B') + ' second',
+        kind:'cash',currency:'RUB',opening_minor:i===0?2501:4307};
+      expect((await submit(user.second,await state(user.second),'account.create',account)).status()).toBe(201);
+      user.accounts.push(account);
+    }
+    await verify(users[0],users[1]);
+    await verify(users[1],users[0]);
+    for (const user of users) {
+      for (const watch of user.watches) watch.assertClean();
+    }
+    expect(exceptions).toEqual([]);
+  } finally {
+    for (const device of extra.reverse()) await device.close();
+  }
+});
+
 test('#38 real PostgreSQL + FH cookies: authenticated CSV bank import, replay and undo across devices', async ({page, context, browser}) => {
   test.setTimeout(180_000);
   if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();
