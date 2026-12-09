@@ -25,6 +25,7 @@ const VALID_TOKEN=/^[a-zA-Z0-9_-]{32,256}$/;
 if(token&&!VALID_TOKEN.test(token)){token=null;mode="login";}
 if(changeToken&&!VALID_TOKEN.test(changeToken))changeToken=null;
 let config={enabled:false,sitekey:""};
+let emailConfigStatus="checking";
 let activeAccountId=null;
 let challengeToken=null,widgetId=null,activeScript=null,renderVersion=0;
 let changeChallengeToken=null,changeWidgetId=null;
@@ -53,6 +54,49 @@ function feedback(text,status="info",title=""){
 function updateButton(){
  $("#auth-submit").disabled=!config.enabled||
   (challengeModes.has(mode)&&!challengeToken);
+}
+
+
+function renderEmailAvailability(){
+ const retry=$("#auth-config-retry");
+ if(retry)retry.hidden=Boolean(activeAccountId)||emailConfigStatus==="checking"||config.enabled;
+ $("#form-description").textContent=activeAccountId
+  ?"Вы вошли в Финансовый горизонт."
+  :emailConfigStatus==="checking"?"Проверяем доступность входа по email…"
+  :emailConfigStatus==="restricted"?"Вход и другие действия с email недоступны для текущего подключения. Повторите проверку или воспользуйтесь ранее привязанным способом входа."
+  :emailConfigStatus==="disabled"?"Вход, регистрация и восстановление доступа по email отключены."
+  :emailConfigStatus==="unavailable"?"Не удалось проверить доступность входа по email. Повторите проверку."
+  :"Для доступа к аккаунту нужен подтверждённый email.";
+}
+
+async function checkEmailConfig(){
+ emailConfigStatus="checking";
+ config={enabled:false,sitekey:""};
+ updateButton();
+ renderEmailAvailability();
+ try{
+  const res=await fetch("./api/auth/email/config",{cache:"no-store",credentials:"same-origin"});
+  if(res.status===403||res.status===404){
+   emailConfigStatus="restricted";
+  }else if(!res.ok){
+   emailConfigStatus="unavailable";
+  }else{
+   const candidate=await res.json();
+   if(candidate?.enabled===false){
+    emailConfigStatus="disabled";
+   }else if(candidate?.enabled===true&&typeof candidate.sitekey==="string"&&candidate.sitekey.trim()){
+    config=candidate;
+    emailConfigStatus="available";
+   }else{
+    emailConfigStatus="unavailable";
+   }
+  }
+ }catch{
+  emailConfigStatus="unavailable";
+ }
+ updateButton();
+ renderEmailAvailability();
+ if(config.enabled)await challengeFor(mode);
 }
 
 function challengeReady(){
@@ -210,9 +254,10 @@ async function refreshSession(){
   $('.auth-actions').hidden=authenticated;
   $('.auth-actions [data-mode="resend"]').hidden=authenticated||mode==="reset"||mode==="reset-confirm";
   $('#form-heading').textContent=authenticated?"Аккаунт":MODES[mode][0];
-  $('#form-description').textContent=authenticated
-    ?"Вы вошли в Финансовый горизонт."
-    :"Для доступа к аккаунту нужен подтверждённый email.";
+  renderEmailAvailability();
+  $("#auth-logout-others").hidden=!authenticated||(
+   config.enabled&&config.capabilities?.revoke_other_sessions!==true
+  );
   $('#session-email').textContent=authenticated
     ?(result.user.email?'Вы вошли как '+result.user.email+'. ':'Вы вошли через внешний сервис. ')+'Синхронизация финансовых данных ещё не включена.'
     :'';
@@ -329,6 +374,9 @@ async function init(){
   if(chosen==="dark")document.body.dataset.theme="dark";
  }catch{}
  $("#auth-form").addEventListener("submit",submit);
+ $("#auth-config-retry")?.addEventListener("click",()=>{
+  if(!activeAccountId&&!config.enabled&&emailConfigStatus!=="checking")return checkEmailConfig();
+ });
  $("#auth-logout").addEventListener("click",logout);
  $("#auth-logout-others").addEventListener("click",logoutOthers);
  $("#change-email-form").addEventListener("submit",requestEmailChange);
@@ -368,31 +416,11 @@ async function init(){
    feedback('Не удалось войти через выбранный сервис. Повторите попытку.','error');
   }
  }
- let emailConfigAvailable=false;
- try{
-  const res=await fetch("./api/auth/email/config",{cache:"no-store",credentials:"same-origin"});
-  if(!res.ok)throw Error("disabled");
-  config=await res.json();
-  if(!config.enabled||!config.sitekey)throw Error("disabled");
-  emailConfigAvailable=true;
-  updateButton();
-  await challengeFor(mode);
- }catch{
-  // Public email registration can remain a private canary while OAuth is enabled.
-  config={enabled:false,sitekey:""};
-  updateButton();
- }
- // This shared session endpoint must be publicly routed separately from registration.
+ await checkEmailConfig();
+ // A shared session can be valid even when email actions are restricted.
  const authenticated=await refreshSession();
- // No account identity must depend on the Turnstile/registration configuration.
- $("#auth-logout-others").hidden=!authenticated||(
-  emailConfigAvailable&&config.capabilities?.revoke_other_sessions!==true
- );
- if(!emailConfigAvailable&&!authenticated&&!['failed','denied','linked'].includes(oauthStatus)){
-  feedback("Регистрация пока не включена. Можно пользоваться бухгалтерией без аккаунта.","info");
- }
  if(changeToken){
-  if(authenticated&&emailConfigAvailable){
+  if(authenticated&&config.enabled){
    try{await confirmEmailChange();}catch(error){
     feedback(error instanceof Error?error.message:"Не удалось подтвердить новый email","error");
    }
