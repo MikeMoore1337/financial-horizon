@@ -119,7 +119,7 @@ function PaymentMethodAction({
           }
           aria-describedby={destinationId}
         >
-          {method.type === 'sbp_link' ? 'Перейти к оплате' : 'Открыть ЛК'}
+          {method.type === 'sbp_link' ? 'Перейти к оплате СБП' : 'Открыть личный кабинет'}
         </a>
         <span id={destinationId} className="small-hint fh-center-link-destination">
           {url.hostname}
