@@ -13,7 +13,7 @@ const revokeEnd=app.indexOf('\nconst hasData=',revokeStart);
 assert.ok(revokeStart>=0&&revokeEnd>revokeStart);
 const handler=app.slice(revokeStart,revokeEnd)+'\n'+app.slice(start,end);
 
-function invoke({email='test@example.com',userId=email?'a'.repeat(32):null,logout,initialBusy=false}={}){
+function invoke({email='test@example.com',userId=email?'a'.repeat(32):null,logout,initialBusy=false,guestMode=false}={}){
  const events=[];
  const session={
   email,userId,busy:initialBusy,
@@ -24,7 +24,7 @@ function invoke({email='test@example.com',userId=email?'a'.repeat(32):null,logou
  };
  const ctx={
   Error, // Match the browser realm for instanceof Error in the handler.
-  busy:false,
+  busy:false,guestMode,state:{entries:[{id:'synthetic-guest'}]},
   activeUserId:'a'.repeat(32),
   authBroadcast:null,
   restoreFile:{synthetic:'private'},pendingExcelImport:{synthetic:'private'},
@@ -52,7 +52,7 @@ function invoke({email='test@example.com',userId=email?'a'.repeat(32):null,logou
   toast:(message,status)=>events.push('toast:'+String(status||'success')+':'+message)
  };
  const run=()=>runInNewContext(handler+'\nlogoutEmailAccount()',ctx);
- return {run,session,events};
+ return {run,session,events,ctx};
 }
 
 test('successful logout returns to the login page after server confirmation',async()=>{
@@ -96,6 +96,21 @@ test('failed logout keeps ledger open and shows an error',async()=>{
  assert.ok(ui.events.some(x=>x.includes('toast:error:Сервер недоступен')));
  assert.equal(ui.events.filter(x=>x.startsWith('redirect:')).length,0);
  assert.ok(!ui.events.includes('scope-revoked'),'failed logout must keep the scope selected');
+});
+
+test('guest logout revokes only local access, clears the session choice and returns to login',async()=>{
+ const ui=invoke({email:null,guestMode:true});
+ await ui.run();
+ assert.equal(ui.ctx.state,null);
+ assert.ok(ui.events.includes('scope-revoked'));
+ assert.ok(ui.events.includes('storage-remove:fh-guest-session-v2'));
+ assert.ok(ui.events.indexOf('scope-revoked')<ui.events.indexOf('ledger-cleared'));
+ assert.ok(ui.events.indexOf('dialog-cleared')<ui.events.indexOf('redirect:./account.html'));
+ assert.equal(ui.events.filter(x=>x.startsWith('redirect:')).length,1);
+ assert.ok(!ui.events.includes('logout-request'));
+ assert.ok(!ui.events.includes('offline-entry-disabled'));
+ await ui.run();
+ assert.equal(ui.events.filter(x=>x.startsWith('redirect:')).length,1);
 });
 
 test('no session and pending logout cannot trigger a redirect',async()=>{

@@ -70,10 +70,9 @@ export function Toolbar({
           className="button-secondary toolbar-logout"
           id="account-logout-toolbar"
           data-action="account-logout"
-          aria-label="Выйти из аккаунта"
-          title="Выйти из аккаунта"
+          aria-label={signedIn ? 'Выйти из аккаунта' : 'Выйти из локального кабинета'}
+          title={signedIn ? 'Выйти из аккаунта' : 'Выйти из локального кабинета'}
           disabled={busy}
-          hidden={!signedIn}
         >
           <span className="lucide-logout-icon" aria-hidden="true" />
           <span className="toolbar-logout-label">Выйти</span>

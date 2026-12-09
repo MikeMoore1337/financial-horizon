@@ -395,6 +395,15 @@ async function refreshEmailSession(){
  finally{if(sessionValidation===pending)sessionValidation=null;}
 }
 async function logoutEmailAccount(){
+ if(guestMode){
+  if(busy||!state)return;
+  // Leaving the guest ledger must never delete its IndexedDB records or
+  // revoke an unrelated server session.
+  revokeDisplayedLedger();
+  try{sessionStorage.removeItem(GUEST_MODE_KEY);}catch{}
+  window.location.replace('./account.html');
+  return;
+ }
  if(busy||!emailSession.userId||emailSession.busy)return;
  const pending=emailSession.logout();
  syncAccountControls();
@@ -1480,7 +1489,17 @@ function bindEvents(){
   if(document.visibilityState==='visible')refreshVisibleLedger();
  });
  window.addEventListener('pageshow',event=>{
-  if(!event.persisted||guestMode||!activeUserId)return;
+  if(!event.persisted)return;
+  if(guestMode){
+   let stillGuest=false;
+   try{stillGuest=sessionStorage.getItem(GUEST_MODE_KEY)==='1';}catch{}
+   if(!stillGuest){
+    revokeDisplayedLedger();
+    window.location.replace('./account.html');
+   }
+   return;
+  }
+  if(!activeUserId)return;
   // A restored page from back/forward cache must re-validate authorization
   // before it can show any finance records.
   state=null;

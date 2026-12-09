@@ -13,7 +13,7 @@ const handler=slice('function revokeDisplayedLedger(){','\nconst hasData=')+
  '\n'+slice('async function refreshEmailSession(){','\nasync function logoutEmailAccount(){')+
  '\n'+slice('async function logoutEmailAccount(){','\nfunction pageHead(');
 
-function runtime({refreshResult=true,logoutResult=true,logoutError=null}={}){
+function runtime({refreshResult=true,logoutResult=true,logoutError=null,guestMode=false}={}){
  const events=[],owner='a'.repeat(32);
  const state={entries:[{id:'secret',title:'PRIVATE_OLD_PWA',amountCents:12345}]};
  const emailSession={
@@ -27,7 +27,7 @@ function runtime({refreshResult=true,logoutResult=true,logoutError=null}={}){
   },
  };
  const ctx={
-  Error,guestMode:false,busy:false,activeUserId:owner,
+  Error,guestMode,busy:false,activeUserId:owner,
   emailSession,sessionValidation:null,
   state,restoreFile:{name:'encrypted-backup'},pendingExcelImport:{name:'sheet'},
   scheduleLoanId:'private-loan-id',lastDialogActivator:{id:'private-dialog'},
@@ -98,4 +98,14 @@ test('legacy compatibility entry uses namespace import and blocks missing hook i
  const pageshow=slice("window.addEventListener('pageshow',","\n try{channel=");
  assert.ok(pageshow.indexOf('revokeDisplayedLedger()')>=0);
  assert.ok(pageshow.indexOf('revokeDisplayedLedger()')<pageshow.indexOf("window.location.replace('./')"));
+});
+
+test('legacy guest logout clears the local session without server logout or broadcast',async()=>{
+ const x=runtime({guestMode:true});await x.handlers.logoutEmailAccount();
+ assert.equal(x.ctx.state,null);
+ assert.ok(x.events.includes('scope-revoked'));
+ assert.ok(x.events.includes('session-removed:fh-guest-session-v2'));
+ assert.ok(x.events.indexOf('main-cleared')<x.events.indexOf('redirect:./account.html'));
+ assert.ok(!x.events.includes('server-logout'));
+ assert.ok(!x.events.includes('broadcast:logout'));
 });
