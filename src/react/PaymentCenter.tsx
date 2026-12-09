@@ -105,17 +105,26 @@ function PaymentMethodAction({
     } catch {
       return <span className="small-hint">Ссылка недоступна. Проверьте способ оплаты.</span>;
     }
+    const destinationId = 'fh-center-destination-' + qrContentId;
     return (
-      <a
-        className="button-secondary fh-center-action"
-        href={url.href}
-        target="_blank"
-        rel="noopener noreferrer"
-        referrerPolicy="no-referrer"
-        aria-label={method.type === 'sbp_link' ? 'Перейти к оплате СБП' : 'Открыть личный кабинет'}
-      >
-        {method.type === 'sbp_link' ? 'Перейти к оплате' : 'Открыть ЛК'}
-      </a>
+      <span className="fh-center-link">
+        <a
+          className="button-secondary fh-center-action"
+          href={url.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          referrerPolicy="no-referrer"
+          aria-label={
+            method.type === 'sbp_link' ? 'Перейти к оплате СБП' : 'Открыть личный кабинет'
+          }
+          aria-describedby={destinationId}
+        >
+          {method.type === 'sbp_link' ? 'Перейти к оплате СБП' : 'Открыть личный кабинет'}
+        </a>
+        <span id={destinationId} className="small-hint fh-center-link-destination">
+          {url.hostname}
+        </span>
+      </span>
     );
   }
   if (method.type === 'qr_image') {
@@ -555,6 +564,35 @@ export function ReserveAlerts({
   );
 }
 
+function ReminderSettingsControl({
+  settings,
+  onSettingsChange,
+}: Pick<PaymentCenterProps, 'settings' | 'onSettingsChange'>) {
+  const [showSettings, setShowSettings] = useState(false);
+  const settingsId = useId();
+  return (
+    <>
+      <div className="fh-center-top">
+        <p className="small-hint">Ближайшие и просроченные обязательства</p>
+        <button
+          type="button"
+          className="button-secondary fh-center-action"
+          aria-expanded={showSettings}
+          aria-controls={showSettings ? settingsId : undefined}
+          onClick={() => setShowSettings((value) => !value)}
+        >
+          Настроить напоминания
+        </button>
+      </div>
+      {showSettings && (
+        <div id={settingsId}>
+          <SettingsPanel value={settings} onChange={onSettingsChange} />
+        </div>
+      )}
+    </>
+  );
+}
+
 function LocalPaymentCenter({
   result,
   error,
@@ -568,7 +606,6 @@ function LocalPaymentCenter({
   formatDate,
   onSettingsChange,
 }: PaymentCenterProps) {
-  const [showSettings, setShowSettings] = useState(false);
   const due = result?.duePayments.filter((row) => row.daysUntilDue <= 7) ?? [];
   const dueGroups = [
     { key: 'overdue', title: 'Просрочено', rows: due.filter((row) => row.status === 'overdue') },
@@ -581,23 +618,7 @@ function LocalPaymentCenter({
 
   return (
     <section className="fh-center" aria-label="Центр оплат">
-      <div className="fh-center-top">
-        <p className="small-hint">Ближайшие и просроченные обязательства</p>
-        <button
-          type="button"
-          className="button-secondary fh-center-action"
-          aria-expanded={showSettings}
-          aria-controls="fh-center-settings-wrap"
-          onClick={() => setShowSettings((value) => !value)}
-        >
-          Настроить напоминания
-        </button>
-      </div>
-      {showSettings && (
-        <div id="fh-center-settings-wrap">
-          <SettingsPanel value={settings} onChange={onSettingsChange} />
-        </div>
-      )}
+      <ReminderSettingsControl settings={settings} onSettingsChange={onSettingsChange} />
       {error ? (
         <div className="surface fh-center-empty" role="alert">
           {error}
@@ -710,6 +731,12 @@ export function PaymentCenter(props: PaymentCenterProps) {
             actor={props.verifiedActorUserId}
             currentDate={props.currentDate}
             settings={props.settings}
+            reminderControls={
+              <ReminderSettingsControl
+                settings={props.settings}
+                onSettingsChange={props.onSettingsChange}
+              />
+            }
             rubles={props.rubles}
             formatDate={props.formatDate}
             renderReserves={(rows, hasError) => (

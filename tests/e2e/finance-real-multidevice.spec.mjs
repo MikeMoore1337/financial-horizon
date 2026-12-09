@@ -2658,6 +2658,106 @@ test('#138 online payment center survives a lost response and synchronizes two d
   }
 });
 
+test('#135 server reminders respect preferences and track three real payment tranches and reversal', async ({page, context}) => {
+  test.setTimeout(60_000);
+  if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();
+  const exceptions = [];
+  page.on('pageerror', error => exceptions.push(error.message));
+  await page.clock.setFixedTime(new Date('2026-11-12T12:00:00'));
+  expect((await context.request.post('/__e2e__/personal-session')).status()).toBe(200);
+  await page.goto('/?fh_reserves_e2e=1');
+  await bootstrap(context);
+  const accountId = randomUUID();
+  expect((await submit(context, await state(context), 'account.create', {
+    id:accountId, name:'Синтетический счёт #135', kind:'bank', currency:'RUB', opening_minor:2_000_000,
+  })).status()).toBe(201);
+  const openDue = async () => {
+    await view(page,'obligations');
+    await page.locator('.fh-reserve-tabs').first().getByRole('button',{name:'К оплате'}).click();
+    await expect(page.getByRole('button',{name:'В аккаунте'})).toHaveAttribute('aria-pressed','true');
+  };
+  await openDue();
+  await page.getByRole('button',{name:'Добавить обязательство в аккаунт'}).click();
+  const create = page.locator('form').filter({has:page.getByRole('heading',{name:'Новое обязательство'})});
+  await create.getByLabel('Название').fill('Синтетическое обязательство #135');
+  await create.getByLabel('Сумма, ₽').fill('10000');
+  await create.getByLabel('Дата первого платежа').fill('2026-11-15');
+  await create.getByLabel('Повторять').selectOption('month');
+  await create.getByRole('button',{name:'Сохранить обязательство'}).click();
+  await expect(create).toHaveCount(0);
+  const region = page.getByRole('region',{name:'Серверные обязательства'});
+  const count = region.locator('.fh-center-count');
+  const card = region.locator('[data-server-payment-id]').filter({hasText:'Синтетическое обязательство #135'});
+  await expect(card).toBeVisible();
+  await expect(count).toHaveText('1');
+  const before = await state(context);
+  const configure = () => page.getByRole('button',{name:'Настроить напоминания'}).click();
+  const interval = page.getByRole('checkbox',{name:'За 3 дня',exact:true});
+  const enabled = page.getByRole('checkbox',{name:'Включить напоминания',exact:true});
+  await configure();
+  await expect(interval).toBeChecked();
+  await interval.uncheck();
+  await expect(count).toHaveText('0');
+  await expect(card).toBeVisible();
+  await expect(interval).toBeEnabled();
+  await page.reload();
+  await openDue();
+  await expect(count).toHaveText('0');
+  await configure();
+  await expect(interval).not.toBeChecked();
+  await interval.check();
+  await expect(count).toHaveText('1');
+  await expect(enabled).toBeEnabled();
+  await enabled.uncheck();
+  await expect(count).toHaveText('0');
+  await expect(card).toBeVisible();
+  await expect(enabled).toBeEnabled();
+  await enabled.check();
+  await expect(count).toHaveText('1');
+  await expect(enabled).toBeEnabled();
+  // Preferences are local and must never mutate the authoritative ledger.
+  expect((await state(context)).revision).toBe(before.revision);
+  expect(entity(await state(context),accountId).data.balance_minor).toBe(2_000_000);
+  expect((await state(context)).body.entities.filter(e=>e.kind==='settlement')).toHaveLength(0);
+
+  await page.clock.setFixedTime(new Date('2026-11-15T12:00:00'));
+  await page.reload();
+  await openDue();
+  await expect(count).toHaveText('1');
+  for (const [remaining, amount, balance, settlements] of [
+    ['10000.00','3000',1_700_000,1],
+    ['7000.00','2000',1_500_000,2],
+    ['5000.00','5000',1_000_000,3],
+  ]) {
+    await card.getByRole('button',{name:'Отметить оплату'}).click();
+    await expect(card.getByLabel('Сумма, ₽')).toHaveValue(remaining);
+    await card.getByLabel('Сумма, ₽').fill(amount);
+    await card.getByRole('button',{name:'Подтвердить оплату'}).click();
+    await expect(card.locator('form')).toHaveCount(0);
+    await expect(count).toHaveText(settlements===3?'0':'1');
+    const current = await state(context);
+    expect(entity(current,accountId).data.balance_minor).toBe(balance);
+    expect(current.body.entities.filter(e=>e.kind==='settlement')).toHaveLength(settlements);
+    expect(current.body.entities.filter(e=>e.kind==='transaction')).toHaveLength(settlements);
+  }
+  await expect(card).toHaveCount(0);
+  const history = page.getByRole('region',{name:'История оплат аккаунта'});
+  const last = history.locator('article').filter({hasText:/5\s*000/});
+  await expect(last).toHaveCount(1);
+  page.once('dialog',dialog=>dialog.accept());
+  await last.getByRole('button',{name:'Отменить оплату'}).click();
+  await expect(card).toBeVisible();
+  await expect(count).toHaveText('1');
+  const final = await state(context);
+  expect(entity(final,accountId).data.balance_minor).toBe(1_500_000);
+  expect(final.body.entities.filter(e=>e.kind==='settlement')).toHaveLength(3);
+  expect(final.body.entities.filter(e=>e.kind==='settlement'&&e.data.voided_at)).toHaveLength(1);
+  expect(final.body.entities.filter(e=>e.kind==='transaction')).toHaveLength(4);
+  await card.getByRole('button',{name:'Отметить оплату'}).click();
+  await expect(card.getByLabel('Сумма, ₽')).toHaveValue('5000.00');
+  expect(exceptions).toEqual([]);
+});
+
 test('#35 encrypted offline budget command survives browser reload and reconciles exact SQL receipts', async ({page, context, browser}) => {
   test.setTimeout(120_000);
   if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();
