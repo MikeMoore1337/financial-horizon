@@ -75,6 +75,18 @@ button,input,select{font:inherit}button{cursor:pointer}svg{width:20px;height:20p
 .toolbar-logout{min-height:44px;padding:0 13px;gap:8px}
 .toolbar-logout[hidden],#account-entry[hidden],#account-session[hidden]{display:none}
 @media(max-width:760px){.toolbar-logout{width:44px;min-width:44px;padding:0;border-radius:13px}.toolbar-logout-label{display:none}}
+/* Keep every toolbar action reachable when the new guest exit occupies space.
+   Tablet navigation is unchanged; only the header controls use their compact form. */
+.toolbar-leading{min-width:0}
+#toolbar-title{min-width:0;overflow-wrap:anywhere}
+.toolbar-actions{flex-shrink:0}
+@media(max-width:1150px){
+ .toolbar .crumb,.toolbar .crumb-slash{display:none}
+ .toolbar-actions{gap:8px}
+ .toolbar-logout,.toolbar-add{width:44px;min-width:44px;padding:0;border-radius:13px}
+ .toolbar-logout-label,.toolbar-add span{display:none}
+}
+
 .settings-grid .setting-actions [hidden]{display:none}
 /* The optional import consent stays hidden until a verified zero account is found. */
 #cloud-import-preserve-row[hidden]{display:none}
