@@ -54,7 +54,7 @@ test('settings is a gear and dark-theme action has a crescent with a star', () =
 test('navigation uses distinct local SVG symbols and matching static fallbacks', () => {
   const html = read('index.html');
   const navigation = read('src/react/Navigation.tsx');
-  const items = [...navigation.matchAll(/view: '([a-z]+)', title: '[^']+', shortTitle: '[^']+', icon: '([a-z-]+)'/g)];
+  const items = [...navigation.matchAll(/view: '([a-z]+)',\s+title: '[^']+',\s+shortTitle: '[^']+',\s+icon: '([a-z-]+)'/g)];
   assert.equal(items.length, 9);
   assert.equal(new Set(items.map(item => item[2])).size, 9);
   for (const [, view, icon] of items) {

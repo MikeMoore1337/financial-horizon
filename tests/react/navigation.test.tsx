@@ -154,7 +154,7 @@ it('shows analytics in the desktop rail without adding an extra mobile dock acti
   expect(screen.queryByRole('button', { name: 'Аналитика' })).toBeNull();
 });
 
-it('renders a distinct decorative SVG for every enabled sidebar entry and reuses it on mobile', () => {
+it('renders distinct decorative sidebar SVGs and reuses them on mobile', () => {
   const { rerender } = render(
     <Navigation
       variant="sidebar"
