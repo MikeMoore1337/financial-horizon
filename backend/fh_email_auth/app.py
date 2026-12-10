@@ -74,6 +74,7 @@ def create_app(
     enable_budget_candidate: bool=False,
     enable_goal_candidate: bool=False,
     enable_account_reset_candidate: bool=False,
+    enable_account_reset_write: bool=True,
     finance_sync_allowed_actor: str|None=None,
     finance_sync_test_allow_all: bool=False,
     personal_login_allowed_actor: str|None=None,
@@ -352,7 +353,9 @@ def create_app(
         if not config.enabled:return {"authenticated":False}
         if store is None:raise RuntimeError("Email AuthStore was not initialized")
         user=store.current(request.cookies.get(SESSION_COOKIE))
-        return {"authenticated":bool(user),"user":user if user else None}
+        return {"authenticated":bool(user),"user":user if user else None,
+                **({"finance_reset_v1":True} if user and finance_engine is not None
+                   and enable_account_reset_candidate else {})}
 
     @app.post("/api/auth/email/logout-others")
     def logout_others(request:Request):
@@ -407,6 +410,7 @@ def create_app(
             enable_budget_candidate=enable_budget_candidate,
             enable_goal_candidate=enable_goal_candidate,
             enable_account_reset_candidate=enable_account_reset_candidate,
+            enable_account_reset_write=enable_account_reset_write,
             sync_allowed_actor=finance_sync_allowed_actor,
             sync_test_allow_all=finance_sync_test_allow_all,
         )
@@ -475,15 +479,16 @@ def _personal_finance_runtime_options() -> dict:
     sync_mode = os.environ.get("FH_FINANCE_SYNC_CREDENTIAL", "off")
     budget_mode = os.environ.get("FH_FINANCE_BUDGET_RUNTIME", "off")
     goal_mode = os.environ.get("FH_FINANCE_GOALS_RUNTIME", "off")
+    reset_mode = os.environ.get("FH_FINANCE_ACCOUNT_RESET_RUNTIME", "off")
     if sync_mode not in ("off", "on"):
         raise ValueError("Invalid sync rollout configuration")
     if (mode not in ("off", "personal") or v2_mode not in ("off", "on")
             or import_mode not in ("off", "on")
             or bank_import_mode not in ("off", "on") or budget_mode not in ("off", "on")
-            or goal_mode not in ("off", "on")):
+            or goal_mode not in ("off", "on") or reset_mode not in ("off", "readonly", "on")):
         raise ValueError("Invalid finance feature configuration")
     if mode == "off":
-        if v2_mode != "off" or import_mode != "off" or bank_import_mode != "off" or sync_mode != "off" or budget_mode != "off" or goal_mode != "off":
+        if v2_mode != "off" or import_mode != "off" or bank_import_mode != "off" or sync_mode != "off" or budget_mode != "off" or goal_mode != "off" or reset_mode != "off":
             raise ValueError("Finance v2/import requires enabled private finance runtime")
         return {}
 
@@ -518,6 +523,8 @@ def _personal_finance_runtime_options() -> dict:
         "enable_bank_import_candidate": bank_import_mode == "on",
         "enable_budget_candidate": budget_mode == "on",
         **({"enable_goal_candidate": True} if goal_mode == "on" else {}),
+        **({"enable_account_reset_candidate": True, "enable_account_reset_write": reset_mode == "on"}
+           if reset_mode != "off" else {}),
         "finance_sync_allowed_actor": _read_sync_actor_credential() if sync_mode == "on" else None,
     }
 

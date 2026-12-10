@@ -52,11 +52,12 @@ def snapshot(client):
     return result
 
 
-def reset_request(state, request_id=None):
+def reset_request(state, actor, request_id=None):
     value = state.json()
     body = {"profile_id": value["profile_id"], "revision": value["revision"],
             "confirmation": "СБРОСИТЬ"}
-    headers = {"Origin": ORIGIN, "X-FH-Expected-Profile": value["profile_id"],
+    headers = {"Origin": ORIGIN, "X-FH-Expected-Actor": actor,
+               "X-FH-Expected-Profile": value["profile_id"],
                "If-Match": state.headers["etag"], "Idempotency-Key": str(request_id or uuid4())}
     return body, headers
 
@@ -83,11 +84,14 @@ def test_owner_reset_is_atomic_retry_safe_and_preserves_login_and_other_account(
         before = snapshot(ca)
         assert any(e["kind"] == "transaction" for e in before.json()["entities"])
         other_before = snapshot(cb)
-        body, headers = reset_request(before)
-        assert cb.post(RESET, json=body, headers=headers).status_code == 412
+        body, headers = reset_request(before, alice)
+        assert cb.post(RESET, json=body, headers=headers).status_code == 403
+        assert cb.post(RESET, json=body, headers={**headers, "X-FH-Expected-Actor": bob}).status_code == 412
+        missing_actor = {k: v for k, v in headers.items() if k != "X-FH-Expected-Actor"}
+        assert ca.post(RESET, json=body, headers=missing_actor).status_code == 403
         assert ca.post(RESET, json=body, headers={**headers, "Origin": "https://other.invalid"}).status_code == 403
         assert ca.post(RESET, json={**body, "confirmation": "wrong"}, headers=headers).status_code == 422
-        stale_body, stale_headers = reset_request(before_transfer)
+        stale_body, stale_headers = reset_request(before_transfer, alice)
         assert ca.post(RESET, json=stale_body, headers=stale_headers).status_code == 412
         assert snapshot(ca).json()["entities"] == before.json()["entities"]
 

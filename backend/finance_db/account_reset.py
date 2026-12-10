@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from .db import finance_transaction
-from .ledger_service import FinanceCommandError, VerifiedFinanceScope, derive_verified_scope
+from .ledger_service import FinanceCommandError, VerifiedFinanceScope, derive_verified_scope, _opaque_etag
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,3 +107,25 @@ def reset_account_profile(
         raise FinanceCommandError("stale_revision", "Финансовые данные изменились", 412)
     return ResetState(VerifiedFinanceScope(state.scope.user_id, replacement), int(generation),
                       request_id, expected_profile, expected_revision), False
+
+
+
+def account_reset_preview(engine: Engine, *, verified_user_id: str, server_namespace: UUID) -> dict:
+    """Return only reset metadata and a pinned revision, never ledger contents."""
+    for _ in range(2):
+        state = resolve_reset_state(engine, verified_user_id=verified_user_id,
+                                    server_namespace=server_namespace)
+        with finance_transaction(engine, verified_user_id=state.scope.user_id,
+                                 profile_id=state.scope.profile_id) as session:
+            revision = session.execute(text("""
+                SELECT revision FROM finance.finance_profiles WHERE id=:profile FOR SHARE
+            """), {"profile": state.scope.profile_id}).scalar_one_or_none()
+        if revision is not None:
+            return {**state.public(), "revision": int(revision),
+                    "etag": _opaque_etag(state.scope.profile_id, int(revision))}
+        latest = resolve_reset_state(engine, verified_user_id=verified_user_id,
+                                     server_namespace=server_namespace)
+        if latest == state and state.generation == 0:
+            # First login may not yet have provisioned a finance profile.
+            return {**state.public(), "revision": None, "etag": None}
+    raise FinanceCommandError("service_unavailable", "Не удалось подтвердить финансовый профиль", 503)

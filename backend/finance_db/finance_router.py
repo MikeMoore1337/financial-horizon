@@ -93,6 +93,7 @@ def mount_finance_routes(
     enable_budget_candidate: bool = False,
     enable_goal_candidate: bool = False,
     enable_account_reset_candidate: bool = False,
+    enable_account_reset_write: bool = True,
     sync_allowed_actor: str | None = None,
     sync_test_allow_all: bool = False,
 ) -> None:
@@ -108,7 +109,7 @@ def mount_finance_routes(
         type(enable_import_candidate) is not bool or
         type(enable_bank_import_candidate) is not bool or type(enable_budget_candidate) is not bool
         or type(enable_goal_candidate) is not bool or type(enable_account_reset_candidate) is not bool
-        or type(sync_test_allow_all) is not bool):
+        or type(enable_account_reset_write) is not bool or type(sync_test_allow_all) is not bool):
         raise ValueError("Candidate route opt-in must be explicit boolean")
     if sync_allowed_actor is not None and (not isinstance(sync_allowed_actor, str) or
             not re.fullmatch(r"[a-f0-9]{32}", sync_allowed_actor)):
@@ -244,6 +245,9 @@ def mount_finance_routes(
         user_id = require_user(request, finance_cookie=False)
         try:
             if enable_account_reset_candidate:
+                actor_headers = request.headers.getlist("x-fh-expected-actor")
+                if actor_headers and actor_headers != [user_id]:
+                    raise HTTPException(status_code=403, detail="Аккаунт изменился")
                 from .ledger_service import provision_verified_profile
                 verified = provision_verified_profile(engine, current_scope(user_id))
             else:
@@ -283,6 +287,10 @@ def mount_finance_routes(
             _guard_origin(request, public_origin)
             await run_in_threadpool(rate, request, "finance-write")
             verified_user = await run_in_threadpool(require_user, request, finance_cookie=False)
+            if not enable_account_reset_write:
+                raise HTTPException(status_code=403, detail="Сброс временно недоступен")
+            if request.headers.getlist("x-fh-expected-actor") != [verified_user]:
+                raise HTTPException(status_code=403, detail="Аккаунт изменился")
             try:
                 payload = await parse_account_reset_request(request)
             except FinanceCommandError as error:
@@ -314,13 +322,19 @@ def mount_finance_routes(
         def account_reset_status(request: Request):
             rate(request, "finance-read")
             user_id = require_user(request, finance_cookie=False)
-            from .account_reset import resolve_reset_state
+            actor_headers = request.headers.getlist("x-fh-expected-actor")
+            if actor_headers and actor_headers != [user_id]:
+                raise HTTPException(status_code=403, detail="Аккаунт изменился")
+            from .account_reset import account_reset_preview
             try:
-                status = resolve_reset_state(engine, verified_user_id=user_id, server_namespace=namespace)
+                status = account_reset_preview(engine, verified_user_id=user_id, server_namespace=namespace)
+            except FinanceCommandError as error:
+                return _finance_error(error)
             except SQLAlchemyError:
                 log.error("finance_reset_state_unavailable")
                 raise HTTPException(status_code=503, detail="Финансовый профиль недоступен") from None
-            return JSONResponse(status.public(), headers={"Cache-Control": "private, no-store"})
+            return JSONResponse({**status, "can_reset": enable_account_reset_write},
+                                headers={"Cache-Control": "private, no-store"})
 
     router = APIRouter(prefix="/api/finance/v1", include_in_schema=False)
 
