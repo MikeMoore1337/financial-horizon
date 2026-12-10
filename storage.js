@@ -2,19 +2,21 @@ import {emptyState,validateState} from './finance.js';
 import {migrateState,downgradeStateForRollback} from './state-migrations.js';
 const DB='financial-horizon-browser-v1', STORE='finance', KEY='state';
 const CLAIM_KEY='legacy-account-claim-v2', GUEST_KEY='guest-state-v2';
+const RESET_PREFIX='account-reset-generation-v1:';
+const RESET_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Passive marker. The running app NEVER writes it: an approved migration must
 // quiesce old tabs and establish rollback before activating a protected scope.
 const FENCE_PREFIX='encrypted-cutover-fence-v1:';
 const FENCED_MESSAGE='Локальная база заблокирована для перехода на защищённое хранение. Перезагрузите приложение.';
 const REVOKED_MESSAGE='Локальный финансовый профиль изменён. Обновите страницу и повторите вход.';
-let dbPromise,activeKey=KEY,scopeEpoch=0,scopeController=new AbortController();
+let dbPromise,activeKey=KEY,scopeEpoch=0,scopeController=new AbortController(),activeResetGeneration=0;
 
 // Revoke a previous account synchronously before any async validation/open.
 function beginScopeSelection(){
  scopeEpoch++;
  scopeController.abort();
  scopeController=new AbortController();
- activeKey=null;
+ activeKey=null;activeResetGeneration=0;
  return {epoch:scopeEpoch,signal:scopeController.signal};
 }
 /** Explicit logout/session-revocation hook: drop the legacy scope immediately. */
@@ -34,6 +36,21 @@ function currentScope(){
 export function captureStateScope(){
  const {key,epoch}=currentScope();
  return ()=>assertScope(epoch,key);
+}
+function resetMarker(value){
+ if(value===undefined)return null;
+ if(!value||!Number.isSafeInteger(value.generation)||value.generation<1||
+    !RESET_UUID.test(value.profileId||'')||typeof value.complete!=='boolean')
+  throw Error('Повреждена отметка сброса аккаунта');
+ return value;
+}
+function resetMarkerRequest(object,key){
+ return key.startsWith('account-state-v2:')?object.get(RESET_PREFIX+key.slice('account-state-v2:'.length)):null;
+}
+function assertActiveResetMarker(request){
+ const marker=resetMarker(request?.result);
+ if((marker?.generation??0)!==activeResetGeneration||marker?.complete===false)
+  throw Error(REVOKED_MESSAGE);
 }
 function abortOnScopeChange(tx,signal){
  const stop=()=>{try{tx.abort();}catch{}};
@@ -107,26 +124,33 @@ export async function selectStateScope(userId=null){
   return activeKey;
  }
  const key='account-state-v2:'+userId;
+ let selectedResetGeneration=0;
  await new Promise((resolve,reject)=>{
   const tx=db.transaction(STORE,'readwrite'),object=tx.objectStore(STORE);
   const cleanup=abortOnScopeChange(tx,signal);
   let invalid=null;
   const fail=error=>{invalid=error;try{tx.abort();}catch{}};
-  const claim=object.get(CLAIM_KEY),accountFence=object.get(FENCE_PREFIX+key);
+  const claim=object.get(CLAIM_KEY),accountFence=object.get(FENCE_PREFIX+key),reset=resetMarkerRequest(object,key);
   claim.onsuccess=()=>{
    if(epoch!==scopeEpoch){fail(Error(REVOKED_MESSAGE));return;}
    const owner=claim.result,existing=object.get(key);
    existing.onsuccess=()=>{
     if(epoch!==scopeEpoch){fail(Error(REVOKED_MESSAGE));return;}
     if(accountFence.result!==undefined){fail(Error(FENCED_MESSAGE));return;}
+    try{
+     const marker=resetMarker(reset.result);
+     if(marker?.complete===false)throw Error(REVOKED_MESSAGE);
+     selectedResetGeneration=marker?.generation??0;
+    }catch(error){fail(error);return;}
     if(existing.result!==undefined){
      try{
       const migrated=migrateState(existing.result);
       if(migrated!==existing.result)object.put(migrated,key);
-      if(!owner)object.put(userId,CLAIM_KEY);
+      if(!owner&&!selectedResetGeneration)object.put(userId,CLAIM_KEY);
      }catch(error){fail(error);}
      return;
     }
+    if(selectedResetGeneration){object.put(emptyState(),key);return;}
     if(owner&&owner!==userId)return;
     const legacyFence=object.get(FENCE_PREFIX+KEY),legacy=object.get(KEY);
     legacy.onsuccess=()=>{
@@ -162,8 +186,88 @@ export async function selectStateScope(userId=null){
   tx.onabort=()=>{cleanup();reject(invalid||tx.error||Error(REVOKED_MESSAGE));};
  });
  if(epoch!==scopeEpoch)throw Error(REVOKED_MESSAGE);
- activeKey=key;
+ activeKey=key;activeResetGeneration=selectedResetGeneration;
  return key;
+}
+
+// The caller must obtain this generation from the authenticated reset status,
+// never from a broadcast, local input, or unconfirmed network request.
+function validatedResetIdentity(userId,status){
+ if(typeof userId!=='string'||!/^[a-f0-9]{32}$/.test(userId)||
+    !status||!Number.isSafeInteger(status.generation)||status.generation<1||
+    !RESET_UUID.test(status.profileId||''))
+  throw Error('Сброс финансового аккаунта не подтверждён');
+ return {key:'account-state-v2:'+userId,markerKey:RESET_PREFIX+userId,
+  generation:status.generation,profileId:status.profileId};
+}
+export async function readLocalAccountResetMarker(userId){
+ if(typeof userId!=='string'||!/^[a-f0-9]{32}$/.test(userId))throw Error(REVOKED_MESSAGE);
+ const db=await openDb();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(STORE,'readonly'),request=tx.objectStore(STORE).get(RESET_PREFIX+userId);
+  tx.oncomplete=()=>{try{resolve(resetMarker(request.result));}catch(error){reject(error);}};
+  tx.onerror=()=>reject(tx.error||Error('Не удалось проверить сброс аккаунта'));
+  tx.onabort=()=>reject(tx.error||Error('Проверка сброса аккаунта отменена'));
+ });
+}
+export async function beginConfirmedLocalAccountReset(userId,status){
+ const {key,markerKey,generation,profileId}=validatedResetIdentity(userId,status);
+ const db=await openDb();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(STORE,'readwrite'),object=tx.objectStore(STORE);
+  const markerReq=object.get(markerKey),claim=object.get(CLAIM_KEY),prior=object.get(key);
+  let pending=false,failure=null;
+  prior.onsuccess=()=>{
+   try{
+    const marker=resetMarker(markerReq.result);
+    if(marker&&(marker.generation>generation||
+       (marker.generation===generation&&marker.profileId!==profileId)))throw Error(REVOKED_MESSAGE);
+    if(marker?.generation===generation){pending=!marker.complete;return;}
+    const owner=claim.result;
+    if(owner!==undefined&&(typeof owner!=='string'||!/^[a-f0-9]{32}$/.test(owner)))
+     throw Error('Повреждена привязка исходного аккаунта');
+    const empty=emptyState(),revision=prior.result?.revision;
+    // Keep stale local forms from matching the new revision. The independent
+    // generation marker also fences every upgraded writer and import reader.
+    empty.revision=Number.isSafeInteger(revision)&&revision>=0&&revision<Number.MAX_SAFE_INTEGER
+     ?revision+1:1;
+    object.put(empty,key);
+    object.delete('online-payment-pending-v1:'+userId);
+    // A legacy copy already claimed by this account cannot repopulate it.
+    // Unclaimed guest data and the separate guest ledger are untouched.
+    if(owner===userId){object.delete(KEY);object.delete(FENCE_PREFIX+KEY);}
+    object.put({format:'account-reset-pending',generation},FENCE_PREFIX+key);
+    object.put({generation,profileId,complete:false},markerKey);
+    pending=true;
+   }catch(error){failure=error;try{tx.abort();}catch{}}
+  };
+  tx.oncomplete=()=>resolve(pending);
+  tx.onerror=()=>reject(failure||tx.error||Error('Не удалось очистить локальный аккаунт'));
+  tx.onabort=()=>reject(failure||tx.error||Error('Очистка локального аккаунта отменена'));
+ });
+}
+export async function finishConfirmedLocalAccountReset(userId,status){
+ const {key,markerKey,generation,profileId}=validatedResetIdentity(userId,status);
+ const db=await openDb();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(STORE,'readwrite'),object=tx.objectStore(STORE);
+  const markerReq=object.get(markerKey),fence=object.get(FENCE_PREFIX+key);
+  let failure=null;
+  fence.onsuccess=()=>{
+   try{
+    const marker=resetMarker(markerReq.result);
+    if(!marker||marker.generation!==generation||marker.profileId!==profileId)throw Error(REVOKED_MESSAGE);
+    if(marker.complete)return;
+    if(fence.result?.format!=='account-reset-pending'||fence.result.generation!==generation)
+     throw Error('Локальный сброс требует повторной проверки');
+    object.delete(FENCE_PREFIX+key);
+    object.put({generation,profileId,complete:true},markerKey);
+   }catch(error){failure=error;try{tx.abort();}catch{}}
+  };
+  tx.oncomplete=()=>resolve();
+  tx.onerror=()=>reject(failure||tx.error||Error('Не удалось завершить локальный сброс'));
+  tx.onabort=()=>reject(failure||tx.error||Error('Локальный сброс отменён'));
+ });
 }
 
 // One in-flight online payment per signed-in account. It is a recovery
@@ -178,12 +282,13 @@ export async function pendingOnlinePayment(userId,action,value){
   const tx=db.transaction(STORE,'readwrite'),object=tx.objectStore(STORE);
   const cleanup=abortOnScopeChange(tx,signal);
   const pendingKey='online-payment-pending-v1:'+userId;
-  const fence=object.get(FENCE_PREFIX+key),request=object.get(pendingKey);
+  const fence=object.get(FENCE_PREFIX+key),reset=resetMarkerRequest(object,key),request=object.get(pendingKey);
   let result=null,failure=null;
   request.onsuccess=()=>{
    try{
     assertScope(epoch,key);
     if(fence.result!==undefined)throw Error(FENCED_MESSAGE);
+    assertActiveResetMarker(reset);
     const prior=request.result;
     if(action==='read'){result=prior??null;return;}
     if(action==='create'){
@@ -213,12 +318,13 @@ export async function readState(){
   const cleanup=abortOnScopeChange(tx,signal);
   // Ordered requests in ONE IndexedDB transaction: a marker cannot slip
   // between the guard and a legacy read or automatic schema rewrite.
-  const fence=object.get(FENCE_PREFIX+key),req=object.get(key);
+  const fence=object.get(FENCE_PREFIX+key),reset=resetMarkerRequest(object,key),req=object.get(key);
   let value=null,failure=null;
   req.onsuccess=()=>{
    try{
     assertScope(epoch,key);
     if(fence.result!==undefined)throw Error(FENCED_MESSAGE);
+    assertActiveResetMarker(reset);
     if(req.result===undefined){value=emptyState();return;}
     value=migrateState(req.result);
     if(value!==req.result)object.put(value,key);
@@ -243,12 +349,13 @@ export async function updateState(change,{expectedRevision}={}){
  return new Promise((resolve,reject)=>{
   const tx=db.transaction(STORE,'readwrite'),object=tx.objectStore(STORE);
   const cleanup=abortOnScopeChange(tx,signal);
-  const fence=object.get(FENCE_PREFIX+key),req=object.get(key);
+  const fence=object.get(FENCE_PREFIX+key),reset=resetMarkerRequest(object,key),req=object.get(key);
   let updated=null,failure=null;
   req.onsuccess=()=>{
    try{
     assertScope(epoch,key);
     if(fence.result!==undefined)throw Error(FENCED_MESSAGE);
+    assertActiveResetMarker(reset);
     const base=req.result===undefined?emptyState():migrateState(req.result);
     if(expectedRevision!==undefined&&expectedRevision!==base.revision)
      throw Error('Данные изменились в другой вкладке. Обновите страницу и повторите действие.');
@@ -307,7 +414,7 @@ export async function withStableImportSnapshot(verify,operation,{signal,guestSou
   scopeSignal.addEventListener('abort',cancel,{once:true});signal.addEventListener('abort',cancel,{once:true});
   const cleanup=()=>{clearTimeout(timer);scopeSignal.removeEventListener('abort',cancel);signal.removeEventListener('abort',cancel);};
   const fence=object.get(FENCE_PREFIX+key),sourceFence=isGuest?object.get(FENCE_PREFIX+sourceKey):fence;
-  const claim=isGuest?object.get(CLAIM_KEY):null,request=object.get(sourceKey);
+  const reset=resetMarkerRequest(object,key),claim=isGuest?object.get(CLAIM_KEY):null,request=object.get(sourceKey);
   const keepAlive=()=>{
    if(done)return;
    const next=object.get(FENCE_PREFIX+key);
@@ -318,6 +425,7 @@ export async function withStableImportSnapshot(verify,operation,{signal,guestSou
     assertScope(epoch,key);
     if(signal.aborted||scopeSignal.aborted)throw Error(REVOKED_MESSAGE);
     if(fence.result!==undefined||sourceFence.result!==undefined)throw Error(FENCED_MESSAGE);
+    assertActiveResetMarker(reset);
     if(isGuest&&((guestClaim===null&&claim.result!==undefined)||
        (guestClaim!==null&&claim.result!==guestClaim)))throw Error('Гостевой профиль изменился. Подготовьте новый просмотр.');
     if(isGuest&&request.result===undefined)throw Error('Гостевой профиль не найден');

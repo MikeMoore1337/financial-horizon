@@ -19,7 +19,8 @@ function browserDatabase(){
      put(value,key){
       const snapshot=structuredClone(value);
       schedule(()=>table.set(key,snapshot));
-     }
+     },
+     delete(key){schedule(()=>table.delete(key));}
     })
    };
    function schedule(callback){
@@ -197,4 +198,62 @@ test('a captured scope lease is revoked even by reselection of the same account'
  await s.selectStateScope(accountA);
  assert.throws(lease,/профиль изменён/);
  assert.doesNotThrow(s.captureStateScope());
+});
+
+
+test('confirmed reset only clears the selected account and fences stale tabs',async()=>{
+ const mock=browserDatabase();
+ globalThis.indexedDB=mock;
+ const first=await import('../storage.js?account-reset-first');
+ const stale=await import('../storage.js?account-reset-stale');
+ await first.selectStateScope(null);
+ await first.updateState(value=>value.entries.push(entry('claimed-legacy')));
+ await first.selectStateScope(accountA);
+ await stale.selectStateScope(accountA);
+ await first.selectStateScope(null);
+ await first.updateState(value=>value.entries.push(entry('guest-preserved')));
+ await first.selectStateScope(accountB);
+ await first.updateState(value=>value.entries.push(entry('other-preserved')));
+ await first.selectStateScope(accountA);
+ const before=await first.readState();
+ mock.table.set('online-payment-pending-v1:'+accountA,{mutationId:'old'});
+ const status={generation:1,profileId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'};
+ first.revokeStateScope();
+ assert.equal(await first.beginConfirmedLocalAccountReset(accountA,status),true);
+ await assert.rejects(()=>stale.updateState(value=>value.entries.push(entry('stale'))),/заблокирована|профиль изменён/);
+ await assert.rejects(()=>first.selectStateScope(accountA),/заблокирована|профиль изменён/);
+ assert.equal(await first.beginConfirmedLocalAccountReset(accountA,status),true);
+ await first.finishConfirmedLocalAccountReset(accountA,status);
+ assert.deepEqual(await first.readLocalAccountResetMarker(accountA),{...status,complete:true});
+ await first.selectStateScope(accountA);
+ assert.equal((await first.readState()).entries.length,0);
+ assert.ok((await first.readState()).revision>before.revision);
+ await assert.rejects(()=>stale.readState(),/профиль изменён/);
+ await first.updateState(value=>value.entries.push(entry('new-after-reset')));
+ assert.equal(await first.beginConfirmedLocalAccountReset(accountA,status),false);
+ await first.finishConfirmedLocalAccountReset(accountA,status);
+ assert.equal((await first.readState()).entries[0].title,'new-after-reset');
+ assert.equal(mock.table.has('online-payment-pending-v1:'+accountA),false);
+ assert.equal(mock.table.has('state'),false);
+ await first.selectStateScope(accountB);
+ assert.equal((await first.readState()).entries[0].title,'other-preserved');
+ await first.selectStateScope(null);
+ assert.equal((await first.readState()).entries[0].title,'guest-preserved');
+});
+
+test('first login after a remote reset does not claim unowned guest records',async()=>{
+ const mock=browserDatabase();
+ globalThis.indexedDB=mock;
+ const s=await import('../storage.js?account-reset-unclaimed-guest');
+ await s.selectStateScope(null);
+ await s.updateState(value=>value.entries.push(entry('unclaimed-guest')));
+ s.revokeStateScope();
+ const status={generation:2,profileId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'};
+ assert.equal(await s.beginConfirmedLocalAccountReset(accountA,status),true);
+ await s.finishConfirmedLocalAccountReset(accountA,status);
+ await s.selectStateScope(accountA);
+ assert.equal((await s.readState()).entries.length,0);
+ assert.equal(mock.table.has('legacy-account-claim-v2'),false);
+ await s.selectStateScope(null);
+ assert.equal((await s.readState()).entries[0].title,'unclaimed-guest');
 });
