@@ -138,3 +138,66 @@ def test_script_does_not_modify_database_credentials_services_or_oauth():
         "/etc/financial-horizon/oauth.env", "FH_FINANCE_RUNTIME_MODE=personal"
     ):
         assert forbidden not in content
+
+
+def test_only_exact_reviewed_ci_transition_can_advance_postgres_pin(tmp_path, monkeypatch):
+    m = load()
+    repo = tmp_path / "reviewed-repo"
+    repo.mkdir()
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], capture_output=True,
+            text=True, check=True, timeout=15,
+        ).stdout.strip()
+
+    def commit(message):
+        git("add", ".")
+        git("commit", "-m", message)
+        return git("rev-parse", "HEAD")
+
+    git("init")
+    git("config", "user.email", "ci@example.invalid")
+    git("config", "user.name", "Synthetic Fixture")
+    pg = repo / "deploy/postgres"
+    (pg / "scripts").mkdir(parents=True)
+    (pg / "compose.yml").write_text("internal: true\n")
+    (pg / "README.md").write_text("Original docs\n")
+    (pg / "scripts/ci-compose.sh").write_text("# original CI\n")
+    old = commit("initial")
+    (repo / "auth.txt").write_text("source-only update\n")
+    before = commit("review parent")
+    (pg / "README.md").write_text("Reviewed docs\n")
+    (pg / "scripts/ci-compose.sh").write_text("# reviewed CI\n")
+    (pg / "scripts/ci-migrator-permissions.sh").write_text("# reviewed test\n")
+    after = commit("reviewed CI-only transition")
+    (repo / "auth.txt").write_text("next auth update\n")
+    new = commit("release")
+    monkeypatch.setattr(m, "CHECKOUT", str(repo))
+    monkeypatch.setattr(m, "REVIEWED_CI_BEFORE", before)
+    monkeypatch.setattr(m, "REVIEWED_CI_AFTER", after)
+    m.verify_source_unchanged(old, new)
+    m.verify_source_unchanged(after, new)
+
+    # Even a later edit to an approved CI filename is not covered.
+    (pg / "scripts/ci-compose.sh").write_text("# unreviewed CI\n")
+    later_ci = commit("unreviewed CI")
+    with pytest.raises(m.NoGo, match="POSTGRES_RUNTIME_CHANGED_REQUIRES_SEPARATE_REVIEW"):
+        m.verify_source_unchanged(old, later_ci)
+
+    git("reset", "--hard", new)
+    (pg / "compose.yml").write_text("internal: false\n")
+    runtime = commit("unreviewed runtime")
+    with pytest.raises(m.NoGo, match="POSTGRES_RUNTIME_CHANGED_REQUIRES_SEPARATE_REVIEW"):
+        m.verify_source_unchanged(old, runtime)
+    # Substituting a review commit with a runtime change must also fail.
+    monkeypatch.setattr(m, "REVIEWED_CI_AFTER", runtime)
+    with pytest.raises(m.NoGo, match="POSTGRES_RUNTIME_CHANGED_REQUIRES_SEPARATE_REVIEW"):
+        m.verify_source_unchanged(old, runtime)
+
+    git("reset", "--hard", before)
+    (pg / "README.md").write_text("Unrelated docs\n")
+    unrelated = commit("different history")
+    monkeypatch.setattr(m, "REVIEWED_CI_AFTER", after)
+    with pytest.raises(m.NoGo, match="POSTGRES_RUNTIME_CHANGED_REQUIRES_SEPARATE_REVIEW"):
+        m.verify_source_unchanged(old, unrelated)
