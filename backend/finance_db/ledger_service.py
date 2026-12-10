@@ -1933,6 +1933,8 @@ def cancel_uncommitted_account_command(
         allow_internal=False, allow_account_v2=allow_account_v2,
         allow_budget_candidate=allow_budget_candidate, allow_goal_candidate=allow_goal_candidate,
     )
+    if if_match != _opaque_etag(scope.profile_id, base_revision):
+        raise FinanceCommandError("stale_revision", "Финансовый профиль изменился", 412)
     with finance_transaction(engine, verified_user_id=scope.user_id,
                              profile_id=scope.profile_id) as session:
         revision = _profile_lock(session, scope.profile_id)

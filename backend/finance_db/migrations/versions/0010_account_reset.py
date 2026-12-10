@@ -1,8 +1,11 @@
 """#236 owner-scoped reset generation registry.
 
-The migration adds metadata only. Reset execution is a separately gated
-application capability. Existing rows and auth identities are untouched.
+Add the reset registry and a narrowly scoped, explicitly invoked transaction.
+Applying the migration does not reset any account.
 """
+from pathlib import Path
+
+import sqlparse
 from alembic import op
 
 revision = "0010_account_reset"
@@ -22,6 +25,7 @@ def upgrade() -> None:
             request_id uuid NOT NULL,
             previous_revision bigint NOT NULL CHECK (previous_revision >= 0),
             generation bigint NOT NULL CHECK (generation BETWEEN 1 AND 9007199254740991),
+            reset_xid bigint,
             CHECK (current_profile_id <> previous_profile_id)
         )
     """)
@@ -35,6 +39,10 @@ def upgrade() -> None:
         WITH CHECK (owner_user_id = NULLIF(current_setting('fh.user_id', true),''))
     """)
     op.execute("GRANT SELECT ON finance.profile_reset_state TO fh_finance_runtime")
+    script = Path(__file__).resolve().parents[1] / "ddl" / "0010_account_reset.sql"
+    for statement in sqlparse.split(script.read_text(encoding="utf-8")):
+        if statement.strip():
+            op.get_bind().exec_driver_sql(statement.replace("%", "%%"))
 
 
 def downgrade() -> None:

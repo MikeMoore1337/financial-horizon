@@ -131,7 +131,8 @@ def mount_finance_routes(
         path = request.url.path
         if (path.startswith("/api/finance/v1/")
             or path.startswith("/api/finance/v2/")
-            or path in ("/api/auth/email/finance/session", "/api/auth/email/finance/reset-status")):
+            or path in ("/api/auth/email/finance/session", "/api/auth/email/finance/reset-status",
+                        "/api/auth/email/finance/reset")):
             code, message = {
                 401: ("unauthenticated", "Войдите в аккаунт"),
                 403: ("forbidden", "Доступ запрещён"),
@@ -274,6 +275,41 @@ def mount_finance_routes(
                 **({"goal_commands_v1": True} if enable_goal_candidate and sync_allowed(user_id) else {})}
 
     if enable_account_reset_candidate:
+        from .account_reset import reset_account_profile
+        from backend.finance_api.account_reset_contract import parse_account_reset_request
+
+        @app.post("/api/auth/email/finance/reset", include_in_schema=False)
+        async def reset_finance_account(request: Request):
+            _guard_origin(request, public_origin)
+            await run_in_threadpool(rate, request, "finance-write")
+            verified_user = await run_in_threadpool(require_user, request, finance_cookie=False)
+            try:
+                payload = await parse_account_reset_request(request)
+            except FinanceCommandError as error:
+                return _finance_error(error)
+
+            def reset_with_fresh_session():
+                current_user = require_user(request, finance_cookie=False)
+                if current_user != verified_user:
+                    raise HTTPException(status_code=401, detail="Сеанс изменился")
+                return reset_account_profile(
+                    engine, verified_user_id=current_user, server_namespace=namespace,
+                    expected_profile=payload.expected_profile,
+                    expected_revision=payload.expected_revision, request_id=payload.request_id,
+                )
+
+            try:
+                status, replayed = await run_in_threadpool(reset_with_fresh_session)
+                return JSONResponse({"ok": True, **status.public(), "replayed": replayed},
+                                    headers={"Cache-Control": "private, no-store"})
+            except FinanceCommandError as error:
+                return _finance_error(error)
+            except SQLAlchemyError:
+                log.error("finance_account_reset_failed")
+                return _finance_error(FinanceCommandError(
+                    "service_unavailable", "Сброс не подтверждён сервером", 503
+                ))
+
         @app.get("/api/auth/email/finance/reset-status", include_in_schema=False)
         def account_reset_status(request: Request):
             rate(request, "finance-read")

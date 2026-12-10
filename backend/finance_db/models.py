@@ -42,6 +42,7 @@ class ProfileResetState(Base):
     request_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), nullable=False)
     previous_revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
     generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    reset_xid: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class ProfileEntity:

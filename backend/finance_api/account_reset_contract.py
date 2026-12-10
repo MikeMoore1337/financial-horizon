@@ -1,4 +1,4 @@
-"""Bounded input contract for a future owner-authorized account reset."""
+"""Bounded input contract for an owner-authorized account reset."""
 from __future__ import annotations
 
 from dataclasses import dataclass

@@ -3,7 +3,7 @@
 Status: incomplete. The optional Settings view, typed confirmation, owner-scoped
 reset registry (migration 0010), gated read-only reset status and strict request
 parser are preparation, not an enabled reset feature. The application does not
-supply the callback. No server mutation route or deletion privilege is introduced.
+supply the callback. The candidate reset route and transaction are implemented behind the disabled flag; no general runtime deletion privilege is introduced.
 The generation lookup preserves the deterministic profile ID for users who have
 never reset; a verified replacement mapping resolves only for its owner.
 
