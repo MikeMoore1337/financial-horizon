@@ -1,9 +1,11 @@
 # Account reset (#236) - staged implementation and release gates
 
-Status: incomplete. The optional Settings view and explicit confirmation are a
-UI preparation, not an enabled reset feature. The application does not supply
-the callback. No server reset route or deletion privilege is introduced by this
-stage.
+Status: incomplete. The optional Settings view, typed confirmation, owner-scoped
+reset registry (migration 0010), gated read-only reset status and strict request
+parser are preparation, not an enabled reset feature. The application does not
+supply the callback. No server mutation route or deletion privilege is introduced.
+The generation lookup preserves the deterministic profile ID for users who have
+never reset; a verified replacement mapping resolves only for its owner.
 
 ## Observed storage boundaries
 
@@ -26,9 +28,12 @@ stage.
 
 ## Required server and client contract before activation
 
-1. Decide and document the lifecycle of the old financial records and retained
-   encrypted server backups. An empty view of archived records is not physical
-   erasure. No general runtime DELETE/TRUNCATE grant or relaxed tenant isolation.
+1. Define the physical erasure contract for the active financial database without
+   granting broad deletion privileges or weakening existing tenant/journal guards.
+   The existing encrypted backup policy retains the three newest archives regardless
+   of age and prunes the remaining archives older than 30 days. A reset must disclose
+   that backup retention, not promise instant deletion of historical backup copies.
+   An empty view of retained rows is not physical erasure.
 2. Establish an owner-scoped reset operation with current authenticated session,
    strict origin, freshness and replay protection, current strong profile ETag,
    atomicity, and an unambiguous recovery outcome after a lost response. Preserve
