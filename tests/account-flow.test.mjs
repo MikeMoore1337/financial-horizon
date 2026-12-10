@@ -16,9 +16,9 @@ function element(name){
  };
 }
 
-async function boot({initialSignedIn=false,sessionReadable=true,hash="",search="",supportsChange=false,supportsOthers=false,emailConfigAvailable=true,oauthOnly=false}={}){
+async function boot({initialSignedIn=false,sessionReadable=true,hash="",search="",supportsChange=false,supportsOthers=false,emailConfigAvailable=true,emailConfigResponses=[],oauthOnly=false}={}){
  const selectors=[
-  "#auth-feedback","#auth-submit","#form-heading","#form-description",
+  "#auth-feedback","#auth-submit","#form-heading","#form-description","#auth-config-retry",
   "#email-label","#email","#password-label","#password","#oauth-login",
   "#turnstile-container","#session-panel","#auth-form",
   ".auth-modes",".auth-actions",".auth-actions [data-mode=\"resend\"]",".auth-actions [data-mode=\"reset\"]",
@@ -32,10 +32,15 @@ async function boot({initialSignedIn=false,sessionReadable=true,hash="",search="
   return item;
  });
  const calls=[],navigation=[],historyCalls=[];
- let signedIn=initialSignedIn,email="user@example.com";
+ let signedIn=initialSignedIn,email="user@example.com",configCalls=0;
  const fetch=async (url,options={})=>{
   calls.push({url,options});
-  if(url.endsWith("/config"))return {ok:emailConfigAvailable,json:async()=>({enabled:true,sitekey:"test-site-key",capabilities:{email_change:supportsChange,revoke_other_sessions:supportsOthers}})};
+  if(url.endsWith("/config")){
+   const fixture=emailConfigResponses[configCalls++];
+   if(fixture==="network-error")throw Error("Network unavailable");
+   if(fixture)return {status:fixture.status,ok:fixture.status===200,json:async()=>fixture.body};
+   return {status:emailConfigAvailable?200:403,ok:emailConfigAvailable,json:async()=>({enabled:true,sitekey:"test-site-key",capabilities:{email_change:supportsChange,revoke_other_sessions:supportsOthers}})};
+  }
   if(url.endsWith("/me"))return {
    ok:true,json:async()=>sessionReadable&&signedIn
     ?{authenticated:true,user:{email:oauthOnly?null:email,id:"a".repeat(32)}}
@@ -259,7 +264,8 @@ test('OAuth-only session stays usable when public email registration is canary-d
  assert.equal(page.elements['#auth-logout-others'].hidden,false);
  assert.equal(page.elements['#auth-submit'].disabled,true);
  assert.match(page.elements['#session-email'].textContent,/через внешний сервис/);
- assert.doesNotMatch(page.elements['#auth-feedback'].textContent,/Регистрация пока не включена/);
+ assert.match(page.elements['#form-description'].textContent,/Вы вошли/);
+ assert.equal(page.elements['#auth-config-retry'].hidden,true);
  assert.ok(page.calls.some(call=>call.url.endsWith('/config')));
  assert.ok(page.calls.some(call=>call.url.endsWith('/me')));
  await page.elements['#auth-logout'].events.click();
@@ -273,7 +279,51 @@ test('a signed-out visitor cannot access email actions when its canary config is
  assert.equal(page.elements['#auth-form'].hidden,false);
  assert.equal(page.elements['#auth-submit'].disabled,true);
  assert.equal(page.elements['#session-panel'].hidden,true);
- assert.match(page.elements['#auth-feedback'].textContent,/Регистрация пока не включена/);
+ assert.match(page.elements['#form-description'].textContent,/недоступны для текущего подключения/);
+ assert.equal(page.elements['#auth-config-retry'].hidden,false);
+ await page.submit();
+ assert.equal(page.calls.filter(call=>call.url.endsWith('/login')).length,0);
  assert.ok(page.calls.some(call=>call.url.endsWith('/me')));
  assert.equal(page.calls.filter(call=>call.url.endsWith('/register')).length,0);
+});
+
+test('email configuration retry enables login only after a valid server response and preserves fields',async()=>{
+ const page=await boot({emailConfigResponses:[
+  {status:403},{status:200,body:{enabled:true,sitekey:"test-site-key"}}
+ ]});
+ const retry=page.elements['#auth-config-retry'];
+ assert.equal(retry.hidden,false);
+ assert.equal(page.elements['#auth-submit'].disabled,true);
+ page.elements['#email'].value='user@example.com';
+ page.elements['#password'].value='synthetic-password';
+ await retry.events.click();
+ assert.equal(retry.hidden,true);
+ assert.equal(page.elements['#auth-submit'].disabled,false);
+ assert.equal(page.elements['#email'].value,'user@example.com');
+ assert.equal(page.elements['#password'].value,'synthetic-password');
+ assert.equal(page.calls.filter(call=>call.url.endsWith('/config')).length,2);
+ assert.ok(page.calls.every(call=>!call.options.body));
+ await page.submit();
+ assert.deepEqual(page.navigation,['./']);
+});
+
+test('disabled, forbidden and broken email configuration remain fail-closed and distinguish availability',async()=>{
+ for(const [fixture,expected] of [
+  [{status:403},/недоступны для текущего подключения/],
+  [{status:404},/недоступны для текущего подключения/],
+  [{status:200,body:{enabled:false}},/отключены/],
+  [{status:200,body:{enabled:true,sitekey:''}},/Не удалось проверить/],
+  [{status:503},/Не удалось проверить/],
+  ['network-error',/Не удалось проверить/]
+ ]){
+  const page=await boot({emailConfigResponses:[fixture,fixture]});
+  assert.match(page.elements['#form-description'].textContent,expected);
+  await page.changeMode('register');
+  assert.match(page.elements['#form-description'].textContent,expected);
+  await page.elements['#auth-config-retry'].events.click();
+  assert.equal(page.elements['#auth-submit'].disabled,true);
+  assert.equal(page.elements['#auth-config-retry'].hidden,false);
+  await page.submit();
+  assert.ok(page.calls.every(call=>!call.options.body));
+ }
 });

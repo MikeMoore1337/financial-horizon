@@ -124,3 +124,32 @@ test('authenticated account linking requires explicit confirmation and rejects u
  await expect(link).toBeEnabled();
  await expect(page).toHaveURL(/account\.html/);
 });
+
+test('email access denial has persistent explanation and can be rechecked without sending credentials',async({page})=>{
+ let configCalls=0;
+ let loginPosts=0;
+ await page.route('**/api/auth/email/config',route=>{
+  configCalls++;
+  return configCalls===1?route.fulfill({status:403,body:'Forbidden'}):
+   route.fulfill({json:{enabled:true,sitekey:'synthetic-site-key'}});
+ });
+ await page.route('**/api/auth/email/me',route=>route.fulfill({json:{authenticated:false,user:null}}));
+ await page.route('**/api/auth/email/login',route=>{
+  loginPosts++;
+  return route.fulfill({status:400,json:{detail:'Synthetic rejection'}});
+ });
+ await page.goto('/account.html');
+ await expect(page.locator('#auth-submit')).toBeDisabled();
+ await expect(page.locator('#form-description')).toContainText('недоступны для текущего подключения');
+ const retry=page.getByRole('button',{name:'Повторить проверку входа'});
+ await expect(retry).toBeVisible();
+ await page.locator('#email').fill('owner@example.invalid');
+ await page.locator('#password').fill('synthetic-password');
+ await retry.click();
+ await expect(page.locator('#auth-submit')).toBeEnabled();
+ await expect(retry).toBeHidden();
+ await expect(page.locator('#email')).toHaveValue('owner@example.invalid');
+ await expect(page.locator('#password')).toHaveValue('synthetic-password');
+ expect(configCalls).toBe(2);
+ expect(loginPosts).toBe(0);
+});
