@@ -62,7 +62,7 @@ test('approved #44 PWA revisions atomically include accessibility markup and sty
  assert.ok(html.includes(application));
  assert.ok(sw.includes("'"+sheet+"'"));
  assert.ok(sw.includes("'"+application+"'"));
- assert.match(sw,/const CACHE='financial-horizon-shell-v25-theme-auth-oauth-link-v2-email-config-retry-v1'/);
+ assert.match(sw,/const CACHE='financial-horizon-shell-v25-theme-auth-oauth-link-v2-email-config-retry-v1-personal-login-v1'/);
  assert.match(sw,/const ACTIVE_CACHE=CACHE\+'-schema-v2'/);
 });
 
