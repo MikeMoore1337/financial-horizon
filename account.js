@@ -52,7 +52,7 @@ function feedback(text,status="info",title=""){
 }
 
 function modeAllowed(currentMode){return config.enabled&&(!config.personalLoginOnly||currentMode==="login");}
-function needsChallenge(currentMode){return challengeModes.has(currentMode)||(config.personalLoginOnly&&currentMode==="login");}
+function needsChallenge(currentMode){return challengeModes.has(currentMode)||(Boolean(config.personalLoginOnly)&&currentMode==="login");}
 function updateButton(){
  $("#auth-submit").disabled=!modeAllowed(mode)||(needsChallenge(mode)&&!challengeToken);
 }
@@ -231,7 +231,7 @@ function activate(next,{preserveFeedback=false}={}){
  document.querySelectorAll("[data-mode]").forEach(el=>el.setAttribute("aria-current",el.dataset.mode===next?"page":"false"));
  // The resend endpoint is for email verification, never password recovery.
  $('.auth-actions [data-mode="resend"]').hidden=!["register","resend","verify"].includes(next);
- $('.auth-actions [data-mode="reset"]').hidden=config.personalLoginOnly||next!=="login";
+ $('.auth-actions [data-mode="reset"]').hidden=Boolean(config.personalLoginOnly)||next!=="login";
  $("#oauth-login").hidden=next!=="login"||$("#oauth-login").dataset.ready!=="true";
  void challengeFor(next);
 }
