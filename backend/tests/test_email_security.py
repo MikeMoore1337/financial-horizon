@@ -200,3 +200,34 @@ def test_invalid_unicode_or_short_session_cannot_trigger_server_error(tmp_path):
     response=client.get("/api/auth/email/me",headers={"Cookie":"fh_email_session=invalid"})
     assert response.status_code==200
     assert response.json()["authenticated"] is False
+
+
+def test_personal_email_login_is_opt_in_owner_bound_and_requires_captcha(tmp_path):
+    from fastapi.testclient import TestClient
+    from test_email_flow import PASSWORD
+    store,mail,setup=fixture(tmp_path)
+    assert register(setup,"owner@example.invalid").status_code==202
+    assert verify(setup,mail.latest("verify")).status_code==200
+    owner=setup.get("/api/auth/email/me").json()["user"]["id"]
+    assert register(setup,"other@example.invalid").status_code==202
+    assert verify(setup,mail.latest("verify")).status_code==200
+    payload={"email":"owner@example.invalid","password":PASSWORD,"challenge":"valid-personal-login"}
+    off=TestClient(setup.app)
+    assert off.get("/api/auth/email/personal-login-config").json()=={"mode":"personal-login","enabled":False,"sitekey":""}
+    assert post(off,"personal-login",payload).status_code==404
+    cfg=Settings(True,ORIGIN,store.path,"h"*48,"test-ts-secret","site",
+        "smtp.test.invalid",465,"user","not-a-secret","noreply@test.invalid",True,
+        personal_login_owner_id=owner)
+    with pytest.raises(ValueError):
+        replace(cfg,personal_login_owner_id="invalid")
+    client=TestClient(create_app(cfg,store=store,mailer=mail,
+        captcha=lambda secret,token,origin,action: token=="valid-"+action and origin==ORIGIN))
+    assert client.get("/api/auth/email/personal-login-config").json()=={"mode":"personal-login","enabled":True,"sitekey":"site"}
+    assert client.post("/api/auth/email/personal-login",json=payload).status_code==403
+    assert post(client,"personal-login",{**payload,"challenge":"invalid"}).status_code==400
+    missing=post(client,"personal-login",{**payload,"email":"missing@example.invalid"})
+    other=post(client,"personal-login",{**payload,"email":"other@example.invalid"})
+    assert missing.status_code==other.status_code==401 and missing.json()==other.json()
+    assert "fh_email_session" not in client.cookies
+    assert post(client,"personal-login",payload).status_code==200
+    assert client.get("/api/auth/email/me").json()["user"]["id"]==owner
