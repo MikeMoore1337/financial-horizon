@@ -47,5 +47,5 @@ test('auth API is never intercepted by the PWA cache; account route has its own 
  assert.match(sw,/financial-horizon-shell-v25-theme-auth/);
  assert.match(sw,/'\.\/storage\.js\?rev=auth-scopes-v18'/);
  assert.match(sw,/'\.\/auth-session\.js\?rev=auth-scopes-v18'/);
- assert.match(sw,/'\.\/account\.js\?rev=auth-theme-v26'/);
+ assert.match(sw,/'\.\/account\.js\?rev=auth-theme-v27'/);
 });
