@@ -9,11 +9,17 @@ assert.ok(start>0&&end>start);
 const revokeStart=source.indexOf('function revokeDisplayedLedger(){');
 const revokeEnd=source.indexOf('\nconst hasData=',revokeStart);
 assert.ok(revokeStart>=0&&revokeEnd>revokeStart);
-const handler=source.slice(revokeStart,revokeEnd)+'\n'+source.slice(start,end);
+const resetStart=source.indexOf('function reloadAfterObservedReset(actor){');
+const resetEnd=source.indexOf('\nasync function requestAccountReset(){',resetStart);
+assert.ok(resetStart>=0&&resetEnd>resetStart);
+const handler=source.slice(revokeStart,revokeEnd)+'\n'+source.slice(resetStart,resetEnd)+'\n'+source.slice(start,end);
 function setup(refresh){
  const events=[],user='a'.repeat(32);
  const session={busy:false,userId:user,email:'qa@example.invalid',refresh};
  const ctx={guestMode:false,activeUserId:user,sessionValidation:null,emailSession:session,
+  financeAccountsEnabled:true,accountResetInProgress:false,accountResetStatus:null,ui:{view:'overview'},
+  readAccountResetStatus:async()=>{throw Error('Unexpected reset status request');},
+  onErrorNoStorage:error=>events.push(error.message),render:()=>events.push('render'),
   state:{entries:[{title:'local'}]},
   restoreFile:{synthetic:'backup'},pendingExcelImport:{synthetic:'import'},
   cloudImportFile:{synthetic:'backup'},pendingCloudImport:{synthetic:'plaintext'},
@@ -31,7 +37,7 @@ function setup(refresh){
   screenRoot:{unmount:()=>events.push('react-unmount')},
   navRoots:{unmount:()=>events.push('nav-unmount')},
   $:()=>({style:{},replaceChildren:()=>events.push('ledger-cleared')}),
-  window:{location:{replace:url=>events.push(url)}},
+  window:{location:{replace:url=>events.push(url),reload:()=>events.push('reload')}},
   syncAccountControls:()=>events.push('sync')};
  return {check:runInNewContext(handler+'\nrefreshEmailSession',ctx),ctx,events};
 }
@@ -134,4 +140,54 @@ test('focus, visibility and restored pages trigger validated refresh',()=>{
  assert.match(source,/addEventListener\('focus',/);
  assert.match(source,/addEventListener\('visibilitychange',/);
  assert.match(source,/if\(!await refreshEmailSession\(\)\)return;/);
+});
+
+test('account reset generation change revokes the old view before reloading',async()=>{
+ const s=setup(async()=>true);
+ s.ctx.emailSession.financeResetEnabled=true;
+ s.ctx.accountResetStatus={generation:0,profileId:'old',canReset:true};
+ s.ctx.readAccountResetStatus=async()=>({generation:1,profileId:'new',canReset:true});
+ assert.equal(await s.check(),false);
+ assert.equal(s.ctx.state,null);
+ assert.equal(s.events.at(-1),'reload');
+ assert.ok(s.events.includes('scope-revoked'));
+ assert.ok(!s.events.includes('sync'));
+});
+test('a reset in progress prevents session refresh and overlapping view updates',async()=>{
+ const s=setup(async()=>{throw Error('Must not run during reset');});
+ s.ctx.accountResetInProgress=true;
+ assert.equal(await s.check(),false);
+ assert.deepEqual(s.events,[]);
+});
+test('reset capability loss after a confirmed generation fails closed',async()=>{
+ const s=setup(async()=>true);
+ s.ctx.accountResetStatus={generation:1,profileId:'new',canReset:true};
+ assert.equal(await s.check(),false);
+ assert.equal(s.ctx.state,null);
+ assert.ok(s.events.includes('scope-revoked'));
+ assert.ok(!s.events.includes('sync'));
+});
+
+
+test('hidden accounts UI must not disable verified reset generation checks',async()=>{
+ const s=setup(async()=>true);
+ s.ctx.financeAccountsEnabled=false;
+ s.ctx.emailSession.financeResetEnabled=true;
+ s.ctx.accountResetStatus={generation:0,profileId:'old',canReset:true};
+ let statusReads=0;
+ s.ctx.readAccountResetStatus=async actor=>{
+  assert.equal(actor,s.ctx.activeUserId);
+  statusReads++;
+  return {generation:1,profileId:'new',canReset:false};
+ };
+ assert.equal(await s.check(),false);
+ assert.equal(statusReads,1);
+ assert.equal(s.ctx.state,null);
+ assert.equal(s.events.at(-1),'reload');
+ assert.ok(s.events.includes('scope-revoked'));
+ assert.ok(!s.events.includes('sync'));
+});
+
+test('initial account scope reconciles the server reset even when accounts UI is hidden',()=>{
+ assert.match(source,/accountResetStatus=emailSession\.financeResetEnabled\?await readAccountResetStatus\(activeUserId\):null;\s*await reconcileLocalAccountReset\(activeUserId,accountResetStatus\);\s*await selectStateScope\(activeUserId\);/);
 });

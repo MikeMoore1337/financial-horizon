@@ -22,6 +22,7 @@ import {sameFinancialJSON} from './src/security/protected-staging.ts';
 import {addGuestBankAccount,commitGuestBankBatch,undoGuestBankBatch} from './src/importers/bank-statements/guest-ledger.js';
 import {prepareLivePersonalImportCandidate,preparePersonalMergeReviewCandidate,executeConfirmedPersonalImportCandidate} from './src/cloud/personal-import-transport-candidate.mjs';
 import {verifySavedFinancialBackupReadOnly} from './src/cloud/read-only-backup-verification.mjs';
+import {readAccountResetStatus,prepareAccountReset,executeAccountReset,reconcileLocalAccountReset} from './src/cloud/account-reset-client.mjs';
 
 const $=sel=>document.querySelector(sel);
 const svg=name=>`<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-${name}"></use></svg>`;
@@ -45,6 +46,7 @@ const financeReservesEnabled=financeAccountsEnabled&&document.querySelector('met
 let state=null,ui={view:'overview',month:monthKey(today()),selectedDate:today(),filter:'all',selectedLoan:null,expandedEntry:null,obligationsSection:'payments',paymentSource:'local',calendarSource:'local',overviewSource:'local',focusReserveId:null,reserveSuggestions:[]},passwordMode='export',restoreFile=null,verifyBackupFile=null,cloudImportFile=null,pendingCloudImport=null,cloudImportController=null,cloudImportBusy=false,scheduleLoanId=null,channel=null,toastTimer=null,busy=false,installPrompt=null,pendingExcelImport=null;
 const emailSession=createEmailSession();
 let guestMode=false,activeUserId=null,authBroadcast=null,sessionValidation=null,lastDialogActivator=null;
+let accountResetStatus=null,accountResetInProgress=false;
 let cloudImportSourceKind='account';
 const GUEST_MODE_KEY='fh-guest-session-v2';
 let screenRoot=null;
@@ -65,6 +67,7 @@ let offlineSyncView=false,lastSyncContext=false;
 function revokeDisplayedLedger(){
  revokeStateScope(); // invalidate pending IDB reads/writes before clearing the UI
  state=null;
+ accountResetStatus=null;
  offlineSyncView=false;
 
  if(typeof ui!=='undefined'){
@@ -94,6 +97,9 @@ function startOfflineSync(actor){
  // If cross-tab revocation cannot be observed, do not expose the local vault.
  authBroadcast=new BroadcastChannel('fh-auth-session-v2');
  authBroadcast.onmessage=event=>{
+  if(event.data?.type==='account-reset'&&event.data.userId===actor){
+   forgetOfflineActor(actor);revokeDisplayedLedger();window.location.reload();return;
+  }
   if(event.data?.type==='session-changed'||(event.data?.type==='logout'&&event.data.userId===actor)){
    forgetOfflineActor(actor);
    revokeDisplayedLedger();
@@ -338,6 +344,7 @@ function render(){
     showAnalyticsShortcut:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showCashflowShortcuts:financeCashflowEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showBudgetShortcut:financeBudgetsEnabled&&(guestMode||Boolean(activeUserId)&&emailSession.userId===activeUserId),
+    onAccountReset:financeAccountsEnabled&&!guestMode&&accountResetStatus?.canReset&&emailSession.userId===activeUserId?requestAccountReset:undefined,
    }});
   }
  }else{
@@ -362,8 +369,91 @@ function syncAccountControls(){
   hideGlobalAdd:ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow'||ui.view==='analytics',
  });
 }
+function resetNoticeKey(actor){return 'fh-account-reset-notice-v1:'+actor;}
+function reloadAfterObservedReset(actor){
+ forgetOfflineActor(actor);
+ revokeDisplayedLedger();
+ window.location.reload();
+}
+async function refreshAccountResetBoundary(actor){
+ // A server-confirmed reset is a data boundary, not a feature of the accounts screen.
+ if(!emailSession.financeResetEnabled){
+  if(accountResetStatus?.generation>0){
+   revokeDisplayedLedger();
+   onErrorNoStorage(Error('Сервер не подтвердил ранее сброшенный аккаунт. Обновите страницу.'));
+   return false;
+  }
+  if(accountResetStatus){accountResetStatus=null;if(state&&ui.view==='settings')render();}
+  return true;
+ }
+ let status;
+ try{status=await readAccountResetStatus(actor);}
+ catch(error){
+  if([401,403].includes(error?.status)){
+   forgetOfflineActor(actor);revokeDisplayedLedger();window.location.replace('./account.html');
+  }
+  return false;
+ }
+ if(emailSession.userId!==actor||activeUserId!==actor)return false;
+ const previous=accountResetStatus;
+ if(previous?.generation>status.generation){
+  revokeDisplayedLedger();onErrorNoStorage(Error('Сервер вернул устаревшее поколение аккаунта.'));return false;
+ }
+ if(status.generation>0&&(!previous||status.generation!==previous.generation||status.profileId!==previous.profileId)){
+  reloadAfterObservedReset(actor);return false;
+ }
+ accountResetStatus=status;
+ if(state&&ui.view==='settings'&&previous?.canReset!==status.canReset)render();
+ return true;
+}
+async function requestAccountReset(){
+ if(busy||accountResetInProgress||guestMode||!state||!activeUserId||
+    emailSession.userId!==activeUserId||!accountResetStatus?.canReset)return;
+ const actor=activeUserId,scopeGuard=captureStateScope(),originalRevision=state.revision;
+ let serverConfirmed=false;
+ accountResetInProgress=true;busy=true;
+ const main=$('#main');main.inert=true;
+ try{
+  if(sessionValidation&&!await sessionValidation)return;
+  if(!state||activeUserId!==actor||!await emailSession.refresh()||
+     emailSession.userId!==actor||!emailSession.financeResetEnabled)
+   throw Error('Аккаунт не подтверждён');
+  const preview=await prepareAccountReset(actor);
+  if(!accountResetStatus||preview.generation!==accountResetStatus.generation||
+     preview.profileId!==accountResetStatus.profileId){
+   reloadAfterObservedReset(actor);return;
+  }
+  const confirmed=await requireConfirm('Сбросить данные аккаунта?',
+   'Будут удалены счета, операции, доходы и расходы, кредиты, обязательства, резервы, бюджеты, цели, архив, история и импорты текущего аккаунта. Локальные данные и очередь синхронизации тоже очистятся. Email, пароль и способы входа сохранятся. Скачайте нужную локальную копию заранее; она не содержит серверные записи. Старые серверные резервные копии хранятся по действующей политике: три последних независимо от возраста, остальные до 30 дней. Сброс нельзя отменить.',
+   'СБРОСИТЬ');
+  if(!confirmed)return;
+  scopeGuard();
+  if(!state||activeUserId!==actor||emailSession.userId!==actor||
+     (await readState()).revision!==originalRevision)
+   throw Error('Локальные данные изменились. Подготовьте новое подтверждение.');
+  scopeGuard();
+  const outcome=await executeAccountReset(actor,preview,uuid());
+  serverConfirmed=true;
+  // Broadcast only invalidates a view; recipients independently verify the
+  // authenticated server generation before changing any persistent records.
+  try{authBroadcast?.postMessage({type:'account-reset',userId:actor});}catch{}
+  forgetOfflineActor(actor);
+  revokeDisplayedLedger();
+  await reconcileLocalAccountReset(actor,outcome.status);
+  try{sessionStorage.setItem(resetNoticeKey(actor),outcome.emptyVerified?'verified':'snapshot-unverified');}catch{}
+  window.location.reload();
+ }catch(error){
+  if(serverConfirmed||error?.code==='RESET_UNCONFIRMED'){
+   if(state)revokeDisplayedLedger();
+   onErrorNoStorage(Error(serverConfirmed?
+    'Сервер подтвердил сброс. Локальная очистка не завершена. Обновите страницу для безопасного продолжения.':
+    'Результат сброса неизвестен. Обновите страницу для проверки; запрос не будет автоматически повторён.'));
+  }else if(state)fail(error);
+ }finally{main.inert=false;accountResetInProgress=false;busy=false;}
+}
 async function refreshEmailSession(){
  if(guestMode||!activeUserId||emailSession.busy)return true;
+ if(accountResetInProgress)return false;
  if(emailSession.userId!==activeUserId){
   forgetOfflineActor(activeUserId);
   revokeDisplayedLedger();
@@ -387,6 +477,7 @@ async function refreshEmailSession(){
    window.location.replace('./account.html');
    return false;
   }
+  if(!await refreshAccountResetBoundary(activeUserId))return false;
   syncAccountControls();
   return true;
  })();
@@ -617,13 +708,13 @@ function openSettlement(entryId,occurrence=ui.month,paymentId=null){
  $('#settlement-description').textContent=`${entry.title}. План: ${rubles(entry.amountCents)}. Уже внесено: ${rubles(paid)}. Осталось: ${rubles(Math.max(0,entry.amountCents-paid))}. Можно внести часть суммы.`;
  openDialog('#settlement-dialog');
 }
-function requireConfirm(title,text){
+function requireConfirm(title,text,phrase){
  if(!confirmationController){
   const dialog=$('#confirmation-dialog');
   if(!dialog)throw Error('Диалог подтверждения недоступен');
   confirmationController=createConfirmationDialogController(dialog);
  }
- return confirmationController.confirm(title,text);
+ return confirmationController.confirm(title,text,phrase);
 }
 async function handleAction(button){
  const type=button.dataset.action,id=button.dataset.id;
@@ -725,8 +816,9 @@ async function handleAction(button){
  }
  if(type==='clear'){
   const originalRevision=state?.revision;
-  const ok=await requireConfirm('Удалить всю бухгалтерию?', 'Все локальные доходы, расходы, кредиты, фактические платежи и журнал будут очищены. Восстановить можно только из заранее созданной резервной копии.');
-  if(!ok)return;const initial=emptyState();await mutate(s=>{for(const key of Object.keys(s))delete s[key];Object.assign(s,initial);},'Бухгалтерия очищена',originalRevision);return;
+  const connected=financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId;
+  const ok=await requireConfirm(connected?'Удалить локальные записи?':'Удалить всю бухгалтерию?', 'Все локальные доходы, расходы, кредиты, фактические платежи и журнал будут очищены. Восстановить можно только из заранее созданной резервной копии.'+(connected?' Финансовые записи на сервере не изменятся.':''));
+  if(!ok)return;const initial=emptyState();await mutate(s=>{for(const key of Object.keys(s))delete s[key];Object.assign(s,initial);},connected?'Локальные записи очищены':'Бухгалтерия очищена',originalRevision);return;
  }
  if(type==='archive-entry'||type==='archive-loan'){
   const originalRevision=state?.revision;
@@ -1567,10 +1659,13 @@ async function init(){
    activeUserId=emailSession.userId;
    const previousOfflineActor=readOfflineActor();
    if(previousOfflineActor&&previousOfflineActor!==activeUserId)forgetOfflineActor(previousOfflineActor);
+   accountResetStatus=emailSession.financeResetEnabled?await readAccountResetStatus(activeUserId):null;
+   await reconcileLocalAccountReset(activeUserId,accountResetStatus);
    await selectStateScope(activeUserId);
    try{
     authBroadcast=new BroadcastChannel('fh-auth-session-v2');
     authBroadcast.onmessage=event=>{
+     if(event.data?.type==='account-reset'&&event.data.userId===activeUserId){reloadAfterObservedReset(activeUserId);return;}
      if(event.data?.type==='session-changed'||
         (event.data?.type==='logout'&&event.data.userId===activeUserId)){
       forgetOfflineActor(activeUserId);
@@ -1584,6 +1679,14 @@ async function init(){
   state=await readState();
   ui.overviewSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
   render();
+  if(!guestMode&&activeUserId){
+   try{
+    const notice=sessionStorage.getItem(resetNoticeKey(activeUserId));
+    sessionStorage.removeItem(resetNoticeKey(activeUserId));
+    if(notice==='verified')toast('Финансовые данные аккаунта сброшены');
+    else if(notice==='snapshot-unverified')toast('Сервер подтвердил сброс, но новый снимок ещё не проверен','error');
+   }catch{}
+  }
   $('#save-indicator').textContent=ui.overviewSource==='server'?'Серверный раздел':'Локальная база готова';
  }catch(e){onErrorNoStorage(e);return;}
  if(ui.view==='settings')renderStorageStatus();

@@ -84,6 +84,7 @@ def local_app(directory):
             enable_bank_import_candidate=True,
             enable_budget_candidate=True,
             enable_goal_candidate=True,
+            enable_account_reset_candidate=os.environ.get("FH_E2E_ACCOUNT_RESET") == "yes",
             # Synthetic disposable actors only; production cannot opt into this.
             finance_sync_test_allow_all=True,
         )
@@ -372,6 +373,13 @@ def local_app(directory):
                 or contents.count('<meta name="fh-finance-import" content="enabled">') != 1
             ):
                 raise HTTPException(503)
+            # Simulate a partial static rollback only in the isolated reset suite.
+            if (real_finance and os.environ.get("FH_E2E_ACCOUNT_RESET") == "yes"
+                    and request.query_params.get("fh_reset_accounts_off_e2e") == "1"):
+                contents = contents.replace(
+                    '<meta name="fh-finance-accounts" content="enabled">',
+                    '<meta name="fh-finance-accounts" content="disabled">',
+                )
             active = request.query_params.get("fh_reserves_e2e") == "1"
             contents = contents.replace(
                 off_flag if active else on_flag,

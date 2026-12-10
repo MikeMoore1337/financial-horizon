@@ -51,7 +51,7 @@ export class FinanceSyncController {
         this.#channel = new BroadcastChannel('fh-auth-session-v2');
         this.#channel.onmessage = event => {
           if (event.data?.type === 'session-changed' ||
-              (event.data?.type === 'logout' && event.data.userId === this.#actor)) this.close();
+              (['logout','account-reset'].includes(event.data?.type) && event.data.userId === this.#actor)) this.close();
         };
       } catch { this.#channel = null; }
     }
@@ -169,6 +169,9 @@ export class FinanceSyncController {
       this.#active(generation);
       const bundle = await readAtomicEncryptedCandidate(this.#scope, this.#session);
       this.#active(generation);
+      if (bundle?.snapshot?.cloudFinance && bundle.snapshot.cloudFinance.profileId !== profileId) {
+        forgetOfflineActor(this.#actor); this.close(); fail('Финансовый профиль сброшен. Откройте аккаунт заново.');
+      }
       const epoch = bundle?.snapshot?.cloudFinance?.epoch ?? bundle?.snapshot?.syncEpoch;
       if (!EPOCH.test(epoch || '')) { this.#session.logout(); fail('Копия не подготовлена для синхронизации'); }
       this.#identity = {scope:this.#scope, profileId, generation:this.#session.lifecycleVersion,

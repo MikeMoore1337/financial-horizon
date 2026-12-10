@@ -25,6 +25,8 @@ export interface SettingsProps {
   showCashflowShortcuts?: boolean;
   showAnalyticsShortcut?: boolean;
   showBudgetShortcut?: boolean;
+  /** Supply only when the verified, complete account reset handler is available. */
+  onAccountReset?: () => void;
 }
 
 function SettingsCard({
@@ -65,6 +67,7 @@ export function Settings({
   showCashflowShortcuts = false,
   showAnalyticsShortcut = false,
   showBudgetShortcut = false,
+  onAccountReset,
 }: SettingsProps) {
   return (
     <>
@@ -274,9 +277,14 @@ export function Settings({
               Загрузить пример
             </button>
             <button className="button-secondary danger-zone" data-action="clear">
-              Очистить бухгалтерию
+              {showFinanceAccounts ? 'Очистить локальные записи' : 'Очистить бухгалтерию'}
             </button>
           </div>
+          {showFinanceAccounts && (
+            <p className="small-hint settings-footnote">
+              Локальная очистка не удаляет финансовые записи на сервере.
+            </p>
+          )}
           <details className="settings-history">
             <summary>
               Последние изменения{audit.length ? ' (' + Math.min(audit.length, 8) + ')' : ''}
@@ -295,6 +303,24 @@ export function Settings({
             </div>
           </details>
         </SettingsCard>
+        {showFinanceAccounts && onAccountReset && (
+          <SettingsCard id="account-reset" icon="trash">
+            <h2>Сброс данных аккаунта</h2>
+            <p>
+              Удаление финансовых данных текущего аккаунта на сервере и устройстве. Сам аккаунт и
+              способы входа сохраняются. При необходимости скачайте локальную копию заранее.
+            </p>
+            <div className="setting-actions">
+              <button
+                type="button"
+                className="button-secondary danger-zone"
+                onClick={onAccountReset}
+              >
+                <Icon name="trash" /> Сбросить данные аккаунта
+              </button>
+            </div>
+          </SettingsCard>
+        )}
         <SettingsCard id="install" icon="smartphone" install>
           <h2>Установка приложения</h2>
           <p>

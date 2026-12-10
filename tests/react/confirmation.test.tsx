@@ -63,6 +63,60 @@ describe('React confirmation dialog', () => {
     );
   });
 
+  it('requires the exact reset phrase and clears it on every new confirmation', async () => {
+    const dialog = createDialog();
+    const controller = createConfirmationDialogController(dialog);
+    const pending = controller.confirm('Сбросить данные?', 'Синтетический профиль', 'СБРОСИТЬ');
+    const input = screen.getByRole('textbox', {
+      name: 'Введите «СБРОСИТЬ» для подтверждения',
+    }) as HTMLInputElement;
+    const yes = screen.getByRole('button', { name: 'Подтвердить' }) as HTMLButtonElement;
+    expect(yes.disabled).toBe(true);
+    fireEvent.click(yes);
+    expect(dialog.open).toBe(true);
+    for (const wrong of ['сбросить', 'СБРОСИТ', ' СБРОСИТЬ', 'СБРОСИТЬ ']) {
+      fireEvent.change(input, { target: { value: wrong } });
+      expect(yes.disabled).toBe(true);
+    }
+    fireEvent.change(input, { target: { value: 'СБРОСИТЬ' } });
+    expect(yes.disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+    await expect(pending).resolves.toBe(false);
+
+    const next = controller.confirm('Сбросить данные?', 'Синтетический профиль', 'СБРОСИТЬ');
+    const nextInput = screen.getByRole('textbox') as HTMLInputElement;
+    const nextYes = screen.getByRole('button', { name: 'Подтвердить' }) as HTMLButtonElement;
+    expect(nextInput.value).toBe('');
+    expect(nextYes.disabled).toBe(true);
+    fireEvent.change(nextInput, { target: { value: 'СБРОСИТЬ' } });
+    fireEvent.click(nextYes);
+    await expect(next).resolves.toBe(true);
+    controller.dispose();
+  });
+
+  it('never accepts a typed reset on native close or scope revocation', async () => {
+    const dialog = createDialog();
+    const controller = createConfirmationDialogController(dialog);
+    const byEscape = controller.confirm('Сбросить?', 'Синтетические данные', 'СБРОСИТЬ');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'СБРОСИТЬ' } });
+    dialog.close();
+    await expect(byEscape).resolves.toBe(false);
+    const pending = controller.confirm('Сбросить?', 'Синтетические данные', 'СБРОСИТЬ');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'СБРОСИТЬ' } });
+    controller.dispose();
+    await expect(pending).resolves.toBe(false);
+  });
+
+  it('rejects an empty confirmation phrase rather than enabling a reset', async () => {
+    const dialog = createDialog();
+    const controller = createConfirmationDialogController(dialog);
+    await expect(controller.confirm('Сбросить?', 'Синтетические данные', ' ')).rejects.toThrow(
+      'Не задана фраза подтверждения',
+    );
+    expect(dialog.open).toBe(false);
+    controller.dispose();
+  });
+
   it('renders user-provided text as plain text, not executable markup', async () => {
     const dialog = createDialog();
     const controller = createConfirmationDialogController(dialog);

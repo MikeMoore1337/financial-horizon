@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { Settings, type SettingsProps } from '../../src/react/Settings';
@@ -155,4 +155,24 @@ it('analytics is a single independently gated mobile shortcut', () => {
   expect(screen.getByRole('button', { name: 'Аналитика' }).getAttribute('data-view')).toBe(
     'analytics',
   );
+});
+
+it('account reset requires both server-backed account access and a complete handler', () => {
+  const request = vi.fn();
+  const { rerender } = render(<Settings {...empty} onAccountReset={request} />);
+  expect(screen.queryByRole('button', { name: 'Сбросить данные аккаунта' })).toBeNull();
+  rerender(<Settings {...empty} showFinanceAccounts />);
+  expect(screen.queryByRole('button', { name: 'Сбросить данные аккаунта' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Очистить локальные записи' })).toBeTruthy();
+  const notice = 'Локальная очистка не удаляет финансовые записи на сервере.';
+  expect(screen.getByText(notice)).toBeTruthy();
+
+  rerender(<Settings {...empty} showFinanceAccounts onAccountReset={request} />);
+  expect(request).not.toHaveBeenCalled();
+  const button = screen.getByRole('button', { name: 'Сбросить данные аккаунта' });
+  expect(button.getAttribute('type')).toBe('button');
+  fireEvent.click(button);
+  expect(request).toHaveBeenCalledTimes(1);
+  rerender(<Settings {...empty} showFinanceAccounts />);
+  expect(screen.queryByRole('button', { name: 'Сбросить данные аккаунта' })).toBeNull();
 });
