@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 import os
+import re
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class Settings:
     smtp_password: str
     smtp_from: str
     test_mode: bool = False
+    personal_login_owner_id: str | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -38,9 +40,14 @@ class Settings:
             smtp_username=e.get("FH_SMTP_USERNAME",""),
             smtp_password=e.get("FH_SMTP_PASSWORD",""),
             smtp_from=e.get("FH_SMTP_FROM_EMAIL",""),
+            personal_login_owner_id=e.get("FH_EMAIL_PERSONAL_LOGIN_OWNER_ID") or None,
         )
 
     def __post_init__(self):
+        if self.personal_login_owner_id is not None and (not self.enabled or
+                not isinstance(self.personal_login_owner_id, str) or
+                re.fullmatch(r"[a-f0-9]{32}", self.personal_login_owner_id) is None):
+            raise ValueError("Personal email login requires enabled email auth and a valid owner ID")
         u=urlsplit(self.public_origin)
         if (u.scheme!="https" and not (self.test_mode and
                 self.public_origin=="http://127.0.0.1:8791")) or not u.hostname:
