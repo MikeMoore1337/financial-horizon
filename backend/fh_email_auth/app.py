@@ -6,6 +6,7 @@ No OAuth and no financial database access.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Callable
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -76,6 +77,9 @@ def create_app(
     finance_sync_test_allow_all: bool=False,
 ) -> FastAPI:
     config=config or Settings.from_env()
+    if config.personal_login_enabled and (not isinstance(finance_sync_allowed_actor,str) or
+            re.fullmatch(r"[a-f0-9]{32}",finance_sync_allowed_actor) is None or finance_sync_test_allow_all):
+        raise ValueError("Personal email login requires the existing approved owner identity")
     if type(finance_sync_test_allow_all) is not bool or (finance_sync_test_allow_all and not config.test_mode):
         raise ValueError("Sync test rollout requires an isolated test app")
     app=FastAPI(title="Financial Horizon Email Auth", docs_url=None, redoc_url=None,
@@ -228,7 +232,7 @@ def create_app(
 
     def complete_password_login(request:Request,payload:LoginRequest,response:Response,*,personal:bool=False):
         require_enabled();guard_origin(request)
-        if personal and config.personal_login_owner_id is None:
+        if personal and not config.personal_login_enabled:
             raise HTTPException(status_code=404,detail="Личный вход отключён")
         try:email=normalize_email(payload.email)
         except ValueError:raise HTTPException(status_code=401,detail="Неверный email или пароль") from None
@@ -246,7 +250,7 @@ def create_app(
             raise HTTPException(status_code=429,detail="Слишком много попыток. Попробуйте позже.",
                                 headers={"Retry-After":str(retry)})
         try:
-            session=store.login(email,payload.password,allowed_user_id=config.personal_login_owner_id) if personal else store.login(email,payload.password)
+            session=store.login(email,payload.password,allowed_user_id=finance_sync_allowed_actor) if personal else store.login(email,payload.password)
         except AuthFailure:
             store.note_login_failure(pair)
             raise HTTPException(status_code=401,detail="Неверный email или пароль") from None
@@ -263,7 +267,7 @@ def create_app(
 
     @app.get("/api/auth/email/personal-login-config")
     def personal_login_config():
-        enabled=config.enabled and config.personal_login_owner_id is not None
+        enabled=config.enabled and config.personal_login_enabled
         return {"mode":"personal-login","enabled":enabled,"sitekey":config.turnstile_sitekey if enabled else ""}
 
     @app.post("/api/auth/email/personal-login")
