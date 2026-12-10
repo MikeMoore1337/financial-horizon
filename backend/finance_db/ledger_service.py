@@ -161,7 +161,12 @@ def ensure_verified_profile(
     alongside recovery materials. Not a user-entered UUID or secret token.
     Only call after actual AuthStore.current() authenticated this principal.
     """
-    scope = derive_verified_scope(verified_user_id, server_namespace)
+    return provision_verified_profile(engine, derive_verified_scope(verified_user_id, server_namespace))
+
+
+def provision_verified_profile(engine: Engine, scope: VerifiedFinanceScope) -> VerifiedFinanceScope:
+    """Provision only a scope resolved by the authenticated server."""
+    verified_user_id = scope.user_id
     profile_id = scope.profile_id
     with finance_transaction(engine, verified_user_id=scope.user_id,
                              profile_id=scope.profile_id) as session:

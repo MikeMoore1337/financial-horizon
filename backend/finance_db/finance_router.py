@@ -92,6 +92,7 @@ def mount_finance_routes(
     enable_bank_import_candidate: bool = False,
     enable_budget_candidate: bool = False,
     enable_goal_candidate: bool = False,
+    enable_account_reset_candidate: bool = False,
     sync_allowed_actor: str | None = None,
     sync_test_allow_all: bool = False,
 ) -> None:
@@ -106,7 +107,8 @@ def mount_finance_routes(
     if (type(enable_account_v2_candidate) is not bool or
         type(enable_import_candidate) is not bool or
         type(enable_bank_import_candidate) is not bool or type(enable_budget_candidate) is not bool
-        or type(enable_goal_candidate) is not bool or type(sync_test_allow_all) is not bool):
+        or type(enable_goal_candidate) is not bool or type(enable_account_reset_candidate) is not bool
+        or type(sync_test_allow_all) is not bool):
         raise ValueError("Candidate route opt-in must be explicit boolean")
     if sync_allowed_actor is not None and (not isinstance(sync_allowed_actor, str) or
             not re.fullmatch(r"[a-f0-9]{32}", sync_allowed_actor)):
@@ -129,7 +131,7 @@ def mount_finance_routes(
         path = request.url.path
         if (path.startswith("/api/finance/v1/")
             or path.startswith("/api/finance/v2/")
-            or path == "/api/auth/email/finance/session"):
+            or path in ("/api/auth/email/finance/session", "/api/auth/email/finance/reset-status")):
             code, message = {
                 401: ("unauthenticated", "Войдите в аккаунт"),
                 403: ("forbidden", "Доступ запрещён"),
@@ -183,8 +185,18 @@ def mount_finance_routes(
             raise HTTPException(status_code=401, detail="Войдите в аккаунт")
         return user["id"]
 
+    def current_scope(user_id: str) -> VerifiedFinanceScope:
+        if not enable_account_reset_candidate:
+            return derive_verified_scope(user_id, namespace)
+        from .account_reset import resolve_reset_state
+        try:
+            return resolve_reset_state(engine, verified_user_id=user_id, server_namespace=namespace).scope
+        except SQLAlchemyError:
+            log.error("finance_reset_state_unavailable")
+            raise HTTPException(status_code=503, detail="Финансовый профиль недоступен") from None
+
     def scope(request: Request) -> VerifiedFinanceScope:
-        verified = derive_verified_scope(require_user(request, finance_cookie=True), namespace)
+        verified = current_scope(require_user(request, finance_cookie=True))
         # A stale browser tab can share cookies with a newly signed-in user.
         # This optional precondition never grants access: it only rejects a
         # mismatch against the profile derived from the verified FH cookie.
@@ -230,9 +242,13 @@ def mount_finance_routes(
         raw_token = request.cookies.get(AUTH_COOKIE)
         user_id = require_user(request, finance_cookie=False)
         try:
-            verified = ensure_verified_profile(
-                engine, verified_user_id=user_id, server_namespace=namespace
-            )
+            if enable_account_reset_candidate:
+                from .ledger_service import provision_verified_profile
+                verified = provision_verified_profile(engine, current_scope(user_id))
+            else:
+                verified = ensure_verified_profile(
+                    engine, verified_user_id=user_id, server_namespace=namespace
+                )
         except SQLAlchemyError:
             log.error("finance_session_provision_failed")
             raise HTTPException(status_code=503, detail="Финансовый сервис недоступен") from None
@@ -256,6 +272,19 @@ def mount_finance_routes(
                 "sync_allowed_v1": sync_allowed(user_id),
                 **({"budget_commands_v1": True} if enable_budget_candidate and sync_allowed(user_id) else {}),
                 **({"goal_commands_v1": True} if enable_goal_candidate and sync_allowed(user_id) else {})}
+
+    if enable_account_reset_candidate:
+        @app.get("/api/auth/email/finance/reset-status", include_in_schema=False)
+        def account_reset_status(request: Request):
+            rate(request, "finance-read")
+            user_id = require_user(request, finance_cookie=False)
+            from .account_reset import resolve_reset_state
+            try:
+                status = resolve_reset_state(engine, verified_user_id=user_id, server_namespace=namespace)
+            except SQLAlchemyError:
+                log.error("finance_reset_state_unavailable")
+                raise HTTPException(status_code=503, detail="Финансовый профиль недоступен") from None
+            return JSONResponse(status.public(), headers={"Cache-Control": "private, no-store"})
 
     router = APIRouter(prefix="/api/finance/v1", include_in_schema=False)
 

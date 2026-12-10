@@ -33,6 +33,17 @@ class FinanceProfile(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
 
+class ProfileResetState(Base):
+    """Owner-scoped reset metadata, not a financial journal or auth identity."""
+    __tablename__ = "profile_reset_state"
+    owner_user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    current_profile_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), nullable=False, unique=True)
+    previous_profile_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), nullable=False)
+    request_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), nullable=False)
+    previous_revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
 class ProfileEntity:
     """Composite tenant identifier, not a globally unique row ID."""
     profile_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), primary_key=True)

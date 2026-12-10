@@ -73,6 +73,7 @@ def create_app(
     enable_bank_import_candidate: bool=False,
     enable_budget_candidate: bool=False,
     enable_goal_candidate: bool=False,
+    enable_account_reset_candidate: bool=False,
     finance_sync_allowed_actor: str|None=None,
     finance_sync_test_allow_all: bool=False,
     personal_login_allowed_actor: str|None=None,
@@ -405,6 +406,7 @@ def create_app(
             enable_bank_import_candidate=enable_bank_import_candidate,
             enable_budget_candidate=enable_budget_candidate,
             enable_goal_candidate=enable_goal_candidate,
+            enable_account_reset_candidate=enable_account_reset_candidate,
             sync_allowed_actor=finance_sync_allowed_actor,
             sync_test_allow_all=finance_sync_test_allow_all,
         )
