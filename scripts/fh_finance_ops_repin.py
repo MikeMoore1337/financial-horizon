@@ -27,6 +27,18 @@ DATA = "/srv/financial-horizon-finance/pgdata"
 CHECKOUT = str(REPO)
 REQUIRED = frozenset({"app-tests", "finance-postgres", "email-auth-tests", "e2e-real-browser"})
 
+# #213 / PR #226: separately reviewed on-demand migrator/CI correction.
+# Match the entire before/after PostgreSQL trees and the exact reviewed
+# commit ancestry; do not ignore any future change, even to a CI-only file.
+REVIEWED_CI_BEFORE = "ecdbdbeb59746e0bd8d38f0e14ab3439bdebace2"
+REVIEWED_CI_AFTER = "7c1322dfa230504ff9a39bf7410846bc0c3993e7"
+REVIEWED_CI_PATHS = frozenset({
+    "deploy/postgres/README.md",
+    "deploy/postgres/scripts/ci-compose.sh",
+    "deploy/postgres/scripts/ci-migrator-permissions.sh",
+})
+
+
 
 class NoGo(ValueError):
     pass
@@ -126,6 +138,39 @@ def verify_exact_ci(sha: str) -> None:
     deny("CURRENT_MAIN_CI_NOT_COMPLETE")
 
 
+def git_check(*args: str) -> bool:
+    try:
+        result = subprocess.run(
+            ["git", "-C", CHECKOUT, *args], capture_output=True,
+            timeout=15, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        deny("READ_ONLY_COMMAND_UNAVAILABLE")
+    return result.returncode == 0
+
+
+def same_postgres_tree(left: str, right: str) -> bool:
+    return git_check("diff", "--quiet", "--no-ext-diff", "--no-renames",
+                     left, right, "--", "deploy/postgres")
+
+
+def reviewed_ci_transition(old_sha: str, new_sha: str) -> bool:
+    if not (
+        git_check("merge-base", "--is-ancestor", old_sha, REVIEWED_CI_AFTER)
+        and git_check("merge-base", "--is-ancestor", REVIEWED_CI_AFTER, new_sha)
+        and git_check("merge-base", "--is-ancestor", REVIEWED_CI_BEFORE, REVIEWED_CI_AFTER)
+        and same_postgres_tree(old_sha, REVIEWED_CI_BEFORE)
+        and same_postgres_tree(REVIEWED_CI_AFTER, new_sha)
+    ):
+        return False
+    paths = command(
+        "git", "-C", CHECKOUT, "diff", "--name-only", "--no-renames",
+        "--no-ext-diff", REVIEWED_CI_BEFORE, REVIEWED_CI_AFTER, "--",
+        "deploy/postgres",
+    )
+    return frozenset(paths.splitlines()) == REVIEWED_CI_PATHS
+
+
 def verify_source_unchanged(old_sha: str, new_sha: str) -> None:
     if old_sha == new_sha:
         return
@@ -133,16 +178,14 @@ def verify_source_unchanged(old_sha: str, new_sha: str) -> None:
         deny("UNTRUSTED_ORIGINAL_SHA")
     command("git", "-C", CHECKOUT, "cat-file", "-e", old_sha + "^{commit}")
     command("git", "-C", CHECKOUT, "merge-base", "--is-ancestor", old_sha, new_sha)
-    # The database-service code and migrations must be byte-for-byte
-    # unchanged across the source update. No implicit schema upgrade.
-    output = subprocess.run(
-        ["git", "-C", CHECKOUT, "diff", "--quiet",
-         old_sha, new_sha, "--", "deploy/postgres"],
-        capture_output=True, timeout=15, check=False,
-    )
-    if output.returncode != 0:
-        deny("POSTGRES_RUNTIME_CHANGED_REQUIRES_SEPARATE_REVIEW")
-
+    if same_postgres_tree(old_sha, new_sha):
+        return
+    # Admit only the exact separately accepted #213 CI/doc tree transition.
+    # No runtime file or subsequent unreviewed PostgreSQL change is allowed.
+    if reviewed_ci_transition(old_sha, new_sha):
+        print("FINANCE_POSTGRES_REVIEWED_CI_TRANSITION_213=PASS")
+        return
+    deny("POSTGRES_RUNTIME_CHANGED_REQUIRES_SEPARATE_REVIEW")
 
 def validate(sha: str) -> tuple[str, str]:
     if (os.geteuid() != 0 or os.environ.get("GITHUB_ACTIONS") == "true"
