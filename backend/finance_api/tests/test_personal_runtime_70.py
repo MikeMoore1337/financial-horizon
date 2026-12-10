@@ -67,6 +67,31 @@ def test_sync_actor_credential_is_private_and_rejects_wrong_permissions(monkeypa
                     module._read_sync_actor_credential()
 
 
+
+def test_personal_email_credential_is_independent_and_fail_closed(monkeypatch):
+    module = importlib.import_module('backend.fh_email_auth.app')
+    calls = []
+
+    def read(name):
+        calls.append(name)
+        return 'b' * 32
+
+    monkeypatch.setattr(module, '_read_actor_credential', read)
+    monkeypatch.delenv('FH_EMAIL_PERSONAL_LOGIN_ENABLED', raising=False)
+    assert module._personal_email_runtime_options() == {}
+    assert calls == []
+    monkeypatch.setenv('FH_EMAIL_PERSONAL_LOGIN_ENABLED', 'true')
+    assert module._personal_email_runtime_options() == {'personal_login_allowed_actor': 'b' * 32}
+    assert calls == ['fh_email_personal_actor']
+
+    def denied(name):
+        raise ValueError('credential is unavailable')
+
+    monkeypatch.setattr(module, '_read_actor_credential', denied)
+    with pytest.raises(ValueError, match='credential is unavailable'):
+        module._personal_email_runtime_options()
+
+
 def test_default_auth_service_has_no_finance_routes_or_postgres_dependency(monkeypatch):
     for name in ("FH_FINANCE_RUNTIME_MODE", "FH_FINANCE_V2_RUNTIME",
                  "FH_FINANCE_PROFILE_NAMESPACE", "FH_FINANCE_IMPORT_RUNTIME",

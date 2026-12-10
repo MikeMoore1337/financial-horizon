@@ -202,7 +202,7 @@ def test_invalid_unicode_or_short_session_cannot_trigger_server_error(tmp_path):
     assert response.json()["authenticated"] is False
 
 
-def test_personal_email_login_is_opt_in_owner_bound_and_requires_captcha(tmp_path):
+def test_personal_email_login_is_opt_in_account_bound_and_requires_captcha(tmp_path):
     from fastapi.testclient import TestClient
     from test_email_flow import PASSWORD
     store,mail,setup=fixture(tmp_path)
@@ -211,6 +211,8 @@ def test_personal_email_login_is_opt_in_owner_bound_and_requires_captcha(tmp_pat
     owner=setup.get("/api/auth/email/me").json()["user"]["id"]
     assert register(setup,"other@example.invalid").status_code==202
     assert verify(setup,mail.latest("verify")).status_code==200
+    finance_owner=setup.get("/api/auth/email/me").json()["user"]["id"]
+    assert finance_owner!=owner
     payload={"email":"owner@example.invalid","password":PASSWORD,"challenge":"valid-personal-login"}
     off=TestClient(setup.app)
     assert off.get("/api/auth/email/personal-login-config").json()=={"mode":"personal-login","enabled":False,"sitekey":""}
@@ -221,8 +223,11 @@ def test_personal_email_login_is_opt_in_owner_bound_and_requires_captcha(tmp_pat
     with pytest.raises(ValueError):
         create_app(cfg,store=store,mailer=mail)
     with pytest.raises(ValueError):
-        create_app(cfg,store=store,mailer=mail,finance_sync_allowed_actor="invalid")
-    client=TestClient(create_app(cfg,store=store,mailer=mail,finance_sync_allowed_actor=owner,
+        create_app(cfg,store=store,mailer=mail,finance_sync_allowed_actor=finance_owner)
+    with pytest.raises(ValueError):
+        create_app(cfg,store=store,mailer=mail,finance_sync_allowed_actor=finance_owner,personal_login_allowed_actor="invalid")
+    client=TestClient(create_app(cfg,store=store,mailer=mail,finance_sync_allowed_actor=finance_owner,
+        personal_login_allowed_actor=owner,
         captcha=lambda secret,token,origin,action: token=="valid-"+action and origin==ORIGIN))
     assert client.get("/api/auth/email/personal-login-config").json()=={"mode":"personal-login","enabled":True,"sitekey":"site"}
     assert client.post("/api/auth/email/personal-login",json=payload).status_code==403

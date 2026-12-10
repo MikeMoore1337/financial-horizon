@@ -75,10 +75,11 @@ def create_app(
     enable_goal_candidate: bool=False,
     finance_sync_allowed_actor: str|None=None,
     finance_sync_test_allow_all: bool=False,
+    personal_login_allowed_actor: str|None=None,
 ) -> FastAPI:
     config=config or Settings.from_env()
-    if config.personal_login_enabled and (not isinstance(finance_sync_allowed_actor,str) or
-            re.fullmatch(r"[a-f0-9]{32}",finance_sync_allowed_actor) is None or finance_sync_test_allow_all):
+    if config.personal_login_enabled and (not isinstance(personal_login_allowed_actor,str) or
+            re.fullmatch(r"[a-f0-9]{32}",personal_login_allowed_actor) is None or finance_sync_test_allow_all):
         raise ValueError("Personal email login requires the existing approved owner identity")
     if type(finance_sync_test_allow_all) is not bool or (finance_sync_test_allow_all and not config.test_mode):
         raise ValueError("Sync test rollout requires an isolated test app")
@@ -250,7 +251,7 @@ def create_app(
             raise HTTPException(status_code=429,detail="Слишком много попыток. Попробуйте позже.",
                                 headers={"Retry-After":str(retry)})
         try:
-            session=store.login(email,payload.password,allowed_user_id=finance_sync_allowed_actor) if personal else store.login(email,payload.password)
+            session=store.login(email,payload.password,allowed_user_id=personal_login_allowed_actor) if personal else store.login(email,payload.password)
         except AuthFailure:
             store.note_login_failure(pair)
             raise HTTPException(status_code=401,detail="Неверный email или пароль") from None
@@ -410,8 +411,10 @@ def create_app(
     return app
 
 
-def _read_sync_actor_credential() -> str:
-    """Read a service-private systemd credential without exposing an actor ID."""
+def _read_actor_credential(name: str) -> str:
+    """Read one explicitly supported service-private credential without exposing an actor ID."""
+    if name not in ("fh_sync68_actor", "fh_email_personal_actor"):
+        raise ValueError("Unsupported actor credential")
     import os
     import re
     import stat
@@ -419,7 +422,7 @@ def _read_sync_actor_credential() -> str:
     directory = os.environ.get("CREDENTIALS_DIRECTORY", "")
     if directory != "/run/credentials/fh-email-auth.service":
         raise ValueError("Sync rollout credential directory is unavailable")
-    path = Path(directory) / "fh_sync68_actor"
+    path = Path(directory) / name
     fd = None
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -437,6 +440,18 @@ def _read_sync_actor_credential() -> str:
     finally:
         if fd is not None:
             os.close(fd)
+
+
+def _read_sync_actor_credential() -> str:
+    return _read_actor_credential("fh_sync68_actor")
+
+
+def _personal_email_runtime_options() -> dict:
+    """Personal email access never inherits or changes the financial actor."""
+    import os
+    if os.environ.get("FH_EMAIL_PERSONAL_LOGIN_ENABLED", "false") != "true":
+        return {}
+    return {"personal_login_allowed_actor": _read_actor_credential("fh_email_personal_actor")}
 
 
 def _personal_finance_runtime_options() -> dict:
@@ -505,4 +520,4 @@ def _personal_finance_runtime_options() -> dict:
     }
 
 
-app=create_app(**_personal_finance_runtime_options())
+app=create_app(**_personal_finance_runtime_options(), **_personal_email_runtime_options())
