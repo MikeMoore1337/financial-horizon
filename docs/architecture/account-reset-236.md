@@ -1,11 +1,12 @@
 # Account reset (#236) - staged implementation and release gates
 
-Status: incomplete. The optional Settings view, typed confirmation, owner-scoped
-reset registry (migration 0010), gated read-only reset status and strict request
-parser are preparation, not an enabled reset feature. The application does not
-supply the callback. The candidate reset route and transaction are implemented behind the disabled flag; no general runtime deletion privilege is introduced.
-The generation lookup preserves the deterministic profile ID for users who have
-never reset; a verified replacement mapping resolves only for its owner.
+Status: implemented candidate; release and production acceptance pending. The
+Settings action is supplied only when the authenticated server advertises reset
+capability. Migration 0010 provides an owner-scoped reset registry, a narrowly
+scoped atomic reset operation, strong ETag and idempotency enforcement, and
+read-only status for recovery. No general runtime deletion privilege is
+introduced. The generation lookup preserves the deterministic profile ID for
+users who have never reset; a replacement mapping resolves only for its owner.
 
 ## Observed storage boundaries
 

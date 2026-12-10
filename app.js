@@ -395,11 +395,11 @@ async function refreshAccountResetBoundary(actor){
  }
  if(emailSession.userId!==actor||activeUserId!==actor)return false;
  const previous=accountResetStatus;
- if(status.generation>0&&(!previous||status.generation!==previous.generation||status.profileId!==previous.profileId)){
-  reloadAfterObservedReset(actor);return false;
- }
  if(previous?.generation>status.generation){
   revokeDisplayedLedger();onErrorNoStorage(Error('Сервер вернул устаревшее поколение аккаунта.'));return false;
+ }
+ if(status.generation>0&&(!previous||status.generation!==previous.generation||status.profileId!==previous.profileId)){
+  reloadAfterObservedReset(actor);return false;
  }
  accountResetStatus=status;
  if(state&&ui.view==='settings'&&previous?.canReset!==status.canReset)render();
