@@ -725,8 +725,9 @@ async function handleAction(button){
  }
  if(type==='clear'){
   const originalRevision=state?.revision;
-  const ok=await requireConfirm('Удалить всю бухгалтерию?', 'Все локальные доходы, расходы, кредиты, фактические платежи и журнал будут очищены. Восстановить можно только из заранее созданной резервной копии.');
-  if(!ok)return;const initial=emptyState();await mutate(s=>{for(const key of Object.keys(s))delete s[key];Object.assign(s,initial);},'Бухгалтерия очищена',originalRevision);return;
+  const connected=financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId;
+  const ok=await requireConfirm(connected?'Удалить локальные записи?':'Удалить всю бухгалтерию?', 'Все локальные доходы, расходы, кредиты, фактические платежи и журнал будут очищены. Восстановить можно только из заранее созданной резервной копии.'+(connected?' Финансовые записи на сервере не изменятся.':''));
+  if(!ok)return;const initial=emptyState();await mutate(s=>{for(const key of Object.keys(s))delete s[key];Object.assign(s,initial);},connected?'Локальные записи очищены':'Бухгалтерия очищена',originalRevision);return;
  }
  if(type==='archive-entry'||type==='archive-loan'){
   const originalRevision=state?.revision;
