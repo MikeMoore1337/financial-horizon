@@ -39,6 +39,10 @@ class LoginRequest(BaseModel):
     password: str=Field(min_length=1,max_length=128)
 
 
+class PersonalLoginRequest(LoginRequest):
+    challenge: str=Field(min_length=1,max_length=2048)
+
+
 class TokenRequest(BaseModel):
     token: str=Field(min_length=32,max_length=256,pattern=r"^[A-Za-z0-9_-]+$")
 
@@ -222,12 +226,18 @@ def create_app(
         cookie(response,session)
         return {"authenticated":True}
 
-    @app.post("/api/auth/email/login")
-    def login(request:Request,payload:LoginRequest,response:Response):
+    def complete_password_login(request:Request,payload:LoginRequest,response:Response,*,personal:bool=False):
         require_enabled();guard_origin(request)
+        if personal and config.personal_login_owner_id is None:
+            raise HTTPException(status_code=404,detail="Личный вход отключён")
         try:email=normalize_email(payload.email)
         except ValueError:raise HTTPException(status_code=401,detail="Неверный email или пароль") from None
-        throttle(request,"login",email)
+        if personal:
+            throttle(request,"login")
+            challenge(payload.challenge,"personal-login")
+            throttle(request,"login",email,only_email=True)
+        else:
+            throttle(request,"login",email)
         if store is None:raise RuntimeError("Email AuthStore was not initialized")
         peer=request.client.host if request.client else "unknown"
         pair=limit_key(config.rate_secret,"login-backoff",peer+"\x00"+email)
@@ -236,7 +246,7 @@ def create_app(
             raise HTTPException(status_code=429,detail="Слишком много попыток. Попробуйте позже.",
                                 headers={"Retry-After":str(retry)})
         try:
-            session=store.login(email,payload.password)
+            session=store.login(email,payload.password,allowed_user_id=config.personal_login_owner_id) if personal else store.login(email,payload.password)
         except AuthFailure:
             store.note_login_failure(pair)
             raise HTTPException(status_code=401,detail="Неверный email или пароль") from None
@@ -246,6 +256,19 @@ def create_app(
         if prior and prior!=session:store.logout(prior)
         cookie(response,session)
         return {"authenticated":True}
+
+    @app.post("/api/auth/email/login")
+    def login(request:Request,payload:LoginRequest,response:Response):
+        return complete_password_login(request,payload,response)
+
+    @app.get("/api/auth/email/personal-login-config")
+    def personal_login_config():
+        enabled=config.enabled and config.personal_login_owner_id is not None
+        return {"mode":"personal-login","enabled":enabled,"sitekey":config.turnstile_sitekey if enabled else ""}
+
+    @app.post("/api/auth/email/personal-login")
+    def personal_login(request:Request,payload:PersonalLoginRequest,response:Response):
+        return complete_password_login(request,payload,response,personal=True)
 
     @app.post("/api/auth/email/reset/request",status_code=202)
     def request_reset(request:Request,payload:EmailRequest,background:BackgroundTasks):
