@@ -16,7 +16,7 @@ function element(name){
  };
 }
 
-async function boot({initialSignedIn=false,sessionReadable=true,hash="",search="",supportsChange=false,supportsOthers=false,emailConfigAvailable=true,emailConfigResponses=[],oauthOnly=false}={}){
+async function boot({initialSignedIn=false,sessionReadable=true,hash="",search="",supportsChange=false,supportsOthers=false,emailConfigAvailable=true,emailConfigResponses=[],personalConfig=null,oauthOnly=false}={}){
  const selectors=[
   "#auth-feedback","#auth-submit","#form-heading","#form-description","#auth-config-retry",
   "#email-label","#email","#password-label","#password","#oauth-login",
@@ -35,6 +35,7 @@ async function boot({initialSignedIn=false,sessionReadable=true,hash="",search="
  let signedIn=initialSignedIn,email="user@example.com",configCalls=0;
  const fetch=async (url,options={})=>{
   calls.push({url,options});
+  if(url.endsWith("/personal-login-config"))return {ok:Boolean(personalConfig),status:personalConfig?200:404,json:async()=>personalConfig};
   if(url.endsWith("/config")){
    const fixture=emailConfigResponses[configCalls++];
    if(fixture==="network-error")throw Error("Network unavailable");
@@ -46,7 +47,7 @@ async function boot({initialSignedIn=false,sessionReadable=true,hash="",search="
     ?{authenticated:true,user:{email:oauthOnly?null:email,id:"a".repeat(32)}}
     :{authenticated:false,user:null}
   };
-  if(url.endsWith("/login")||url.endsWith("/verify")) {
+  if(url.endsWith("/login")||url.endsWith("/personal-login")||url.endsWith("/verify")) {
    signedIn=true;
    return {ok:true,json:async()=>({authenticated:true})};
   }
@@ -326,4 +327,21 @@ test('disabled, forbidden and broken email configuration remain fail-closed and 
   await page.submit();
   assert.ok(page.calls.every(call=>!call.options.body));
  }
+});
+
+
+test("personal login uses a separate owner-only capability and does not expose registration",async()=>{
+ const page=await boot({emailConfigAvailable:false,personalConfig:{mode:"personal-login",enabled:true,sitekey:"test-site-key"}});
+ assert.equal(page.elements["#auth-submit"].disabled,false);
+ assert.match(page.elements["#form-description"].textContent,/Регистрация и восстановление доступа/);
+ assert.ok(page.buttons.filter(b=>b.dataset.mode!=="login").every(b=>b.hidden));
+ await page.changeMode("register");
+ assert.equal(page.elements["#form-heading"].textContent,"Войти по email");
+ page.elements["#email"].value="owner@example.invalid";
+ page.elements["#password"].value="synthetic-password";
+ await page.submit();
+ const call=page.calls.find(c=>c.url.endsWith("/personal-login"));
+ assert.deepEqual(JSON.parse(call.options.body),{email:"owner@example.invalid",password:"synthetic-password",challenge:"simulated-challenge"});
+ assert.deepEqual(page.navigation,["./"]);
+ assert.ok(!page.calls.some(c=>c.url.endsWith("/register")));
 });

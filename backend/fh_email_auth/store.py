@@ -298,14 +298,14 @@ class AuthStore:
                 db.rollback()
                 raise
 
-    def login(self,email: str,password: str) -> str:
+    def login(self,email: str,password: str,*,allowed_user_id: str|None=None) -> str:
         with self._db() as db:
             row=db.execute(
                 "SELECT id,password_hash,verified_at,disabled FROM users WHERE email=?",(email,)
             ).fetchone()
         if not verify_password(password,row[1] if row else None):
             raise AuthFailure()
-        if not row or not row[2] or row[3]:
+        if not row or not row[2] or row[3] or (allowed_user_id is not None and row[0]!=allowed_user_id):
             raise AuthFailure()
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")

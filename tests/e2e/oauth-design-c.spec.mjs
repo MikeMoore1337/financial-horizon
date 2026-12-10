@@ -153,3 +153,27 @@ test('email access denial has persistent explanation and can be rechecked withou
  expect(configCalls).toBe(2);
  expect(loginPosts).toBe(0);
 });
+
+
+test('personal email login is available with registration restricted and requires a fresh challenge',async({page,context})=>{
+ await context.addInitScript({content:"window.turnstile={render(_element,opts){queueMicrotask(()=>opts.callback('e2e-'+opts.action));return 1;},remove(){},reset(){}};"});
+ await page.route('**/api/auth/email/config',route=>route.fulfill({status:403,body:'Forbidden'}));
+ await page.route('**/api/auth/email/personal-login-config',route=>route.fulfill({json:{mode:'personal-login',enabled:true,sitekey:'synthetic-site-key'}}));
+ await page.route('**/api/auth/email/me',route=>route.fulfill({json:{authenticated:false,user:null}}));
+ let posts=0;
+ await page.route('**/api/auth/email/personal-login',route=>{
+  posts++;
+  expect(route.request().postDataJSON()).toEqual({email:'owner@example.invalid',password:'synthetic-password',challenge:'e2e-personal-login'});
+  return route.fulfill({status:401,json:{detail:'Неверный email или пароль'}});
+ });
+ await page.goto('/account.html');
+ await expect(page.locator('#auth-submit')).toBeEnabled();
+ await expect(page.locator('.auth-modes [data-mode="register"]')).toBeHidden();
+ await expect(page.locator('.auth-modes [data-mode="reset"]')).toBeHidden();
+ await page.locator('#email').fill('owner@example.invalid');
+ await page.locator('#password').fill('synthetic-password');
+ await page.locator('#auth-submit').click();
+ await expect(page.locator('#auth-feedback')).toContainText('Неверный email или пароль');
+ await expect(page.locator('#auth-submit')).toBeDisabled();
+ expect(posts).toBe(1);
+});

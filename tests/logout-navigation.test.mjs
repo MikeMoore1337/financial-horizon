@@ -138,6 +138,6 @@ test('PWA loads revisioned application code, including offline, without opening 
  assert.ok(html.includes('<script type="module" src="'+script+'"></script>'));
  assert.ok(sw.includes("'"+script+"'"));
  assert.ok(!sw.includes("'./app.js'"),'Stale unrevisioned app.js must not enter precache');
- assert.ok(sw.includes("const CACHE='financial-horizon-shell-v25-theme-auth-oauth-link-v2-email-config-retry-v1'"));
+ assert.ok(sw.includes("const CACHE='financial-horizon-shell-v25-theme-auth-oauth-link-v2-email-config-retry-v1-personal-login-v1'"));
  assert.ok(html.includes('<meta name="fh-email-auth" content="disabled">'));
 });

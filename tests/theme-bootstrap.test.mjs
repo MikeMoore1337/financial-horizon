@@ -11,7 +11,7 @@ const app=read('app.js');
 const sw=read('sw.js');
 const bootstrap=read('theme-bootstrap.js');
 const revision='ios27-chrome-v17';
-const cache='financial-horizon-shell-v25-theme-auth-oauth-link-v2-email-config-retry-v1';
+const cache='financial-horizon-shell-v25-theme-auth-oauth-link-v2-email-config-retry-v1-personal-login-v1';
 
 const initialTheme=({stored,systemDark=false,storageBlocked=false}={})=>{
  const root={dataset:{}};

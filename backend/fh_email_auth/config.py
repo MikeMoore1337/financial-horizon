@@ -20,6 +20,7 @@ class Settings:
     smtp_password: str
     smtp_from: str
     test_mode: bool = False
+    personal_login_enabled: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -38,9 +39,12 @@ class Settings:
             smtp_username=e.get("FH_SMTP_USERNAME",""),
             smtp_password=e.get("FH_SMTP_PASSWORD",""),
             smtp_from=e.get("FH_SMTP_FROM_EMAIL",""),
+            personal_login_enabled=e.get("FH_EMAIL_PERSONAL_LOGIN_ENABLED","false")=="true",
         )
 
     def __post_init__(self):
+        if type(self.personal_login_enabled) is not bool or (self.personal_login_enabled and not self.enabled):
+            raise ValueError("Personal email login requires enabled email auth")
         u=urlsplit(self.public_origin)
         if (u.scheme!="https" and not (self.test_mode and
                 self.public_origin=="http://127.0.0.1:8791")) or not u.hostname:
