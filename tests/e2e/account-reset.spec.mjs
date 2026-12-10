@@ -1,0 +1,156 @@
+import {randomUUID} from 'node:crypto';
+import {test,expect} from '@playwright/test';
+import {ORIGIN,observe,view,addEntry,visitGuest,scopedState,currentUser,loginViaUi} from './helpers.mjs';
+
+async function snapshot(context){
+ const response=await context.request.get('/api/finance/v1/state?limit_entities=5000');
+ expect(response.status()).toBe(200);
+ return {body:await response.json(),etag:response.headers().etag};
+}
+async function bootstrap(context){
+ const response=await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}});
+ expect(response.status()).toBe(200);
+ return (await response.json()).profile_id;
+}
+async function seedEncryptedStaging(page,actor){
+ await page.evaluate(async actor=>{
+  const scope='account:'+actor;
+  const db=await new Promise((resolve,reject)=>{
+   const request=indexedDB.open('financial-horizon-protected-staging-v1',1);
+   request.onupgradeneeded=()=>{request.result.createObjectStore('keysets');request.result.createObjectStore('records');};
+   request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+  });
+  try{await new Promise((resolve,reject)=>{
+   const tx=db.transaction(['keysets','records'],'readwrite');
+   for(const name of ['keysets','records']){
+    tx.objectStore(name).put({synthetic:true},scope);
+    tx.objectStore(name).put({syntheticGuest:true},'guest:preserved');
+   }
+   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);
+  });}finally{db.close();}
+ },actor);
+}
+async function protectedKeys(page,name,store){
+ return page.evaluate(async({name,store})=>{
+  const db=await new Promise((resolve,reject)=>{
+   const request=indexedDB.open(name);
+   request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+  });
+  try{return await new Promise((resolve,reject)=>{
+   const tx=db.transaction(store,'readonly'),request=tx.objectStore(store).getAllKeys();
+   tx.oncomplete=()=>resolve(request.result);tx.onerror=()=>reject(tx.error);
+  });}finally{db.close();}
+ },{name,store});
+}
+const atomic='financial-horizon-encrypted-atomic-candidate-v1';
+const staging='financial-horizon-protected-staging-v1';
+
+test('#236 typed reset clears server, local ledger and stale offline queue without logging out',async({page,context,browser},testInfo)=>{
+ test.setTimeout(150_000);
+ if(process.env.FH_E2E_REAL_FINANCE!=='yes'||process.env.FH_E2E_ACCOUNT_RESET!=='yes')test.skip();
+ const watcher=await observe(context,page);
+ const session=await context.request.post('/__e2e__/personal-session');
+ expect(session.status()).toBe(200);
+ const actor=(await session.json()).user;
+ const key='account-state-v2:'+actor.id,scope='account:'+actor.id;
+ const marker='account-reset-generation-v1:'+actor.id;
+ await page.goto('/');
+ await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
+ await addEntry(page,'Synthetic local before reset');
+ const guest=await context.newPage();
+ await visitGuest(guest);
+ await addEntry(guest,'Synthetic independent guest ledger');
+ const guestBefore=await scopedState(guest,'guest-state-v2');
+ await guest.close();
+ await seedEncryptedStaging(page,actor.id);
+ const oldProfile=await bootstrap(context);
+ const first=await snapshot(context);
+ const account=randomUUID(),mutation=randomUUID();
+ const created=await context.request.post('/api/finance/v2/commands',{
+  headers:{Origin:ORIGIN,'If-Match':first.etag,'Idempotency-Key':mutation},
+  data:{schema_version:2,client_mutation_id:mutation,base_revision:first.body.revision,
+   action:'account.create',expected_entity_revisions:{},
+   payload:{id:account,name:'Synthetic before reset',kind:'cash',currency:'RUB',opening_minor:12345}},
+ });
+ expect(created.status()).toBe(201);
+ const before=await snapshot(context);
+ const other=await browser.newContext({baseURL:ORIGIN});
+ const otherPage=await other.newPage();
+ const errors=[];otherPage.on('pageerror',error=>errors.push(error.message));
+ try{
+  await observe(other,otherPage);
+  await loginViaUi(otherPage,actor.email);
+  await addEntry(otherPage,'Synthetic other device local');
+  await view(otherPage,'settings');
+  await otherPage.locator('[data-settings-card="finance-accounts"] [data-view="accounts-connected"]').click();
+  await otherPage.getByRole('button',{name:'Офлайн-синхронизация'}).click();
+  await otherPage.getByLabel('Парольная фраза',{exact:true}).fill('synthetic reset test phrase');
+  await otherPage.getByRole('button',{name:'Создать копию'}).click();
+  await otherPage.getByLabel('Я сохранил ключ вне браузера').check();
+  await otherPage.getByRole('button',{name:'Разблокировать'}).click();
+  await expect(otherPage.getByText('Синхронизировано',{exact:true})).toBeVisible();
+  expect(await protectedKeys(otherPage,atomic,'bundles')).toContain(scope);
+  await other.setOffline(true);
+  await otherPage.getByText('Создать обязательство',{exact:true}).click();
+  const form=otherPage.locator('details').filter({has:otherPage.getByText('Создать обязательство',{exact:true})});
+  await form.getByLabel('Название обязательства').fill('Synthetic stale queued obligation');
+  await form.getByLabel('Сумма обязательства, ₽').fill('12');
+  await form.getByLabel('Дата начала обязательства').fill('2026-11-12');
+  await form.getByLabel('Повторение обязательства').selectOption('month');
+  await form.getByRole('button',{name:'Сохранить обязательство в очередь'}).click();
+  await expect(otherPage.getByText('Ожидает отправки',{exact:true})).toBeVisible();
+
+  await view(page,'settings');
+  const reset=page.getByRole('button',{name:'Сбросить данные аккаунта'});
+  await expect(reset).toBeVisible();
+  let posts=0;
+  page.on('request',req=>{if(req.method()==='POST'&&new URL(req.url()).pathname==='/api/auth/email/finance/reset')posts++;});
+  await reset.click();
+  await expect(page.locator('#confirmation-dialog')).toBeVisible();
+  await expect(page.locator('#confirm-yes')).toBeDisabled();
+  await page.locator('#confirmation-phrase').fill('сбросить');
+  await expect(page.locator('#confirm-yes')).toBeDisabled();
+  await page.locator('#confirm-cancel').click();
+  await expect(page.locator('#confirmation-dialog')).not.toBeVisible();
+  expect(posts).toBe(0);
+  expect((await snapshot(context)).body.entities).toEqual(before.body.entities);
+  expect((await scopedState(page,key)).entries).toHaveLength(1);
+  await reset.click();
+  await page.locator('#confirmation-phrase').fill('СБРОСИТЬ');
+  await expect(page.locator('#confirm-yes')).toBeEnabled();
+  await page.screenshot({path:testInfo.outputPath('synthetic-reset-confirmation.png')});
+  await page.locator('#confirm-yes').click();
+  await expect(page.locator('#toolbar-title')).toHaveText('Обзор',{timeout:20_000});
+  await expect.poll(async()=> (await scopedState(page,marker))?.complete).toBe(true);
+  expect(posts).toBe(1);
+  expect((await currentUser(page)).id).toBe(actor.id);
+  const after=await snapshot(context);
+  expect(after.body.profile_id).not.toBe(oldProfile);
+  expect(after.body.revision).toBe(0);
+  expect(after.body.entities).toEqual([]);
+  expect((await scopedState(page,key)).entries).toEqual([]);
+  expect(await scopedState(page,'guest-state-v2')).toEqual(guestBefore);
+  expect(await protectedKeys(page,staging,'keysets')).not.toContain(scope);
+  expect(await protectedKeys(page,staging,'records')).not.toContain(scope);
+  expect(await protectedKeys(page,staging,'keysets')).toContain('guest:preserved');
+  expect(await protectedKeys(page,staging,'records')).toContain('guest:preserved');
+
+  await other.setOffline(false);
+  await otherPage.goto('/');
+  await expect(otherPage.locator('#toolbar-title')).toHaveText('Обзор',{timeout:20_000});
+  await expect.poll(async()=> (await scopedState(otherPage,marker))?.complete).toBe(true);
+  expect((await scopedState(otherPage,key)).entries).toEqual([]);
+  expect(await protectedKeys(otherPage,atomic,'keysets')).not.toContain(scope);
+  expect(await protectedKeys(otherPage,atomic,'bundles')).not.toContain(scope);
+  expect((await snapshot(context)).body.entities).toEqual([]);
+  expect((await currentUser(otherPage)).id).toBe(actor.id);
+
+  await addEntry(page,'Synthetic created after reset');
+  await page.reload();
+  await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
+  expect((await scopedState(page,key)).entries[0].title).toBe('Synthetic created after reset');
+  expect(await scopedState(page,'guest-state-v2')).toEqual(guestBefore);
+  expect(errors).toEqual([]);
+  watcher.assertClean();
+ }finally{await other.setOffline(false);await other.close();}
+});

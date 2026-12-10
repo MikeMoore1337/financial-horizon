@@ -84,6 +84,7 @@ def local_app(directory):
             enable_bank_import_candidate=True,
             enable_budget_candidate=True,
             enable_goal_candidate=True,
+            enable_account_reset_candidate=os.environ.get("FH_E2E_ACCOUNT_RESET") == "yes",
             # Synthetic disposable actors only; production cannot opt into this.
             finance_sync_test_allow_all=True,
         )
