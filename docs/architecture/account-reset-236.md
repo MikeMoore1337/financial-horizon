@@ -63,3 +63,26 @@ The existing local clear action remains local; for connected accounts the UI
 and confirmation now explicitly say that server records are unaffected. It must
 not be presented as the full reset. Guest action and ordinary single-record
 confirmation behavior are preserved.
+
+
+
+## Candidate implementation and rollout
+
+The account reset transaction is exposed only when the finance runtime explicitly
+advertises its capability. `FH_FINANCE_ACCOUNT_RESET_RUNTIME=off` remains the
+default. Apply migration 0010 and verify the complete candidate before enabling
+it. After the first committed reset, preserve generation-aware routing in any
+rollback: use `readonly` to suspend resets, not `off` or a pre-0010 backend.
+The current profile ID is rotated on reset; old ETags, profile fences and
+encrypted queues cannot authorize writes to the replacement profile.
+
+Client reconciliation is based exclusively on authenticated reset status.
+Each local store commits its account-specific reset generation with cleanup;
+a pending marker blocks the legacy ledger until the encrypted and staging
+stores are reconciled. The same generation can be retried after interruption
+without deleting new records created after a completed cleanup. The browser
+cannot remotely erase a disconnected device; that device reconciles on its
+next confirmed online session. External user backups and retained encrypted
+server backups are not erased by this operation.
+
+Production activation and exact-SHA browser/SQL acceptance are still required.

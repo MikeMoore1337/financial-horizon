@@ -38,7 +38,7 @@ function statusError(response){
   const messages={401:'Войдите в аккаунт повторно',403:'Аккаунт изменился или сброс недоступен',
     412:'Данные изменились. Подготовьте новое подтверждение',422:'Некорректное подтверждение',
     429:'Слишком много запросов. Повторите позже'};
-  return Error(messages[response.status]||'Финансовый сервер временно недоступен');
+  return Object.assign(Error(messages[response.status]||'Финансовый сервер временно недоступен'),{status:response.status});
 }
 export async function readAccountResetStatus(actor,fetchImpl=globalThis.fetch){
   const response=await request(fetchImpl,actor,STATUS);
