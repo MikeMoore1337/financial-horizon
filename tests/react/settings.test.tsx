@@ -164,7 +164,8 @@ it('account reset requires both server-backed account access and a complete hand
   rerender(<Settings {...empty} showFinanceAccounts />);
   expect(screen.queryByRole('button', { name: 'Сбросить данные аккаунта' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Очистить локальные записи' })).toBeTruthy();
-  expect(screen.getByText('Локальная очистка не удаляет финансовые записи на сервере.')).toBeTruthy();
+  const notice = 'Локальная очистка не удаляет финансовые записи на сервере.';
+  expect(screen.getByText(notice)).toBeTruthy();
 
   rerender(<Settings {...empty} showFinanceAccounts onAccountReset={request} />);
   expect(request).not.toHaveBeenCalled();
