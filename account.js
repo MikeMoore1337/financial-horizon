@@ -51,9 +51,10 @@ function feedback(text,status="info",title=""){
  el.dataset.status=status;
 }
 
+function modeAllowed(currentMode){return config.enabled&&(!config.personalLoginOnly||currentMode==="login");}
+function needsChallenge(currentMode){return challengeModes.has(currentMode)||(config.personalLoginOnly&&currentMode==="login");}
 function updateButton(){
- $("#auth-submit").disabled=!config.enabled||
-  (challengeModes.has(mode)&&!challengeToken);
+ $("#auth-submit").disabled=!modeAllowed(mode)||(needsChallenge(mode)&&!challengeToken);
 }
 
 
@@ -66,7 +67,9 @@ function renderEmailAvailability(){
   :emailConfigStatus==="restricted"?"Вход и другие действия с email недоступны для текущего подключения. Повторите проверку или воспользуйтесь ранее привязанным способом входа."
   :emailConfigStatus==="disabled"?"Вход, регистрация и восстановление доступа по email отключены."
   :emailConfigStatus==="unavailable"?"Не удалось проверить доступность входа по email. Повторите проверку."
+  :config.personalLoginOnly?"Доступен вход в существующий личный аккаунт. Регистрация и восстановление доступа из текущего подключения недоступны."
   :"Для доступа к аккаунту нужен подтверждённый email.";
+ document.querySelectorAll("[data-mode]").forEach(el=>{if(config.personalLoginOnly&&el.dataset.mode!=="login")el.hidden=true;});
 }
 
 async function checkEmailConfig(){
@@ -78,6 +81,16 @@ async function checkEmailConfig(){
   const res=await fetch("./api/auth/email/config",{cache:"no-store",credentials:"same-origin"});
   if(res.status===403||res.status===404){
    emailConfigStatus="restricted";
+   if(mode==="login"&&!token&&!changeToken){
+    try{
+     const personal=await fetch("./api/auth/email/personal-login-config",{cache:"no-store",credentials:"same-origin"});
+     const candidate=personal.ok?await personal.json():null;
+     if(candidate?.mode==="personal-login"&&candidate.enabled===true&&typeof candidate.sitekey==="string"&&candidate.sitekey.trim()){
+      config={enabled:true,sitekey:candidate.sitekey,personalLoginOnly:true,capabilities:{revoke_other_sessions:true}};
+      emailConfigStatus="available";
+     }
+    }catch{/* Existing restriction remains in force when personal login is unavailable. */}
+   }
   }else if(!res.ok){
    emailConfigStatus="unavailable";
   }else{
@@ -120,13 +133,13 @@ async function challengeFor(currentMode){
  challengeToken=null;
  if(widgetId!==null&&window.turnstile){window.turnstile.remove(widgetId);widgetId=null;}
  const place=$("#turnstile-container");place.replaceChildren();
- place.hidden=!challengeModes.has(currentMode);
+ place.hidden=!needsChallenge(currentMode)||!modeAllowed(currentMode);
  updateButton();
- if(!challengeModes.has(currentMode)||!config.enabled)return;
+ if(!needsChallenge(currentMode)||!modeAllowed(currentMode))return;
  try {
   await challengeReady();
   if(version!==renderVersion||mode!==currentMode)return;
-  const action=currentMode==="reset"?"reset":currentMode;
+  const action=config.personalLoginOnly?"personal-login":currentMode;
   widgetId=window.turnstile.render(place,{
    sitekey:config.sitekey,action,theme:"auto",
    callback:value=>{if(version===renderVersion&&mode===currentMode){challengeToken=value;feedback("");updateButton();}},
@@ -203,6 +216,7 @@ async function confirmEmailChange(){
 
 function activate(next,{preserveFeedback=false}={}){
  if(!(next in MODES))return;
+ if(config.personalLoginOnly&&next!=="login")return;
  mode=next;$("#form-heading").textContent=MODES[next][0];$("#auth-submit").textContent=MODES[next][1];
  if(!preserveFeedback)feedback("");
  const needsEmail=!["verify","reset-confirm"].includes(next);
@@ -217,7 +231,7 @@ function activate(next,{preserveFeedback=false}={}){
  document.querySelectorAll("[data-mode]").forEach(el=>el.setAttribute("aria-current",el.dataset.mode===next?"page":"false"));
  // The resend endpoint is for email verification, never password recovery.
  $('.auth-actions [data-mode="resend"]').hidden=!["register","resend","verify"].includes(next);
- $('.auth-actions [data-mode="reset"]').hidden=next!=="login";
+ $('.auth-actions [data-mode="reset"]').hidden=config.personalLoginOnly||next!=="login";
  $("#oauth-login").hidden=next!=="login"||$("#oauth-login").dataset.ready!=="true";
  void challengeFor(next);
 }
@@ -252,7 +266,8 @@ async function refreshSession(){
   $("#oauth-login").hidden=authenticated||mode!=="login"||$("#oauth-login").dataset.ready!=="true";
   $('.auth-modes').hidden=authenticated;
   $('.auth-actions').hidden=authenticated;
-  $('.auth-actions [data-mode="resend"]').hidden=authenticated||mode==="reset"||mode==="reset-confirm";
+  $('.auth-actions [data-mode="resend"]').hidden=authenticated||Boolean(config.personalLoginOnly)||mode==="reset"||mode==="reset-confirm";
+  if(config.personalLoginOnly)$('.auth-actions [data-mode="reset"]').hidden=true;
   $('#form-heading').textContent=authenticated?"Аккаунт":MODES[mode][0];
   renderEmailAvailability();
   $("#auth-logout-others").hidden=!authenticated||(
@@ -314,7 +329,7 @@ async function logout(){
 
 async function submit(event){
  event.preventDefault();
- if(!config.enabled)return;
+ if(!modeAllowed(mode)||(needsChallenge(mode)&&!challengeToken))return;
  const selected=mode;
  const button=$("#auth-submit");
  button.disabled=true;
@@ -322,10 +337,10 @@ async function submit(event){
  const email=$("#email").value.trim(),password=$("#password").value;
  const payload=selected==="verify"||selected==="reset-confirm"
     ?{token,password}
-    :selected==="login"?{email,password}
+    :selected==="login"?(config.personalLoginOnly?{email,password,challenge:challengeToken}:{email,password})
     :{email,challenge:challengeToken};
  try{
-  const result=await request(routes[selected],payload);
+  const result=await request(config.personalLoginOnly?"personal-login":routes[selected],payload);
   if(selected==="login"||selected==="verify"){
    if(result.authenticated!==true)throw Error("Не удалось подтвердить вход. Повторите попытку.");
    // Do not navigate to the ledger until the browser can read its new session.
@@ -360,7 +375,7 @@ async function submit(event){
  }catch(error){
   feedback(error instanceof Error?error.message:"Не удалось выполнить действие","error");
  }finally{
-  if(challengeModes.has(selected)&&mode===selected){
+  if(needsChallenge(selected)&&mode===selected){
     challengeToken=null;
     if(widgetId!==null&&window.turnstile){window.turnstile.reset(widgetId);}
   }
