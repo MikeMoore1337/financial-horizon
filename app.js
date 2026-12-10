@@ -344,7 +344,7 @@ function render(){
     showAnalyticsShortcut:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showCashflowShortcuts:financeCashflowEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showBudgetShortcut:financeBudgetsEnabled&&(guestMode||Boolean(activeUserId)&&emailSession.userId===activeUserId),
-    onAccountReset:!guestMode&&accountResetStatus?.canReset&&emailSession.userId===activeUserId?requestAccountReset:undefined,
+    onAccountReset:financeAccountsEnabled&&!guestMode&&accountResetStatus?.canReset&&emailSession.userId===activeUserId?requestAccountReset:undefined,
    }});
   }
  }else{
@@ -376,7 +376,8 @@ function reloadAfterObservedReset(actor){
  window.location.reload();
 }
 async function refreshAccountResetBoundary(actor){
- if(!financeAccountsEnabled||!emailSession.financeResetEnabled){
+ // A server-confirmed reset is a data boundary, not a feature of the accounts screen.
+ if(!emailSession.financeResetEnabled){
   if(accountResetStatus?.generation>0){
    revokeDisplayedLedger();
    onErrorNoStorage(Error('Сервер не подтвердил ранее сброшенный аккаунт. Обновите страницу.'));
@@ -1658,7 +1659,7 @@ async function init(){
    activeUserId=emailSession.userId;
    const previousOfflineActor=readOfflineActor();
    if(previousOfflineActor&&previousOfflineActor!==activeUserId)forgetOfflineActor(previousOfflineActor);
-   accountResetStatus=financeAccountsEnabled&&emailSession.financeResetEnabled?await readAccountResetStatus(activeUserId):null;
+   accountResetStatus=emailSession.financeResetEnabled?await readAccountResetStatus(activeUserId):null;
    await reconcileLocalAccountReset(activeUserId,accountResetStatus);
    await selectStateScope(activeUserId);
    try{

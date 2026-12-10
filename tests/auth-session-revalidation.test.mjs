@@ -167,3 +167,27 @@ test('reset capability loss after a confirmed generation fails closed',async()=>
  assert.ok(s.events.includes('scope-revoked'));
  assert.ok(!s.events.includes('sync'));
 });
+
+
+test('hidden accounts UI must not disable verified reset generation checks',async()=>{
+ const s=setup(async()=>true);
+ s.ctx.financeAccountsEnabled=false;
+ s.ctx.emailSession.financeResetEnabled=true;
+ s.ctx.accountResetStatus={generation:0,profileId:'old',canReset:true};
+ let statusReads=0;
+ s.ctx.readAccountResetStatus=async actor=>{
+  assert.equal(actor,s.ctx.activeUserId);
+  statusReads++;
+  return {generation:1,profileId:'new',canReset:false};
+ };
+ assert.equal(await s.check(),false);
+ assert.equal(statusReads,1);
+ assert.equal(s.ctx.state,null);
+ assert.equal(s.events.at(-1),'reload');
+ assert.ok(s.events.includes('scope-revoked'));
+ assert.ok(!s.events.includes('sync'));
+});
+
+test('initial account scope reconciles the server reset even when accounts UI is hidden',()=>{
+ assert.match(source,/accountResetStatus=emailSession\.financeResetEnabled\?await readAccountResetStatus\(activeUserId\):null;\s*await reconcileLocalAccountReset\(activeUserId,accountResetStatus\);\s*await selectStateScope\(activeUserId\);/);
+});

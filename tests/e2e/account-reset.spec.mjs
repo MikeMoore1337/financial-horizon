@@ -135,8 +135,17 @@ test('#236 typed reset clears server, local ledger and stale offline queue witho
   expect(await protectedKeys(page,staging,'keysets')).toContain('guest:preserved');
   expect(await protectedKeys(page,staging,'records')).toContain('guest:preserved');
 
+  // Reconnection already starts real session/profile revalidation. Wait
+  // for its navigation instead of cancelling its fetch with a competing goto.
+  const navigation=otherPage.waitForEvent('framenavigated',{
+   predicate:frame=>frame===otherPage.mainFrame(),timeout:30_000,
+  });
   await other.setOffline(false);
-  await otherPage.goto('/');
+  await navigation;
+  await otherPage.waitForLoadState('networkidle');
+  if(new URL(otherPage.url()).pathname==='/account.html'){
+   await otherPage.goto('/');
+  }
   await expect(otherPage.locator('#toolbar-title')).toHaveText('Обзор',{timeout:20_000});
   await expect.poll(async()=> (await scopedState(otherPage,marker))?.complete).toBe(true);
   expect((await scopedState(otherPage,key)).entries).toEqual([]);
@@ -153,4 +162,46 @@ test('#236 typed reset clears server, local ledger and stale offline queue witho
   expect(errors).toEqual([]);
   watcher.assertClean();
  }finally{await other.setOffline(false);await other.close();}
+});
+
+
+test('#236 first online entry after reset reconciles stale records even with accounts UI hidden',async({page,context,browser})=>{
+ test.setTimeout(90_000);
+ if(process.env.FH_E2E_REAL_FINANCE!=='yes'||process.env.FH_E2E_ACCOUNT_RESET!=='yes')test.skip();
+ const watcher=await observe(context,page);
+ const session=await context.request.post('/__e2e__/personal-session');
+ expect(session.status()).toBe(200);
+ const actor=(await session.json()).user;
+ const key='account-state-v2:'+actor.id,marker='account-reset-generation-v1:'+actor.id;
+ await page.goto('/');
+ await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
+ const other=await browser.newContext({baseURL:ORIGIN});
+ try{
+  const stalePage=await other.newPage();
+  const staleWatcher=await observe(other,stalePage);
+  await loginViaUi(stalePage,actor.email);
+  await addEntry(stalePage,'Synthetic stale records on inactive device');
+  expect((await scopedState(stalePage,key)).entries).toHaveLength(1);
+  expect(await scopedState(stalePage,marker)).toBeNull();
+  staleWatcher.assertClean();
+  await stalePage.close();
+  await view(page,'settings');
+  await page.getByRole('button',{name:'Сбросить данные аккаунта'}).click();
+  await page.locator('#confirmation-phrase').fill('СБРОСИТЬ');
+  await page.locator('#confirm-yes').click();
+  await expect(page.locator('#toolbar-title')).toHaveText('Обзор');
+  await expect.poll(async()=> (await scopedState(page,marker))?.complete).toBe(true);
+  const reopened=await other.newPage();
+  const reopenedWatcher=await observe(other,reopened);
+  await reopened.goto('/?fh_reset_accounts_off_e2e=1');
+  await expect(reopened.locator('#save-indicator')).toHaveText('Локальная база готова');
+  await expect(reopened.locator('meta[name="fh-finance-accounts"]')).toHaveAttribute('content','disabled');
+  expect((await scopedState(reopened,key)).entries).toEqual([]);
+  expect((await scopedState(reopened,marker)).complete).toBe(true);
+  expect((await currentUser(reopened)).id).toBe(actor.id);
+  await view(reopened,'settings');
+  await expect(reopened.getByRole('button',{name:'Сбросить данные аккаунта'})).toHaveCount(0);
+  reopenedWatcher.assertClean();
+  watcher.assertClean();
+ }finally{await other.close();}
 });
