@@ -63,5 +63,5 @@ test('server-advertised capability gates the account action and leaves settings 
  assert.match(index,/id="account-entry-toolbar"/);
  assert.match(sw,/financial-horizon-shell-v25-theme-auth/);
  assert.ok(sw.includes("'./app.js?rev=auth-theme-v26'"));
- assert.ok(sw.includes("'./account.js?rev=auth-theme-v26'"));
+ assert.ok(sw.includes("'./account.js?rev=auth-theme-v27'"));
 });
