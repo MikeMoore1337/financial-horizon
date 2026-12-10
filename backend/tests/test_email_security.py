@@ -217,10 +217,12 @@ def test_personal_email_login_is_opt_in_owner_bound_and_requires_captcha(tmp_pat
     assert post(off,"personal-login",payload).status_code==404
     cfg=Settings(True,ORIGIN,store.path,"h"*48,"test-ts-secret","site",
         "smtp.test.invalid",465,"user","not-a-secret","noreply@test.invalid",True,
-        personal_login_owner_id=owner)
+        personal_login_enabled=True)
     with pytest.raises(ValueError):
-        replace(cfg,personal_login_owner_id="invalid")
-    client=TestClient(create_app(cfg,store=store,mailer=mail,
+        create_app(cfg,store=store,mailer=mail)
+    with pytest.raises(ValueError):
+        create_app(cfg,store=store,mailer=mail,finance_sync_allowed_actor="invalid")
+    client=TestClient(create_app(cfg,store=store,mailer=mail,finance_sync_allowed_actor=owner,
         captcha=lambda secret,token,origin,action: token=="valid-"+action and origin==ORIGIN))
     assert client.get("/api/auth/email/personal-login-config").json()=={"mode":"personal-login","enabled":True,"sitekey":"site"}
     assert client.post("/api/auth/email/personal-login",json=payload).status_code==403
