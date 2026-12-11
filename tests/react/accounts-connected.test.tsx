@@ -310,13 +310,8 @@ describe('#33 candidate v2 boundary is never treated as an approved production A
 });
 
 describe('#33 bounded authenticated response parsing', () => {
-  it.each([
-    { paymentMetadata: false, maxChunks: 8 },
-    { paymentMetadata: true, maxChunks: 20 },
-  ])('aborts oversized streams with payment metadata=$paymentMetadata', async ({
-    paymentMetadata,
-    maxChunks,
-  }) => {
+  it.each([false, true])('aborts oversized streams (%s)', async (paymentMetadata) => {
+    const maxChunks = paymentMetadata ? 20 : 8;
     let chunksSent = 0;
     let cancelled = false;
     const untrustedBody = new ReadableStream<Uint8Array>({
