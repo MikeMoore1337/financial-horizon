@@ -20,6 +20,7 @@ import { CashflowWorkspace } from './cashflow/CashflowWorkspace';
 import { AnalyticsWorkspace } from './analytics/AnalyticsWorkspace';
 import { localCalendarDate } from '../domain/cashflow/in-app-reminders.ts';
 import { ServerLoanComparison } from './ServerLoanComparison';
+import { PlannerRecords } from './PlannerRecords';
 
 type Command = {
   schema_version: number;
@@ -52,6 +53,7 @@ type SyncState = {
   canCancel: boolean;
   canBudget?: boolean;
   canGoal?: boolean;
+  canPlanner?: boolean;
   onlineVerified: boolean;
   confirmedServerAt?: string | null;
 };
@@ -71,6 +73,20 @@ function operationLabel(command: Command, state: SyncState): string {
     typeof value === 'number' && Number.isSafeInteger(value)
       ? formatRubMinor(value)
       : 'сумма недоступна';
+  if (command.action.startsWith('planner.')) {
+    const [, kind, operation] = command.action.split('.');
+    const noun = kind === 'loan' ? 'Кредит' : 'Обязательство';
+    const target = state.cloud.entities.find((e) => e.id === p.id);
+    const title = p.title ?? (target?.data as { title?: string } | undefined)?.title ?? '';
+    const action = {
+      create: 'Создать',
+      update: 'Изменить',
+      archive: 'Архивировать',
+      restore: 'Восстановить',
+      schedule: 'Обновить график',
+    }[operation ?? ''];
+    return `${action ?? 'Проверить'}: ${noun} «${String(title)}»`;
+  }
   switch (command.action) {
     case 'goal.append':
       return 'Изменение финансовой цели: ' + accountName(p.account_id);
@@ -1390,6 +1406,8 @@ export function OfflineSyncAccounts({
     try {
       let replacement: Command | null = null;
       if (choice === 'REAPPLY') {
+        if (pending.command.action.startsWith('planner.'))
+          throw Error('Примите серверную версию и заново откройте редактор.');
         const revisions: Record<string, number> = {};
         for (const id of Object.keys(pending.command.expected_entity_revisions)) {
           const entity = state.cloud.entities.find((x) => x.id === id);
@@ -2468,6 +2486,17 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
+          {state.canPlanner === true && (
+            <PlannerRecords
+              key={actor + ':' + state.cloud.profileId}
+              revision={state.cloud.revision}
+              profileId={state.cloud.profileId}
+              entities={state.cloud.entities}
+              currentDate={localCalendarDate(new Date())}
+              writable={!busy && state.status !== 'CONFLICT' && state.outbox.length === 0}
+              onCommand={enqueue}
+            />
+          )}
           <details>
             <summary>Создать обязательство</summary>
             <form onSubmit={(event) => void createObligation(event)}>
@@ -2888,18 +2917,24 @@ export function OfflineSyncAccounts({
           >
             Принять серверную версию
           </button>
-          <button
-            type="button"
-            className="button-secondary"
-            disabled={
-              busy ||
-              (conflict.httpStatus !== 412 &&
-                (!state.canCancel || !online || ![409, 410].includes(conflict.httpStatus)))
-            }
-            onClick={() => void resolve('REAPPLY')}
-          >
-            Применить заново
-          </button>
+          {pending.command.action.startsWith('planner.') ? (
+            <p className="small-hint">
+              После принятия серверной версии откройте запись заново и проверьте условия.
+            </p>
+          ) : (
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={
+                busy ||
+                (conflict.httpStatus !== 412 &&
+                  (!state.canCancel || !online || ![409, 410].includes(conflict.httpStatus)))
+              }
+              onClick={() => void resolve('REAPPLY')}
+            >
+              Применить заново
+            </button>
+          )}
         </section>
       )}
       {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (

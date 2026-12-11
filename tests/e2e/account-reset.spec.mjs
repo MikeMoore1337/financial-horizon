@@ -205,3 +205,52 @@ test('#236 first online entry after reset reconciles stale records even with acc
   watcher.assertClean();
  }finally{await other.close();}
 });
+
+
+test('#238 encrypted planner CRUD persists offline and converges after reload and reconnect',async({page,context,browser})=>{
+ test.setTimeout(150_000);
+ if(process.env.FH_E2E_REAL_FINANCE!=='yes'||process.env.FH_E2E_ACCOUNT_RESET!=='yes')test.skip();
+ const created=await context.request.post('/__e2e__/personal-session');
+ expect(created.status()).toBe(200);
+ const actor=(await created.json()).user;
+ const other=await browser.newContext({baseURL:ORIGIN});
+ const otherPage=await other.newPage();
+ try{
+  await loginViaUi(otherPage,actor.email);
+  const profile=await bootstrap(context);
+  expect(await bootstrap(other)).toBe(profile);
+  await page.goto('/');
+  const openSync=async target=>{
+   await view(target,'settings');
+   await target.locator('[data-settings-card="finance-accounts"] [data-view="accounts-connected"]').click();
+   await target.getByRole('button',{name:'Офлайн-синхронизация'}).click();
+  };
+  await openSync(page);
+  await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH238 planner phrase');
+  await page.getByRole('button',{name:'Создать копию'}).click();
+  await page.getByLabel('Я сохранил ключ вне браузера').check();
+  await page.getByRole('button',{name:'Разблокировать'}).click();
+  const region=page.getByRole('region',{name:'Планировщик аккаунта'});
+  await expect(region).toBeVisible();
+  await context.setOffline(true);
+  await region.getByRole('button',{name:'Новое обязательство'}).click();
+  const form=region.getByRole('form',{name:'Редактор планировщика'});
+  await form.getByLabel('Название записи').fill('Synthetic FH238 offline planner rent');
+  await form.getByLabel('Сумма, ₽',{exact:true}).fill('50');
+  await form.getByLabel('Дата начала').fill('2026-11-12');
+  await form.getByRole('button',{name:'Сохранить в очередь'}).click();
+  await expect(page.getByText('Ожидает отправки',{exact:true})).toBeVisible();
+  expect((await snapshot(other)).body.entities).toEqual([]);
+  await page.reload();
+  await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH238 planner phrase');
+  await page.getByRole('button',{name:'Разблокировать'}).click();
+  await expect(page.getByText('Ожидает отправки',{exact:true})).toBeVisible();
+  await context.setOffline(false);
+  await expect.poll(async()=> (await snapshot(other)).body.entities.filter(e=>e.kind==='obligation').length,
+   {timeout:30000}).toBe(1);
+  const initial=(await snapshot(other)).body.entities[0];
+  expect(initial.data.amount_minor).toBe(5000);
+  await expect(region.getByRole('heading',{name:'Synthetic FH238 offline planner rent'})).toBeVisible({timeout:30000});
+  expect((await snapshot(other)).body.entities).toHaveLength(1);
+ }finally{await context.setOffline(false);await other.close();}
+});
