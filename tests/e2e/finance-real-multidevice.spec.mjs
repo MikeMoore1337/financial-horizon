@@ -22,6 +22,7 @@ const testModules = {
   goalEngine: '/__e2e_138_goal_engine__.js',
   goalSnapshot: '/__e2e_138_goal_snapshot__.js',
   goalCommand: '/__e2e_138_goal_command__.js',
+  plannerPreferences: '/__e2e_238_planner_preferences__.js',
 };
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const compile = path => ts.transpileModule(source(path), {
@@ -29,6 +30,7 @@ const compile = path => ts.transpileModule(source(path), {
 }).outputText;
 const testModuleSources = new Map([
   [testModules.hint, source('../../src/cloud/offline-access-hint.mjs')],
+  [testModules.plannerPreferences, source('../../src/domain/planner/preferences.mjs')],
   [testModules.vault, compile('../../src/security/local-vault.ts')],
   [testModules.session, compile('../../src/security/local-budget-session.ts')
     .replaceAll("'./local-vault.ts'", JSON.stringify(testModules.vault))],
@@ -50,6 +52,7 @@ const testModuleSources = new Map([
     .replaceAll("'./calendar.ts'", JSON.stringify(testModules.goalCalendar))
     .replaceAll("'./server-goals.ts'", JSON.stringify(testModules.goalSnapshot))],
   [testModules.delta, source('../../src/cloud/verified-delta-candidate.mjs')
+    .replaceAll("'../domain/planner/preferences.mjs'", JSON.stringify(testModules.plannerPreferences))
     .replaceAll("'../domain/goals/server-goals.ts'", JSON.stringify(testModules.goalSnapshot))
     .replaceAll("'../domain/budgets/server-snapshot.ts'", JSON.stringify(testModules.budgetSnapshot))],
   [testModules.cache, source('../../src/cloud/encrypted-cloud-cache-candidate.mjs')
@@ -57,6 +60,7 @@ const testModuleSources = new Map([
     .replaceAll("'../security/protected-atomic-candidate.ts'", JSON.stringify(testModules.atomic))
     .replaceAll("'./verified-delta-candidate.mjs'", JSON.stringify(testModules.delta))],
   [testModules.outbox, source('../../src/cloud/encrypted-command-outbox-candidate.mjs')
+    .replaceAll("'../domain/planner/preferences.mjs'", JSON.stringify(testModules.plannerPreferences))
     .replaceAll("'../domain/goals/goal-command-candidate.mjs'", JSON.stringify(testModules.goalCommand))
     .replaceAll("'../security/protected-atomic-candidate.ts'", JSON.stringify(testModules.atomic))
     .replaceAll("'./verified-delta-candidate.mjs'", JSON.stringify(testModules.delta))],
