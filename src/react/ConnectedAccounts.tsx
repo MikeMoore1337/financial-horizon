@@ -75,8 +75,7 @@ function OnlineAccounts({
   const refresh = useCallback(
     (background = false) => {
       const current = lifecycle.current;
-      if (!verifiedActorUserId || !current || current.busy || current.abort.signal.aborted)
-        return;
+      if (!verifiedActorUserId || !current || current.busy || current.abort.signal.aborted) return;
       current.busy = true;
       setRefreshing(true);
       if (!background) setStatus('loading');
