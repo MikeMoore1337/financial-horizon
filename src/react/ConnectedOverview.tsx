@@ -112,7 +112,11 @@ export function ConnectedOverview(props: OverviewProps) {
         </div>
       )}
       {available && source === 'server' && props.verifiedActorUserId ? (
-        <ServerOverview key={props.verifiedActorUserId} {...props} actor={props.verifiedActorUserId} />
+        <ServerOverview
+          key={props.verifiedActorUserId}
+          {...props}
+          actor={props.verifiedActorUserId}
+        />
       ) : (
         <Overview {...props} />
       )}

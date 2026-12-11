@@ -112,7 +112,11 @@ export function ConnectedCalendar(props: CalendarProps) {
         </div>
       )}
       {available && source === 'server' && props.verifiedActorUserId ? (
-        <ServerCalendar key={props.verifiedActorUserId} {...props} actor={props.verifiedActorUserId} />
+        <ServerCalendar
+          key={props.verifiedActorUserId}
+          {...props}
+          actor={props.verifiedActorUserId}
+        />
       ) : (
         <Calendar {...props} />
       )}
