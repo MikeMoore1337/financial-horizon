@@ -46,3 +46,22 @@ test('account linking capability follows the verified reset-aware actor, never t
  await session.refresh();
  assert.equal(session.financePlannerLinkEnabled,false);
 });
+
+
+test('static import UI cannot imply legacy server support; capability is revoked on change',async()=>{
+ let body={authenticated:true,user:{id:actor,email:null}};
+ const session=createEmailSession(async()=>reply(body));
+ await session.refresh();
+ assert.equal(session.financeLegacyImportEnabled,false);
+ body={...body,finance_legacy_import_v1:true};
+ await session.refresh();
+ assert.equal(session.financeLegacyImportEnabled,true);
+ body={...body,finance_reset_v1:true,finance_owner_import_v1:true};
+ await session.refresh();
+ assert.equal(session.financeOwnerImportEnabled,true);
+ assert.equal(session.financeLegacyImportEnabled,false);
+ body={authenticated:true,user:{id:'b'.repeat(32),email:null}};
+ await session.refresh();
+ assert.equal(session.financeLegacyImportEnabled,false);
+ assert.equal(session.financeOwnerImportEnabled,false);
+});

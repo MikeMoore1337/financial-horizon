@@ -452,6 +452,7 @@ def test_owner_import_requires_explicit_private_rollout_and_pinned_session(env):
     first, profile = signed_in(owner, token)
     second, other_profile = signed_in(other, other_token)
     assert first.get("/api/auth/email/me").json()["finance_owner_import_v1"] is True
+    assert "finance_legacy_import_v1" not in first.get("/api/auth/email/me").json()
     assert "finance_owner_import_v1" not in second.get("/api/auth/email/me").json()
     path = "/api/finance/v1/import/bank/rows"
     headers = {"X-FH-Expected-Actor": owner, "X-FH-Expected-Profile": profile}
@@ -497,6 +498,7 @@ def test_owner_import_requires_explicit_private_rollout_and_pinned_session(env):
     closed = TestClient(closed_app, base_url=ORIGIN, raise_server_exceptions=False)
     closed.cookies.set(COOKIE, token, domain="127.0.0.1", path="/api/auth")
     assert "finance_owner_import_v1" not in closed.get("/api/auth/email/me").json()
+    assert "finance_legacy_import_v1" not in closed.get("/api/auth/email/me").json()
     assert closed.get(path, headers=headers).status_code == 404
     for changes in ({"enable_import_candidate": True}, {"enable_account_v2_candidate": False},
                     {"enable_account_reset_candidate": False}, {"finance_sync_allowed_actor": None},

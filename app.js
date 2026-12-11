@@ -44,7 +44,7 @@ const financeAnalyticsEnabled=document.querySelector('meta[name="fh-finance-anal
 const financeImportEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-import"]')?.content==='enabled';
 function canTransferLocalFinance(){return !accountSyncLink&&financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&
  emailSession.userId===activeUserId&&!emailSession.busy&&
- (financeImportEnabled||emailSession.financeOwnerImportEnabled===true);}
+ ((financeImportEnabled&&emailSession.financeLegacyImportEnabled===true)||emailSession.financeOwnerImportEnabled===true);}
 // #38 signed bank import needs an independently approved production backend.
 const bankImportEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-bank-import"]')?.content==='enabled';
 const financeReservesEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-reserves"]')?.content==='enabled';
@@ -537,7 +537,7 @@ async function refreshEmailSession(){
  // in-flight check avoids a stale response falsely signing out a valid session.
  if(sessionValidation)return sessionValidation;
  const pending=(async()=>{
-  const previousOwnerImport=emailSession.financeOwnerImportEnabled,previousPlannerLink=emailSession.financePlannerLinkEnabled;
+  const previousOwnerImport=emailSession.financeOwnerImportEnabled,previousLegacyImport=emailSession.financeLegacyImportEnabled,previousPlannerLink=emailSession.financePlannerLinkEnabled;
   const verified=await emailSession.refresh();
   if(!verified||emailSession.userId!==activeUserId){
    // The connection may have dropped while the request was in flight. An
@@ -549,7 +549,7 @@ async function refreshEmailSession(){
    return false;
   }
   if(!await refreshAccountResetBoundary(activeUserId)||!await refreshAccountLinkBoundary())return false;
-  if((previousOwnerImport!==emailSession.financeOwnerImportEnabled||previousPlannerLink!==emailSession.financePlannerLinkEnabled)&&state)render();
+  if((previousOwnerImport!==emailSession.financeOwnerImportEnabled||previousLegacyImport!==emailSession.financeLegacyImportEnabled||previousPlannerLink!==emailSession.financePlannerLinkEnabled)&&state)render();
   syncAccountControls();
   return true;
  })();

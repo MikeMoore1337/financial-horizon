@@ -364,6 +364,8 @@ def create_app(
         return {"authenticated":bool(user),"user":user if user else None,
                 **({"finance_reset_v1":True} if user and finance_engine is not None
                    and enable_account_reset_candidate else {}),
+                **({"finance_legacy_import_v1":True} if user and finance_engine is not None
+                   and enable_import_candidate else {}),
                 **({"finance_owner_import_v1":True} if user and enable_owner_import_candidate
                    and hmac.compare_digest(user["id"], finance_sync_allowed_actor) else {}),
                 **({"finance_planner_link_v1":True} if user and finance_engine is not None

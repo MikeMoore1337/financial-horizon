@@ -20,7 +20,7 @@ test('#69 import entry only for verified FH owner, no automatic financial POST',
  // Create a genuine revocable FH AuthStore cookie with the isolated E2E
  // identity fixture. Avoid consuming the global mail registration quota,
  // which made unrelated browser tests rate-limited after retries.
- const created=await context.request.post('/__e2e__/personal-session');
+ const created=await context.request.post('/__e2e__/personal-session?enable_import_preview_stub=true');
  expect(created.status()).toBe(200);
  const owner=(await created.json()).user;
  expect(owner.id).toMatch(/^[0-9a-f]{32}$/);
@@ -73,7 +73,7 @@ test('#69 populated profile shows a read-only inventory and cannot submit',async
    importPosts.push(new URL(req.url()).pathname);
  });
  await visitGuest(page);
- const created=await context.request.post('/__e2e__/personal-session?enable_finance_stub=true&enable_reserves_stub=true&enable_transaction_stub=true');
+ const created=await context.request.post('/__e2e__/personal-session?enable_finance_stub=true&enable_reserves_stub=true&enable_transaction_stub=true&enable_import_preview_stub=true');
  expect(created.status()).toBe(200);
  const owner=(await created.json()).user;
  await page.goto('/?auth=success');
@@ -128,7 +128,7 @@ test.describe('synthetic bank response',()=>{
 test.use({serviceWorkers:'block'});
 test('#69 bank review shows an individually reversed server row as cancelled',async({page,context})=>{
  await visitGuest(page);
- const created=await context.request.post('/__e2e__/personal-session?enable_finance_stub=true');
+ const created=await context.request.post('/__e2e__/personal-session?enable_finance_stub=true&enable_import_preview_stub=true');
  expect(created.status()).toBe(200);
  const owner=(await created.json()).user;
  await page.goto('/?auth=success');
@@ -189,4 +189,16 @@ test('#69 bank review shows an individually reversed server row as cancelled',as
   .toContainText('отменена');
  await expect(page.locator('[data-action="confirm-cloud-import"]')).toBeDisabled();
 });
+});
+
+
+test('#238 import remains hidden for an authenticated account without a server capability',async({page,context})=>{
+ if(process.env.FH_E2E_REAL_FINANCE==='yes')test.skip();
+ const created=await context.request.post('/__e2e__/personal-session');
+ expect(created.status()).toBe(200);
+ await page.goto('/?auth=success');
+ await expect(page.locator('#toolbar-title')).toHaveText('Обзор');
+ await view(page,'settings');
+ await expect(page.locator('[data-action="cloud-import"]')).toHaveCount(0);
+ await expect(page.locator('[data-action="cloud-import-guest"]')).toHaveCount(0);
 });
