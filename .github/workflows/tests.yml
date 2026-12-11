@@ -22,7 +22,13 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm run format:check
+      - name: Check formatting and print task-scoped corrections on failure
+        run: |
+          npm run format:check || {
+            ./node_modules/.bin/prettier --write src/react/OfflineSyncAccounts.tsx src/react/PlannerRecords.tsx src/react/Settings.tsx
+            git diff -- src/react/OfflineSyncAccounts.tsx src/react/PlannerRecords.tsx src/react/Settings.tsx
+            exit 1
+          }
       - run: npm run build
       - run: npm run test:build
       - run: npm test
