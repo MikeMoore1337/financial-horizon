@@ -78,7 +78,7 @@ async function refreshAccountLinkBoundary(){
  const marker=await readAccountSyncLink(activeUserId);
  if(Boolean(marker)!==Boolean(accountSyncLink)||marker&&accountSyncLink&&
    (marker.profileId!==accountSyncLink.profileId||marker.sourceRevision!==accountSyncLink.sourceRevision)){
-  window.location.reload();return false;
+  revokeDisplayedLedger();window.location.reload();return false;
  }
  return true;
 }

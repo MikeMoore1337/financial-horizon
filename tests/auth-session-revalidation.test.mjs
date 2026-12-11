@@ -12,12 +12,16 @@ assert.ok(revokeStart>=0&&revokeEnd>revokeStart);
 const resetStart=source.indexOf('function reloadAfterObservedReset(actor){');
 const resetEnd=source.indexOf('\nasync function requestAccountReset(){',resetStart);
 assert.ok(resetStart>=0&&resetEnd>resetStart);
-const handler=source.slice(revokeStart,revokeEnd)+'\n'+source.slice(resetStart,resetEnd)+'\n'+source.slice(start,end);
+const linkStart=source.indexOf('async function refreshAccountLinkBoundary(){');
+const linkEnd=source.indexOf('\nasync function connectAccountSync(){',linkStart);
+assert.ok(linkStart>=0&&linkEnd>linkStart);
+const handler=source.slice(linkStart,linkEnd)+'\n'+source.slice(revokeStart,revokeEnd)+'\n'+source.slice(resetStart,resetEnd)+'\n'+source.slice(start,end);
 function setup(refresh){
  const events=[],user='a'.repeat(32);
  const session={busy:false,userId:user,email:'qa@example.invalid',refresh};
  const ctx={guestMode:false,activeUserId:user,sessionValidation:null,emailSession:session,
-  financeAccountsEnabled:true,accountResetInProgress:false,accountResetStatus:null,ui:{view:'overview'},
+  financeAccountsEnabled:true,accountResetInProgress:false,accountResetStatus:null,accountSyncLink:null,ui:{view:'overview'},
+  readAccountSyncLink:async()=>null,
   readAccountResetStatus:async()=>{throw Error('Unexpected reset status request');},
   onErrorNoStorage:error=>events.push(error.message),render:()=>events.push('render'),
   state:{entries:[{title:'local'}]},
@@ -190,4 +194,15 @@ test('hidden accounts UI must not disable verified reset generation checks',asyn
 
 test('initial account scope reconciles the server reset even when accounts UI is hidden',()=>{
  assert.match(source,/accountResetStatus=emailSession\.financeResetEnabled\?await readAccountResetStatus\(activeUserId\):null;\s*await reconcileLocalAccountReset\(activeUserId,accountResetStatus\);\s*await selectStateScope\(activeUserId\);/);
+});
+
+
+test('link established in another tab prevents stale local form from remaining active',async()=>{
+ const s=setup(async()=>true);
+ s.ctx.readAccountSyncLink=async()=>({profileId:'synthetic-linked',sourceRevision:1});
+ assert.equal(await s.check(),false);
+ assert.equal(s.ctx.state,null);
+ assert.equal(s.events.at(-1),'reload');
+ assert.ok(s.events.includes('scope-revoked'));
+ assert.ok(!s.events.includes('sync'));
 });
