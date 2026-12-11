@@ -74,8 +74,14 @@ export function PlannerPreferences({
     setError('');
     try {
       const data = validatePlannerPreferences({
-        categories: edit.categories.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
-        payment_reminders: { enabled: edit.enabled, daysBefore: [...edit.days].sort((a, b) => a - b) },
+        categories: edit.categories
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        payment_reminders: {
+          enabled: edit.enabled,
+          daysBefore: [...edit.days].sort((a, b) => a - b),
+        },
       });
       await onCommand({
         schema_version: 2,
@@ -185,7 +191,12 @@ export function PlannerPreferences({
           {stale && <p role="alert">Настройки изменились. Откройте редактор повторно.</p>}
           {error && <p role="alert">{error}</p>}
           <div className="setting-actions">
-            <button type="button" className="button-secondary" disabled={busy} onClick={() => setEdit(null)}>
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={busy}
+              onClick={() => setEdit(null)}
+            >
               Отмена
             </button>
             <button type="submit" className="button-primary" disabled={busy || stale || !writable}>

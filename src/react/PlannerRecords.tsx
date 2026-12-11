@@ -54,10 +54,12 @@ export function PlannerRecords(props: Props) {
   const { entities, profileId, revision, currentDate, writable, onCommand, onlyKind } = props;
   const categoryListId = useId();
   const preferences = readPlannerPreferences(entities);
-  const categories = [...new Set<string>([
-    ...preferences.data.categories,
-    ...entities.filter((e) => e.kind === 'obligation').map((e) => str(record(e.data).category)),
-  ])].filter(Boolean);
+  const categories = [
+    ...new Set<string>([
+      ...preferences.data.categories,
+      ...entities.filter((e) => e.kind === 'obligation').map((e) => str(record(e.data).category)),
+    ]),
+  ].filter(Boolean);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
