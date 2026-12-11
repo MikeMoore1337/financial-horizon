@@ -365,3 +365,68 @@ test('#238 explicit device link preserves legacy archive and routes ordinary scr
   await expect(page.locator('[data-action="restore"],[data-action="clear"],[data-action="excel-import"]')).toHaveCount(0);
  }finally{await other.close();}
 });
+
+
+test('#238 planner settings converge across two browsers and disappear after reset',async({page,context,browser})=>{
+ test.setTimeout(150_000);
+ if(process.env.FH_E2E_REAL_FINANCE!=='yes'||process.env.FH_E2E_ACCOUNT_RESET!=='yes')test.skip();
+ const created=await context.request.post('/__e2e__/personal-session');
+ expect(created.status()).toBe(200);
+ const actor=(await created.json()).user;
+ const other=await browser.newContext({baseURL:ORIGIN});
+ try{
+  const second=await other.newPage();
+  await loginViaUi(second,actor.email);
+  const profile=await bootstrap(context);
+  expect(await bootstrap(other)).toBe(profile);
+  const open=async target=>{
+   await target.goto('/?fh_reserves_e2e=1');
+   await view(target,'settings');
+   await target.getByRole('button',{name:'Подключить устройство'}).click();
+   await expect(target.locator('#confirmation-dialog')).toBeVisible();
+   await target.locator('#confirm-yes').click();
+   await expect(target.getByRole('region',{name:'Подключение бюджета'})).toHaveCount(0);
+   await view(target,'obligations');
+   await target.getByLabel('Парольная фраза',{exact:true}).fill('synthetic preference test phrase');
+   await target.getByRole('button',{name:'Создать копию'}).click();
+   await target.getByLabel('Я сохранил ключ вне браузера').check();
+   await target.getByRole('button',{name:'Разблокировать'}).click();
+   await expect(target.getByText('Синхронизировано',{exact:true})).toBeVisible();
+  };
+  await open(page);
+  await open(second);
+  const first=page.getByRole('region',{name:'Настройки бюджета аккаунта'});
+  const remote=second.getByRole('region',{name:'Настройки бюджета аккаунта'});
+  await first.getByRole('button',{name:'Изменить настройки бюджета'}).click();
+  const form=first.getByRole('form',{name:'Редактор настроек бюджета'});
+  await form.getByLabel('Категории (по одной на строку)').fill('Synthetic FH238 household\nSynthetic FH238 travel');
+  await form.getByLabel('Включить напоминания об оплате').uncheck();
+  await form.getByRole('button',{name:'Сохранить настройки в очередь'}).click();
+  await expect(first.getByText(/Напоминания: выключены/)).toBeVisible({timeout:30000});
+  await second.getByRole('button',{name:'Синхронизировать',exact:true}).click();
+  await expect(remote.getByText('Synthetic FH238 household, Synthetic FH238 travel')).toBeVisible();
+  await expect(remote.getByText(/Напоминания: выключены/)).toBeVisible();
+  await remote.getByRole('button',{name:'Изменить настройки бюджета'}).click();
+  const secondForm=remote.getByRole('form',{name:'Редактор настроек бюджета'});
+  await secondForm.getByLabel('Включить напоминания об оплате').check();
+  await secondForm.getByLabel('За 1 дн.').uncheck();
+  await secondForm.getByLabel('За 7 дн.').uncheck();
+  await secondForm.getByRole('button',{name:'Сохранить настройки в очередь'}).click();
+  await expect(remote.getByText(/Напоминания: включены/)).toBeVisible({timeout:30000});
+  await page.getByRole('button',{name:'Синхронизировать',exact:true}).click();
+  await expect(first.getByText(/За 3 дн\./)).toBeVisible();
+  const current=(await snapshot(context)).body;
+  expect(current.entities).toHaveLength(1);
+  expect(current.entities[0]).toMatchObject({kind:'planner_preferences',entity_revision:2,
+    data:{categories:['Synthetic FH238 household','Synthetic FH238 travel'],
+      payment_reminders:{enabled:true,daysBefore:[3]}}});
+  await view(page,'settings');
+  await page.getByRole('button',{name:'Сбросить данные аккаунта'}).click();
+  await page.locator('#confirmation-phrase').fill('СБРОСИТЬ');
+  await page.locator('#confirm-yes').click();
+  await expect(page.locator('#toolbar-title')).toHaveText('Обзор',{timeout:20000});
+  await expect.poll(async()=> (await snapshot(context)).body.entities.length).toBe(0);
+  expect((await snapshot(other)).body.profile_id).not.toBe(profile);
+  expect((await snapshot(other)).body.entities).toEqual([]);
+ }finally{await other.close();}
+});

@@ -215,7 +215,10 @@ def test_planner_preferences_cas_scope_and_reset(env):
     remove = envelope("planner.preferences.update", {**payload, "categories": ["Travel"]},
                       after.json()["revision"], {ident: 2})
     assert send(a, after, remove).status_code == 409
-    assert state().json() == after.json()
+    unchanged = state()
+    assert unchanged.json()["entities"] == after.json()["entities"]
+    assert unchanged.json()["revision"] == after.json()["revision"]
+    assert unchanged.headers["etag"] == after.headers["etag"]
     reset = a.post("/api/auth/email/finance/reset", headers={
         "Origin": ORIGIN, "X-FH-Expected-Actor": owner, "X-FH-Expected-Profile": profile,
         "If-Match": after.headers["etag"], "Idempotency-Key": str(uuid4()),

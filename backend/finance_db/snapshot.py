@@ -146,7 +146,7 @@ def _locked_profile(session: Session, scope: VerifiedFinanceScope):
 
 _PAGE_MAX = 5_000
 _CURSOR_RE = re.compile(
-    r"^(0|[1-9][0-9]{0,18}):(account|obligation|loan|reserve|transaction|settlement|loan_payment|budget_category|budget_rule|budget_assignment|goal):"
+    r"^(0|[1-9][0-9]{0,18}):(account|obligation|loan|reserve|transaction|settlement|loan_payment|budget_category|budget_rule|budget_assignment|goal|planner_preferences):"
     r"([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
 )
 _KIND_ORDER = ("account",) + tuple(value[0] for value in _ENTITY_FIELDS.values())

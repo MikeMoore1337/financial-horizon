@@ -40,14 +40,14 @@ test "$(docker exec "$pg" psql -U fh_finance_runtime -d fh_finance_ci_restore -A
   "SELECT has_schema_privilege(current_user,'finance','CREATE')")" = f
 # #35: ensure budget rules, assignments, catalogue and their history survived
 # the encrypted dump/restore without publishing row contents or digests.
-for table in budget_categories budget_rules budget_assignments financial_goals goal_events; do
+for table in budget_categories budget_rules budget_assignments financial_goals goal_events planner_preferences; do
   query="SELECT count(*) || ':' || md5(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY profile_id,id),'')) FROM finance.$table t"
   original="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci -Atc "$query")"
   restored="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci_restore -Atc "$query")"
   test "${original%%:*}" -gt 0
   test "$original" = "$restored"
 done
-query="SELECT count(*) || ':' || md5(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY profile_id,revision,ordinal),'')) FROM finance.change_log t WHERE payload->'entity'->>'kind' IN ('budget_rule','budget_category','budget_assignment','goal')"
+query="SELECT count(*) || ':' || md5(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY profile_id,revision,ordinal),'')) FROM finance.change_log t WHERE payload->'entity'->>'kind' IN ('budget_rule','budget_category','budget_assignment','goal','planner_preferences')"
 original="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci -Atc "$query")"
 restored="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci_restore -Atc "$query")"
 test "${original%%:*}" -gt 0
