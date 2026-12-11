@@ -468,6 +468,27 @@ def validate_v2_goal_candidate(
     return body
 
 
+class PlannerV2Candidate(AccountV2Candidate):
+    action: Literal[
+        "planner.obligation.create", "planner.obligation.update", "planner.obligation.archive",
+        "planner.obligation.restore", "planner.loan.create", "planner.loan.update",
+        "planner.loan.archive", "planner.loan.restore", "planner.loan.schedule",
+    ]
+
+
+def validate_v2_planner_candidate(
+    command: object, *, if_match: str, idempotency_key: str,
+) -> dict[str, Any]:
+    from backend.finance_db.planner_service import validate_planner_payload
+    candidate = PlannerV2Candidate.model_validate(command)
+    if (not isinstance(if_match, str) or re.fullmatch(r'"[^"\r\n]{1,254}"', if_match) is None
+            or idempotency_key != candidate.client_mutation_id):
+        raise ValueError("Missing planner preconditions")
+    result = candidate.model_dump()
+    validate_planner_payload(result)
+    return result
+
+
 def validate_v2_account_candidate(
     command: object, *, if_match: str, idempotency_key: str,
 ) -> dict[str, Any]:
@@ -515,7 +536,7 @@ def validate_v2_account_candidate(
     }
 
 async def parse_v2_account_command(request: Request, *, allow_budget: bool = False,
-                                   allow_goal: bool = False) -> dict[str, Any]:
+                                   allow_goal: bool = False, allow_planner: bool = False) -> dict[str, Any]:
     """Validate an opt-in candidate with v1-equivalent bounded JSON transport.
 
     Revalidate the real FH session after the final streamed chunk and before
@@ -552,6 +573,8 @@ async def parse_v2_account_command(request: Request, *, allow_budget: bool = Fal
         validator = (
             validate_v2_goal_candidate if allow_goal and isinstance(raw, dict)
             and raw.get("action") == "goal.append"
+            else validate_v2_planner_candidate if allow_planner and isinstance(raw, dict)
+            and isinstance(raw.get("action"), str) and raw["action"].startswith("planner.")
             else validate_v2_budget_candidate if allow_budget and isinstance(raw, dict)
             and isinstance(raw.get("action"), str) and raw["action"].startswith("budget.")
             else validate_v2_account_candidate

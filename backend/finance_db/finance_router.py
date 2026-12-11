@@ -280,7 +280,9 @@ def mount_finance_routes(
                 "sync_profile_fence_v1": True, "sync_cancel_fence_v1": True,
                 "sync_allowed_v1": sync_allowed(user_id),
                 **({"budget_commands_v1": True} if enable_budget_candidate and sync_allowed(user_id) else {}),
-                **({"goal_commands_v1": True} if enable_goal_candidate and sync_allowed(user_id) else {})}
+                **({"goal_commands_v1": True} if enable_goal_candidate and sync_allowed(user_id) else {}),
+                **({"planner_commands_v1": True} if enable_account_v2_candidate and sync_allowed(user_id)
+                   and enable_account_reset_candidate else {})}
 
     if enable_account_reset_candidate:
         from .account_reset import reset_account_profile
@@ -453,7 +455,8 @@ def mount_finance_routes(
         require_sync(verified.user_id)
         try:
             body = await (parse_v2_account_command(request, allow_budget=enable_budget_candidate,
-                                                allow_goal=enable_goal_candidate)
+                                                allow_goal=enable_goal_candidate,
+                                                allow_planner=enable_account_reset_candidate)
                           if v2 else parse_v1_command(request))
         except FinanceCommandError as exc:
             return _finance_error(exc)
@@ -467,12 +470,15 @@ def mount_finance_routes(
             mutation = request.headers.get("idempotency-key", "")
             budget = v2 and body["action"].startswith("budget.")
             goal = v2 and body["action"] == "goal.append"
+            planner = v2 and body["action"].startswith("planner.")
+            if planner and request.headers.getlist("x-fh-expected-profile") != [str(current.profile_id)]:
+                raise HTTPException(status_code=403, detail="Финансовый профиль изменился")
             normalized = (prepare_account_v2_command(scope=current, command=body,
-                          if_match=tag, idempotency_key=mutation) if v2 and not budget and not goal else body)
+                          if_match=tag, idempotency_key=mutation) if v2 and not budget and not goal and not planner else body)
             return cancel_uncommitted_account_command(
                 engine, scope=current, command=normalized, if_match=tag,
-                idempotency_key=mutation, allow_account_v2=v2 and not budget and not goal,
-                allow_budget_candidate=budget, allow_goal_candidate=goal,
+                idempotency_key=mutation, allow_account_v2=v2 and not budget and not goal and not planner,
+                allow_budget_candidate=budget, allow_goal_candidate=goal, allow_planner_candidate=planner,
             )
 
         try:
@@ -655,7 +661,8 @@ def mount_finance_routes(
                 require_sync(verified.user_id)
             try:
                 body = await parse_v2_account_command(request, allow_budget=enable_budget_candidate,
-                                                allow_goal=enable_goal_candidate)
+                                                allow_goal=enable_goal_candidate,
+                                                allow_planner=enable_account_reset_candidate and sync_allowed(verified.user_id))
             except FinanceCommandError as exc:
                 return _finance_error(exc)
 
@@ -668,8 +675,18 @@ def mount_finance_routes(
                     raise HTTPException(status_code=401, detail="Сеанс изменился")
                 budget = body["action"].startswith("budget.")
                 goal = body["action"] == "goal.append"
-                if is_sync or budget or goal:
+                planner = body["action"].startswith("planner.")
+                if is_sync or budget or goal or planner:
                     require_sync(current.user_id)
+                if planner:
+                    if request.headers.getlist("x-fh-expected-profile") != [str(current.profile_id)]:
+                        raise HTTPException(status_code=403, detail="Финансовый профиль изменился")
+                    return submit_account_command(
+                        engine, scope=current, command=body,
+                        if_match=request.headers.get("if-match", ""),
+                        idempotency_key=request.headers.get("idempotency-key", ""),
+                        allow_planner_candidate=True,
+                    )
                 if goal:
                     return submit_account_command(
                         engine, scope=current, command=body,

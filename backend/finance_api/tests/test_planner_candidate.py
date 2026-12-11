@@ -1,0 +1,150 @@
+"""#238 real SQL planner edits; synthetic accounts only."""
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.fh_email_auth.app import create_app
+from backend.fh_email_auth.config import Settings
+from backend.finance_api.tests.test_http import engine, env, ORIGIN, NAMESPACE, COOKIE, pytestmark
+from backend.finance_api.contracts_v2_candidate import validate_v2_planner_candidate
+from backend.finance_db.ledger_service import FinanceCommandError
+
+
+def envelope(action, payload, revision, versions=None, mutation=None):
+    return {"schema_version": 2, "client_mutation_id": mutation or str(uuid4()),
+            "base_revision": revision, "action": action,
+            "expected_entity_revisions": versions or {}, "payload": payload}
+
+
+def obligation(ident):
+    return dict(id=ident, title="Synthetic rent", direction="expense", amount_minor=40000,
+                starts_on="2026-11-12", timezone="UTC", recurrence_unit="month",
+                recurrence_every=1, category="Housing")
+
+
+def loan(ident):
+    return dict(id=ident, title="Synthetic loan", opening_minor=1000000, payment_minor=100000,
+                apr_basis_points=900, term_months=12, due_day=12, as_of_date="2026-11-01")
+
+
+def test_planner_transport_strict_money_revision_and_schedule():
+    ident = str(uuid4())
+    valid = envelope("planner.loan.create", loan(ident), 0)
+    def validate(command):
+        return validate_v2_planner_candidate(command, if_match='"synthetic"',
+                                             idempotency_key=command["client_mutation_id"])
+    assert validate(valid) == valid
+    for changes in ({"opening_minor": True}, {"payment_minor": 1}, {"apr_basis_points": -1},
+                    {"as_of_date": "2026-02-30"}, {"extra": "not allowed"}):
+        with pytest.raises((ValueError, FinanceCommandError)):
+            validate({**valid, "payload": {**valid["payload"], **changes}})
+    with pytest.raises((ValueError, FinanceCommandError)):
+        validate({**valid, "expected_entity_revisions": {ident: 1}})
+    bad = envelope("planner.loan.schedule", {"id": ident, "imported_schedule": [
+        {"date": "2026-11-12", "amountCents": 10},
+        {"date": "2026-11-12", "amountCents": 10},
+    ]}, 1, {ident: 1})
+    with pytest.raises((ValueError, FinanceCommandError)):
+        validate(bad)
+
+
+def test_planner_crud_scoped_cas_idempotency_and_no_cash_postings(env):
+    owner, token = env["first"]
+    other, other_token = env["new_user"]()
+    config = Settings(True, ORIGIN, env["store"].path, "r" * 48,
+                      "synthetic-turnstile", "synthetic-site", "smtp.invalid", 465,
+                      "synthetic-user", "synthetic-password", "noreply@example.invalid", True)
+    app = create_app(config=config, store=env["store"], finance_engine=env["engine"],
+                     finance_profile_namespace=NAMESPACE, enable_account_v2_candidate=True,
+                     enable_account_reset_candidate=True, finance_sync_allowed_actor=owner)
+
+    def signed_in(actor, secret):
+        client = TestClient(app, base_url=ORIGIN, raise_server_exceptions=False)
+        client.cookies.set(COOKIE, secret, domain="127.0.0.1", path="/api/auth")
+        boot = client.post("/api/auth/email/finance/session", headers={
+            "Origin": ORIGIN, "X-FH-Expected-Actor": actor}, json={})
+        assert boot.status_code == 200
+        assert bool(boot.json().get("planner_commands_v1")) == (actor == owner)
+        return client, boot.json()["profile_id"]
+
+    first, profile = signed_in(owner, token)
+    second, second_profile = signed_in(owner, token)
+    foreign, foreign_profile = signed_in(other, other_token)
+    assert profile == second_profile != foreign_profile
+
+    def snapshot(client=first):
+        result = client.get("/api/finance/v1/state")
+        assert result.status_code == 200
+        return result
+
+    def send(client, state, cmd, expected_profile=profile, cancel=False):
+        return client.post("/api/finance/v2/commands" + ("/cancel" if cancel else ""),
+                           headers={"Origin": ORIGIN, "If-Match": state.headers["etag"],
+                                    "Idempotency-Key": cmd["client_mutation_id"],
+                                    "X-FH-Expected-Profile": expected_profile}, json=cmd)
+
+    def change(action, payload, versions=None, client=first):
+        before = snapshot(client)
+        cmd = envelope(action, payload, before.json()["revision"], versions)
+        response = send(client, before, cmd)
+        assert response.status_code == 201, response.text
+        ack = response.json()
+        assert ack["revision"] == before.json()["revision"] + 1
+        assert len(ack["changes"]) == 1
+        result = ack["changes"][0]["payload"]["entity"]
+        assert result in snapshot(second).json()["entities"]
+        return result, cmd, before
+
+    ident, lid = str(uuid4()), str(uuid4())
+    first_entity, created, base = change("planner.obligation.create", obligation(ident))
+    assert first_entity["entity_revision"] == 1
+    assert send(second, base, created).status_code == 200
+    assert send(second, base, {**created, "payload": {**created["payload"], "title": "Changed"}}).status_code == 409
+    assert send(foreign, snapshot(foreign), envelope("planner.obligation.create",
+                obligation(str(uuid4())), 0), foreign_profile).status_code == 422
+    stale_base = snapshot(first)
+    changed, _, _ = change("planner.obligation.update",
+                           {**obligation(ident), "amount_minor": 50000}, {ident: 1}, second)
+    assert changed["entity_revision"] == 2
+    stale = envelope("planner.obligation.update", {**obligation(ident), "title": "Stale"},
+                     stale_base.json()["revision"], {ident: 1})
+    assert send(first, stale_base, stale).status_code == 412
+    archived, _, _ = change("planner.obligation.archive", {"id": ident}, {ident: 2})
+    assert archived["data"]["deleted_at"]
+    restored, _, _ = change("planner.obligation.restore", {"id": ident}, {ident: 3})
+    assert restored["data"]["deleted_at"] is None
+    assert restored["data"]["amount_minor"] == 50000
+    credit, _, _ = change("planner.loan.create", loan(lid))
+    assert credit["data"]["calculation_version"] == 1
+    credit, _, _ = change("planner.loan.update", {**loan(lid), "title": "Renamed"}, {lid: 1})
+    schedule = [{"date": "2026-11-12", "amountCents": 100000, "balanceCents": 907500}]
+    credit, _, _ = change("planner.loan.schedule", {"id": lid, "imported_schedule": schedule}, {lid: 2})
+    assert credit["data"]["imported_schedule"] == schedule
+    change("planner.loan.archive", {"id": lid}, {lid: 3})
+    credit, _, _ = change("planner.loan.restore", {"id": lid}, {lid: 4})
+    assert credit["data"]["imported_schedule"] == schedule
+    after = snapshot()
+    assert {row["kind"] for row in after.json()["entities"]} == {"obligation", "loan"}
+    assert snapshot(foreign).json()["entities"] == []
+    fenced = envelope("planner.loan.update", {**loan(lid), "title": "Cancelled"}, after.json()["revision"], {lid: 5})
+    assert send(first, after, fenced, cancel=True).status_code == 200
+    assert send(second, after, fenced).status_code == 409
+    assert snapshot().json()["entities"] == after.json()["entities"]
+    assert snapshot().headers["etag"] == after.headers["etag"]
+
+    # Existing payment history is never reinterpreted by a plan update.
+    account = env["account"](owner, opening=100000)
+    before = snapshot()
+    a = next(e for e in before.json()["entities"] if e["id"] == account)
+    payment = envelope("settlement.payment.record", {"obligation_id": ident, "account_id": account,
+        "amount_minor": 1000, "paid_on": "2026-11-12", "occurrence_on": "2026-11-12"},
+        before.json()["revision"], {ident: 4, account: a["entity_revision"]})
+    response = send(first, before, payment)
+    assert response.status_code == 201, response.text
+    paid = snapshot()
+    entry = next(e for e in paid.json()["entities"] if e["id"] == ident)
+    invalid = envelope("planner.obligation.update", {**obligation(ident), "direction": "income"},
+                       paid.json()["revision"], {ident: entry["entity_revision"]})
+    assert send(first, paid, invalid).status_code == 409
+    assert snapshot().json()["entities"] == paid.json()["entities"]
