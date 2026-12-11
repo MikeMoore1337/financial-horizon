@@ -87,7 +87,7 @@ export function EventRow({
                 : 'Отметить оплату: ') + event.title
           }
           data-action={
-            serverView ? 'open-server-payments' : event.source === 'loan' ? 'pay' : 'settle'
+            event.source === 'loan' ? 'pay' : serverView ? 'open-server-payments' : 'settle'
           }
           data-id={event.id}
           data-month={event.source === 'loan' ? undefined : event.date.slice(0, 7)}

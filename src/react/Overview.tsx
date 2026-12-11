@@ -82,6 +82,7 @@ export function Overview({
   verifiedActorUserId = null,
   serverView = false,
   serverReserveView,
+  accountLinked = false,
 }: OverviewProps) {
   if (!hasData) {
     return (
@@ -249,9 +250,11 @@ export function Overview({
             ) : (
               <>
                 <p className="small-hint">
-                  {serverView ? 'Кредиты доступны в локальном разделе.' : 'Кредитов пока нет.'}
+                  {serverView && !accountLinked
+                    ? 'Кредиты доступны в локальном разделе.'
+                    : 'Нет кредитов с доступным расчётом.'}
                 </p>
-                {!serverView && (
+                {(!serverView || accountLinked) && (
                   <button className="button-primary" data-action="new-loan">
                     Добавить кредит
                   </button>

@@ -51,8 +51,12 @@ function ServerCalendar(props: CalendarProps & { actor: string }) {
     return <p role="alert">Не удалось загрузить календарь аккаунта. Проверьте подключение.</p>;
   if (!view) return <p role="status">Загрузка календаря аккаунта…</p>;
   try {
-    const events = getMonthEvents(view.planner, props.month);
-    const totals = monthTotals(events, view.planner, props.month);
+    const planner =
+      props.accountLinked && view.loanPlanner
+        ? { ...view.planner, ...view.loanPlanner }
+        : view.planner;
+    const events = getMonthEvents(planner, props.month);
+    const totals = monthTotals(events, planner, props.month);
     return (
       <>
         <p className="small-hint">
@@ -60,8 +64,11 @@ function ServerCalendar(props: CalendarProps & { actor: string }) {
             ? 'Обязательства и оплаты из бюджета аккаунта.'
             : 'Обязательства и оплаты из аккаунта. Локальные записи доступны отдельно.'}
         </p>
-        {view.planner.serverLoanCount > 0 && (
+        {!props.accountLinked && view.planner.serverLoanCount > 0 && (
           <p className="small-hint">Серверные кредиты пока не показаны в календаре.</p>
+        )}
+        {props.accountLinked && view.loanPlanner?.missing && (
+          <p className="small-hint">Часть кредитных расчётов недоступна без сверки условий.</p>
         )}
         <Calendar
           {...props}

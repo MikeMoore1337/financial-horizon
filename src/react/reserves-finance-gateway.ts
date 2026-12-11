@@ -15,6 +15,7 @@ import {
   encodeReserveV2, type ReserveV2Action,
 } from '../domain/reserves/v2-wire.ts';
 import { verifyReservePostcondition } from './reserve-commit-proof.ts';
+import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ACTOR = /^[0-9a-f]{32}$/;
@@ -215,6 +216,7 @@ export interface ReservesServerView {
   readonly accounts: readonly AccountViewRow[];
   readonly obligations: readonly ReserveObligationOption[];
   readonly planner: ReturnType<typeof projectServerPaymentPlanner>;
+  readonly loanPlanner?: ReturnType<typeof readServerBudgetLoanInputs>;
   readonly ledger: AccountServerView['ledger'];
   readonly reserves: readonly ReserveViewRow[];
   readonly totalMinor: number;
@@ -311,9 +313,12 @@ function decodeReserves(
       history,
     });
   }
+  let loanPlanner: ReturnType<typeof readServerBudgetLoanInputs>;
+  try { loanPlanner = readServerBudgetLoanInputs(raw.entities); }
+  catch { loanPlanner = {loans: [], loanPayments: [], missing: true}; }
   return {
     profileId, revision: accountState.ledger.revision, accounts: totals.rows,
-    obligations, planner: projectServerPaymentPlanner(raw.entities), ledger: accountState.ledger,
+    obligations, planner: projectServerPaymentPlanner(raw.entities), loanPlanner, ledger: accountState.ledger,
     reserves, totalMinor: totals.totalMinor,
     reservedMinor: totals.reservedMinor, availableMinor: totals.availableMinor,
     entityRevisions: revisions,

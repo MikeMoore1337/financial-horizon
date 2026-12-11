@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getMonthEvents, monthTotals } from '../../finance.js';
+import { getMonthEvents, monthTotals, loanLedger } from '../../finance.js';
 import { Overview, type OverviewProps } from './Overview';
-import { projectOverviewCategories } from './OverviewModels';
+import { projectOverviewCategories, projectOverviewLoan } from './OverviewModels';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
 
@@ -52,8 +52,14 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
   if (!view) return <p role="status">Загрузка обзора аккаунта…</p>;
   try {
     const month = props.month ?? props.currentDate.slice(0, 7);
-    const events = getMonthEvents(view.planner, month);
-    const totals = monthTotals(events, view.planner, month);
+    const planner =
+      props.accountLinked && view.loanPlanner
+        ? { ...view.planner, ...view.loanPlanner }
+        : view.planner;
+    const events = getMonthEvents(planner, month);
+    const totals = monthTotals(events, planner, month);
+    const loan = planner.loans.find((row) => row.openingCents > 0) ?? null;
+    const summary = loan ? projectOverviewLoan(loan, loanLedger(loan, planner.loanPayments)) : null;
     return (
       <>
         <p className="small-hint">
@@ -61,16 +67,19 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
             ? 'Подтверждённый бюджет аккаунта.'
             : 'Обзор данных аккаунта. Локальные записи доступны отдельно.'}
         </p>
-        {view.planner.serverLoanCount > 0 && (
+        {!props.accountLinked && view.planner.serverLoanCount > 0 && (
           <p className="small-hint">Серверные кредиты пока не показаны в обзоре.</p>
+        )}
+        {props.accountLinked && view.loanPlanner?.missing && (
+          <p className="small-hint">Часть кредитных расчётов недоступна без сверки условий.</p>
         )}
         <Overview
           {...props}
-          hasData={view.planner.entries.some((item) => !item.deletedAt)}
+          hasData={planner.entries.some((item) => !item.deletedAt) || planner.loans.length > 0}
           totals={totals}
           categories={projectOverviewCategories(events)}
           upcoming={events.filter((item) => item.date >= props.currentDate).slice(0, 4)}
-          loan={null}
+          loan={summary}
           serverView
           serverReserveView={view}
         />

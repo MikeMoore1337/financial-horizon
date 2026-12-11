@@ -272,3 +272,96 @@ test('#238 encrypted planner CRUD persists offline and converges after reload an
     data:{title:'Synthetic FH238 edited rent',deleted_at:null,amount_minor:5000}});
  }finally{await context.setOffline(false);await other.close();}
 });
+
+
+test('#238 explicit device link preserves legacy archive and routes ordinary screens to the same SQL budget',async({page,context,browser})=>{
+ test.setTimeout(150_000);
+ if(process.env.FH_E2E_REAL_FINANCE!=='yes'||process.env.FH_E2E_ACCOUNT_RESET!=='yes')test.skip();
+ const created=await context.request.post('/__e2e__/personal-session');
+ expect(created.status()).toBe(200);
+ const actor=(await created.json()).user;
+ const key='account-state-v2:'+actor.id,fence='encrypted-cutover-fence-v1:'+key;
+ await page.goto('/');
+ await addEntry(page,'Synthetic FH238 preserved legacy');
+ const before=await scopedState(page,key);
+ const profile=await bootstrap(context);
+ const other=await browser.newContext({baseURL:ORIGIN});
+ try{
+  const otherPage=await other.newPage();
+  await loginViaUi(otherPage,actor.email);
+  expect(await bootstrap(other)).toBe(profile);
+  const connect=async target=>{
+   await target.goto('/?fh_reserves_e2e=1');
+   await expect(target.getByRole('region',{name:'Подключение бюджета'})).toBeVisible();
+   await view(target,'settings');
+   await target.getByRole('button',{name:'Подключить устройство'}).click();
+   await expect(target.locator('#confirmation-dialog')).toBeVisible();
+  };
+  await connect(page);
+  await expect(page.locator('#confirmation-dialog')).toContainText('На устройстве: 1');
+  await page.locator('#confirm-cancel').click();
+  expect(await scopedState(page,fence)).toBeNull();
+  expect(await scopedState(page,key)).toEqual(before);
+  expect((await snapshot(context)).body.entities).toEqual([]);
+  await page.getByRole('button',{name:'Подключить устройство'}).click();
+  await expect(page.locator('#confirmation-dialog')).toBeVisible();
+  await page.locator('#confirm-yes').click();
+  await expect.poll(async()=> (await scopedState(page,fence))?.format).toBe('account-sync-linked-v1');
+  await expect(page.getByRole('group',{name:'Источник обзора'})).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'Подключение бюджета'})).toHaveCount(0);
+  expect(await scopedState(page,key)).toEqual(before);
+  const rejected=await page.evaluate(async actor=>{
+   const storage=await import('/storage.js?fh238-linked-writer');
+   await storage.selectStateScope(actor);
+   try{await storage.updateState(s=>{s.entries[0].title='Must not write';});return false;}
+   catch{return true;}
+  },actor.id);
+  expect(rejected).toBe(true);
+  await view(page,'obligations');
+  await expect(page.getByRole('heading',{name:'Обязательства аккаунта'})).toBeVisible();
+  await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH238 linked device phrase');
+  await page.getByRole('button',{name:'Создать копию'}).click();
+  await page.getByLabel('Я сохранил ключ вне браузера').check();
+  await page.getByRole('button',{name:'Разблокировать'}).click();
+  const region=page.getByRole('region',{name:'Планировщик аккаунта'});
+  await region.getByRole('button',{name:'Новое обязательство'}).click();
+  const form=region.getByRole('form',{name:'Редактор планировщика'});
+  await form.getByLabel('Название записи').fill('Synthetic FH238 connected rent');
+  await form.getByLabel('Сумма, ₽',{exact:true}).fill('50');
+  await form.getByLabel('Дата начала').fill('2026-11-15');
+  await form.getByRole('button',{name:'Сохранить в очередь'}).click();
+  await expect(region.getByRole('heading',{name:'Synthetic FH238 connected rent'})).toBeVisible({timeout:30000});
+  expect(await scopedState(page,key)).toEqual(before);
+  await connect(otherPage);
+  await otherPage.locator('#confirm-yes').click();
+  await expect.poll(async()=> (await scopedState(otherPage,fence))?.profileId).toBe(profile);
+  await expect(otherPage.getByRole('region',{name:'Подключение бюджета'})).toHaveCount(0);
+  await view(otherPage,'loans');
+  await expect(otherPage.getByRole('heading',{name:'Кредиты аккаунта'})).toBeVisible();
+  await otherPage.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH238 second device phrase');
+  await otherPage.getByRole('button',{name:'Создать копию'}).click();
+  await otherPage.getByLabel('Я сохранил ключ вне браузера').check();
+  await otherPage.getByRole('button',{name:'Разблокировать'}).click();
+  const secondRegion=otherPage.getByRole('region',{name:'Планировщик аккаунта'});
+  await secondRegion.getByRole('button',{name:'Новый кредит'}).click();
+  const credit=secondRegion.getByRole('form',{name:'Редактор планировщика'});
+  await credit.getByLabel('Название записи').fill('Synthetic FH238 connected loan');
+  await credit.getByLabel('Остаток долга, ₽').fill('10000');
+  await credit.getByLabel('Ежемесячный платёж, ₽').fill('1000');
+  await credit.getByLabel('Годовая ставка, %').fill('9');
+  await credit.getByLabel('Дата начала').fill('2026-11-01');
+  await credit.getByRole('button',{name:'Сохранить в очередь'}).click();
+  await expect(secondRegion.getByRole('heading',{name:'Synthetic FH238 connected loan'})).toBeVisible({timeout:30000});
+  await view(page,'loans');
+  await page.getByRole('button',{name:'Синхронизировать',exact:true}).click();
+  await expect(region.getByRole('heading',{name:'Synthetic FH238 connected loan'})).toBeVisible({timeout:30000});
+  const final=(await snapshot(other)).body.entities;
+  expect(final.map(e=>e.kind).sort()).toEqual(['loan','obligation']);
+  expect(final.find(e=>e.kind==='obligation').data.amount_minor).toBe(5000);
+  expect(final.find(e=>e.kind==='loan').data.opening_minor).toBe(1000000);
+  expect(await scopedState(page,key)).toEqual(before);
+  await view(page,'settings');
+  await expect(page.getByRole('heading',{name:'Архив прежних локальных записей'})).toBeVisible();
+  await expect(page.locator('[data-action="restore"],[data-action="clear"],[data-action="excel-import"]')).toHaveCount(0);
+ }finally{await other.close();}
+});

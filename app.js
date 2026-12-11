@@ -110,7 +110,7 @@ async function connectAccountSync(){
    throw Error('Серверные данные изменились. Подготовьте новое сравнение.');
   accountSyncLink=await confirmAccountSyncLink(actor,fresh,local.revision,true);
   scopeGuard();
-  channel?.postMessage('account-sync-linked');
+  try{channel?.postMessage('account-sync-linked');}catch{}
   window.location.reload();
  }finally{controller.abort();gateway.invalidate();accountLinkBusy=false;}
 }
@@ -249,8 +249,12 @@ function render(){
  if(!state)return;
  syncStorageContext();
  const main=$('#main');
- if(accountSyncLink&&ui.view!=='settings'&&!linkedAccountReady()){
+ if(accountSyncLink&&!linkedAccountReady()){
   hideBackgroundSync();
+  if(backgroundSyncRoot){backgroundSyncRoot.unmount();backgroundSyncRoot=null;}
+  if(backgroundSyncHost){backgroundSyncHost.remove();backgroundSyncHost=null;}
+ }
+ if(accountSyncLink&&ui.view!=='settings'&&!linkedAccountReady()){
   if(screenRoot){screenRoot.unmount();screenRoot=null;}
   const message=document.createElement('p');message.setAttribute('role','alert');
   message.textContent='Подключение к бюджету аккаунта не подтверждено. Прежние записи остаются в архиве; локальные изменения запрещены.';
@@ -476,6 +480,9 @@ async function requestAccountReset(){
  let serverConfirmed=false;
  accountResetInProgress=true;busy=true;
  const main=$('#main');main.inert=true;
+ if(backgroundSyncRoot){backgroundSyncRoot.unmount();backgroundSyncRoot=null;}
+ if(backgroundSyncHost){backgroundSyncHost.remove();backgroundSyncHost=null;}
+ offlineSyncView=false;
  try{
   if(sessionValidation&&!await sessionValidation)return;
   if(!state||activeUserId!==actor||!await emailSession.refresh()||
