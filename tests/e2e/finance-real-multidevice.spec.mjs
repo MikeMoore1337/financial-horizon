@@ -2572,6 +2572,52 @@ test('#238 unlocked encrypted analytics refreshes a confirmed second-device oper
   } finally { await second.close(); }
 });
 
+
+test('#238 account refresh does not silently rebase an open edit onto a newer SQL revision', async ({page, context, browser}) => {
+  test.setTimeout(90000);
+  if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();
+  const second = await browser.newContext({baseURL:ORIGIN});
+  try {
+    const created = await context.request.post('/__e2e__/personal-session');
+    expect(created.status()).toBe(200);
+    await loginViaUi(await second.newPage(), (await created.json()).user.email);
+    expect(await bootstrap(context)).toBe(await bootstrap(second));
+    const account = randomUUID();
+    expect((await submit(second, await state(second), 'account.create', {
+      id:account, name:'Synthetic FH238 before edit', kind:'cash', currency:'RUB', opening_minor:12345,
+    })).status()).toBe(201);
+    await page.clock.install({time:new Date('2026-11-12T12:00:00')});
+    await page.goto('/');
+    await page.bringToFront();
+    await openAccounts(page);
+    const card = page.locator('.fh-account-card').filter({hasText:'Synthetic FH238 before edit'});
+    await card.getByRole('button',{name:'Изменить'}).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Название').fill('Synthetic unsubmitted local input');
+    const before = await state(second);
+    expect((await submit(second, before, 'account.update', {
+      account_id:account, name:'Synthetic FH238 remote change', kind:'cash',
+    },{[account]:versionOf(before,account)})).status()).toBe(201);
+    await page.clock.fastForward(31000);
+    await expect(dialog.getByRole('alert')).toContainText('Данные изменились',{timeout:20000});
+    await expect(dialog.getByLabel('Название')).toHaveValue('Synthetic unsubmitted local input');
+    await expect(dialog.getByRole('button',{name:'Сохранить'})).toBeDisabled();
+    const after = await state(second);
+    expect(after.revision).toBe(before.revision+1);
+    expect(entity(after,account).data.name).toBe('Synthetic FH238 remote change');
+    await dialog.getByRole('button',{name:'Отмена'}).click();
+    const current = page.locator('.fh-account-card').filter({hasText:'Synthetic FH238 remote change'});
+    await current.getByRole('button',{name:'Изменить'}).click();
+    await dialog.getByLabel('Название').fill('Synthetic FH238 reviewed change');
+    await dialog.getByRole('button',{name:'Сохранить'}).click();
+    await expect(page.locator('.fh-account-card').filter({hasText:'Synthetic FH238 reviewed change'})).toBeVisible();
+    const final = await state(second);
+    expect(final.revision).toBe(after.revision+1);
+    expect(entity(final,account).data.name).toBe('Synthetic FH238 reviewed change');
+    expect(entity(final,account).data.balance_minor).toBe(12345);
+  } finally { await second.close(); }
+});
+
 test('#38 real PostgreSQL + FH cookies: authenticated CSV bank import, replay and undo across devices', async ({page, context, browser}) => {
   test.setTimeout(180_000);
   if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();

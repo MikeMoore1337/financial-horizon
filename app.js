@@ -1581,14 +1581,14 @@ function bindEvents(){
    if(reminderRefresh===pending)reminderRefresh=null;
   });
  };
- // #238: periodically refresh read-only account views, not the independent
- // legacy planner. Revalidate session and reset generation before publishing.
+ // #238: periodically refresh account views, not the independent legacy
+ // planner. Revalidate session and reset generation before publishing.
  const foregroundRefresh=createVerifiedForegroundRefresh({
   getTarget:()=>{
    if(guestMode||!state||!activeUserId||emailSession.userId!==activeUserId||
       emailSession.busy||busy||accountResetInProgress||!lastStorageContext||
       navigator.onLine===false||document.visibilityState!=='visible')return null;
-   const serverRead=!lastSyncContext&&['overview','calendar'].includes(ui.view);
+   const serverRead=!lastSyncContext&&['overview','calendar','accounts-connected'].includes(ui.view);
    const encryptedRead=lastSyncContext&&['cashflow','analytics'].includes(ui.view);
    return serverRead||encryptedRead?activeUserId+':'+ui.view:null;
   },

@@ -67,10 +67,13 @@ export interface AccountsProps {
   onUnarchive?: (input: AccountArchive) => Promise<void>;
 }
 
-type Panel =
+type WritePanel =
   | { kind: 'create' }
   | { kind: 'transfer'; fromId?: string }
-  | { kind: 'edit' | 'history' | 'archive' | 'unarchive'; accountId: string };
+  | { kind: 'edit' | 'archive' | 'unarchive'; accountId: string };
+type Panel =
+  | { kind: 'history'; accountId: string }
+  | (WritePanel & { baseRevision: number; profileId: string });
 
 const statusText: Record<AccountsProps['status'], string> = {
   loading: 'Загружаем подтверждённые остатки…',
@@ -166,25 +169,38 @@ export function Accounts({
   const archived = model?.rows.filter((row) => row.archived) || [];
   const selected =
     panel && 'accountId' in panel ? model?.rows.find((row) => row.id === panel.accountId) : null;
-  const canWrite = status === 'ready' && writable && !busy && !uncertain && Boolean(model);
+  // A refresh may update the list, but must never rebase an open form onto
+  // a revision the user did not review. Reopen to confirm against fresh data.
+  const panelStale = Boolean(
+    panel &&
+    panel.kind !== 'history' &&
+    (panel.baseRevision !== snapshot?.revision || panel.profileId !== activeProfileId),
+  );
+  const canWrite =
+    status === 'ready' && writable && !busy && !uncertain && !panelStale && Boolean(model);
   const canCreate = canWrite && Boolean(onCreate);
   const canTransfer = canWrite && Boolean(onTransfer) && active.length > 1;
   const canEdit = canWrite && Boolean(onUpdate);
   const canArchive = canWrite && Boolean(onArchive);
   const canUnarchive = canWrite && Boolean(onUnarchive);
 
+  function openWritePanel(next: WritePanel) {
+    if (!snapshot || !activeProfileId || !canWrite) return;
+    setPanel({ ...next, baseRevision: snapshot.revision, profileId: activeProfileId });
+  }
+
   function startCreate() {
     setName('');
     setKind('bank');
     setOpening('');
     setFeedback(null);
-    setPanel({ kind: 'create' });
+    openWritePanel({ kind: 'create' });
   }
   function startEdit(account: AccountViewRow) {
     setName(account.name);
     setKind(account.kind);
     setFeedback(null);
-    setPanel({ kind: 'edit', accountId: account.id });
+    openWritePanel({ kind: 'edit', accountId: account.id });
   }
   function startTransfer(fromAccountId?: string) {
     setFromId(fromAccountId || active[0]?.id || '');
@@ -192,7 +208,7 @@ export function Accounts({
     setAmount('');
     setOccurredOn('');
     setFeedback(null);
-    setPanel({ kind: 'transfer', fromId: fromAccountId });
+    openWritePanel({ kind: 'transfer', fromId: fromAccountId });
   }
   function closePanel() {
     if (!busy) {
@@ -202,7 +218,7 @@ export function Accounts({
   }
 
   async function commit(run: () => Promise<void>) {
-    if (inFlight.current || uncertain || status !== 'ready') return;
+    if (inFlight.current || uncertain || panelStale || status !== 'ready' || !writable) return;
     inFlight.current = true;
     setBusy(true);
     setFeedback(null);
@@ -371,7 +387,7 @@ export function Accounts({
   const transferFrom = active.find((row) => row.id === fromId);
   const transferTo = active.find((row) => row.id === toId);
   let preview: { from: string; to: string } | null = null;
-  if (transferFrom && transferTo && transferFrom.id !== transferTo.id) {
+  if (!panelStale && transferFrom && transferTo && transferFrom.id !== transferTo.id) {
     try {
       const amountMinor = parseRubMinor(amount);
       if (
@@ -527,7 +543,7 @@ export function Accounts({
                     type="button"
                     className="button-secondary"
                     disabled={!canUnarchive}
-                    onClick={() => setPanel({ kind: 'unarchive', accountId: account.id })}
+                    onClick={() => openWritePanel({ kind: 'unarchive', accountId: account.id })}
                   >
                     Восстановить
                   </button>
@@ -777,7 +793,7 @@ export function Accounts({
                       className="button-secondary"
                       type="button"
                       disabled={!canArchive}
-                      onClick={() => setPanel({ kind: 'archive', accountId: selected.id })}
+                      onClick={() => openWritePanel({ kind: 'archive', accountId: selected.id })}
                     >
                       В архив
                     </button>
@@ -809,6 +825,12 @@ export function Accounts({
                   </button>
                 </div>
               </div>
+            )}
+            {panelStale && (
+              <p role="alert" className="fh-accounts-error">
+                Данные изменились на другом устройстве. Закройте форму и откройте её снова, чтобы
+                проверить актуальные значения. Изменения не отправлены автоматически.
+              </p>
             )}
             {feedback && (
               <p role="alert" className="fh-accounts-error">

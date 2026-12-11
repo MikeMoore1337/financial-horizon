@@ -1601,12 +1601,18 @@ export function OfflineSyncAccounts({
               ? 'Конфликт'
               : state.outbox.length
                 ? 'Ожидает отправки'
-                : online
+                : online && state.onlineVerified
                   ? 'Синхронизировано'
                   : 'Локально'}
         </strong>
         {!online && ' · Нет сети'} · Подтверждённые сервером остатки · В очереди:{' '}
         {state.outbox.length}
+        {state.confirmedServerAt && (
+          <p>
+            Последняя подтверждённая сверка:{' '}
+            {new Date(state.confirmedServerAt).toLocaleString('ru-RU')}
+          </p>
+        )}
         <p>{message}</p>
       </div>
       {state.outbox.length > 0 && (

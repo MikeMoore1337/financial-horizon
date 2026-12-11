@@ -98,7 +98,9 @@ export class AccountsFinanceGateway {
         // exact Origin required by the server's CSRF guard.
         referrerPolicy: 'same-origin',
         signal,
-        headers: { Accept: 'application/json', ...(init.headers || {}) },
+        headers: { Accept: 'application/json', ...(init.headers || {}),
+          ...(this.actorId ? {'X-FH-Expected-Actor': this.actorId} : {}),
+          ...(this.profile ? {'X-FH-Expected-Profile': this.profile} : {}) },
       });
     } catch {
       throw new FinanceBridgeError('offline');
