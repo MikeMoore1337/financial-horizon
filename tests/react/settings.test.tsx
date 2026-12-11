@@ -177,7 +177,6 @@ it('account reset requires both server-backed account access and a complete hand
   expect(screen.queryByRole('button', { name: 'Сбросить данные аккаунта' })).toBeNull();
 });
 
-
 it('connected setup presents one account merge action, not two duplicate controls', () => {
   render(<Settings {...empty} showFinanceAccounts showFinanceImport showAccountLink />);
   expect(document.querySelectorAll('[data-action="cloud-import"]')).toHaveLength(1);
