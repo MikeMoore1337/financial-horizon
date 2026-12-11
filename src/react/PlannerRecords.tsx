@@ -26,6 +26,7 @@ type Props = {
   revision: number;
   entities: readonly Entity[];
   currentDate: string;
+  onlyKind?: Kind;
   writable: boolean;
   onCommand: (command: Command) => Promise<void>;
 };
@@ -49,7 +50,7 @@ const hasHistory = (entities: readonly Entity[], kind: Kind, id: string) =>
   });
 
 export function PlannerRecords(props: Props) {
-  const { entities, profileId, revision, currentDate, writable, onCommand } = props;
+  const { entities, profileId, revision, currentDate, writable, onCommand, onlyKind } = props;
   const [editor, setEditor] = useState<Editor | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -63,7 +64,7 @@ export function PlannerRecords(props: Props) {
       active.current = false;
     };
   }, []);
-  const changedProfile = editor?.profileId !== profileId;
+  const changedProfile = editor?.profileId !== profileId || Boolean(onlyKind && editor?.kind !== onlyKind);
   const changedRevision = editor?.revision !== revision;
   const stale = Boolean(editor && (changedProfile || changedRevision));
 
@@ -176,6 +177,7 @@ export function PlannerRecords(props: Props) {
           type="button"
           className="button-secondary"
           disabled={!writable || busy || Boolean(editor)}
+          hidden={onlyKind === 'loan'}
           onClick={() => open('obligation', 'create')}
         >
           Новое обязательство
@@ -184,13 +186,16 @@ export function PlannerRecords(props: Props) {
           type="button"
           className="button-secondary"
           disabled={!writable || busy || Boolean(editor)}
+          hidden={onlyKind === 'obligation'}
           onClick={() => open('loan', 'create')}
         >
           Новый кредит
         </button>
       </div>
       {entities
-        .filter((e) => e.kind === 'obligation' || e.kind === 'loan')
+        .filter(
+          (e) => (e.kind === 'obligation' || e.kind === 'loan') && (!onlyKind || onlyKind === e.kind),
+        )
         .map((entity) => {
           const kind = entity.kind as Kind;
           const data = record(entity.data);

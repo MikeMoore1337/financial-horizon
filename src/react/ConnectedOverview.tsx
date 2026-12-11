@@ -56,7 +56,11 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     const totals = monthTotals(events, view.planner, month);
     return (
       <>
-        <p className="small-hint">Обзор данных аккаунта. Локальные записи доступны отдельно.</p>
+        <p className="small-hint">
+          {props.accountLinked
+            ? 'Подтверждённый бюджет аккаунта.'
+            : 'Обзор данных аккаунта. Локальные записи доступны отдельно.'}
+        </p>
         {view.planner.serverLoanCount > 0 && (
           <p className="small-hint">Серверные кредиты пока не показаны в обзоре.</p>
         )}
@@ -85,7 +89,16 @@ export function ConnectedOverview(props: OverviewProps) {
   }, [available, props.verifiedActorUserId]);
   return (
     <>
-      {available && (
+      {props.connectionAvailable && (
+        <section className="surface" aria-label="Подключение бюджета">
+          <h2>Единый бюджет на устройствах</h2>
+          <p>Подключите устройство после сравнения данных. Прежние локальные записи сохранятся.</p>
+          <button className="button-primary" data-view="settings">
+            Настроить синхронизацию
+          </button>
+        </section>
+      )}
+      {available && !props.accountLinked && (
         <div className="fh-reserve-tabs" role="group" aria-label="Источник обзора">
           <button
             type="button"
@@ -111,7 +124,7 @@ export function ConnectedOverview(props: OverviewProps) {
           </button>
         </div>
       )}
-      {available && source === 'server' && props.verifiedActorUserId ? (
+      {available && (props.accountLinked || source === 'server') && props.verifiedActorUserId ? (
         <ServerOverview
           key={props.verifiedActorUserId}
           {...props}

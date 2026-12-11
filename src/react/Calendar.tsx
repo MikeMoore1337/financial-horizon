@@ -25,6 +25,7 @@ export interface CalendarProps {
   verifiedActorUserId?: string | null;
   serverView?: boolean;
   serverReserveView?: ReservesServerView;
+  accountLinked?: boolean;
   onSourceChange?: (source: 'server' | 'local') => void;
 }
 

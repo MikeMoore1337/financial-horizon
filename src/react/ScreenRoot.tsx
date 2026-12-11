@@ -50,6 +50,8 @@ export function createOfflineSyncRoot(
     goalMode = false,
     cashflowMode = false,
     analyticsMode = false,
+    plannerMode: 'obligations' | 'loans' | null = null,
+    linkedAccount = false,
   ) =>
     flushSync(() =>
       root.render(
@@ -61,6 +63,8 @@ export function createOfflineSyncRoot(
             goalMode={goalMode}
             cashflowMode={cashflowMode}
             analyticsMode={analyticsMode}
+            plannerMode={plannerMode}
+            linkedAccount={linkedAccount}
             allowOfflineAnalytics={allowOfflineAnalytics}
             allowOfflineCashflow={allowOfflineCashflow}
             allowOfflineGoals={allowOfflineGoals}

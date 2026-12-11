@@ -56,7 +56,9 @@ function ServerCalendar(props: CalendarProps & { actor: string }) {
     return (
       <>
         <p className="small-hint">
-          Обязательства и оплаты из аккаунта. Локальные записи доступны отдельно.
+          {props.accountLinked
+            ? 'Обязательства и оплаты из бюджета аккаунта.'
+            : 'Обязательства и оплаты из аккаунта. Локальные записи доступны отдельно.'}
         </p>
         {view.planner.serverLoanCount > 0 && (
           <p className="small-hint">Серверные кредиты пока не показаны в календаре.</p>
@@ -85,7 +87,7 @@ export function ConnectedCalendar(props: CalendarProps) {
   }, [available, props.verifiedActorUserId]);
   return (
     <>
-      {available && (
+      {available && !props.accountLinked && (
         <div className="fh-reserve-tabs" role="group" aria-label="Источник календаря">
           <button
             type="button"
@@ -111,7 +113,7 @@ export function ConnectedCalendar(props: CalendarProps) {
           </button>
         </div>
       )}
-      {available && source === 'server' && props.verifiedActorUserId ? (
+      {available && (props.accountLinked || source === 'server') && props.verifiedActorUserId ? (
         <ServerCalendar
           key={props.verifiedActorUserId}
           {...props}

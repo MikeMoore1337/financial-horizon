@@ -38,6 +38,8 @@ export interface OverviewProps {
   month?: string;
   serverView?: boolean;
   serverReserveView?: ReservesServerView;
+  accountLinked?: boolean;
+  connectionAvailable?: boolean;
   onSourceChange?: (source: 'server' | 'local') => void;
 }
 
