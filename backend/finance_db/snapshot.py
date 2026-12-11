@@ -26,7 +26,7 @@ _MAX_PER_ENTITY = 5_000
 _ENTITY_FIELDS = {
     "obligations": ("obligation", (
         "title", "direction", "amount_minor", "starts_on", "timezone",
-        "recurrence_unit", "recurrence_every", "category", "deleted_at",
+        "recurrence_unit", "recurrence_every", "category", "deleted_at", "payment_methods",
     )),
     "loans": ("loan", (
         "title", "opening_minor", "payment_minor", "apr_basis_points",
@@ -63,7 +63,7 @@ _ENTITY_FIELDS = {
 _ENTITY_QUERIES = {
     "obligations": text(
         "SELECT id,entity_revision,title,direction,amount_minor,starts_on,timezone,"
-        "recurrence_unit,recurrence_every,category,deleted_at "
+        "recurrence_unit,recurrence_every,category,deleted_at,payment_methods "
         "FROM obligations WHERE profile_id=:p AND id>:after ORDER BY id LIMIT :n"
     ),
     "loans": text(
@@ -258,6 +258,7 @@ def get_finance_snapshot(
                                 if k == "budget_rule" and isinstance(row[field], date)
                                 else _as_json(row[field]))
                         for field in cols
+                        if field != "payment_methods" or row[field] is not None
                     },
                 })
                 if full_page:

@@ -14,6 +14,7 @@ import {applyFinanceDeltaCandidate, decodeBudgetEntity, decodeBudgetEntities} fr
 
 import {validateGoalCommandPayload,verifyGoalDependencies,verifyGoalReceiptCandidate} from '../domain/goals/goal-command-candidate.mjs';
 import {validatePlannerPreferences,readPlannerPreferences} from '../domain/planner/preferences.mjs';
+import {validateCloudPaymentMethods,validateObligationPaymentMethods} from '../domain/planner/payment-methods.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SCOPE = /^account:[a-f0-9]{32}$/;
@@ -30,6 +31,7 @@ const ACTION_FIELDS = Object.freeze({
   'planner.obligation.update': ['id', ...PLANNER_OBLIGATION_FIELDS],
   'planner.obligation.archive': ['id'],
   'planner.obligation.restore': ['id'],
+  'planner.obligation.payment_methods': ['id','payment_methods'],
   'planner.loan.create': ['id', ...PLANNER_LOAN_FIELDS],
   'planner.loan.update': ['id', ...PLANNER_LOAN_FIELDS],
   'planner.loan.archive': ['id'],
@@ -970,6 +972,7 @@ function validatePlannerCommand(dto) {
   if (kind === 'preferences') { const {id,...data}=p; validatePlannerPreferences(data); return; }
   if (operation === 'create' || operation === 'update') validatePlannerFields(kind,p);
   if (operation === 'schedule') validatePlannerSchedule(p.imported_schedule);
+  if (operation === 'payment_methods') validateCloudPaymentMethods(p.payment_methods);
 }
 function verifyPlannerDependencies(command, entities) {
   if (!command.action.startsWith('planner.')) return;
@@ -1001,6 +1004,12 @@ function verifyPlannerDependencies(command, entities) {
     const reserve = entities.some(e=>e.kind==='reserve'&&e.data.obligation_id===p.id&&e.data.archived_at===null);
     const history = entities.some(e=>e.kind==='settlement'&&e.data.obligation_id===p.id);
     if (operation === 'archive' && reserve) hold('Сначала завершите действующий резерв');
+    if (operation === 'payment_methods' &&
+        (old.direction !== 'expense' || !['month','year'].includes(old.recurrence_unit)))
+      hold('Способы оплаты доступны для регулярного расхода');
+    if (operation === 'update' && old.payment_methods?.length &&
+        (p.direction !== 'expense' || p.recurrence_unit === 'none'))
+      hold('Сначала удалите способы оплаты');
     if (operation === 'update' && (reserve || history) &&
         PLANNER_OBLIGATION_FIELDS.filter(k=>!['title','category'].includes(k)).some(k=>old[k]!==p[k]))
       hold('Условия оплаченного обязательства или резерва требуют сверки');
@@ -1035,7 +1044,15 @@ function verifyPlannerReceipt(command, changes, entities, previouslyApplied) {
   keysExactly(change.payload,['entity']);
   const data=e.data;
   keysExactly(data,[...(kind==='obligation'?PLANNER_OBLIGATION_FIELDS:PLANNER_LOAN_FIELDS),
-    ...(kind==='loan'?['calculation_version','imported_schedule']:[]),'deleted_at']);
+    ...(kind==='loan'?['calculation_version','imported_schedule']:[]),'deleted_at'],
+    kind==='obligation'?['payment_methods']:[]);
+  if(kind==='obligation'){
+    validateObligationPaymentMethods(data);
+    if(creating&&Object.hasOwn(data,'payment_methods'))hold('Непредусмотренные способы оплаты');
+    if(operation==='payment_methods'&&
+       canonical(data.payment_methods??[])!==canonical(p.payment_methods))
+      hold('Способы оплаты не подтверждены');
+  }
   if (operation==='archive') {
     if (typeof data.deleted_at !== 'string' || !Number.isFinite(Date.parse(data.deleted_at)))
       hold('Архивирование не подтверждено');
@@ -1059,8 +1076,9 @@ function verifyPlannerReceipt(command, changes, entities, previouslyApplied) {
   verifyPlannerDependencies(command,entities);
   if (!creating) {
     const changed=new Set(operation==='update'?(kind==='obligation'?PLANNER_OBLIGATION_FIELDS:PLANNER_LOAN_FIELDS):
-      operation==='schedule'?['imported_schedule']:['deleted_at']);
-    if (Object.keys(data).some(key=>!changed.has(key)&&canonical(data[key])!==canonical(prior.data[key])))
+      operation==='schedule'?['imported_schedule']:operation==='payment_methods'?['payment_methods']:['deleted_at']);
+    if ([...new Set([...Object.keys(data),...Object.keys(prior.data)])]
+        .some(key=>!changed.has(key)&&canonical(data[key])!==canonical(prior.data[key])))
       hold('Непредусмотренное изменение финансовой записи');
   }
 }
@@ -1994,6 +2012,7 @@ export async function persistSnapshotVerifiedFinanceReceiptCandidate({
       !['account.create', 'account.update', 'account.archive', 'account.unarchive',
         'transaction.record', 'transaction.reverse', 'account.transfer', 'obligation.create',
         'planner.obligation.create','planner.obligation.update','planner.obligation.archive','planner.obligation.restore',
+        'planner.obligation.payment_methods',
         'planner.loan.create','planner.loan.update','planner.loan.archive','planner.loan.restore','planner.loan.schedule',
         'planner.preferences.create','planner.preferences.update',
         'settlement.payment.record', 'settlement.payment.void', 'loan.payment.record', 'loan.payment.void',

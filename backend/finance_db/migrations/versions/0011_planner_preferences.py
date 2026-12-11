@@ -1,4 +1,4 @@
-"""#238 additive planner preferences. No existing records are modified."""
+"""#238 additive planner preferences and bounded payment metadata."""
 from alembic import op
 
 revision = "0011_planner_preferences"
@@ -8,6 +8,18 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # 0011 is still unreleased. Preserve the existing wire shape for rows
+    # without payment methods, and keep the metadata under obligation RLS.
+    op.execute("""
+        ALTER TABLE finance.obligations ADD COLUMN payment_methods jsonb
+          CHECK (payment_methods IS NULL OR (
+            direction='expense' AND recurrence_unit IN ('month','year')
+            AND jsonb_typeof(payment_methods)='array'
+            AND jsonb_array_length(payment_methods) BETWEEN 1 AND 6
+            AND octet_length(payment_methods::text) <= 30000
+          ))
+    """)
+    op.execute("GRANT UPDATE (payment_methods) ON finance.obligations TO fh_finance_runtime")
     op.execute("""
         CREATE TABLE finance.planner_preferences (
           profile_id uuid NOT NULL UNIQUE REFERENCES finance.finance_profiles(id) ON DELETE CASCADE,

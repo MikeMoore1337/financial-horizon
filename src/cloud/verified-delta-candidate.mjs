@@ -10,6 +10,7 @@ import {budgetEntityKinds, decodeBudgetEntity, decodeBudgetEntities} from '../do
 export {decodeBudgetEntity, decodeBudgetEntities};
 import {decodeGoalEntity, decodeGoalEntities, assertGoalHistoryExtends} from '../domain/goals/server-goals.ts';
 import {validatePlannerPreferences,readPlannerPreferences} from '../domain/planner/preferences.mjs';
+import {validateObligationPaymentMethods} from '../domain/planner/payment-methods.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const scopePattern = /^account:[0-9a-f]{32}$/;
@@ -65,6 +66,7 @@ function validEntity(entity, profileId) {
   if (budgetEntityKinds.includes(entity.kind)) decodeBudgetEntity(entity, profileId);
   if (entity.kind === 'goal') decodeGoalEntity(entity);
   if (entity.kind === 'planner_preferences') validatePlannerPreferences(entity.data);
+  if (entity.kind === 'obligation') validateObligationPaymentMethods(entity.data);
   if (entity.kind === 'account') {
     const data = entity.data;
     if (data.currency !== 'RUB' ||

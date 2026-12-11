@@ -21,6 +21,7 @@ PLANNER_ACTIONS = frozenset({
     "planner.obligation.restore", "planner.loan.create", "planner.loan.update",
     "planner.loan.archive", "planner.loan.restore", "planner.loan.schedule",
     "planner.preferences.create", "planner.preferences.update",
+    "planner.obligation.payment_methods",
 })
 _OBLIGATION = {"title", "direction", "amount_minor", "starts_on", "timezone",
                "recurrence_unit", "recurrence_every", "category"}
@@ -54,6 +55,8 @@ def validate_planner_payload(command):
         fields |= _OBLIGATION if kind == "obligation" else _LOAN
     elif operation == "schedule":
         fields.add("imported_schedule")
+    elif operation == "payment_methods":
+        fields.add("payment_methods")
     _shape(p, fields, fields)
     _uuid(p["id"])
     versions = command["expected_entity_revisions"]
@@ -87,6 +90,9 @@ def validate_planner_payload(command):
             # Positive amortization under the existing monthly approximation.
             if payment <= (opening * apr + 60000) // 120000:
                 raise _reject("Платёж не покрывает месячные проценты")
+    elif operation == "payment_methods":
+        from .planner_payment_methods import validate_payment_methods
+        validate_payment_methods(p["payment_methods"])
     elif operation == "schedule":
         schedule = p["imported_schedule"]
         if schedule is None:
@@ -110,7 +116,7 @@ def _entity(session, profile, ident, kind):
     if kind == "obligation":
         query = text("""
             SELECT title,direction,amount_minor,starts_on,timezone,recurrence_unit,
-                   recurrence_every,category,deleted_at,entity_revision
+                   recurrence_every,category,deleted_at,payment_methods,entity_revision
             FROM obligations WHERE profile_id=:p AND id=:id FOR UPDATE
         """)
     else:
@@ -124,7 +130,8 @@ def _entity(session, profile, ident, kind):
         raise _conflict("Запись недоступна")
     # Use the same representation as /state, including database timestamps.
     from .snapshot import _as_json
-    data = {key: _as_json(value) for key, value in row.items() if key != "entity_revision"}
+    data = {key: _as_json(value) for key, value in row.items()
+            if key != "entity_revision" and (key != "payment_methods" or value is not None)}
     return {"id": str(ident), "kind": kind, "entity_revision": int(row["entity_revision"]),
             "data": data}
 
@@ -175,7 +182,14 @@ def apply_planner_candidate(session, scope, command, versions):
             """), values).first()
             if operation == "archive" and active_reserve:
                 raise _conflict("Сначала завершите действующий резерв")
-            if operation == "update":
+            if operation == "payment_methods":
+                from .planner_payment_methods import apply_payment_methods
+                apply_payment_methods(session, p, target, old, payload["payment_methods"])
+            elif operation == "update":
+                if old.get("payment_methods") and (
+                    payload["direction"] != "expense" or payload["recurrence_unit"] == "none"
+                ):
+                    raise _conflict("Сначала удалите способы оплаты")
                 # Never reinterpret an existing payment or reserve cycle.
                 protected = _OBLIGATION - {"title", "category"}
                 if (active_reserve or history) and any(old[key] != payload[key] for key in protected):

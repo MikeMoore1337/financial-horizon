@@ -474,6 +474,7 @@ class PlannerV2Candidate(AccountV2Candidate):
         "planner.obligation.restore", "planner.loan.create", "planner.loan.update",
         "planner.loan.archive", "planner.loan.restore", "planner.loan.schedule",
         "planner.preferences.create", "planner.preferences.update",
+        "planner.obligation.payment_methods",
     ]
 
 

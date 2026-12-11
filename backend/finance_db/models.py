@@ -92,6 +92,7 @@ class Obligation(ProfileEntity, Revisable, Base):
     recurrence_unit: Mapped[str] = mapped_column(String(8), server_default=text("'none'"))
     recurrence_every: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     category: Mapped[str | None] = mapped_column(String(100))
+    payment_methods: Mapped[list[dict] | None] = mapped_column(JSONB)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))

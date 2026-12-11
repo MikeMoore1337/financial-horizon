@@ -149,6 +149,42 @@ def test_planner_crud_scoped_cas_idempotency_and_no_cash_postings(env):
     assert send(first, paid, invalid).status_code == 409
     assert snapshot().json()["entities"] == paid.json()["entities"]
 
+    # Payment metadata uses the exact obligation revision and never changes
+    # the payment history, balances or other terms.
+    version = entry["entity_revision"]
+    methods = [
+        {"id": "synthetic-text", "type": "instructions", "label": "Synthetic instruction",
+         "primary": True, "value": "Synthetic reference"},
+        {"id": "synthetic-qr", "type": "qr_image", "label": "Synthetic QR",
+         "primary": False, "imageData": "data:image/png;base64,iVBORw0KGgo="},
+    ]
+    method_payload = {"id": ident, "payment_methods": methods}
+    bad = envelope("planner.obligation.payment_methods", {
+        "id": ident, "payment_methods": [{**methods[0], "extra": "not allowed"}],
+    }, paid.json()["revision"], {ident: version})
+    assert send(first, paid, bad).status_code == 422
+    metadata, command, metadata_base = change("planner.obligation.payment_methods",
+                                              method_payload, {ident: version}, second)
+    assert metadata["data"] == {**entry["data"], "payment_methods": methods}
+    assert metadata["entity_revision"] == version + 1
+    assert send(first, metadata_base, command).status_code == 200
+    stale_method = envelope("planner.obligation.payment_methods",
+                            {"id": ident, "payment_methods": []},
+                            metadata_base.json()["revision"], {ident: version})
+    assert send(first, metadata_base, stale_method).status_code == 412
+    assert snapshot(foreign).json()["entities"] == []
+    updated, _, _ = change("planner.obligation.update", {
+        **obligation(ident), "title": "Synthetic updated rent", "amount_minor": 50000,
+    }, {ident: version + 1})
+    assert updated["data"]["payment_methods"] == methods
+    cleared, _, _ = change("planner.obligation.payment_methods",
+                           {"id": ident, "payment_methods": []}, {ident: version + 2})
+    assert "payment_methods" not in cleared["data"]
+    final = snapshot().json()["entities"]
+    assert [row for row in final if row["kind"] != "obligation"] == [
+        row for row in paid.json()["entities"] if row["kind"] != "obligation"
+    ]
+
 
 def test_planner_preferences_cas_scope_and_reset(env):
     owner, token = env["first"]
