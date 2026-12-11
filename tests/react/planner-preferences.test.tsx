@@ -36,31 +36,26 @@ describe('archived account planner preferences', () => {
     render(<PlannerPreferences {...base} onCommand={onCommand} />);
     const prepare = screen.getByRole('button', { name: 'Подготовить настройки из архива' });
     fireEvent.click(prepare);
-    expect(
-      (screen.getByLabelText('Категории (по одной на строку)') as HTMLTextAreaElement).value,
-    ).toBe('Existing\nShared\nArchive');
-    expect((screen.getByLabelText('Включить напоминания об оплате') as HTMLInputElement).checked).toBe(
-      false,
-    );
+    const categories = screen.getByLabelText('Категории (по одной на строку)') as HTMLTextAreaElement;
+    const reminders = screen.getByLabelText('Включить напоминания об оплате') as HTMLInputElement;
+    expect(categories.value).toBe('Existing\nShared\nArchive');
+    expect(reminders.checked).toBe(false);
     expect(onCommand).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
     expect(onCommand).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Подготовить настройки из архива' }));
     fireEvent.submit(screen.getByRole('form', { name: 'Редактор настроек бюджета' }));
-    await waitFor(() =>
-      expect(onCommand).toHaveBeenCalledWith(
-        expect.objectContaining({
-          base_revision: 5,
-          action: 'planner.preferences.update',
-          expected_entity_revisions: { [base.entities[0].id]: 3 },
-          payload: {
-            id: base.entities[0].id,
-            categories: ['Existing', 'Shared', 'Archive'],
-            payment_reminders: { enabled: false, daysBefore: [3] },
-          },
-        }),
-      ),
-    );
+    const expected = expect.objectContaining({
+      base_revision: 5,
+      action: 'planner.preferences.update',
+      expected_entity_revisions: { [base.entities[0].id]: 3 },
+      payload: {
+        id: base.entities[0].id,
+        categories: ['Existing', 'Shared', 'Archive'],
+        payment_reminders: { enabled: false, daysBefore: [3] },
+      },
+    });
+    await waitFor(() => expect(onCommand).toHaveBeenCalledWith(expected));
     expect(base).toEqual(original);
   });
 
