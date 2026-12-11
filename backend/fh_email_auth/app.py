@@ -6,6 +6,7 @@ No OAuth and no financial database access.
 from __future__ import annotations
 
 import logging
+import hmac
 import re
 from typing import Callable
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
@@ -70,6 +71,7 @@ def create_app(
     finance_profile_namespace=None,
     enable_account_v2_candidate: bool=False,
     enable_import_candidate: bool=False,
+    enable_owner_import_candidate: bool=False,
     enable_bank_import_candidate: bool=False,
     enable_budget_candidate: bool=False,
     enable_goal_candidate: bool=False,
@@ -85,6 +87,12 @@ def create_app(
         raise ValueError("Personal email login requires the existing approved owner identity")
     if type(finance_sync_test_allow_all) is not bool or (finance_sync_test_allow_all and not config.test_mode):
         raise ValueError("Sync test rollout requires an isolated test app")
+    if type(enable_owner_import_candidate) is not bool or (enable_owner_import_candidate and (
+            finance_engine is None or enable_import_candidate or not enable_account_v2_candidate or
+            not enable_account_reset_candidate or finance_sync_test_allow_all or
+            not isinstance(finance_sync_allowed_actor, str) or
+            re.fullmatch(r"[a-f0-9]{32}", finance_sync_allowed_actor) is None)):
+        raise ValueError("Owner import requires exclusive private v2, reset fencing and one approved actor")
     app=FastAPI(title="Financial Horizon Email Auth", docs_url=None, redoc_url=None,
                 openapi_url=None)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=[urlsplit(config.public_origin).hostname]+(["testserver"] if config.test_mode else []))
@@ -355,7 +363,9 @@ def create_app(
         user=store.current(request.cookies.get(SESSION_COOKIE))
         return {"authenticated":bool(user),"user":user if user else None,
                 **({"finance_reset_v1":True} if user and finance_engine is not None
-                   and enable_account_reset_candidate else {})}
+                   and enable_account_reset_candidate else {}),
+                **({"finance_owner_import_v1":True} if user and enable_owner_import_candidate
+                   and hmac.compare_digest(user["id"], finance_sync_allowed_actor) else {})}
 
     @app.post("/api/auth/email/logout-others")
     def logout_others(request:Request):
@@ -406,6 +416,7 @@ def create_app(
             rate_limiter=lambda request, action: throttle(request, action),
             enable_account_v2_candidate=enable_account_v2_candidate,
             enable_import_candidate=enable_import_candidate,
+            enable_owner_import_candidate=enable_owner_import_candidate,
             enable_bank_import_candidate=enable_bank_import_candidate,
             enable_budget_candidate=enable_budget_candidate,
             enable_goal_candidate=enable_goal_candidate,
@@ -473,6 +484,7 @@ def _personal_finance_runtime_options() -> dict:
     mode = os.environ.get("FH_FINANCE_RUNTIME_MODE", "off")
     v2_mode = os.environ.get("FH_FINANCE_V2_RUNTIME", "off")
     import_mode = os.environ.get("FH_FINANCE_IMPORT_RUNTIME", "off")
+    owner_import_mode = os.environ.get("FH_FINANCE_OWNER_IMPORT_RUNTIME", "off")
     # #38 is independent of the #69 legacy import window. Never make bank
     # writes live by inheriting its existing production enablement.
     bank_import_mode = os.environ.get("FH_FINANCE_BANK_IMPORT_RUNTIME", "off")
@@ -483,12 +495,12 @@ def _personal_finance_runtime_options() -> dict:
     if sync_mode not in ("off", "on"):
         raise ValueError("Invalid sync rollout configuration")
     if (mode not in ("off", "personal") or v2_mode not in ("off", "on")
-            or import_mode not in ("off", "on")
+            or import_mode not in ("off", "on") or owner_import_mode not in ("off", "on")
             or bank_import_mode not in ("off", "on") or budget_mode not in ("off", "on")
             or goal_mode not in ("off", "on") or reset_mode not in ("off", "readonly", "on")):
         raise ValueError("Invalid finance feature configuration")
     if mode == "off":
-        if v2_mode != "off" or import_mode != "off" or bank_import_mode != "off" or sync_mode != "off" or budget_mode != "off" or goal_mode != "off" or reset_mode != "off":
+        if v2_mode != "off" or import_mode != "off" or owner_import_mode != "off" or bank_import_mode != "off" or sync_mode != "off" or budget_mode != "off" or goal_mode != "off" or reset_mode != "off":
             raise ValueError("Finance v2/import requires enabled private finance runtime")
         return {}
 
@@ -498,6 +510,9 @@ def _personal_finance_runtime_options() -> dict:
         raise ValueError("Goals require private v2 and owner-only sync")
     if import_mode == "on" and v2_mode != "on":
         raise ValueError("Import requires explicitly enabled private finance v2")
+    if owner_import_mode == "on" and (v2_mode != "on" or sync_mode != "on"
+            or reset_mode == "off" or import_mode != "off"):
+        raise ValueError("Owner import requires private v2, owner credential, reset fencing and legacy import OFF")
     if bank_import_mode == "on" and v2_mode != "on":
         raise ValueError("Bank import requires explicitly enabled private finance v2")
     raw_namespace = os.environ.get("FH_FINANCE_PROFILE_NAMESPACE", "")
@@ -520,6 +535,7 @@ def _personal_finance_runtime_options() -> dict:
         "finance_profile_namespace": namespace,
         "enable_account_v2_candidate": v2_mode == "on",
         "enable_import_candidate": import_mode == "on",
+        **({"enable_owner_import_candidate": True} if owner_import_mode == "on" else {}),
         "enable_bank_import_candidate": bank_import_mode == "on",
         "enable_budget_candidate": budget_mode == "on",
         **({"enable_goal_candidate": True} if goal_mode == "on" else {}),

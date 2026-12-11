@@ -41,6 +41,9 @@ const financeGoalsEnabled=document.querySelector('meta[name="fh-finance-goals"]'
 const financeCashflowEnabled=document.querySelector('meta[name="fh-finance-cashflow"]')?.content==='enabled';
 const financeAnalyticsEnabled=document.querySelector('meta[name="fh-finance-analytics"]')?.content==='enabled';
 const financeImportEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-import"]')?.content==='enabled';
+function canTransferLocalFinance(){return financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&
+ emailSession.userId===activeUserId&&!emailSession.busy&&
+ (financeImportEnabled||emailSession.financeOwnerImportEnabled===true);}
 // #38 signed bank import needs an independently approved production backend.
 const bankImportEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-bank-import"]')?.content==='enabled';
 const financeReservesEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-reserves"]')?.content==='enabled';
@@ -339,7 +342,7 @@ function render(){
    screenRoot.render({view:'settings',props:{
     currentDate:today(),categories:state.categories,archived,audit,storageMessage:storageStatusMessage,
     formatDate,showFinanceAccounts:financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId,
-    showFinanceImport:financeImportEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId,
+    showFinanceImport:canTransferLocalFinance(),
     showBankStatementImport:guestMode||(bankImportEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showLoansShortcut:financeBudgetsEnabled||financeCashflowEnabled,
     showAnalyticsShortcut:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
@@ -468,6 +471,7 @@ async function refreshEmailSession(){
  // in-flight check avoids a stale response falsely signing out a valid session.
  if(sessionValidation)return sessionValidation;
  const pending=(async()=>{
+  const previousOwnerImport=emailSession.financeOwnerImportEnabled;
   const verified=await emailSession.refresh();
   if(!verified||emailSession.userId!==activeUserId){
    // The connection may have dropped while the request was in flight. An
@@ -479,6 +483,7 @@ async function refreshEmailSession(){
    return false;
   }
   if(!await refreshAccountResetBoundary(activeUserId))return false;
+  if(previousOwnerImport!==emailSession.financeOwnerImportEnabled&&state&&ui.view==='settings')render();
   syncAccountControls();
   return true;
  })();
@@ -773,7 +778,7 @@ async function handleAction(button){
  if(type==='verify-backup'){$('#backup-verify-status').textContent='';$('#verify-backup-file').value='';$('#verify-backup-file').click();return;}
  if(type==='restore'){$('#restore-file').value='';$('#restore-file').click();return;}
  if(type==='cloud-import'||type==='cloud-import-guest'){
-  if(!financeImportEnabled||guestMode||!activeUserId||emailSession.userId!==activeUserId)throw Error('Перенос доступен только своему FH-аккаунту');
+  if(!canTransferLocalFinance())throw Error('Перенос доступен только своему FH-аккаунту');
   if(cloudImportBusy||busy)throw Error('Дождитесь завершения текущей проверки');
   cloudImportSourceKind=type==='cloud-import-guest'?'guest':'account';
   pendingCloudImport=null;cloudImportFile=null;
@@ -1012,11 +1017,11 @@ async function performRestore(password){
 
 // Owner-only, dormant by default. Preview NEVER posts financial data.
 async function prepareCloudImport(password){
- if(cloudImportBusy||busy||!financeImportEnabled||guestMode||!cloudImportFile)
+ if(cloudImportBusy||busy||!canTransferLocalFinance()||!cloudImportFile)
   throw Error('Перенос недоступен или уже выполняется');
  const actor=activeUserId,sourceKind=cloudImportSourceKind;
- if(!actor||emailSession.userId!==actor||!await refreshEmailSession())
-  throw Error('Сессия финансового аккаунта не подтверждена');
+ if(!actor||emailSession.userId!==actor||!await refreshEmailSession()||!canTransferLocalFinance())
+  throw Error('Сессия финансового аккаунта или право переноса не подтверждены');
  cloudImportBusy=true;
  cloudImportController?.abort();
  const controller=new AbortController();
@@ -1383,7 +1388,7 @@ async function prepareCloudMergeReview(){
  }finally{if(!finished)for(const select of [...choices,...bankChoices])select.disabled=false;cloudImportBusy=false;}
 }
 async function confirmCloudImport(){
- if(cloudImportBusy||busy||!financeImportEnabled||!pendingCloudImport)
+ if(cloudImportBusy||busy||!canTransferLocalFinance()||!pendingCloudImport)
   throw Error('Нет подтверждённого переноса. Сначала проверьте резервную копию.');
  if($('#cloud-import-final-consent').checked!==true)
   throw Error('Требуется отдельное подтверждение сохранённой шифрованной копии');
@@ -1398,8 +1403,8 @@ async function confirmCloudImport(){
  let requested=false;
  try{
   if(guestMode||actor!==activeUserId||emailSession.userId!==actor||
-     !await refreshEmailSession())
-   throw Error('Сессия изменилась. Перенос отменён.');
+     !await refreshEmailSession()||!canTransferLocalFinance())
+   throw Error('Сессия изменилась или перенос недоступен. Перенос отменён.');
   const result=await withStableImportSnapshot(
    current=>sameFinancialJSON(current,prepared.snapshot),
    signal=>{requested=true;return executeConfirmedPersonalImportCandidate({

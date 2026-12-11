@@ -428,3 +428,78 @@ def test_http_import_keeps_preexisting_unused_zero_account_and_rejects_silent_me
         profile_id=personal_import["scope"](user_id).profile_id,
     ) as session:
         assert session.execute(text("SELECT count(*) FROM ledger_postings")).scalar_one() == 0
+
+
+def test_owner_import_requires_explicit_private_rollout_and_pinned_session(env):
+    owner, token = env["first"]
+    other, other_token = env["new_user"]()
+    config = Settings(True, ORIGIN, env["store"].path, "r" * 48,
+                      "synthetic-turnstile", "synthetic-site", "smtp.invalid", 465,
+                      "synthetic-user", "synthetic-password", "noreply@example.invalid", True)
+    options = dict(config=config, store=env["store"], finance_engine=env["engine"],
+                   finance_profile_namespace=NAMESPACE, enable_account_v2_candidate=True,
+                   enable_account_reset_candidate=True, finance_sync_allowed_actor=owner)
+    app = create_app(**options, enable_owner_import_candidate=True)
+
+    def signed_in(actor, session_token):
+        client = TestClient(app, base_url=ORIGIN, raise_server_exceptions=False)
+        client.cookies.set(COOKIE, session_token, domain="127.0.0.1", path="/api/auth")
+        boot = client.post("/api/auth/email/finance/session",
+                           headers={"Origin": ORIGIN, "X-FH-Expected-Actor": actor}, json={})
+        assert boot.status_code == 200
+        return client, boot.json()["profile_id"]
+
+    first, profile = signed_in(owner, token)
+    second, other_profile = signed_in(other, other_token)
+    assert first.get("/api/auth/email/me").json()["finance_owner_import_v1"] is True
+    assert "finance_owner_import_v1" not in second.get("/api/auth/email/me").json()
+    path = "/api/finance/v1/import/bank/rows"
+    headers = {"X-FH-Expected-Actor": owner, "X-FH-Expected-Profile": profile}
+    assert TestClient(app, base_url=ORIGIN).get(path, headers=headers).status_code == 401
+    assert first.get(path).status_code == 403
+    assert first.get(path, headers={**headers, "X-FH-Expected-Profile": other_profile}).status_code == 403
+    assert first.get(path, headers={**headers, "X-FH-Expected-Actor": other}).status_code == 403
+    other_headers = {"X-FH-Expected-Actor": other, "X-FH-Expected-Profile": other_profile}
+    assert second.get(path, headers=other_headers).status_code == 403
+    assert first.get(path, headers=headers).status_code == 200
+    before = first.get("/api/finance/v1/state")
+    other_before = second.get("/api/finance/v1/state")
+    manifest, raw = bundle(owner)
+    assert write(first, "manifest", before, {"manifest": manifest}).status_code == 403
+    assert write(second, "manifest", other_before, {"manifest": manifest},
+                 **other_headers).status_code == 403
+    assert write(first, "manifest", before, {"manifest": manifest}, **headers).status_code == 202
+    committed = write(first, "commit", before, {"manifest": manifest, "source_canonical_json": raw},
+                      **headers)
+    assert committed.status_code == 201
+    restored = first.post("/api/finance/v1/import/restore", headers={"Origin": ORIGIN, **headers},
+                          json={"batch_id": committed.json()["batch_id"],
+                                "source_sha256": manifest["source_sha256"], "confirm_restore": True})
+    assert restored.status_code == 200 and restored.text == raw
+    after = first.get("/api/finance/v1/state")
+    assert after.json()["revision"] == before.json()["revision"] + 1
+    assert len(after.json()["entities"]) == 1
+    assert after.json()["entities"][0]["kind"] == "obligation"
+    assert after.json()["entities"][0]["data"]["amount_minor"] == 120000
+    assert second.get("/api/finance/v1/state").json()["entities"] == other_before.json()["entities"]
+    reset = first.post("/api/auth/email/finance/reset", headers={
+        "Origin": ORIGIN, **headers, "If-Match": after.headers["etag"],
+        "Idempotency-Key": str(uuid4()),
+    }, json={"profile_id": profile, "revision": after.json()["revision"], "confirmation": "СБРОСИТЬ"})
+    assert reset.status_code == 200
+    assert reset.json()["profile_id"] != profile
+    assert first.get(path, headers=headers).status_code == 403
+    assert write(first, "commit", before, {"manifest": manifest, "source_canonical_json": raw},
+                 **headers).status_code == 403
+    empty = first.get("/api/finance/v1/state")
+    assert empty.status_code == 200 and empty.json()["entities"] == []
+    closed_app = create_app(**options)
+    closed = TestClient(closed_app, base_url=ORIGIN, raise_server_exceptions=False)
+    closed.cookies.set(COOKIE, token, domain="127.0.0.1", path="/api/auth")
+    assert "finance_owner_import_v1" not in closed.get("/api/auth/email/me").json()
+    assert closed.get(path, headers=headers).status_code == 404
+    for changes in ({"enable_import_candidate": True}, {"enable_account_v2_candidate": False},
+                    {"enable_account_reset_candidate": False}, {"finance_sync_allowed_actor": None},
+                    {"finance_sync_test_allow_all": True}):
+        with pytest.raises(ValueError):
+            create_app(**{**options, **changes}, enable_owner_import_candidate=True)

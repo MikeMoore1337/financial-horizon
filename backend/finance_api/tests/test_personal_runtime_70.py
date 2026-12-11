@@ -208,3 +208,42 @@ def test_bank_import_runtime_requires_separate_opt_in_and_finance_v2(monkeypatch
         monkeypatch.setenv("FH_FINANCE_BANK_IMPORT_RUNTIME", unsafe)
         with pytest.raises(ValueError):
             _personal_finance_runtime_options()
+
+
+def test_owner_import_mode_never_inherits_legacy_window_or_sync_credential(monkeypatch):
+    module = importlib.import_module("backend.fh_email_auth.app")
+    for name, value in {
+        "FH_FINANCE_RUNTIME_MODE": "personal",
+        "FH_FINANCE_V2_RUNTIME": "on",
+        "FH_FINANCE_IMPORT_RUNTIME": "off",
+        "FH_FINANCE_SYNC_CREDENTIAL": "on",
+        "FH_FINANCE_ACCOUNT_RESET_RUNTIME": "on",
+        "FH_FINANCE_PROFILE_NAMESPACE": NAMESPACE,
+        "FH_FINANCE_DATABASE_URL": FAKE_POSTGRES,
+        "FH_FINANCE_OWNER_IMPORT_RUNTIME": "off",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(module, "_read_sync_actor_credential", lambda: "a" * 32)
+    disabled = _personal_finance_runtime_options()
+    try:
+        assert disabled.get("enable_owner_import_candidate", False) is False
+        assert disabled["enable_import_candidate"] is False
+    finally:
+        disabled["finance_engine"].dispose()
+    monkeypatch.setenv("FH_FINANCE_OWNER_IMPORT_RUNTIME", "on")
+    enabled = _personal_finance_runtime_options()
+    try:
+        assert enabled["enable_owner_import_candidate"] is True
+        assert enabled["enable_import_candidate"] is False
+        assert enabled["finance_sync_allowed_actor"] == "a" * 32
+    finally:
+        enabled["finance_engine"].dispose()
+    for name, value in (
+        ("FH_FINANCE_RUNTIME_MODE", "off"), ("FH_FINANCE_V2_RUNTIME", "off"),
+        ("FH_FINANCE_SYNC_CREDENTIAL", "off"), ("FH_FINANCE_ACCOUNT_RESET_RUNTIME", "off"),
+        ("FH_FINANCE_IMPORT_RUNTIME", "on"), ("FH_FINANCE_OWNER_IMPORT_RUNTIME", "invalid"),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setenv(name, value)
+            with pytest.raises(ValueError):
+                _personal_finance_runtime_options()

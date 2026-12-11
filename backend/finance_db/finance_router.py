@@ -89,6 +89,7 @@ def mount_finance_routes(
     secure_cookie: bool, rate_limiter: Callable[[Request, str], None] | None = None,
     enable_account_v2_candidate: bool = False,
     enable_import_candidate: bool = False,
+    enable_owner_import_candidate: bool = False,
     enable_bank_import_candidate: bool = False,
     enable_budget_candidate: bool = False,
     enable_goal_candidate: bool = False,
@@ -106,7 +107,7 @@ def mount_finance_routes(
         or not isinstance(namespace, UUID) or not public_origin):
         raise ValueError("Finance routes require validated PostgreSQL and server namespace")
     if (type(enable_account_v2_candidate) is not bool or
-        type(enable_import_candidate) is not bool or
+        type(enable_import_candidate) is not bool or type(enable_owner_import_candidate) is not bool or
         type(enable_bank_import_candidate) is not bool or type(enable_budget_candidate) is not bool
         or type(enable_goal_candidate) is not bool or type(enable_account_reset_candidate) is not bool
         or type(enable_account_reset_write) is not bool or type(sync_test_allow_all) is not bool):
@@ -124,6 +125,9 @@ def mount_finance_routes(
         raise ValueError("Bank import requires private finance v2 routing")
     if enable_import_candidate and not enable_account_v2_candidate:
         raise ValueError("Import requires approved private finance v2 runtime")
+    if enable_owner_import_candidate and (enable_import_candidate or not enable_account_v2_candidate
+            or not enable_account_reset_candidate or sync_allowed_actor is None or sync_test_allow_all):
+        raise ValueError("Owner import requires exclusive private v2, reset fencing and one approved actor")
 
     # The existing FH auth app has its own HTTPException wire shape.
     # Only finance endpoints use code/message so #68 can decode 401/403/429/503
@@ -487,7 +491,19 @@ def mount_finance_routes(
 
     # Inactive default: owner-confirmed, source-preserving personal import.
     # Actual authenticated FH session and idempotent SQL commit are mandatory.
-    if enable_import_candidate:
+    if enable_import_candidate or enable_owner_import_candidate:
+        # #238 is an independent, explicitly enabled owner-only mode. The
+        # historical #69 temporary window retains its existing contract.
+        # Neither an arbitrary actor header nor a finance profile UUID grants access.
+        def import_scope(request: Request) -> VerifiedFinanceScope:
+            verified = scope(request)
+            if enable_owner_import_candidate:
+                require_sync(verified.user_id)
+                if (request.headers.getlist("x-fh-expected-actor") != [verified.user_id] or
+                        request.headers.getlist("x-fh-expected-profile") != [str(verified.profile_id)]):
+                    raise HTTPException(status_code=403, detail="Аккаунт или финансовый профиль изменился")
+            return verified
+
         from backend.finance_api.import_http_candidate import (
             parse_personal_import_envelope, require_manifest_if_match,
         )
@@ -502,7 +518,7 @@ def mount_finance_routes(
         async def _import_payload(request: Request, action: str):
             _guard_origin(request, public_origin)
             await run_in_threadpool(rate, request, "finance-write")
-            verified = await run_in_threadpool(scope, request)
+            verified = await run_in_threadpool(import_scope, request)
             try:
                 payload = await parse_personal_import_envelope(request, action=action)
             except FinanceCommandError as error:
@@ -510,7 +526,7 @@ def mount_finance_routes(
             return verified, payload, None
 
         def _fresh_import_scope(request: Request, prior: VerifiedFinanceScope):
-            current = scope(request)
+            current = import_scope(request)
             if current != prior:
                 raise HTTPException(status_code=401, detail="Сеанс изменился")
             return current
@@ -525,7 +541,7 @@ def mount_finance_routes(
         @router.get("/import/bank/rows")
         def import_bank_rows(request: Request):
             rate(request, "finance-read")
-            verified = scope(request)
+            verified = import_scope(request)
             try:
                 if request.query_params:
                     raise FinanceCommandError("invalid_command", "Недопустимые параметры сверки", 422)
