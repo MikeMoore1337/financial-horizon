@@ -369,9 +369,7 @@ export function PlannerRecords(props: Props) {
                   defaultValue={startDate}
                 />
               </label>
-              {history && (
-                <p className="small-hint">Условия оплаченных записей не меняются.</p>
-              )}
+              {history && <p className="small-hint">Условия оплаченных записей не меняются.</p>}
             </>
           )}
           {editor.operation === 'schedule' && (
@@ -392,9 +390,7 @@ export function PlannerRecords(props: Props) {
               История платежей сохраняется.
             </p>
           )}
-          {stale && (
-            <p role="alert">Данные изменились. Откройте редактор повторно.</p>
-          )}
+          {stale && <p role="alert">Данные изменились. Откройте редактор повторно.</p>}
           {error && <p role="alert">{error}</p>}
           <div className="setting-actions">
             <button
