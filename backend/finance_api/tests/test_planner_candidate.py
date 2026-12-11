@@ -224,5 +224,13 @@ def test_planner_preferences_cas_scope_and_reset(env):
         "If-Match": after.headers["etag"], "Idempotency-Key": str(uuid4()),
     }, json={"profile_id": profile, "revision": after.json()["revision"], "confirmation": "СБРОСИТЬ"})
     assert reset.status_code == 200, reset.text
-    assert state().json()["entities"] == []
+    empty = state()
+    assert empty.json()["entities"] == []
+    assert state(foreign).json()["entities"] == []
+    # Verify a fresh post-reset preference is possible, and leave one
+    # nonempty synthetic row for the existing encrypted CI restore drill.
+    new_id = str(uuid4())
+    fresh = envelope("planner.preferences.create", {**payload, "id": new_id}, empty.json()["revision"])
+    assert send(a, empty, fresh, empty.json()["profile_id"]).status_code == 201
+    assert state().json()["entities"][0]["id"] == new_id
     assert state(foreign).json()["entities"] == []

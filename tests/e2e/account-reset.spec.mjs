@@ -430,3 +430,57 @@ test('#238 planner settings converge across two browsers and disappear after res
   expect((await snapshot(other)).body.entities).toEqual([]);
  }finally{await other.close();}
 });
+
+
+test('#238 guided merge connects the verified import and retains the original local ledger',async({page,context})=>{
+ test.setTimeout(120_000);
+ if(process.env.FH_E2E_REAL_FINANCE!=='yes'||process.env.FH_E2E_ACCOUNT_RESET!=='yes')test.skip();
+ const created=await context.request.post('/__e2e__/personal-session');
+ expect(created.status()).toBe(200);
+ const actor=(await created.json()).user;
+ await page.goto('/');
+ await addEntry(page,'Synthetic FH238 local merge source',{amount:'42.50'});
+ const key='account-state-v2:'+actor.id,fence='encrypted-cutover-fence-v1:'+key;
+ const original=await scopedState(page,key);
+ const profile=await bootstrap(context);
+ const before=await snapshot(context);
+ const account=randomUUID(),mutation=randomUUID();
+ const posted=await context.request.post('/api/finance/v2/commands',{headers:{Origin:ORIGIN,
+   'If-Match':before.etag,'Idempotency-Key':mutation},data:{schema_version:2,client_mutation_id:mutation,
+   base_revision:before.body.revision,action:'account.create',expected_entity_revisions:{},
+   payload:{id:account,name:'Synthetic FH238 preserved account',kind:'cash',currency:'RUB',opening_minor:12345}}});
+ expect(posted.status()).toBe(201);
+ const populated=await snapshot(context);
+ await page.goto('/?fh_reserves_e2e=1');
+ await view(page,'settings');
+ await page.locator('[data-action="backup"]').click();
+ await page.locator('#password-form [name="password"]').fill('Synthetic FH238 encrypted source phrase');
+ const download=page.waitForEvent('download');
+ await page.locator('#password-form button[type="submit"]').click();
+ const saved=await download;
+ await page.getByRole('button',{name:'Объединить данные',exact:true}).click();
+ await page.locator('#cloud-import-file').setInputFiles(await saved.path());
+ await page.locator('#password-form [name="password"]').fill('Synthetic FH238 encrypted source phrase');
+ await page.locator('#password-form button[type="submit"]').click();
+ await expect(page.locator('#cloud-import-heading')).toHaveText('Проверка профилей');
+ await page.locator('#cloud-import-comparison summary').first().click();
+ await page.locator('select[data-merge-kind]').first().selectOption('add');
+ await page.locator('[data-action="prepare-cloud-merge"]').click();
+ await expect(page.locator('#cloud-import-heading')).toHaveText('Проверьте план переноса');
+ expect((await snapshot(context)).body.entities).toEqual(populated.body.entities);
+ expect(await scopedState(page,fence)).toBeNull();
+ await page.locator('#cloud-import-final-consent').check();
+ await page.locator('[data-action="confirm-cloud-import"]').click();
+ await expect(page.getByRole('button',{name:'Подключить к объединённому бюджету'})).toBeVisible({timeout:30000});
+ const after=await snapshot(context);
+ expect(after.body.entities.find(e=>e.id===account)).toEqual(populated.body.entities.find(e=>e.id===account));
+ expect(after.body.entities.filter(e=>e.kind==='obligation')).toHaveLength(1);
+ expect(after.body.entities.find(e=>e.kind==='obligation').data.amount_minor).toBe(4250);
+ expect(await scopedState(page,key)).toEqual(original);
+ await page.getByRole('button',{name:'Подключить к объединённому бюджету'}).click();
+ await expect(page.locator('#confirmation-dialog')).toBeVisible();
+ await page.locator('#confirm-yes').click();
+ await expect.poll(async()=> (await scopedState(page,fence))?.profileId).toBe(profile);
+ expect(await scopedState(page,key)).toEqual(original);
+ expect((await snapshot(context)).body.entities).toEqual(after.body.entities);
+});
