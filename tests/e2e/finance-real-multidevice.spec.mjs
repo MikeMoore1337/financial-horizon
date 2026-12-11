@@ -22,7 +22,7 @@ const testModules = {
   goalEngine: '/__e2e_138_goal_engine__.js',
   goalSnapshot: '/__e2e_138_goal_snapshot__.js',
   goalCommand: '/__e2e_138_goal_command__.js',
-  plannerPreferences: '/__e2e_238_planner_preferences__.js',
+  plannerPreferences: '/__e2e_138_planner_preferences__.js',
 };
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const compile = path => ts.transpileModule(source(path), {
@@ -78,6 +78,15 @@ const testModuleSources = new Map([
     .replaceAll("'./offline-access-hint.mjs'", JSON.stringify(testModules.hint))
     .replaceAll("'./finance-offline-dispatch-candidate.mjs'", JSON.stringify(testModules.dispatch))],
 ]);
+// All browser imports below must use the exact intercepted module namespace.
+// Fail immediately at test collection instead of spending retries on 404s.
+for (const [path, code] of testModuleSources) {
+  if (!/^\/__e2e_138_[a-z_]+__\.js$/.test(path) || typeof code !== 'string')
+    throw Error('Invalid real-browser module registration: ' + path);
+  for (const match of code.matchAll(/(?:from\s+|import\s*)['"](\/__e2e_\d+_[^'"]+\.js)['"]/g)) {
+    if (!testModuleSources.has(match[1])) throw Error('Missing real-browser dependency: ' + match[1]);
+  }
+}
 async function state(context) {
   const response = await context.request.get(ORIGIN + '/api/finance/v1/state?limit_entities=5000');
   expect(response.status(), 'Only the signed-in owner may read the live SQL snapshot').toBe(200);
