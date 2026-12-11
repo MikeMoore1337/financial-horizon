@@ -7,15 +7,18 @@ import {
 
 test('foreground polling has a bounded cadence and does nothing without an eligible target', async () => {
   assert.equal(FOREGROUND_ACCOUNT_REFRESH_MS, 30_000);
+  let verifies = 0, publications = 0;
   const tick = createVerifiedForegroundRefresh({
     getTarget: () => null,
-    verify: () => assert.fail('Unexpected session verification'),
-    publish: () => assert.fail('Unexpected refresh'),
+    verify: () => { verifies++; return true; },
+    publish: () => publications++,
   });
   assert.equal(await tick(), false);
+  assert.equal(verifies, 0);
+  assert.equal(publications, 0);
 });
 
-test('overlapping foreground ticks share no concurrent session or snapshot request', async () => {
+test('overlapping foreground ticks do not start concurrent verification', async () => {
   let release, verifies = 0, publications = 0;
   const tick = createVerifiedForegroundRefresh({
     getTarget: () => 'account-a:overview',
@@ -32,16 +35,17 @@ test('overlapping foreground ticks share no concurrent session or snapshot reque
 
 for (const next of [null, 'account-b:overview', 'account-a:calendar']) {
   test('a changed account, hidden page or changed view cannot publish an old verification: ' + next, async () => {
-    let target = 'account-a:overview', release;
+    let target = 'account-a:overview', release, publications = 0;
     const tick = createVerifiedForegroundRefresh({
       getTarget: () => target,
       verify: () => new Promise(resolve => { release = resolve; }),
-      publish: () => assert.fail('Stale verification must not publish'),
+      publish: () => publications++,
     });
     const first = tick();
     target = next;
     release(true);
     assert.equal(await first, false);
+    assert.equal(publications, 0);
   });
 }
 
