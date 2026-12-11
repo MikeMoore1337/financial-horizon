@@ -22,13 +22,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
-      - run: |
-          npm run format:check || {
-            cp src/react/PlannerPaymentMethods.tsx "$RUNNER_TEMP/fh238-original.tsx"
-            ./node_modules/.bin/prettier --write src/react/PlannerPaymentMethods.tsx
-            diff -u "$RUNNER_TEMP/fh238-original.tsx" src/react/PlannerPaymentMethods.tsx || true
-            exit 1
-          }
+      - run: npm run format:check
       - run: npm run build
       - run: npm run test:build
       - run: npm test

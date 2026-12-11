@@ -284,8 +284,7 @@ export function PlannerPaymentMethods({
             До шести способов. Лимит на обязательство - 24 КБ, на аккаунт - 256 КБ.
           </p>
           <p className="small-hint">Крупные QR-изображения остаются в локальном архиве.</p>
-          <p className="small-hint">Сохранение способа не означает подтверждение оплаты.
-          </p>
+          <p className="small-hint">Сохранение способа не означает подтверждение оплаты.</p>
           <fieldset disabled={disabled}>
             {draft.methods.map((method, index) => (
               <div key={method.id} className="surface">
