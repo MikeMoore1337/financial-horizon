@@ -36,9 +36,9 @@ describe('archived account planner preferences', () => {
     render(<PlannerPreferences {...base} onCommand={onCommand} />);
     const prepare = screen.getByRole('button', { name: 'Подготовить настройки из архива' });
     fireEvent.click(prepare);
-    const categories = screen.getByLabelText('Категории (по одной на строку)') as HTMLTextAreaElement;
+    const cats = screen.getByLabelText('Категории (по одной на строку)') as HTMLTextAreaElement;
     const reminders = screen.getByLabelText('Включить напоминания об оплате') as HTMLInputElement;
-    expect(categories.value).toBe('Existing\nShared\nArchive');
+    expect(cats.value).toBe('Existing\nShared\nArchive');
     expect(reminders.checked).toBe(false);
     expect(onCommand).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
