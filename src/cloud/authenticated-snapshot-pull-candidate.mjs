@@ -16,7 +16,7 @@ const SCOPE = /^account:[a-f0-9]{32}$/;
 const EPOCH = /^[a-f0-9]{32}$/;
 const STRONG_ETAG = /^"[^"\r\n]{1,254}"$/;
 const MAX_PAGES = 25;
-const MAX_PAGE_BYTES = 2_000_000;
+const MAX_PAGE_BYTES = 8_000_000; // bounded state page including payment metadata
 
 function hold(reason) { throw new Error('SYNC_HOLD: ' + reason); }
 function current(scope, session, identity) {

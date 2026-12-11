@@ -18,8 +18,15 @@ test('reject invalid shape, nonregular expenses, oversize images and secret-bear
   [{...methods[0],type:'payment_url',value:'http://example.invalid/pay'}],
   [{...methods[0],label:'password'}],
   [{...methods[1],primary:true,imageData:'data:image/svg+xml;base64,AAAA'}],
-  [{...methods[1],primary:true,imageData:'data:image/png;base64,iVBORw0KGgoA'+'AAAA'.repeat(6500)}],
+  [{...methods[1],primary:true,imageData:'data:image/png;base64,'+Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(192*1024-7)]).toString('base64')}],
  ])assert.throws(()=>validateCloudPaymentMethods(bad));
  assert.throws(()=>validateObligationPaymentMethods({direction:'income',recurrence_unit:'month',payment_methods:methods}));
  assert.throws(()=>validateObligationPaymentMethods({direction:'expense',recurrence_unit:'none',payment_methods:methods}));
+});
+
+test('six legacy-sized QR images fit one bounded payment command',()=>{
+ const image=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(192*1024-8)]);
+ const full=Array.from({length:6},(_,i)=>({id:'qr'+i,type:'qr_image',label:'Synthetic QR '+i,
+  primary:i===0,imageData:'data:image/png;base64,'+image.toString('base64')}));
+ assert.deepEqual(validateCloudPaymentMethods(full),full);
 });

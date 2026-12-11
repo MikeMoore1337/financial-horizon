@@ -1,6 +1,31 @@
 import {randomUUID} from 'node:crypto';
+import {deflateSync} from 'node:zlib';
 import {test,expect} from '@playwright/test';
 import {ORIGIN,observe,view,addEntry,visitGuest,scopedState,currentUser,loginViaUi} from './helpers.mjs';
+
+// Valid synthetic 1px PNG with an ancillary text chunk. The file is exactly
+// 192 KiB, so real browser upload exercises the full legacy attachment limit.
+function legacySizeQr(){
+ const chunk=(type,data)=>{
+  const length=Buffer.alloc(4);length.writeUInt32BE(data.length);
+  const payload=Buffer.concat([Buffer.from(type,'ascii'),data]);
+  let crc=0xffffffff;
+  for(const byte of payload){
+   crc^=byte;
+   for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+  }
+  const tail=Buffer.alloc(4);tail.writeUInt32BE((crc^0xffffffff)>>>0);
+  return Buffer.concat([length,payload,tail]);
+ };
+ const dimensions=Buffer.alloc(13);dimensions.writeUInt32BE(1,0);dimensions.writeUInt32BE(1,4);
+ dimensions[8]=8;dimensions[9]=6;
+ const prefix=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',dimensions),
+  chunk('IDAT',deflateSync(Buffer.from([0,0,0,0,255])))]);
+ const end=chunk('IEND',Buffer.alloc(0));
+ const text=Buffer.alloc(192*1024-prefix.length-end.length-12,65);
+ Buffer.from('Synthetic\0').copy(text);
+ return Buffer.concat([prefix,chunk('tEXt',text),end]);
+}
 
 async function snapshot(context){
  const response=await context.request.get('/api/finance/v1/state?limit_entities=5000');
@@ -371,8 +396,10 @@ test('#238 explicit device link preserves legacy archive and routes ordinary scr
   await methodEditor.getByLabel('Способ из локального архива').selectOption(JSON.stringify([before.entries[0].id,archived.id]));
   await methodEditor.getByRole('button',{name:'Добавить из архива в черновик'}).click();
   await methodEditor.getByRole('button',{name:'Сохранить способы оплаты'}).click();
-  await expect(payment.getByText('Synthetic reference 123',{exact:true})).toBeVisible({timeout:30000});
-  expect((await snapshot(context)).body.entities[0].data.payment_methods).toEqual([archived]);
+  await expect(methodEditor).toHaveCount(0);
+  await expect.poll(async()=> (await snapshot(context)).body.entities.find(e=>e.id===serverBeforeMethods.id)?.data.payment_methods,
+   {timeout:30000}).toEqual([archived]);
+  await expect(payment.locator('p').filter({hasText:'Synthetic reference 123'})).toBeVisible({timeout:30000});
   expect(await scopedState(page,key)).toEqual(before);
   await connect(otherPage);
   await confirmLinkAndWait(otherPage,actor.id,profile);
@@ -403,10 +430,25 @@ test('#238 explicit device link preserves legacy archive and routes ordinary scr
   await remoteEditor.getByRole('button',{name:'Добавить способ',exact:true}).click();
   await remoteEditor.getByLabel('Название способа оплаты').last().fill('Synthetic second device instruction');
   await remoteEditor.getByLabel('Сведения для оплаты').last().fill('Synthetic additional instructions');
+  await remoteEditor.getByRole('button',{name:'Добавить способ',exact:true}).click();
+  await remoteEditor.getByLabel('Тип способа оплаты').last().selectOption('qr_image');
+  await remoteEditor.getByLabel('Название способа оплаты').last().fill('Synthetic full-size QR');
+  const qr=legacySizeQr();
+  expect(qr.length).toBe(192*1024);
+  await remoteEditor.getByLabel('QR-изображение').setInputFiles({name:'synthetic-qr.png',mimeType:'image/png',buffer:qr});
   await remoteEditor.getByRole('button',{name:'Сохранить способы оплаты'}).click();
-  await expect(remotePayment.getByText('Synthetic additional instructions',{exact:true})).toBeVisible({timeout:30000});
+  await expect(remoteEditor).toHaveCount(0);
+  const qrData='data:image/png;base64,'+qr.toString('base64');
+  await expect.poll(async()=> (await snapshot(other)).body.entities.find(e=>e.id===serverBeforeMethods.id)?.data.payment_methods?.map(m=>m.imageData??m.value),
+   {timeout:30000}).toEqual([archived.value,'Synthetic additional instructions',qrData]);
+  await expect(remotePayment.locator('p').filter({hasText:'Synthetic additional instructions'})).toBeVisible({timeout:30000});
   await page.getByRole('button',{name:'Синхронизировать',exact:true}).click();
-  await expect(payment.getByText('Synthetic additional instructions',{exact:true})).toBeVisible({timeout:30000});
+  await expect(payment.locator('p').filter({hasText:'Synthetic additional instructions'})).toBeVisible({timeout:30000});
+  await payment.getByText('Показать QR',{exact:true}).click();
+  const remoteImage=payment.getByRole('img',{name:'Synthetic full-size QR'});
+  await expect(remoteImage).toBeVisible();
+  expect(await remoteImage.getAttribute('src')).toBe(qrData);
+  await expect.poll(()=>remoteImage.evaluate(img=>img.naturalWidth)).toBe(1);
   await view(page,'loans');
   await page.getByRole('button',{name:'Синхронизировать',exact:true}).click();
   await expect(region.getByRole('heading',{name:'Synthetic FH238 connected loan'})).toBeVisible({timeout:30000});
@@ -415,6 +457,7 @@ test('#238 explicit device link preserves legacy archive and routes ordinary scr
   expect(final.find(e=>e.kind==='obligation').data.amount_minor).toBe(5000);
   expect(final.find(e=>e.kind==='obligation').data.payment_methods).toEqual([
    archived,expect.objectContaining({type:'instructions',label:'Synthetic second device instruction',value:'Synthetic additional instructions',primary:false}),
+   expect.objectContaining({type:'qr_image',label:'Synthetic full-size QR',imageData:qrData,primary:false}),
   ]);
   expect(final.find(e=>e.kind==='loan').data.opening_minor).toBe(1000000);
   expect(await scopedState(page,key)).toEqual(before);

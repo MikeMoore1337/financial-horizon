@@ -11,8 +11,11 @@ from sqlalchemy import text
 
 from .ledger_service import FinanceCommandError, _reject
 
-MAX_CLOUD_PAYMENT_BYTES = 24_000
-MAX_PROFILE_PAYMENT_BYTES = 256_000
+# Six legacy-sized QR images plus bounded labels fit a single revision.
+MAX_CLOUD_PAYMENT_BYTES = 1_600_000
+MAX_PROFILE_PAYMENT_BYTES = 6_000_000
+MAX_QR_BYTES = 192 * 1024
+MAX_QR_TOTAL_CHARS = 2_000_000
 _TYPES = {"payment_url", "sbp_link", "requisites", "instructions", "qr_image"}
 _SECRET = re.compile(
     r"(?a:\b(?:password|passphrase|cvv|cvc|pin|otp|secret|token|access[_-]?token|api[_-]?key|authorization)\b)"
@@ -36,13 +39,13 @@ def _length(value):
 
 def _qr(value):
     match = _QR.fullmatch(value)
-    if not match or len(match[2]) % 4:
+    if not match or len(match[2]) % 4 or len(match[2]) > ((MAX_QR_BYTES + 2) // 3) * 4:
         _invalid()
     try:
         raw = base64.b64decode(match[2], validate=True)
     except (ValueError, binascii.Error):
         _invalid()
-    if not (
+    if len(raw) > MAX_QR_BYTES or not (
         (match[1] == "png" and raw.startswith(b"\x89PNG\r\n\x1a\n"))
         or (match[1] == "jpeg" and raw.startswith(b"\xff\xd8\xff"))
         or (match[1] == "webp" and raw.startswith(b"RIFF") and raw[8:12] == b"WEBP")
@@ -112,8 +115,8 @@ def apply_payment_methods(session, profile, ident, old, methods):
     encoded = validate_payment_methods(methods)
     if old["direction"] != "expense" or old["recurrence_unit"] not in ("month", "year"):
         raise FinanceCommandError("semantic_conflict", "Способы оплаты доступны для регулярного расхода", 409)
-    # The caller already holds the profile and entity locks. Keep extra
-    # metadata bounded without increasing any general HTTP or queue limits.
+    # The caller holds the profile and entity locks. Preserve the legacy
+    # per-image and aggregate QR limits; also bound total serialized metadata.
     other_bytes = session.execute(text("""
         SELECT COALESCE(sum(octet_length(payment_methods::text)),0)
         FROM obligations WHERE profile_id=:p AND id<>:id
@@ -121,7 +124,14 @@ def apply_payment_methods(session, profile, ident, old, methods):
     # JSONB adds spaces; use its actual wire length for the aggregate budget.
     size = session.execute(text("SELECT octet_length(CAST(CAST(:value AS jsonb) AS text))"),
                            {"value": encoded}).scalar_one() if methods else 0
-    if int(other_bytes) + size > MAX_PROFILE_PAYMENT_BYTES:
+    other_qr = session.execute(text("""
+        SELECT COALESCE(sum(length(method->>'imageData')),0)
+        FROM obligations AS o
+        CROSS JOIN LATERAL jsonb_array_elements(o.payment_methods) AS method
+        WHERE o.profile_id=:p AND o.id<>:id AND method->>'type'='qr_image'
+    """), {"p": profile, "id": ident}).scalar_one()
+    qr_chars = sum(len(method["imageData"]) for method in methods if method["type"] == "qr_image")
+    if int(other_bytes) + size > MAX_PROFILE_PAYMENT_BYTES or int(other_qr) + qr_chars > MAX_QR_TOTAL_CHARS:
         raise FinanceCommandError("semantic_conflict", "Превышен лимит способов оплаты аккаунта", 409)
     session.execute(text("""
         UPDATE obligations SET payment_methods=CAST(:methods AS jsonb),

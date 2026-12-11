@@ -46,9 +46,19 @@ def _guard_origin(request: Request, origin: str) -> None:
         raise HTTPException(status_code=403, detail="Запрос с другого сайта")
 
 
-def _finance_response(result) -> JSONResponse:
-    # Enforce transport quota for all snapshots, deltas and command receipts.
-    if len(json.dumps(result.body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 2_000_000:
+def _finance_response(result, *, payment_snapshot: bool = False) -> JSONResponse:
+    # Keep the original 2 MB financial-response budget. Only state pages can
+    # carry the additional bounded, already-scoped payment metadata.
+    encoded = len(json.dumps(result.body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    payment_bytes = 0
+    if payment_snapshot and 2_000_000 < encoded <= 8_000_000:
+        payment_bytes = sum(
+            len(json.dumps(entity["data"]["payment_methods"], ensure_ascii=False,
+                           separators=(",", ":")).encode("utf-8"))
+            for entity in result.body["entities"]
+            if entity["kind"] == "obligation" and "payment_methods" in entity["data"]
+        )
+    if encoded > 8_000_000 or encoded - min(payment_bytes, 6_000_000) > 2_000_000:
         raise FinanceCommandError("service_unavailable", "Ответ превышает лимит", 503)
     return JSONResponse(
         result.body,
@@ -358,7 +368,7 @@ def mount_finance_routes(
             limit = _query_integer(request, "limit_entities", 1000, 1, 5000)
             return _finance_response(get_finance_snapshot(
                 engine, scope=verified, cursor=cursor, limit_entities=limit
-            ))
+            ), payment_snapshot=True)
         except FinanceCommandError as exc:
             return _finance_error(exc)
         except SQLAlchemyError:

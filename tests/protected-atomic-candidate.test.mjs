@@ -3525,7 +3525,11 @@ test('#238 payment metadata requires exact receipt and preserves the money facts
  pages[0].body.entities.push({id,kind:'obligation',entity_revision:1,data});
  await initializeEncryptedCloudCacheCandidate({scope:USER_A,session,identity,pages,expectedEpoch:0,
   confirmedAccountCacheInitialization:true,plannerCommandsV1:true});
- const payment_methods=[{id:'m1',type:'instructions',label:'Synthetic instructions',primary:true,value:'Synthetic reference'}];
+ const image=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(192*1024-8)]);
+ const payment_methods=[
+  {id:'m1',type:'instructions',label:'Synthetic instructions',primary:true,value:'Synthetic reference'},
+  {id:'m2',type:'qr_image',label:'Synthetic QR',primary:false,imageData:'data:image/png;base64,'+image.toString('base64')},
+ ];
  const command={schema_version:2,client_mutation_id:PENDING_ID,base_revision:0,
   action:'planner.obligation.payment_methods',expected_entity_revisions:{[id]:1},payload:{id,payment_methods}};
  const args={scope:USER_A,session,identity,ifMatch:CLOUD_ETAG,expectedEpoch:1};

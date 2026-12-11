@@ -380,6 +380,22 @@ def get_finance_delta(
             # profile revision, not merely the last available log row.
             # Never acknowledge an incomplete committed journal.
             raise FinanceCommandError("service_unavailable", "Журнал содержит пропуск", 503)
+        # Bound pages containing repeated full-size QR metadata before loading
+        # their JSON payloads. Never split a revision or skip the cursor.
+        if len(selected) > 1:
+            sizes = session.execute(text("""
+                SELECT revision,sum(octet_length(payload::text)+512) AS bytes
+                FROM change_log WHERE profile_id=:p AND revision>:low AND revision<=:high
+                GROUP BY revision ORDER BY revision
+            """), {"p": scope.profile_id, "low": since_revision, "high": upper}).all()
+            used = 0
+            for index, (_, size) in enumerate(sizes):
+                if index > 0 and used + int(size) > 1_900_000:
+                    selected = selected[:index]
+                    upper = int(selected[-1])
+                    has_more = True
+                    break
+                used += int(size)
         rows = session.execute(text("""
             SELECT revision,ordinal,schema_version,kind,entity_id,payload
             FROM change_log WHERE profile_id=:p AND revision>:low AND revision<=:high

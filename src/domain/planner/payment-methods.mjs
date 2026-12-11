@@ -1,7 +1,8 @@
 /** Bounded, non-cash payment instructions in the existing v2 command protocol. */
-import {validatePaymentMethods, safePaymentUrl} from '../../../finance.js';
+import {validatePaymentMethods, safePaymentUrl, MAX_QR_BYTES} from '../../../finance.js';
 
-export const MAX_CLOUD_PAYMENT_BYTES = 24000;
+export const MAX_CLOUD_PAYMENT_BYTES = 1_600_000;
+export const MAX_PAYMENT_COMMAND_BYTES = 1_650_000;
 const urlTypes = new Set(['payment_url','sbp_link']);
 const fail = () => { throw Error('Некорректные или слишком большие способы оплаты'); };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value) &&
@@ -25,8 +26,13 @@ export function validateCloudPaymentMethods(methods) {
     }
   }
   validatePaymentMethods(methods,{strict:true});
+  for (const method of methods) {
+    if (method.type !== 'qr_image') continue;
+    const raw = atob(method.imageData.split(',')[1]);
+    if (raw.length > MAX_QR_BYTES) fail();
+  }
   if (new TextEncoder().encode(JSON.stringify(methods)).byteLength > MAX_CLOUD_PAYMENT_BYTES)
-    throw Error('Способы оплаты превышают 24 КБ. Крупные QR сохраните в локальном архиве.');
+    throw Error('Способы оплаты превышают допустимый размер. Исходные данные сохранены.');
   return structuredClone(methods);
 }
 

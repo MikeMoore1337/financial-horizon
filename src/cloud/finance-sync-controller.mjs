@@ -365,7 +365,8 @@ export class FinanceSyncController {
       const ack = await this.#json('/api/finance/v' + head.command.schema_version + '/commands/cancel',
         {method:'POST', headers:{'Content-Type':'application/json',
           'X-FH-Expected-Profile':this.#identity.profileId,
-          'If-Match':head.ifMatch, 'Idempotency-Key':head.mutationId},
+          'If-Match':head.ifMatch, 'Idempotency-Key':head.mutationId,
+          ...(head.command.action === 'planner.obligation.payment_methods' ? {'X-FH-Payment-Metadata':'1'} : {})},
           body:JSON.stringify(head.command)}, generation);
       await recordVerifiedFinanceCancellation({scope:this.#scope, session:this.#session,
         identity:this.#identity, expectedEpoch:bundle.epoch, mutationId:head.mutationId,

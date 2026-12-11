@@ -84,6 +84,7 @@ export class AccountsFinanceGateway {
     status: number; body: unknown; etag: string | null;
   }> {
     const url = new URL(path, this.origin);
+    const responseLimit = url.pathname === '/api/finance/v1/state' ? 8_000_000 : MAX_RESPONSE_BYTES;
     if (url.origin !== this.origin) throw new FinanceBridgeError('error');
     let response: Response;
     try {
@@ -117,7 +118,7 @@ export class AccountsFinanceGateway {
     }
     const length = response.headers.get('content-length');
     if (length !== null &&
-      (!/^[0-9]{1,10}$/.test(length) || Number(length) > MAX_RESPONSE_BYTES)) {
+      (!/^[0-9]{1,10}$/.test(length) || Number(length) > responseLimit)) {
       throw new FinanceBridgeError('error');
     }
     // Do not buffer an unbounded HTTP body with Response.text() before
@@ -139,7 +140,7 @@ export class AccountsFinanceGateway {
           throw new Error('Invalid response chunk');
         }
         total += part.value.byteLength;
-        if (total > MAX_RESPONSE_BYTES || chunks.length >= 8192) {
+        if (total > responseLimit || chunks.length >= 8192) {
           throw new Error('Oversized finance response');
         }
         chunks.push(part.value);

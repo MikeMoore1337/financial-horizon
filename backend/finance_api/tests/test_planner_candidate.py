@@ -1,4 +1,5 @@
 """#238 real SQL planner edits; synthetic accounts only."""
+import base64
 from uuid import uuid4
 
 import pytest
@@ -78,11 +79,14 @@ def test_planner_crud_scoped_cas_idempotency_and_no_cash_postings(env):
         assert result.status_code == 200
         return result
 
-    def send(client, state, cmd, expected_profile=profile, cancel=False):
+    def send(client, state, cmd, expected_profile=profile, cancel=False, payment_transport=True):
+        headers = {"Origin": ORIGIN, "If-Match": state.headers["etag"],
+                   "Idempotency-Key": cmd["client_mutation_id"],
+                   "X-FH-Expected-Profile": expected_profile}
+        if payment_transport and cmd["action"] == "planner.obligation.payment_methods":
+            headers["X-FH-Payment-Metadata"] = "1"
         return client.post("/api/finance/v2/commands" + ("/cancel" if cancel else ""),
-                           headers={"Origin": ORIGIN, "If-Match": state.headers["etag"],
-                                    "Idempotency-Key": cmd["client_mutation_id"],
-                                    "X-FH-Expected-Profile": expected_profile}, json=cmd)
+                           headers=headers, json=cmd)
 
     def change(action, payload, versions=None, client=first):
         before = snapshot(client)
@@ -152,17 +156,30 @@ def test_planner_crud_scoped_cas_idempotency_and_no_cash_postings(env):
     # Payment metadata uses the exact obligation revision and never changes
     # the payment history, balances or other terms.
     version = entry["entity_revision"]
+    # Synthetic PNG signature and bounded attachment bytes exercise the
+    # transport at the exact legacy file-size ceiling without real payments.
+    image = b"\x89PNG\r\n\x1a\n" + bytes(192 * 1024 - 8)
+    qr = "data:image/png;base64," + base64.b64encode(image).decode("ascii")
     methods = [
         {"id": "synthetic-text", "type": "instructions", "label": "Synthetic instruction",
          "primary": True, "value": "Synthetic reference"},
         {"id": "synthetic-qr", "type": "qr_image", "label": "Synthetic QR",
-         "primary": False, "imageData": "data:image/png;base64,iVBORw0KGgo="},
+         "primary": False, "imageData": qr},
     ]
     method_payload = {"id": ident, "payment_methods": methods}
     bad = envelope("planner.obligation.payment_methods", {
         "id": ident, "payment_methods": [{**methods[0], "extra": "not allowed"}],
     }, paid.json()["revision"], {ident: version})
     assert send(first, paid, bad).status_code == 422
+    large = envelope("planner.obligation.payment_methods", method_payload,
+                     paid.json()["revision"], {ident: version})
+    assert send(first, paid, large, payment_transport=False).status_code == 413
+    assert snapshot().json()["entities"] == paid.json()["entities"]
+    too_big = "data:image/png;base64," + base64.b64encode(image + b"x").decode("ascii")
+    oversized = envelope("planner.obligation.payment_methods", {
+        "id": ident, "payment_methods": [{**methods[1], "primary": True, "imageData": too_big}],
+    }, paid.json()["revision"], {ident: version})
+    assert send(first, paid, oversized).status_code == 422
     metadata, command, metadata_base = change("planner.obligation.payment_methods",
                                               method_payload, {ident: version}, second)
     assert metadata["data"] == {**entry["data"], "payment_methods": methods}

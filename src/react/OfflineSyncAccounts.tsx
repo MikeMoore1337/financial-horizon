@@ -618,7 +618,7 @@ export function OfflineSyncAccounts({
       linkedAccount &&
       Boolean(
         document.querySelector(
-          '#offline-sync-main details[open] form, #offline-sync-main [role="dialog"], #offline-sync-main form[aria-label="Редактор планировщика"]',
+          '#offline-sync-main details[open] form, #offline-sync-main [role="dialog"], #offline-sync-main form[aria-label="Редактор планировщика"], #offline-sync-main form[aria-label="Редактор способов оплаты"], #offline-sync-main form[aria-label="Редактор настроек бюджета"]',
         ),
       );
     const refreshVisible = () => {

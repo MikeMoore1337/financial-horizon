@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { safePaymentUrl, validQrData } from '../../finance.js';
+import { safePaymentUrl, validQrData, MAX_QR_BYTES } from '../../finance.js';
 import {
   validateCloudPaymentMethods,
   validateObligationPaymentMethods,
@@ -48,7 +48,6 @@ const labels: Record<PaymentMethodType, string> = {
   qr_image: 'QR-код',
 };
 
-const maxImageBytes = 17_000;
 const valueLimits: Record<PaymentMethodType, number> = {
   payment_url: 2048,
   sbp_link: 2048,
@@ -61,11 +60,15 @@ async function imageData(file: File): Promise<string> {
   if (
     !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ||
     !file.size ||
-    file.size > maxImageBytes
+    file.size > MAX_QR_BYTES
   )
-    throw Error('Выберите PNG, JPEG или WebP до 17 КБ');
+    throw Error('Выберите PNG, JPEG или WebP до 192 КиБ');
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const value = 'data:' + file.type + ';base64,' + btoa(String.fromCharCode(...bytes));
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  const value = 'data:' + file.type + ';base64,' + btoa(binary);
   if (!validQrData(value)) throw Error('QR-изображение повреждено');
   return value;
 }
@@ -280,10 +283,8 @@ export function PlannerPaymentMethods({
         </button>
       ) : (
         <form aria-label="Редактор способов оплаты" onSubmit={(event) => void save(event)}>
-          <p className="small-hint">
-            До шести способов. Лимит на обязательство - 24 КБ, на аккаунт - 256 КБ.
-          </p>
-          <p className="small-hint">Крупные QR-изображения остаются в локальном архиве.</p>
+          <p className="small-hint">До шести способов. QR-изображение до 192 КиБ.</p>
+          <p className="small-hint">Общий лимит QR соответствует лимиту локального бюджета.</p>
           <p className="small-hint">Сохранение способа не означает подтверждение оплаты.</p>
           <fieldset disabled={disabled}>
             {draft.methods.map((method, index) => (

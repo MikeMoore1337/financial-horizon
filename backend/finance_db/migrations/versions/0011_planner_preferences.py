@@ -16,7 +16,7 @@ def upgrade() -> None:
             direction='expense' AND recurrence_unit IN ('month','year')
             AND jsonb_typeof(payment_methods)='array'
             AND jsonb_array_length(payment_methods) BETWEEN 1 AND 6
-            AND octet_length(payment_methods::text) <= 30000
+            AND octet_length(payment_methods::text) <= 1610000
           ))
     """)
     op.execute("GRANT UPDATE (payment_methods) ON finance.obligations TO fh_finance_runtime")

@@ -14,7 +14,7 @@ import {applyFinanceDeltaCandidate, decodeBudgetEntity, decodeBudgetEntities} fr
 
 import {validateGoalCommandPayload,verifyGoalDependencies,verifyGoalReceiptCandidate} from '../domain/goals/goal-command-candidate.mjs';
 import {validatePlannerPreferences,readPlannerPreferences} from '../domain/planner/preferences.mjs';
-import {validateCloudPaymentMethods,validateObligationPaymentMethods} from '../domain/planner/payment-methods.mjs';
+import {validateCloudPaymentMethods,validateObligationPaymentMethods,MAX_PAYMENT_COMMAND_BYTES} from '../domain/planner/payment-methods.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SCOPE = /^account:[a-f0-9]{32}$/;
@@ -1683,7 +1683,8 @@ function existingQueue(queue, scope, identity) {
 }
 async function fingerprint(scope, profileId, ifMatch, command) {
   const bytes = new TextEncoder().encode(canonical([scope, profileId, ifMatch, command]));
-  if (bytes.byteLength > MAX_BYTES) hold('Финансовая команда превышает лимит');
+  const limit = command.action === 'planner.obligation.payment_methods' ? MAX_PAYMENT_COMMAND_BYTES : MAX_BYTES;
+  if (bytes.byteLength > limit) hold('Финансовая команда превышает лимит');
   if (!globalThis.crypto?.subtle) hold('Web Crypto недоступна');
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');

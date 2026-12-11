@@ -6,7 +6,17 @@ const ITERATIONS = 600_000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const MAX_PLAINTEXT = 4_000_000;
-const MAX_CIPHERTEXT = MAX_PLAINTEXT + 16;
+
+// Larger records are limited to the exact versioned account atomic bundle.
+// Its three parts are encrypted separately. The outbox can retain a complete
+// earlier snapshot plus the pending command and independent journal proof.
+function plaintextLimit(scope: LocalScope, context: RecordContext): number {
+  if (scope.startsWith('account:') && context.schemaVersion === 2) {
+    if (context.kind === 'snapshot' && context.recordId === 'state') return 10_000_000;
+    if (context.kind === 'outbox' && context.recordId === 'pending') return 14_000_000;
+  }
+  return MAX_PLAINTEXT;
+}
 
 export type LocalScope = `account:${string}` | `guest:${string}`;
 export type RecordContext = Readonly<{
@@ -205,7 +215,7 @@ export class LocalVault {
     let encrypted: ArrayBuffer;
     const header = {format: RECORD_FORMAT, version: VERSION, algorithm: 'AES-256-GCM', scope: this.scope, keyId: this.keyId, kind: context.kind, recordId: context.recordId, schemaVersion: context.schemaVersion, revision: context.revision} as const;
     try {
-      if (bytes.length > MAX_PLAINTEXT) throw Error('Финансовая запись слишком большая');
+      if (bytes.length > plaintextLimit(this.scope, context)) throw Error('Финансовая запись слишком большая');
       iv = random(12);
       encrypted = await webCrypto().subtle.encrypt({name: 'AES-GCM', iv, additionalData: aadRecord(header), tagLength: 128}, key, bytes);
     } finally { bytes.fill(0); }
@@ -223,8 +233,9 @@ export class LocalVault {
       throw Error('Область, версия или метаданные зашифрованной записи не совпадают');
     }
     const iv = unb64(record.iv, 12, 24);
-    const ciphertext = unb64(record.ciphertext, undefined, 5_500_000);
-    if (ciphertext.length < 16 || ciphertext.length > MAX_CIPHERTEXT) throw Error('Недопустимый размер шифротекста');
+    const maxCiphertext = plaintextLimit(this.scope, expected) + 16;
+    const ciphertext = unb64(record.ciphertext, undefined, Math.ceil(maxCiphertext / 3) * 4);
+    if (ciphertext.length < 16 || ciphertext.length > maxCiphertext) throw Error('Недопустимый размер шифротекста');
     try {
       const plaintext = await webCrypto().subtle.decrypt({name: 'AES-GCM', iv, additionalData: aadRecord(record), tagLength: 128}, key, ciphertext);
       const bytes = new Uint8Array(plaintext);

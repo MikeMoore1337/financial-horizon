@@ -383,6 +383,7 @@ export class ReservesFinanceGateway {
     path: string, init: RequestInit, signal?: AbortSignal,
   ): Promise<ResponseEnvelope> {
     const url = new URL(path, this.origin);
+    const responseLimit = url.pathname === '/api/finance/v1/state' ? 8_000_000 : MAX_RESPONSE_BYTES;
     if (url.origin !== this.origin) throw new ReservesFinanceError('error');
     let response: Response;
     try {
@@ -410,7 +411,7 @@ export class ReservesFinanceGateway {
         !response.body) throw new ReservesFinanceError('error');
     const declared = response.headers.get('content-length');
     if (declared !== null &&
-        (!/^[0-9]{1,10}$/.test(declared) || Number(declared) > MAX_RESPONSE_BYTES)) {
+        (!/^[0-9]{1,10}$/.test(declared) || Number(declared) > responseLimit)) {
       throw new ReservesFinanceError('error');
     }
     const reader = response.body.getReader();
@@ -425,7 +426,7 @@ export class ReservesFinanceGateway {
             !Number.isSafeInteger(part.value.length) ||
             part.value.length !== part.value.byteLength) throw Error('Bad chunk');
         total += part.value.byteLength;
-        if (total > MAX_RESPONSE_BYTES || chunks.length >= 8192) throw Error('Oversized response');
+        if (total > responseLimit || chunks.length >= 8192) throw Error('Oversized response');
         chunks.push(part.value);
       }
       const joined = new Uint8Array(total);

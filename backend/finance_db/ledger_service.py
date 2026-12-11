@@ -24,6 +24,7 @@ from .db import finance_transaction
 
 MAX_MINOR = 1_000_000_000_000
 MAX_COMMAND_BYTES = 32_768
+MAX_PAYMENT_COMMAND_BYTES = 1_650_000
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 _STRONG_ETAG_RE = re.compile(r'^"[^"\r\n]{1,254}"$')
 _TYPES = frozenset(("bank", "card", "cash", "savings", "other"))
@@ -244,7 +245,9 @@ def _validated(command: object, if_match: str, idem_key: str,
                                 separators=(",", ":"), allow_nan=False).encode("utf-8")
     except (ValueError, TypeError, OverflowError):
         raise _reject("Некорректные данные команды") from None
-    if len(serialized) > MAX_COMMAND_BYTES:
+    command_limit = (MAX_PAYMENT_COMMAND_BYTES if allow_planner_candidate
+                     and action == "planner.obligation.payment_methods" else MAX_COMMAND_BYTES)
+    if len(serialized) > command_limit:
         raise _reject("Слишком большой финансовый запрос")
     return body, mutation_id, revision, versions, sha256(serialized).digest()
 

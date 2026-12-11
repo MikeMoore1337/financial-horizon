@@ -19,7 +19,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const SCOPE = /^account:[0-9a-f]{32}$/;
 const EPOCH = /^[0-9a-f]{32}$/;
 const STRONG_ETAG = /^"[^"\r\n]{1,254}"$/;
-const LIMIT = 512 * 1024;
+// A single confirmed revision can include up to six legacy-sized QR images.
+const LIMIT = 2_000_000;
 function hold(message) { throw new Error('SYNC_HOLD: ' + message); }
 function safeRevision(x) { return Number.isSafeInteger(x) && x >= 0; }
 function active(scope, session, identity) {
@@ -224,6 +225,7 @@ async function dispatchWithoutNetworkLease({
       'X-FH-Offline-Sync': '1',
       'If-Match': item.ifMatch,
       'Idempotency-Key': item.mutationId,
+      ...(item.command.action === 'planner.obligation.payment_methods' ? {'X-FH-Payment-Metadata':'1'} : {}),
     },
     body: JSON.stringify(item.command),
     signal: session.lifecycleSignal,
