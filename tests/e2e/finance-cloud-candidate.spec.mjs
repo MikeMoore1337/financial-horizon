@@ -25,8 +25,15 @@ const urls = {
   goalEngine: '/__e2e_cloud68_goal_engine__.js',
   goalSnapshot: '/__e2e_cloud68_goal_snapshot__.js',
   goalCommand: '/__e2e_cloud68_goal_command__.js',
+  plannerPreferences: '/__e2e_cloud68_planner_preferences__.js',
+  finance: '/__e2e_cloud68_finance__.js',
+  plannerPaymentMethods: '/__e2e_cloud68_planner_payment_methods__.js',
 };
 const sources = new Map([
+  [urls.plannerPreferences, load('../../src/domain/planner/preferences.mjs')],
+  [urls.finance, load('../../finance.js')],
+  [urls.plannerPaymentMethods, load('../../src/domain/planner/payment-methods.mjs')
+    .replaceAll("'../../../finance.js'", JSON.stringify(urls.finance))],
   [urls.vault, transpile('../../src/security/local-vault.ts')],
   [urls.session, transpile('../../src/security/local-budget-session.ts')
     .replaceAll("'./local-vault.ts'", JSON.stringify(urls.vault))],
@@ -48,6 +55,8 @@ const sources = new Map([
     .replaceAll("'./calendar.ts'", JSON.stringify(urls.goalCalendar))
     .replaceAll("'./server-goals.ts'", JSON.stringify(urls.goalSnapshot))],
   [urls.delta, load('../../src/cloud/verified-delta-candidate.mjs')
+    .replaceAll("'../domain/planner/preferences.mjs'", JSON.stringify(urls.plannerPreferences))
+    .replaceAll("'../domain/planner/payment-methods.mjs'", JSON.stringify(urls.plannerPaymentMethods))
     .replaceAll("'../domain/goals/server-goals.ts'", JSON.stringify(urls.goalSnapshot))
     .replaceAll("'../domain/budgets/server-snapshot.ts'", JSON.stringify(urls.budgetSnapshot))],
   [urls.cache, load('../../src/cloud/encrypted-cloud-cache-candidate.mjs')
@@ -55,6 +64,8 @@ const sources = new Map([
     .replaceAll("'../security/protected-atomic-candidate.ts'", JSON.stringify(urls.atomic))
     .replaceAll("'./verified-delta-candidate.mjs'", JSON.stringify(urls.delta))],
   [urls.outbox, load('../../src/cloud/encrypted-command-outbox-candidate.mjs')
+    .replaceAll("'../domain/planner/preferences.mjs'", JSON.stringify(urls.plannerPreferences))
+    .replaceAll("'../domain/planner/payment-methods.mjs'", JSON.stringify(urls.plannerPaymentMethods))
     .replaceAll("'../domain/goals/goal-command-candidate.mjs'", JSON.stringify(urls.goalCommand))
     .replaceAll("'../security/protected-atomic-candidate.ts'", JSON.stringify(urls.atomic))
     .replaceAll("'./verified-delta-candidate.mjs'", JSON.stringify(urls.delta))],
@@ -62,6 +73,14 @@ const sources = new Map([
     .replaceAll("'../security/protected-atomic-candidate.ts'", JSON.stringify(urls.atomic))
     .replaceAll("'./encrypted-command-outbox-candidate.mjs'", JSON.stringify(urls.outbox))],
 ]);
+// Catch missing browser dependencies before running the native IndexedDB cases.
+for (const [path, code] of sources) {
+  if (!/^\/__e2e_cloud68_[a-z_]+__\.js$/.test(path) || typeof code !== 'string')
+    throw Error('Invalid cloud test module registration: ' + path);
+  for (const match of code.matchAll(/(?:from\s+|import\s*)['"](\/__e2e_cloud68_[^'"]+\.js)['"]/g)) {
+    if (!sources.has(match[1])) throw Error('Missing cloud test dependency: ' + match[1]);
+  }
+}
 const PROFILE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const SOURCE = 'b0000000-0000-4000-8000-000000000001';
 const CREATED = 'c0000000-0000-4000-8000-000000000002';
