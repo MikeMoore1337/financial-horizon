@@ -12,6 +12,18 @@ async function bootstrap(context){
  expect(response.status()).toBe(200);
  return (await response.json()).profile_id;
 }
+// Linking writes the durable marker and reloads the document asynchronously.
+// Absence of a card on the old Settings screen is not proof of completion.
+async function confirmLinkAndWait(page,actor,profile){
+ await Promise.all([
+  page.waitForEvent('framenavigated',{predicate:frame=>frame===page.mainFrame(),timeout:30_000}),
+  page.locator('#confirm-yes').click(),
+ ]);
+ await expect(page.locator('#toolbar-title')).toHaveText('Обзор',{timeout:20_000});
+ await expect(page.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30_000});
+ const fence='encrypted-cutover-fence-v1:account-state-v2:'+actor;
+ expect(await scopedState(page,fence)).toMatchObject({format:'account-sync-linked-v1',profileId:profile});
+}
 async function seedEncryptedStaging(page,actor){
  await page.evaluate(async actor=>{
   const scope='account:'+actor;
@@ -305,8 +317,8 @@ test('#238 explicit device link preserves legacy archive and routes ordinary scr
   expect((await snapshot(context)).body.entities).toEqual([]);
   await page.getByRole('button',{name:'Подключить устройство'}).click();
   await expect(page.locator('#confirmation-dialog')).toBeVisible();
-  await page.locator('#confirm-yes').click();
-  await expect.poll(async()=> (await scopedState(page,fence))?.format).toBe('account-sync-linked-v1');
+  await confirmLinkAndWait(page,actor.id,profile);
+  expect((await scopedState(page,fence))?.format).toBe('account-sync-linked-v1');
   await expect(page.getByRole('group',{name:'Источник обзора'})).toHaveCount(0);
   await expect(page.getByRole('region',{name:'Подключение бюджета'})).toHaveCount(0);
   expect(await scopedState(page,key)).toEqual(before);
@@ -333,8 +345,8 @@ test('#238 explicit device link preserves legacy archive and routes ordinary scr
   await expect(region.getByRole('heading',{name:'Synthetic FH238 connected rent'})).toBeVisible({timeout:30000});
   expect(await scopedState(page,key)).toEqual(before);
   await connect(otherPage);
-  await otherPage.locator('#confirm-yes').click();
-  await expect.poll(async()=> (await scopedState(otherPage,fence))?.profileId).toBe(profile);
+  await confirmLinkAndWait(otherPage,actor.id,profile);
+  expect((await scopedState(otherPage,fence))?.profileId).toBe(profile);
   await expect(otherPage.getByRole('region',{name:'Подключение бюджета'})).toHaveCount(0);
   await view(otherPage,'loans');
   await expect(otherPage.getByRole('heading',{name:'Кредиты аккаунта'})).toBeVisible();
@@ -384,7 +396,7 @@ test('#238 planner settings converge across two browsers and disappear after res
    await view(target,'settings');
    await target.getByRole('button',{name:'Подключить устройство'}).click();
    await expect(target.locator('#confirmation-dialog')).toBeVisible();
-   await target.locator('#confirm-yes').click();
+   await confirmLinkAndWait(target,actor.id,profile);
    await expect(target.getByRole('region',{name:'Подключение бюджета'})).toHaveCount(0);
    await view(target,'obligations');
    await target.getByLabel('Парольная фраза',{exact:true}).fill('synthetic preference test phrase');
@@ -479,8 +491,8 @@ test('#238 guided merge connects the verified import and retains the original lo
  expect(await scopedState(page,key)).toEqual(original);
  await page.getByRole('button',{name:'Подключить к объединённому бюджету'}).click();
  await expect(page.locator('#confirmation-dialog')).toBeVisible();
- await page.locator('#confirm-yes').click();
- await expect.poll(async()=> (await scopedState(page,fence))?.profileId).toBe(profile);
+ await confirmLinkAndWait(page,actor.id,profile);
+ expect((await scopedState(page,fence))?.profileId).toBe(profile);
  expect(await scopedState(page,key)).toEqual(original);
  expect((await snapshot(context)).body.entities).toEqual(after.body.entities);
 });
