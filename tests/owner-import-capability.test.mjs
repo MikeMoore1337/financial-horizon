@@ -31,3 +31,18 @@ test('confirmed logout clears the owner import capability',async()=>{
   assert.equal(session.userId,null);
   assert.equal(session.financeOwnerImportEnabled,false);
 });
+
+
+test('account linking capability follows the verified reset-aware actor, never the static UI',async()=>{
+ let body={authenticated:true,user:{id:actor,email:null},finance_reset_v1:true,finance_planner_link_v1:true};
+ const session=createEmailSession(async()=>reply(body));
+ assert.equal(session.financePlannerLinkEnabled,false);
+ await session.refresh();
+ assert.equal(session.financePlannerLinkEnabled,true);
+ body={...body,finance_reset_v1:false};
+ await session.refresh();
+ assert.equal(session.financePlannerLinkEnabled,false);
+ body={authenticated:false,user:null,finance_reset_v1:true,finance_planner_link_v1:true};
+ await session.refresh();
+ assert.equal(session.financePlannerLinkEnabled,false);
+});

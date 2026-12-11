@@ -257,3 +257,58 @@ test('first login after a remote reset does not claim unowned guest records',asy
  await s.selectStateScope(null);
  assert.equal((await s.readState()).entries[0].title,'unclaimed-guest');
 });
+
+
+test('#238 account link freezes the exact local source, including older legacy writers',async()=>{
+ const mock=browserDatabase();globalThis.indexedDB=mock;
+ const s=await import('../storage.js?sync-link-test');
+ const profile='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ await s.selectStateScope(accountA);
+ const before=await s.updateState(value=>value.entries.push(entry('preserved')));
+ const status={profileId:profile,generation:0,revision:0};
+ assert.equal(await s.readAccountSyncLink(accountA),null);
+ await assert.rejects(()=>s.confirmAccountSyncLink(accountA,status,before.revision,false),/не подтверждено/);
+ await assert.rejects(()=>s.confirmAccountSyncLink(accountA,status,before.revision+1,true),/изменились/);
+ assert.equal(await s.readAccountSyncLink(accountA),null);
+ const link=await s.confirmAccountSyncLink(accountA,status,before.revision,true);
+ assert.equal(link.profileId,profile);
+ assert.equal(mock.table.get('encrypted-cutover-fence-v1:account-state-v2:'+accountA).format,'account-sync-linked-v1');
+ assert.deepEqual(await s.readState(),before);
+ await assert.rejects(()=>s.updateState(value=>value.entries.push(entry('blocked'))),/заблокирована/);
+ await s.selectStateScope(accountA);
+ assert.deepEqual(await s.readState(),before);
+ assert.deepEqual(await s.readAccountSyncLink(accountA),link);
+ await s.selectStateScope(accountB);
+ assert.equal(await s.readAccountSyncLink(accountB),null);
+ await s.updateState(value=>value.entries.push(entry('other')));
+ await s.selectStateScope(null);
+ await s.updateState(value=>value.entries.push(entry('guest')));
+ await s.selectStateScope(accountA);
+ assert.deepEqual(await s.readState(),before);
+ const reset={profileId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',generation:1,revision:0};
+ await s.beginConfirmedLocalAccountReset(accountA,reset);
+ await s.finishConfirmedLocalAccountReset(accountA,reset);
+ await s.selectStateScope(accountA);
+ assert.equal(await s.readAccountSyncLink(accountA),null);
+ assert.equal((await s.readState()).entries.length,0);
+ await s.selectStateScope(accountB);
+ assert.equal((await s.readState()).entries[0].title,'other');
+ await s.selectStateScope(null);
+ assert.equal((await s.readState()).entries[0].title,'guest');
+});
+
+test('#238 link refuses a pending payment and an unrelated encrypted cutover fence',async()=>{
+ const mock=browserDatabase();globalThis.indexedDB=mock;
+ const s=await import('../storage.js?sync-link-fences');
+ await s.selectStateScope(accountA);
+ const before=await s.readState();
+ const status={profileId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',generation:0,revision:0};
+ const pending='online-payment-pending-v1:'+accountA;
+ mock.table.set(pending,{synthetic:true});
+ await assert.rejects(()=>s.confirmAccountSyncLink(accountA,status,before.revision,true),/сверку/);
+ mock.table.delete(pending);
+ const key='encrypted-cutover-fence-v1:account-state-v2:'+accountA;
+ mock.table.set(key,{format:'existing-cutover'});
+ await assert.rejects(()=>s.confirmAccountSyncLink(accountA,status,before.revision,true),/заблокирована/);
+ assert.deepEqual(mock.table.get(key),{format:'existing-cutover'});
+});

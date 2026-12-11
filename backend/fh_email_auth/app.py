@@ -365,7 +365,11 @@ def create_app(
                 **({"finance_reset_v1":True} if user and finance_engine is not None
                    and enable_account_reset_candidate else {}),
                 **({"finance_owner_import_v1":True} if user and enable_owner_import_candidate
-                   and hmac.compare_digest(user["id"], finance_sync_allowed_actor) else {})}
+                   and hmac.compare_digest(user["id"], finance_sync_allowed_actor) else {}),
+                **({"finance_planner_link_v1":True} if user and finance_engine is not None
+                   and enable_account_v2_candidate and enable_account_reset_candidate and (
+                       finance_sync_test_allow_all or (finance_sync_allowed_actor is not None
+                           and hmac.compare_digest(user["id"], finance_sync_allowed_actor))) else {})}
 
     @app.post("/api/auth/email/logout-others")
     def logout_others(request:Request):
