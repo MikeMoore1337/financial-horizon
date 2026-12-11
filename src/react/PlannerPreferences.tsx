@@ -19,11 +19,14 @@ type Command = {
   expected_entity_revisions: Record<string, number>;
   payload: Record<string, unknown>;
 };
+import type { ArchivedPaymentSource } from './PlannerPaymentMethods';
+
 export type ArchivedPlannerPreferences = {
   actor: string;
   profileId: string;
   categories: unknown;
   paymentReminders: unknown;
+  paymentSources?: readonly ArchivedPaymentSource[];
 };
 
 type Props = {

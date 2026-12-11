@@ -15,8 +15,8 @@ MAX_CLOUD_PAYMENT_BYTES = 24_000
 MAX_PROFILE_PAYMENT_BYTES = 256_000
 _TYPES = {"payment_url", "sbp_link", "requisites", "instructions", "qr_image"}
 _SECRET = re.compile(
-    r"\b(?:password|passphrase|cvv|cvc|pin|otp|secret|token|access[_-]?token|api[_-]?key|authorization)\b"
-    r"|парол[ьяеи]|секрет|токен|пин.код", re.IGNORECASE | re.ASCII
+    r"(?a:\b(?:password|passphrase|cvv|cvc|pin|otp|secret|token|access[_-]?token|api[_-]?key|authorization)\b)"
+    r"|парол[ьяеи]|секрет|токен|пин.код", re.IGNORECASE
 )
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _URL = re.compile(r"^https://[a-z0-9.-]+(?::[0-9]{1,5})?(?:[/?#]|$)", re.IGNORECASE | re.ASCII)
@@ -51,13 +51,13 @@ def _qr(value):
 
 
 def _url(value):
-    if not _URL.match(value) or "\\" in value or any(char.isspace() for char in value):
+    if not _URL.match(value) or "\\" in value or _CONTROL.search(value) or any(char.isspace() for char in value):
         _invalid()
     try:
         parsed = urlsplit(value)
         host = parsed.hostname or ""
         if (parsed.scheme.lower() != "https" or parsed.username or parsed.password
-                or "." not in host or not re.search(r"[a-z]", host, re.ASCII)
+                or not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*\.?", host, re.ASCII)
                 or re.match(r"^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.)", host)
                 or (parsed.port is not None and not 1 <= parsed.port <= 65535)
                 or any(_SECRET.search(key) for key, _ in parse_qsl(parsed.query, keep_blank_values=True))):

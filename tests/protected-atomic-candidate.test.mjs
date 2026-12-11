@@ -3513,3 +3513,41 @@ test('#238 planner preference queue rejects stale catalogue and mismatched recei
  assert.equal(after.outbox.length,0);
  session.logout();
 });
+
+test('#238 payment metadata requires exact receipt and preserves the money facts',async()=>{
+ mount();
+ await createAtomicEncryptedCandidate(USER_A,PASS,{...clone(SOURCE),outbox:[],conflicts:[]});
+ const session=await unlock(USER_A),identity=cloudAuth(session),pages=cloudPages();
+ const id=NEW_ACCOUNT_ID;
+ const data={title:'Synthetic monthly expense',direction:'expense',amount_minor:1200,
+  starts_on:'2026-11-12',timezone:'UTC',recurrence_unit:'month',recurrence_every:1,
+  category:'Housing',deleted_at:null};
+ pages[0].body.entities.push({id,kind:'obligation',entity_revision:1,data});
+ await initializeEncryptedCloudCacheCandidate({scope:USER_A,session,identity,pages,expectedEpoch:0,
+  confirmedAccountCacheInitialization:true,plannerCommandsV1:true});
+ const payment_methods=[{id:'m1',type:'instructions',label:'Synthetic instructions',primary:true,value:'Synthetic reference'}];
+ const command={schema_version:2,client_mutation_id:PENDING_ID,base_revision:0,
+  action:'planner.obligation.payment_methods',expected_entity_revisions:{[id]:1},payload:{id,payment_methods}};
+ const args={scope:USER_A,session,identity,ifMatch:CLOUD_ETAG,expectedEpoch:1};
+ assert.equal((await enqueueEncryptedFinanceCommandCandidate({...args,command})).status,'QUEUED_ENCRYPTED');
+ const before=await readAtomicEncryptedCandidate(USER_A,session);
+ const event={revision:1,ordinal:0,kind:'upsert',entity_id:id,entity_revision:2,
+  payload:{entity:{id,kind:'obligation',entity_revision:2,data:{...data,payment_methods}}}};
+ for(const alter of [
+  e=>{e.payload.entity.data.amount_minor++;},
+  e=>{delete e.payload.entity.data.payment_methods;},
+  e=>{e.payload.entity.data.payment_methods[0].value='Different reference';},
+ ]){
+  const wrong=structuredClone(event);alter(wrong);
+  await assert.rejects(()=>persistAuthenticatedFinanceReceiptCandidate({scope:USER_A,session,identity,
+   expectedEpoch:2,...confirmedReceiptData(wrong)}));
+  assert.deepEqual(await readAtomicEncryptedCandidate(USER_A,session),before);
+ }
+ const result=await persistAuthenticatedFinanceReceiptCandidate({scope:USER_A,session,identity,
+  expectedEpoch:2,...confirmedReceiptData(event)});
+ assert.equal(result.status,'DURABLY_CONFIRMED');
+ const after=await readAtomicEncryptedCandidate(USER_A,session);
+ assert.equal(after.outbox.length,0);
+ assert.deepEqual(after.snapshot.cloudFinance.entities.find(x=>x.id===id),event.payload.entity);
+ session.logout();
+});

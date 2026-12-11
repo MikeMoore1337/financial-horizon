@@ -15,14 +15,13 @@ export function validateCloudPaymentMethods(methods) {
     if (Object.keys(method).length !== keys.length || !keys.every(key=>Object.hasOwn(method,key)) ||
         typeof method[field] !== 'string' || typeof method.id !== 'string' ||
         /[\u0000-\u001f\u007f]/.test(method.id) || typeof method.label !== 'string' ||
-        /[\u0000-\u001f\u007f]/.test(method.label)) fail();
+        /[\u0000-\u001f\u007f]/.test(method.label) || method[field].includes('\0')) fail();
     if (urlTypes.has(method.type)) {
       const parsed = safePaymentUrl(method.value);
       // Use ordinary DNS names; keep the server and browser interpretation aligned.
       if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?(?:[/?#]|$)/i.test(method.value) ||
-          !/[a-z]/i.test(parsed.hostname) ||
-          !/^[a-z0-9.-]+$/i.test(parsed.hostname) ||
-          method.value.includes('\\')) fail();
+          !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*\.?$/i.test(parsed.hostname) ||
+          new URL(method.value).port === '0' || method.value.includes('\\')) fail();
     }
   }
   validatePaymentMethods(methods,{strict:true});

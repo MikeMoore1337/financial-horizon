@@ -178,7 +178,9 @@ function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false,a
  // Only the verified, unchanged archive of this profile can supply a draft.
  const archivedPreferences=linkedAccountReady()&&state?.revision===accountSyncLink.sourceRevision
   ?{actor:activeUserId,profileId:accountSyncLink.profileId,categories:[...state.categories],
-    paymentReminders:state.settings?.paymentReminders}:undefined;
+    paymentReminders:state.settings?.paymentReminders,
+    paymentSources:state.entries.filter(entry=>entry.paymentMethods?.length)
+     .map(entry=>({id:entry.id,title:entry.title,date:entry.date,methods:structuredClone(entry.paymentMethods)}))}:undefined;
  backgroundSyncRoot.setBudgetMode(budgetMode===true,goalMode===true,cashflowMode===true,analyticsMode===true,plannerMode,Boolean(accountSyncLink),archivedPreferences);
  $('#main').style.display='none';backgroundSyncHost.style.display='';
  offlineSyncView=true;syncStorageContext();syncAccountControls();

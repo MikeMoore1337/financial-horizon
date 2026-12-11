@@ -2528,6 +2528,14 @@ export function OfflineSyncAccounts({
               profileId={state.cloud.profileId}
               entities={state.cloud.entities}
               currentDate={localCalendarDate(new Date())}
+              archivedPaymentSources={
+                linkedAccount &&
+                !offlineOnly &&
+                archivedPreferences?.actor === actor &&
+                archivedPreferences.profileId === state.cloud.profileId
+                  ? archivedPreferences.paymentSources
+                  : undefined
+              }
               onlyKind={
                 plannerMode === 'loans'
                   ? 'loan'

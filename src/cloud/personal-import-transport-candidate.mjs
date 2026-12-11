@@ -415,6 +415,11 @@ async function verifyCommittedPlannerMerge(prepared,committed,fetchImpl,origin,s
       const same=entity=>{
         if(entity?.kind!==serverKind[kind]||!entity.data)return false;
         const actual={...entity.data};
+        // Explicit linking preserves the existing account payment metadata.
+        // The separate, reviewed archive editor transfers methods, never the
+        // financial merge or a title-based match. The full before/after
+        // comparison above still proves the existing record was unchanged.
+        if(kind==='entries'&&choice.decision==='link')delete actual.payment_methods;
         if(Object.hasOwn(actual,'deleted_at')&&actual.deleted_at!=null){
           const date=Date.parse(actual.deleted_at);
           if(!Number.isFinite(date))return false;

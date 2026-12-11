@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { formatRubMinor, parseRubMinor } from './accounts-view-model';
 import { parseSchedule } from '../../schedule.js';
 import { readPlannerPreferences } from '../domain/planner/preferences.mjs';
+import { PlannerPaymentMethods, type ArchivedPaymentSource } from './PlannerPaymentMethods';
 
 type Entity = { id: string; kind: string; entity_revision: number; data: unknown };
 type Command = {
@@ -28,6 +29,7 @@ type Props = {
   entities: readonly Entity[];
   currentDate: string;
   onlyKind?: Kind;
+  archivedPaymentSources?: readonly ArchivedPaymentSource[];
   writable: boolean;
   onCommand: (command: Command) => Promise<void>;
 };
@@ -254,6 +256,21 @@ export function PlannerRecords(props: Props) {
                   {archived ? 'Восстановить запись' : 'Архивировать запись'}
                 </button>
               </div>
+              {kind === 'obligation' &&
+                !archived &&
+                data.direction === 'expense' &&
+                ['month', 'year'].includes(str(data.recurrence_unit)) && (
+                  <PlannerPaymentMethods
+                    profileId={profileId}
+                    revision={revision}
+                    id={entity.id}
+                    entityRevision={entity.entity_revision}
+                    data={data}
+                    writable={writable && !busy && !editor}
+                    archivedSources={props.archivedPaymentSources}
+                    onCommand={onCommand}
+                  />
+                )}
             </article>
           );
         })}

@@ -1434,6 +1434,7 @@ function verifyObligationReceipt(command, changes, entities, previouslyApplied) 
   const p = command.payload, change = changes[0], entity = change?.payload?.entity, data = entity?.data;
   if (!Array.isArray(entities) || changes.length !== 1 || change?.kind !== 'upsert' ||
       !consistentEvent(change) || entity.kind !== 'obligation' || entity.entity_revision !== 1 ||
+      Object.hasOwn(data||{},'payment_methods') ||
       data?.title !== p.title.trim() || data.direction !== p.direction ||
       data.amount_minor !== p.amount_minor || data.starts_on !== p.starts_on ||
       data.timezone !== p.timezone || data.recurrence_unit !== p.recurrence_unit ||
