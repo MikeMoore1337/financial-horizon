@@ -391,6 +391,17 @@ test('#238 planner settings converge across two browsers and disappear after res
   await loginViaUi(second,actor.email);
   const profile=await bootstrap(context);
   expect(await bootstrap(other)).toBe(profile);
+  const key='account-state-v2:'+actor.id;
+  await page.goto('/?fh_reserves_e2e=1');
+  await expect(page.getByRole('region',{name:'Подключение бюджета'})).toBeVisible();
+  await view(page,'settings');
+  for(const name of ['Synthetic FH238 household','Synthetic FH238 travel']){
+   const categoryForm=page.locator('#category-form');
+   await categoryForm.getByLabel('Новая категория').fill(name);
+   await categoryForm.getByRole('button',{name:'Добавить',exact:true}).click();
+   await expect.poll(async()=> (await scopedState(page,key)).categories).toContain(name);
+  }
+  const archived=await scopedState(page,key);
   const open=async target=>{
    await target.goto('/?fh_reserves_e2e=1');
    await view(target,'settings');
@@ -409,14 +420,20 @@ test('#238 planner settings converge across two browsers and disappear after res
   await open(second);
   const first=page.getByRole('region',{name:'Настройки бюджета аккаунта'});
   const remote=second.getByRole('region',{name:'Настройки бюджета аккаунта'});
-  await first.getByRole('button',{name:'Изменить настройки бюджета'}).click();
+  const prepare=first.getByRole('button',{name:'Подготовить настройки из архива'});
+  await prepare.click();
   const form=first.getByRole('form',{name:'Редактор настроек бюджета'});
-  await form.getByLabel('Категории (по одной на строку)').fill('Synthetic FH238 household\nSynthetic FH238 travel');
+  await expect(form.getByLabel('Категории (по одной на строку)')).toHaveValue(archived.categories.join('\n'));
+  expect((await snapshot(context)).body.entities).toEqual([]);
+  await form.getByRole('button',{name:'Отмена',exact:true}).click();
+  expect(await scopedState(page,key)).toEqual(archived);
+  await prepare.click();
+  await expect(form.getByLabel('Категории (по одной на строку)')).toHaveValue(archived.categories.join('\n'));
   await form.getByLabel('Включить напоминания об оплате').uncheck();
   await form.getByRole('button',{name:'Сохранить настройки в очередь'}).click();
   await expect(first.getByText(/Напоминания: выключены/)).toBeVisible({timeout:30000});
   await second.getByRole('button',{name:'Синхронизировать',exact:true}).click();
-  await expect(remote.getByText('Synthetic FH238 household, Synthetic FH238 travel')).toBeVisible();
+  await expect(remote.getByText(archived.categories.join(', '),{exact:true})).toBeVisible();
   await expect(remote.getByText(/Напоминания: выключены/)).toBeVisible();
   await remote.getByRole('button',{name:'Изменить настройки бюджета'}).click();
   const secondForm=remote.getByRole('form',{name:'Редактор настроек бюджета'});
@@ -430,8 +447,9 @@ test('#238 planner settings converge across two browsers and disappear after res
   const current=(await snapshot(context)).body;
   expect(current.entities).toHaveLength(1);
   expect(current.entities[0]).toMatchObject({kind:'planner_preferences',entity_revision:2,
-    data:{categories:['Synthetic FH238 household','Synthetic FH238 travel'],
+    data:{categories:archived.categories,
       payment_reminders:{enabled:true,daysBefore:[3]}}});
+  expect(await scopedState(page,key)).toEqual(archived);
   await view(page,'settings');
   await page.getByRole('button',{name:'Сбросить данные аккаунта'}).click();
   await page.locator('#confirmation-phrase').fill('СБРОСИТЬ');

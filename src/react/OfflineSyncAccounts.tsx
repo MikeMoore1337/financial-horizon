@@ -21,7 +21,7 @@ import { AnalyticsWorkspace } from './analytics/AnalyticsWorkspace';
 import { localCalendarDate } from '../domain/cashflow/in-app-reminders.ts';
 import { ServerLoanComparison } from './ServerLoanComparison';
 import { PlannerRecords } from './PlannerRecords';
-import { PlannerPreferences } from './PlannerPreferences';
+import { PlannerPreferences, type ArchivedPlannerPreferences } from './PlannerPreferences';
 
 type Command = {
   schema_version: number;
@@ -190,6 +190,7 @@ export function OfflineSyncAccounts({
   allowOfflineAnalytics = false,
   plannerMode = null,
   linkedAccount = false,
+  archivedPreferences,
 }: {
   actor: string;
   onBack: () => void;
@@ -205,6 +206,7 @@ export function OfflineSyncAccounts({
   allowOfflineAnalytics?: boolean;
   plannerMode?: 'obligations' | 'loans' | null;
   linkedAccount?: boolean;
+  archivedPreferences?: ArchivedPlannerPreferences;
 }) {
   const controller = useRef<FinanceSyncController | null>(null);
   const mounted = useRef(true);
@@ -2514,6 +2516,7 @@ export function OfflineSyncAccounts({
               revision={state.cloud.revision}
               entities={state.cloud.entities}
               currentDate={localCalendarDate(new Date())}
+              archivedPreferences={linkedAccount && !offlineOnly ? archivedPreferences : undefined}
               writable={!busy && state.status !== 'CONFLICT' && state.outbox.length === 0}
               onCommand={enqueue}
             />

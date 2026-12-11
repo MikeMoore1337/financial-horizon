@@ -1,6 +1,7 @@
 import { useState, useRef, type FormEvent } from 'react';
 import { getReminderMonthEvents } from '../../finance.js';
 import {
+  type PlannerPreferencesData,
   readPlannerPreferences,
   validatePlannerPreferences,
 } from '../domain/planner/preferences.mjs';
@@ -18,12 +19,20 @@ type Command = {
   expected_entity_revisions: Record<string, number>;
   payload: Record<string, unknown>;
 };
+export type ArchivedPlannerPreferences = {
+  actor: string;
+  profileId: string;
+  categories: unknown;
+  paymentReminders: unknown;
+};
+
 type Props = {
   actor: string;
   profileId: string;
   revision: number;
   entities: readonly Entity[];
   currentDate: string;
+  archivedPreferences?: ArchivedPlannerPreferences;
   writable: boolean;
   onCommand: (command: Command) => Promise<void>;
 };
@@ -37,32 +46,67 @@ type Edit = {
   days: number[];
 };
 
+function prepareArchiveDraft(
+  archive: ArchivedPlannerPreferences | undefined,
+  actor: string,
+  profileId: string,
+  current: PlannerPreferencesData,
+): PlannerPreferencesData | null {
+  if (!archive || archive.actor !== actor || archive.profileId !== profileId) return null;
+  try {
+    const settings = readReminderSettings(archive.paymentReminders);
+    const local = validatePlannerPreferences({
+      categories: archive.categories,
+      payment_reminders: { enabled: settings.enabled, daysBefore: [...settings.daysBefore] },
+    });
+    const categories = [...current.categories];
+    const seen = new Set(categories.map((name) => name.toLowerCase()));
+    for (const name of local.categories) {
+      if (!seen.has(name.toLowerCase())) {
+        categories.push(name);
+        seen.add(name.toLowerCase());
+      }
+    }
+    return { categories, payment_reminders: local.payment_reminders };
+  } catch {
+    return null;
+  }
+}
+
 export function PlannerPreferences({
   actor,
   profileId,
   revision,
   entities,
   currentDate,
+  archivedPreferences,
   writable,
   onCommand,
 }: Props) {
   const confirmed = readPlannerPreferences(entities);
+  const archiveDraft = prepareArchiveDraft(archivedPreferences, actor, profileId, confirmed.data);
+  const archiveDiffers =
+    archiveDraft &&
+    (archiveDraft.categories.length !== confirmed.data.categories.length ||
+      archiveDraft.payment_reminders.enabled !== confirmed.data.payment_reminders.enabled ||
+      archiveDraft.payment_reminders.daysBefore.join(',') !==
+        confirmed.data.payment_reminders.daysBefore.join(','));
   const [edit, setEdit] = useState<Edit | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const sending = useRef(false);
   const stale = Boolean(edit && (edit.revision !== revision || edit.profileId !== profileId));
 
-  function open() {
+  function open(data = confirmed.data) {
     setError('');
     setEdit({
       profileId,
       revision,
       id: confirmed.entity?.id ?? crypto.randomUUID(),
       version: confirmed.entity?.entity_revision ?? 0,
-      categories: confirmed.data.categories.join('\n'),
-      enabled: confirmed.data.payment_reminders.enabled,
-      days: [...confirmed.data.payment_reminders.daysBefore],
+      categories: data.categories.join('\n'),
+      enabled: data.payment_reminders.enabled,
+      days: [...data.payment_reminders.daysBefore],
     });
   }
 
@@ -148,9 +192,35 @@ export function PlannerPreferences({
         <p role="status">Не удалось рассчитать напоминания.</p>
       )}
       {!edit ? (
-        <button type="button" className="button-secondary" disabled={!writable} onClick={open}>
-          Изменить настройки бюджета
-        </button>
+        <>
+          <div className="setting-actions">
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={!writable}
+              onClick={() => open()}
+            >
+              Изменить настройки бюджета
+            </button>
+            {archiveDraft && archiveDiffers && (
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={!writable}
+                onClick={() => open(archiveDraft)}
+              >
+                Подготовить настройки из архива
+              </button>
+            )}
+          </div>
+          {archiveDraft && archiveDiffers && (
+            <p className="small-hint">
+              Категории аккаунта сохранятся, к ним будут добавлены категории из архива. Настройки
+              напоминаний из архива можно проверить и изменить в редакторе. До сохранения ничего не
+              отправляется.
+            </p>
+          )}
+        </>
       ) : (
         <form aria-label="Редактор настроек бюджета" onSubmit={(event) => void save(event)}>
           <label className="field">
