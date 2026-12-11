@@ -148,3 +148,78 @@ def test_planner_crud_scoped_cas_idempotency_and_no_cash_postings(env):
                        paid.json()["revision"], {ident: entry["entity_revision"]})
     assert send(first, paid, invalid).status_code == 409
     assert snapshot().json()["entities"] == paid.json()["entities"]
+
+
+def test_planner_preferences_cas_scope_and_reset(env):
+    owner, token = env["first"]
+    other, other_token = env["new_user"]()
+    config = Settings(True, ORIGIN, env["store"].path, "r" * 48,
+                      "synthetic-turnstile", "synthetic-site", "smtp.invalid", 465,
+                      "synthetic-user", "synthetic-password", "noreply@example.invalid", True)
+    app = create_app(config=config, store=env["store"], finance_engine=env["engine"],
+                     finance_profile_namespace=NAMESPACE, enable_account_v2_candidate=True,
+                     enable_account_reset_candidate=True, finance_sync_allowed_actor=owner)
+
+    def signed_in(actor, secret):
+        client = TestClient(app, base_url=ORIGIN, raise_server_exceptions=False)
+        client.cookies.set(COOKIE, secret, domain="127.0.0.1", path="/api/auth")
+        boot = client.post("/api/auth/email/finance/session", headers={
+            "Origin": ORIGIN, "X-FH-Expected-Actor": actor}, json={})
+        assert boot.status_code == 200
+        return client, boot.json()["profile_id"]
+
+    a, profile = signed_in(owner, token)
+    b, _ = signed_in(owner, token)
+    foreign, foreign_profile = signed_in(other, other_token)
+    def state(client=a):
+        response = client.get("/api/finance/v1/state")
+        assert response.status_code == 200
+        return response
+
+    def send(client, base, command, expected_profile=profile):
+        return client.post("/api/finance/v2/commands", json=command, headers={
+            "Origin": ORIGIN, "If-Match": base.headers["etag"],
+            "Idempotency-Key": command["client_mutation_id"], "X-FH-Expected-Profile": expected_profile})
+
+    ident = str(uuid4())
+    payload = {"id": ident, "categories": ["Housing", "Travel"],
+               "payment_reminders": {"enabled": False, "daysBefore": [1, 7]}}
+    base = state()
+    create = envelope("planner.preferences.create", payload, base.json()["revision"])
+    assert send(a, base, create).status_code == 201
+    assert send(b, base, create).status_code == 200
+    current = state(b)
+    entity = current.json()["entities"][0]
+    assert entity == {"id": ident, "kind": "planner_preferences", "entity_revision": 1,
+                      "data": {k: v for k, v in payload.items() if k != "id"}}
+    assert state(foreign).json()["entities"] == []
+    assert send(foreign, state(foreign), envelope("planner.preferences.create", payload, 0),
+                foreign_profile).status_code == 422
+    invalid = envelope("planner.preferences.update", {**payload, "categories": ["A", "a"]},
+                       current.json()["revision"], {ident: 1})
+    assert send(a, current, invalid).status_code == 422
+    update = envelope("planner.preferences.update",
+                      {**payload, "payment_reminders": {"enabled": True, "daysBefore": [3]}},
+                      current.json()["revision"], {ident: 1})
+    assert send(b, current, update).status_code == 201
+    assert send(a, current, envelope("planner.preferences.update", payload,
+                current.json()["revision"], {ident: 1})).status_code == 412
+    after = state()
+    assert after.json()["entities"][0]["data"]["payment_reminders"] == {"enabled": True, "daysBefore": [3]}
+    duplicate = envelope("planner.preferences.create", {**payload, "id": str(uuid4())}, after.json()["revision"])
+    assert send(a, after, duplicate).status_code == 409
+    obligation_id = str(uuid4())
+    create_entry = envelope("planner.obligation.create", {**obligation(obligation_id), "category": "Housing"}, after.json()["revision"])
+    assert send(a, after, create_entry).status_code == 201
+    after = state()
+    remove = envelope("planner.preferences.update", {**payload, "categories": ["Travel"]},
+                      after.json()["revision"], {ident: 2})
+    assert send(a, after, remove).status_code == 409
+    assert state().json() == after.json()
+    reset = a.post("/api/auth/email/finance/reset", headers={
+        "Origin": ORIGIN, "X-FH-Expected-Actor": owner, "X-FH-Expected-Profile": profile,
+        "If-Match": after.headers["etag"], "Idempotency-Key": str(uuid4()),
+    }, json={"profile_id": profile, "revision": after.json()["revision"], "confirmation": "СБРОСИТЬ"})
+    assert reset.status_code == 200, reset.text
+    assert state().json()["entities"] == []
+    assert state(foreign).json()["entities"] == []

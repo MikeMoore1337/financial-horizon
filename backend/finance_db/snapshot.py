@@ -55,6 +55,7 @@ _ENTITY_FIELDS = {
     )),
     "budget_assignments": ("budget_assignment", ("transaction_id", "category_id")),
     "financial_goals": ("goal", ("account_id", "saved_minor", "event_log")),
+    "planner_preferences": ("planner_preferences", ("categories", "payment_reminders")),
 }
 
 
@@ -111,6 +112,10 @@ _ENTITY_QUERIES = {
         "COALESCE((SELECT jsonb_agg(e.event ORDER BY e.ordinal) FROM goal_events e "
         "WHERE e.profile_id=g.profile_id AND e.goal_id=g.id),'[]'::jsonb) AS event_log "
         "FROM financial_goals g WHERE g.profile_id=:p AND g.id>:after ORDER BY g.id LIMIT :n"
+    ),
+    "planner_preferences": text(
+        "SELECT id,entity_revision,categories,payment_reminders "
+        "FROM planner_preferences WHERE profile_id=:p AND id>:after ORDER BY id LIMIT :n"
     ),
 }
 

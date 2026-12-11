@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { formatRubMinor, parseRubMinor } from './accounts-view-model';
 import { parseSchedule } from '../../schedule.js';
+import { readPlannerPreferences } from '../domain/planner/preferences.mjs';
 
 type Entity = { id: string; kind: string; entity_revision: number; data: unknown };
 type Command = {
@@ -51,6 +52,12 @@ const hasHistory = (entities: readonly Entity[], kind: Kind, id: string) =>
 
 export function PlannerRecords(props: Props) {
   const { entities, profileId, revision, currentDate, writable, onCommand, onlyKind } = props;
+  const categoryListId = useId();
+  const preferences = readPlannerPreferences(entities);
+  const categories = [...new Set<string>([
+    ...preferences.data.categories,
+    ...entities.filter((e) => e.kind === 'obligation').map((e) => str(record(e.data).category)),
+  ])].filter(Boolean);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -260,7 +267,17 @@ export function PlannerRecords(props: Props) {
                 <>
                   <label className="field">
                     Категория
-                    <input name="category" maxLength={100} defaultValue={str(d.category)} />
+                    <input
+                      name="category"
+                      list={categoryListId}
+                      maxLength={100}
+                      defaultValue={str(d.category)}
+                    />
+                    <datalist id={categoryListId}>
+                      {categories.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
                   </label>
                   <label className="field">
                     Направление

@@ -141,17 +141,33 @@ export function Settings({
             </p>
             <div className="setting-actions">
               {!accountLinked ? (
-                <button className="button-primary" data-action="connect-account-sync">
-                  Подключить устройство
-                </button>
+                <>
+                  <button className="button-primary" data-action="connect-account-sync">
+                    Подключить устройство
+                  </button>
+                  {showFinanceImport && (
+                    <button className="button-secondary" data-action="cloud-import">
+                      Объединить данные
+                    </button>
+                  )}
+                </>
               ) : (
-                <button
-                  className="button-primary"
-                  data-view="accounts-connected"
-                  disabled={!accountLinkReady}
-                >
-                  Синхронизировать
-                </button>
+                <>
+                  <button
+                    className="button-primary"
+                    data-view="accounts-connected"
+                    disabled={!accountLinkReady}
+                  >
+                    Синхронизировать
+                  </button>
+                  <button
+                    className="button-secondary"
+                    data-view="obligations"
+                    disabled={!accountLinkReady}
+                  >
+                    Категории и напоминания
+                  </button>
+                </>
               )}
             </div>
             {!accountLinked && (

@@ -21,6 +21,7 @@ import { AnalyticsWorkspace } from './analytics/AnalyticsWorkspace';
 import { localCalendarDate } from '../domain/cashflow/in-app-reminders.ts';
 import { ServerLoanComparison } from './ServerLoanComparison';
 import { PlannerRecords } from './PlannerRecords';
+import { PlannerPreferences } from './PlannerPreferences';
 
 type Command = {
   schema_version: number;
@@ -73,6 +74,7 @@ function operationLabel(command: Command, state: SyncState): string {
     typeof value === 'number' && Number.isSafeInteger(value)
       ? formatRubMinor(value)
       : 'сумма недоступна';
+  if (command.action.startsWith('planner.preferences.')) return 'Настройки бюджета';
   if (command.action.startsWith('planner.')) {
     const [, kind, operation] = command.action.split('.');
     const noun = kind === 'loan' ? 'Кредит' : 'Обязательство';
@@ -2504,6 +2506,18 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
+          {state.canPlanner === true && plannerMode !== 'loans' && (
+            <PlannerPreferences
+              key={actor + ':' + state.cloud.profileId}
+              actor={actor}
+              profileId={state.cloud.profileId}
+              revision={state.cloud.revision}
+              entities={state.cloud.entities}
+              currentDate={localCalendarDate(new Date())}
+              writable={!busy && state.status !== 'CONFLICT' && state.outbox.length === 0}
+              onCommand={enqueue}
+            />
+          )}
           {state.canPlanner === true && (
             <PlannerRecords
               key={actor + ':' + state.cloud.profileId}

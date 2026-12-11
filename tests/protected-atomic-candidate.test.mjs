@@ -3485,3 +3485,31 @@ test('#238 planner editing retains original revision and refuses rewrite of paid
   assert.equal((await enqueueEncryptedFinanceCommandCandidate({...args,command})).status,'QUEUED_ENCRYPTED');
   session.logout();
 });
+
+
+test('#238 planner preference queue rejects stale catalogue and mismatched receipt',async()=>{
+ const {session,identity}=await preparedOfflineQueue();
+ const payload={id:NEW_ACCOUNT_ID,categories:['Synthetic category'],payment_reminders:{enabled:false,daysBefore:[1,7]}};
+ const command={schema_version:2,client_mutation_id:PENDING_ID,base_revision:0,
+   action:'planner.preferences.create',expected_entity_revisions:{},payload};
+ const args={scope:USER_A,session,identity,ifMatch:CLOUD_ETAG,expectedEpoch:1};
+ await assert.rejects(()=>enqueueEncryptedFinanceCommandCandidate({...args,command:{
+   ...command,payload:{...payload,categories:['A','a']}}}));
+ await enqueueEncryptedFinanceCommandCandidate({...args,command});
+ const before=await readAtomicEncryptedCandidate(USER_A,session);
+ const {id,...data}=payload;
+ const event={revision:1,ordinal:0,kind:'upsert',entity_id:id,entity_revision:1,
+   payload:{entity:{id,kind:'planner_preferences',entity_revision:1,data}}};
+ const wrong=structuredClone(event);wrong.payload.entity.data.payment_reminders.enabled=true;
+ await assert.rejects(()=>persistAuthenticatedFinanceReceiptCandidate({scope:USER_A,session,
+   identity,expectedEpoch:2,...confirmedReceiptData(wrong)}));
+ assert.deepEqual(await readAtomicEncryptedCandidate(USER_A,session),before);
+ const result=await persistAuthenticatedFinanceReceiptCandidate({scope:USER_A,session,
+   identity,expectedEpoch:2,...confirmedReceiptData(event)});
+ assert.equal(result.status,'DURABLY_CONFIRMED');
+ assert.equal(result.serverBalanceChanged,false);
+ const after=await readAtomicEncryptedCandidate(USER_A,session);
+ assert.deepEqual(after.snapshot.cloudFinance.entities.find(x=>x.kind==='planner_preferences'),event.payload.entity);
+ assert.equal(after.outbox.length,0);
+ session.logout();
+});

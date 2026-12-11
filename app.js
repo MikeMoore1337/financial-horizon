@@ -792,6 +792,7 @@ async function handleAction(button){
  const type=button.dataset.action,id=button.dataset.id;
  if(type==='account-logout'){await logoutEmailAccount();return;}
  if(type==='connect-account-sync'){await connectAccountSync();return;}
+ if(type==='link-after-cloud-import'){$('#cloud-import-dialog').close();await connectAccountSync();return;}
  if(accountSyncLink&&['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans'].includes(type)){
   navigation(['new-loan','pay','edit-loan','open-server-loans'].includes(type)?'loans':'obligations');return;
  }
@@ -1505,9 +1506,15 @@ async function confirmCloudImport(){
     result.bankCounts.operationsLinked+'; проводок '+result.bankCounts.postings+'. ':'')+
    'Сервер вернул точную копию исходных данных. '+
    (result.bankCounts?'Остатки и банковские операции сверены с сервером. ':'')+
-   'Локальная бухгалтерия не удалена. Пока синхронизация не включена, '+
-   'не ведите параллельные изменения на разных устройствах.'+
+   (canLinkAccount()&&!changedDuringTransfer?
+    'Локальная бухгалтерия сохранена. Можно подключить устройство к объединённому бюджету.':
+    'Локальная бухгалтерия не удалена. Пока синхронизация не включена, не ведите параллельные изменения на разных устройствах.')+
    (changedDuringTransfer?' Локальные данные изменились во время переноса: требуется новое сравнение.':'');
+  if(canLinkAccount()&&!changedDuringTransfer&&!prepared.guestSource){
+   const next=document.createElement('button');
+   next.type='button';next.className='button-primary';next.dataset.action='link-after-cloud-import';
+   next.textContent='Подключить к объединённому бюджету';$('#cloud-import-comparison').append(next);
+  }
   toast(changedDuringTransfer?'Перенос выполнен; нужны повторное сравнение и проверка локальных изменений':'Перенос подтверждён сервером, исходные данные сохранены',changedDuringTransfer?'error':'success');
  }catch(error){
   // A network failure AFTER commit is UNKNOWN. Do not retry automatically.

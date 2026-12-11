@@ -167,6 +167,7 @@ export async function refreshEncryptedCloudSnapshot({
         'transaction.record', 'transaction.reverse', 'account.transfer', 'obligation.create',
         'planner.obligation.create','planner.obligation.update','planner.obligation.archive','planner.obligation.restore',
         'planner.loan.create','planner.loan.update','planner.loan.archive','planner.loan.restore','planner.loan.schedule',
+        'planner.preferences.create','planner.preferences.update',
         'settlement.payment.record', 'settlement.payment.void', 'loan.payment.record', 'loan.payment.void',
         'reserve.create', 'reserve.update', 'reserve.allocate', 'reserve.archive',
         'reserve.skip', 'reserve.event.void', 'reserve.cycle.close', 'reserve.cycle.void',

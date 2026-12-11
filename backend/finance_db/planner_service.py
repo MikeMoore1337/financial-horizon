@@ -20,6 +20,7 @@ PLANNER_ACTIONS = frozenset({
     "planner.obligation.create", "planner.obligation.update", "planner.obligation.archive",
     "planner.obligation.restore", "planner.loan.create", "planner.loan.update",
     "planner.loan.archive", "planner.loan.restore", "planner.loan.schedule",
+    "planner.preferences.create", "planner.preferences.update",
 })
 _OBLIGATION = {"title", "direction", "amount_minor", "starts_on", "timezone",
                "recurrence_unit", "recurrence_every", "category"}
@@ -44,6 +45,10 @@ def validate_planner_payload(command):
         raise _reject()
     p = command["payload"]
     kind, operation = action.split(".")[1:]
+    if kind == "preferences":
+        from .planner_preferences import validate_preferences_command
+        validate_preferences_command(command)
+        return
     fields = {"id"}
     if operation in ("create", "update"):
         fields |= _OBLIGATION if kind == "obligation" else _LOAN
@@ -127,6 +132,9 @@ def _entity(session, profile, ident, kind):
 def apply_planner_candidate(session, scope, command, versions):
     validate_planner_payload(command)
     kind, operation = command["action"].split(".")[1:]
+    if kind == "preferences":
+        from .planner_preferences import apply_preferences_command
+        return apply_preferences_command(session, scope, command, versions)
     payload = command["payload"]
     target = _uuid(payload["id"])
     p = scope.profile_id

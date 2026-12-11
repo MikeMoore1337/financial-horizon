@@ -293,6 +293,7 @@ def _reject_budget_id_collision(session: Session, profile_id: UUID,
           UNION ALL SELECT id FROM budget_categories WHERE profile_id=:p AND id=ANY(CAST(:ids AS uuid[]))
           UNION ALL SELECT id FROM budget_rules WHERE profile_id=:p AND id=ANY(CAST(:ids AS uuid[]))
           UNION ALL SELECT id FROM budget_assignments WHERE profile_id=:p AND id=ANY(CAST(:ids AS uuid[]))
+          UNION ALL SELECT id FROM planner_preferences WHERE profile_id=:p AND id=ANY(CAST(:ids AS uuid[]))
         ) AS occupied LIMIT 1
     """), {"p": profile_id, "ids": "{" + ",".join(targets) + "}"}).first():
         raise FinanceCommandError("semantic_conflict", "Идентификатор уже используется", 409)
@@ -1846,7 +1847,7 @@ def _apply(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
     # A single profile revision may contain multiple logically coupled changes
     # (payment fact + signed ledger transaction). Never paginate half a revision.
     changes = [(change_kind, target, affected_revision, change_payload), *extra_changes]
-    if not action.startswith(("budget.", "goal.")):
+    if not action.startswith(("budget.", "goal.", "planner.preferences.")):
         _reject_budget_id_collision(session, p, (change[1] for change in changes))
     for ordinal, (kind, entity_id, entity_revision, event_payload) in enumerate(changes):
         audit_payload = {**event_payload, "_entity_revision": entity_revision}

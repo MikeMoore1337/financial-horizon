@@ -59,6 +59,16 @@ def profile_fk():
     return ForeignKeyConstraint(["profile_id"], ["finance.finance_profiles.id"], ondelete="RESTRICT")
 
 
+class PlannerPreferences(ProfileEntity, Revisable, Base):
+    __tablename__ = "planner_preferences"
+    __table_args__ = (
+        ForeignKeyConstraint(["profile_id"], ["finance.finance_profiles.id"], ondelete="CASCADE"),
+        UniqueConstraint("profile_id"),
+    )
+    categories: Mapped[list[str]] = mapped_column(JSONB)
+    payment_reminders: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
 class Account(ProfileEntity, Revisable, Base):
     __tablename__ = "accounts"
     __table_args__ = (profile_fk(),)

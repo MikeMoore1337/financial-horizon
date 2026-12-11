@@ -18,7 +18,7 @@ const STRONG_ETAG = /^"[^"\r\n]{1,254}"$/;
 const USER = /^[a-f0-9]{32}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const COUNT_KINDS = ['entries','loans','settlements','loanPayments'];
-const PRESERVED_KINDS = ['budget_category', 'budget_rule', 'budget_assignment', 'goal'];
+const PRESERVED_KINDS = ['budget_category', 'budget_rule', 'budget_assignment', 'goal','planner_preferences'];
 const SERVER_KINDS = [...['account', 'obligation', 'loan', 'reserve', 'transaction', 'settlement', 'loan_payment'], ...PRESERVED_KINDS];
 
 function matchingCounts(actual, expected) {

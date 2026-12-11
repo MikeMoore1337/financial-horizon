@@ -13,6 +13,7 @@ import {
 import {applyFinanceDeltaCandidate, decodeBudgetEntity, decodeBudgetEntities} from './verified-delta-candidate.mjs';
 
 import {validateGoalCommandPayload,verifyGoalDependencies,verifyGoalReceiptCandidate} from '../domain/goals/goal-command-candidate.mjs';
+import {validatePlannerPreferences,readPlannerPreferences} from '../domain/planner/preferences.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SCOPE = /^account:[a-f0-9]{32}$/;
@@ -23,6 +24,8 @@ const MAX_QUEUE = 1000;
 const PLANNER_OBLIGATION_FIELDS = ['title','direction','amount_minor','starts_on','timezone','recurrence_unit','recurrence_every','category'];
 const PLANNER_LOAN_FIELDS = ['title','opening_minor','payment_minor','apr_basis_points','term_months','due_day','as_of_date'];
 const ACTION_FIELDS = Object.freeze({
+  'planner.preferences.create': ['id','categories','payment_reminders'],
+  'planner.preferences.update': ['id','categories','payment_reminders'],
   'planner.obligation.create': ['id', ...PLANNER_OBLIGATION_FIELDS],
   'planner.obligation.update': ['id', ...PLANNER_OBLIGATION_FIELDS],
   'planner.obligation.archive': ['id'],
@@ -964,6 +967,7 @@ function validatePlannerCommand(dto) {
   const p = dto.payload, keys = Object.keys(dto.expected_entity_revisions);
   if (!UUID.test(p.id) || keys.length !== (operation === 'create' ? 0 : 1) ||
       (operation !== 'create' && keys[0] !== p.id)) hold('Не указана исходная ревизия записи');
+  if (kind === 'preferences') { const {id,...data}=p; validatePlannerPreferences(data); return; }
   if (operation === 'create' || operation === 'update') validatePlannerFields(kind,p);
   if (operation === 'schedule') validatePlannerSchedule(p.imported_schedule);
 }
@@ -971,6 +975,19 @@ function verifyPlannerDependencies(command, entities) {
   if (!command.action.startsWith('planner.')) return;
   const [,kind,operation] = command.action.split('.');
   const p = command.payload, found = entities.filter(e=>e.id===p.id);
+  if (kind==='preferences') {
+    const current=readPlannerPreferences(entities);
+    if (operation==='create') {
+      if (current.entity||found.length) hold('Настройки уже существуют');
+    } else {
+      if (!current.entity||current.entity.id!==p.id||
+          current.entity.entity_revision!==command.expected_entity_revisions[p.id]) hold('Настройки изменились');
+      const removed=current.data.categories.filter(x=>!p.categories.includes(x));
+      if (entities.some(e=>e.kind==='obligation'&&removed.includes(e.data.category)))
+        hold('Сначала замените используемую категорию в записях');
+    }
+    return;
+  }
   if (operation === 'create') {
     if (found.length) hold('Идентификатор записи уже используется');
     return;
@@ -1000,6 +1017,19 @@ function verifyPlannerReceipt(command, changes, entities, previouslyApplied) {
   const [,kind,operation] = command.action.split('.');
   const p = command.payload, change=changes[0], e=change?.payload?.entity;
   const creating=operation==='create', revision=creating?1:command.expected_entity_revisions[p.id]+1;
+  if(kind==='preferences'){
+    if(changes.length!==1||change?.kind!=='upsert'||!consistentEvent(change)||
+       e.kind!=='planner_preferences'||e.id!==p.id||e.entity_revision!==revision)hold('Не подтверждены настройки');
+    keysExactly(change.payload,['entity']);
+    const {id,...data}=p;
+    if(canonical(validatePlannerPreferences(e.data))!==canonical(data))hold('Настройки не соответствуют команде');
+    const prior=readPlannerPreferences(entities).entity;
+    if(previouslyApplied){
+      if(!prior||prior.id!==e.id||prior.entity_revision<revision||
+        (prior.entity_revision===revision&&canonical(prior)!==canonical(e)))hold('Настройки отсутствуют в снимке');
+    }else verifyPlannerDependencies(command,entities);
+    return;
+  }
   if (changes.length !== 1 || change?.kind !== 'upsert' || !consistentEvent(change) ||
       e.kind !== kind || e.id !== p.id || e.entity_revision !== revision) hold('Не подтверждено изменение планировщика');
   keysExactly(change.payload,['entity']);
@@ -1965,6 +1995,7 @@ export async function persistSnapshotVerifiedFinanceReceiptCandidate({
         'transaction.record', 'transaction.reverse', 'account.transfer', 'obligation.create',
         'planner.obligation.create','planner.obligation.update','planner.obligation.archive','planner.obligation.restore',
         'planner.loan.create','planner.loan.update','planner.loan.archive','planner.loan.restore','planner.loan.schedule',
+        'planner.preferences.create','planner.preferences.update',
         'settlement.payment.record', 'settlement.payment.void', 'loan.payment.record', 'loan.payment.void',
         'reserve.create', 'reserve.update', 'reserve.allocate', 'reserve.archive',
         'reserve.skip', 'reserve.event.void', 'reserve.cycle.close', 'reserve.cycle.void',
