@@ -49,6 +49,13 @@ const labels: Record<PaymentMethodType, string> = {
 };
 
 const maxImageBytes = 17_000;
+const valueLimits: Record<PaymentMethodType, number> = {
+  payment_url: 2048,
+  sbp_link: 2048,
+  requisites: 800,
+  instructions: 1200,
+  qr_image: 0,
+};
 
 async function imageData(file: File): Promise<string> {
   if (
@@ -98,12 +105,11 @@ export function PlannerPaymentMethods({
       active.current = false;
     };
   }, []);
-  const stale = Boolean(
-    draft &&
+  const stale =
+    draft !== null &&
     (draft.profileId !== profileId ||
       draft.revision !== revision ||
-      draft.entityRevision !== entityRevision),
-  );
+      draft.entityRevision !== entityRevision);
   const archiveOptions = archivedSources.flatMap((source) =>
     source.methods.map((method) => ({
       key: JSON.stringify([source.id, method.id]),
@@ -150,6 +156,12 @@ export function PlannerPaymentMethods({
           }
         : current,
     );
+  }
+
+  function selectPrimary(index: number) {
+    if (!draft) return;
+    const methods = draft.methods.map((item, i) => ({ ...item, primary: i === index }));
+    setDraft({ ...draft, methods });
   }
 
   function remove(index: number) {
@@ -269,9 +281,10 @@ export function PlannerPaymentMethods({
       ) : (
         <form aria-label="Редактор способов оплаты" onSubmit={(event) => void save(event)}>
           <p className="small-hint">
-            До шести способов. Общий размер на обязательство до 24 КБ, на аккаунт до 256 КБ.
-            Крупные QR-изображения остаются в локальном архиве. Сохранение способа не означает
-            подтверждение оплаты.
+            До шести способов. Лимит на обязательство - 24 КБ, на аккаунт - 256 КБ.
+          </p>
+          <p className="small-hint">Крупные QR-изображения остаются в локальном архиве.</p>
+          <p className="small-hint">Сохранение способа не означает подтверждение оплаты.
           </p>
           <fieldset disabled={disabled}>
             {draft.methods.map((method, index) => (
@@ -314,13 +327,7 @@ export function PlannerPaymentMethods({
                     Сведения для оплаты
                     <textarea
                       value={method.value ?? ''}
-                      maxLength={
-                        method.type === 'requisites'
-                          ? 800
-                          : method.type === 'instructions'
-                            ? 1200
-                            : 2048
-                      }
+                      maxLength={valueLimits[method.type]}
                       required
                       rows={3}
                       onChange={(event) => change(index, { value: event.target.value })}
@@ -332,12 +339,7 @@ export function PlannerPaymentMethods({
                     type="radio"
                     name={group}
                     checked={method.primary}
-                    onChange={() =>
-                      setDraft({
-                        ...draft,
-                        methods: draft.methods.map((item, i) => ({ ...item, primary: i === index })),
-                      })
-                    }
+                    onChange={() => selectPrimary(index)}
                   />{' '}
                   Основной
                 </label>
