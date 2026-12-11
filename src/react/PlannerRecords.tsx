@@ -63,7 +63,9 @@ export function PlannerRecords(props: Props) {
       active.current = false;
     };
   }, []);
-  const stale = Boolean(editor && (editor.profileId !== profileId || editor.revision !== revision));
+  const changedProfile = editor?.profileId !== profileId;
+  const changedRevision = editor?.revision !== revision;
+  const stale = Boolean(editor && (changedProfile || changedRevision));
 
   function open(kind: Kind, operation: Editor['operation'], entity?: Entity) {
     if (!writable || busy) return;
@@ -162,12 +164,12 @@ export function PlannerRecords(props: Props) {
     editor && editor.operation === 'update' && hasHistory(entities, editor.kind, editor.id),
   );
   const editing = editor?.operation === 'create' || editor?.operation === 'update';
+  const startDate = str(editor?.kind === 'loan' ? d.as_of_date : d.starts_on) || currentDate;
   return (
     <section className="surface" aria-label="Планировщик аккаунта">
       <h2>Планировщик аккаунта</h2>
       <p className="small-hint">
-        Записи из подтверждённой копии. Изменения отправляются через общую очередь, без повторного
-        проведения оплат.
+        Подтверждённые записи аккаунта. Изменения отправляются через очередь без повторных оплат.
       </p>
       <div className="setting-actions">
         <button
@@ -194,11 +196,13 @@ export function PlannerRecords(props: Props) {
           const data = record(entity.data);
           const archived = data.deleted_at !== null;
           const minor = kind === 'loan' ? data.opening_minor : data.amount_minor;
+          const direction = data.direction === 'income' ? 'Доход' : 'Расход';
+          const label = kind === 'loan' ? 'Кредит' : direction;
           return (
             <article key={entity.id} className="surface fh-account-card">
               <h3>{str(data.title)}</h3>
               <p>
-                {kind === 'loan' ? 'Кредит' : data.direction === 'income' ? 'Доход' : 'Расход'} ·{' '}
+                {label} ·{' '}
                 {typeof minor === 'number' && Number.isSafeInteger(minor)
                   ? formatRubMinor(minor)
                   : 'Сумма недоступна'}
@@ -253,7 +257,11 @@ export function PlannerRecords(props: Props) {
                   </label>
                   <label className="field">
                     Направление
-                    <select name="direction" defaultValue={str(d.direction) || 'expense'}>
+                    <select
+                      name="direction"
+                      disabled={history}
+                      defaultValue={str(d.direction) || 'expense'}
+                    >
                       <option value="expense">Расход</option>
                       <option value="income">Доход</option>
                     </select>
@@ -270,7 +278,11 @@ export function PlannerRecords(props: Props) {
                   </label>
                   <label className="field">
                     Повторение
-                    <select name="recurrence" defaultValue={str(d.recurrence_unit) || 'month'}>
+                    <select
+                      name="recurrence"
+                      disabled={history}
+                      defaultValue={str(d.recurrence_unit) || 'month'}
+                    >
                       <option value="none">Один раз</option>
                       <option value="month">Ежемесячно</option>
                       <option value="year">Ежегодно</option>
@@ -354,11 +366,11 @@ export function PlannerRecords(props: Props) {
                   type="date"
                   required
                   readOnly={history}
-                  defaultValue={str(editor.kind === 'loan' ? d.as_of_date : d.starts_on) || currentDate}
+                  defaultValue={startDate}
                 />
               </label>
               {history && (
-                <p className="small-hint">Условия с фактической историей сохраняются без изменений.</p>
+                <p className="small-hint">Условия оплаченных записей не меняются.</p>
               )}
             </>
           )}
@@ -376,12 +388,12 @@ export function PlannerRecords(props: Props) {
           )}
           {(editor.operation === 'archive' || editor.operation === 'restore') && (
             <p>
-              {editor.operation === 'archive' ? 'Архивировать' : 'Восстановить'} «{str(d.title)}»?
+              {editor.operation === 'archive' ? 'Архивировать' : 'Восстановить'} «{str(d.title)}»?{' '}
               История платежей сохраняется.
             </p>
           )}
           {stale && (
-            <p role="alert">Данные изменились на другом устройстве. Откройте редактор повторно.</p>
+            <p role="alert">Данные изменились. Откройте редактор повторно.</p>
           )}
           {error && <p role="alert">{error}</p>}
           <div className="setting-actions">

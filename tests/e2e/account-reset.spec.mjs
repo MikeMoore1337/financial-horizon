@@ -232,6 +232,7 @@ test('#238 encrypted planner CRUD persists offline and converges after reload an
   await page.getByRole('button',{name:'Разблокировать'}).click();
   const region=page.getByRole('region',{name:'Планировщик аккаунта'});
   await expect(region).toBeVisible();
+  await page.evaluate(()=>navigator.serviceWorker.ready);
   await context.setOffline(true);
   await region.getByRole('button',{name:'Новое обязательство'}).click();
   const form=region.getByRole('form',{name:'Редактор планировщика'});
@@ -242,6 +243,7 @@ test('#238 encrypted planner CRUD persists offline and converges after reload an
   await expect(page.getByText('Ожидает отправки',{exact:true})).toBeVisible();
   expect((await snapshot(other)).body.entities).toEqual([]);
   await page.reload();
+  await expect(page.getByText(/Доступна только локальная зашифрованная копия/)).toBeVisible();
   await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH238 planner phrase');
   await page.getByRole('button',{name:'Разблокировать'}).click();
   await expect(page.getByText('Ожидает отправки',{exact:true})).toBeVisible();
@@ -252,5 +254,21 @@ test('#238 encrypted planner CRUD persists offline and converges after reload an
   expect(initial.data.amount_minor).toBe(5000);
   await expect(region.getByRole('heading',{name:'Synthetic FH238 offline planner rent'})).toBeVisible({timeout:30000});
   expect((await snapshot(other)).body.entities).toHaveLength(1);
+  const card=region.locator('article').filter({hasText:'Synthetic FH238 offline planner rent'});
+  await card.getByRole('button',{name:'Изменить запись'}).click();
+  await form.getByLabel('Название записи').fill('Synthetic FH238 edited rent');
+  await form.getByRole('button',{name:'Сохранить в очередь'}).click();
+  const updated=region.locator('article').filter({hasText:'Synthetic FH238 edited rent'});
+  await expect(updated).toBeVisible({timeout:30000});
+  await updated.getByRole('button',{name:'Архивировать запись'}).click();
+  await form.getByRole('button',{name:'Сохранить в очередь'}).click();
+  await expect(updated.getByRole('button',{name:'Восстановить запись'})).toBeVisible({timeout:30000});
+  await updated.getByRole('button',{name:'Восстановить запись'}).click();
+  await form.getByRole('button',{name:'Сохранить в очередь'}).click();
+  await expect(updated.getByRole('button',{name:'Изменить запись'})).toBeVisible({timeout:30000});
+  const final=(await snapshot(other)).body;
+  expect(final.entities).toHaveLength(1);
+  expect(final.entities[0]).toMatchObject({id:initial.id,entity_revision:4,
+    data:{title:'Synthetic FH238 edited rent',deleted_at:null,amount_minor:5000}});
  }finally{await context.setOffline(false);await other.close();}
 });
