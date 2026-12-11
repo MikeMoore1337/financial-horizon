@@ -64,7 +64,8 @@ export function PlannerRecords(props: Props) {
       active.current = false;
     };
   }, []);
-  const changedProfile = editor?.profileId !== profileId || Boolean(onlyKind && editor?.kind !== onlyKind);
+  const changedProfile =
+    editor?.profileId !== profileId || Boolean(onlyKind && editor?.kind !== onlyKind);
   const changedRevision = editor?.revision !== revision;
   const stale = Boolean(editor && (changedProfile || changedRevision));
 
@@ -194,7 +195,8 @@ export function PlannerRecords(props: Props) {
       </div>
       {entities
         .filter(
-          (e) => (e.kind === 'obligation' || e.kind === 'loan') && (!onlyKind || onlyKind === e.kind),
+          (e) =>
+            (e.kind === 'obligation' || e.kind === 'loan') && (!onlyKind || onlyKind === e.kind),
         )
         .map((entity) => {
           const kind = entity.kind as Kind;

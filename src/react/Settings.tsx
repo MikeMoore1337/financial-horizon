@@ -220,8 +220,8 @@ export function Settings({
             <SettingsCard id="import" icon="sheet">
               <h2>Импорт из Excel</h2>
               <p>
-                Выберите XLSX для предварительного просмотра. Файл обрабатывается в браузере, текущие
-                записи не заменяются.
+                Выберите XLSX для предварительного просмотра. Файл обрабатывается в браузере,
+                текущие записи не заменяются.
               </p>
               <div className="setting-actions">
                 <button className="button-secondary" data-action="excel-import">

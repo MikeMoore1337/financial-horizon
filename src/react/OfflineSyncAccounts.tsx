@@ -2512,7 +2512,11 @@ export function OfflineSyncAccounts({
               entities={state.cloud.entities}
               currentDate={localCalendarDate(new Date())}
               onlyKind={
-                plannerMode === 'loans' ? 'loan' : plannerMode === 'obligations' ? 'obligation' : undefined
+                plannerMode === 'loans'
+                  ? 'loan'
+                  : plannerMode === 'obligations'
+                    ? 'obligation'
+                    : undefined
               }
               writable={!busy && state.status !== 'CONFLICT' && state.outbox.length === 0}
               onCommand={enqueue}
