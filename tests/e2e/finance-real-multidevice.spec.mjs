@@ -2501,6 +2501,77 @@ test('#70 personal online matrix: two users, two devices and two tabs each see t
   }
 });
 
+
+test('#238 foreground server overview and calendar observe another device without reload', async ({page, context, browser}) => {
+  test.setTimeout(90000);
+  if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();
+  const second = await browser.newContext({baseURL:ORIGIN});
+  try {
+    const created = await context.request.post('/__e2e__/personal-session');
+    expect(created.status()).toBe(200);
+    const owner = (await created.json()).user;
+    await loginViaUi(await second.newPage(), owner.email);
+    expect(await bootstrap(context)).toBe(await bootstrap(second));
+    await page.clock.install({time:new Date('2026-11-12T12:00:00')});
+    await page.goto('/?fh_reserves_e2e=1');
+    await page.bringToFront();
+    await expect(page.getByRole('heading',{name:'В аккаунте пока нет обязательств'})).toBeVisible();
+    const create = async (title, date) => {
+      expect((await submit(second, await state(second), 'obligation.create', {
+        title, direction:'expense', amount_minor:12345, starts_on:date,
+        timezone:'UTC', recurrence_unit:'none', recurrence_every:1,
+      },{},1)).status()).toBe(201);
+    };
+    await create('Synthetic FH238 foreground first','2026-11-15');
+    await page.clock.fastForward(31000);
+    await expect(page.locator('#main').getByText('Synthetic FH238 foreground first',{exact:true})).toBeVisible({timeout:20000});
+    await view(page,'calendar');
+    await expect(page.locator('.cal-day[data-date="2026-11-15"]')).toContainText('Synthetic FH238 foreground first');
+    await create('Synthetic FH238 foreground second','2026-11-16');
+    await page.clock.fastForward(31000);
+    await expect(page.locator('.cal-day[data-date="2026-11-16"]')).toContainText('Synthetic FH238 foreground second',{timeout:20000});
+    expect((await state(context)).body.entities.filter(e=>e.kind==='obligation')).toHaveLength(2);
+  } finally { await second.close(); }
+});
+
+test('#238 unlocked encrypted analytics refreshes a confirmed second-device operation automatically', async ({page, context, browser}) => {
+  test.setTimeout(120000);
+  if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();
+  const second = await browser.newContext({baseURL:ORIGIN});
+  try {
+    const created = await context.request.post('/__e2e__/personal-session');
+    expect(created.status()).toBe(200);
+    await loginViaUi(await second.newPage(), (await created.json()).user.email);
+    expect(await bootstrap(context)).toBe(await bootstrap(second));
+    const account = randomUUID();
+    expect((await submit(second, await state(second), 'account.create', {
+      id:account, name:'Synthetic FH238 account', kind:'cash', currency:'RUB', opening_minor:0,
+    })).status()).toBe(201);
+    await page.clock.install({time:new Date('2026-11-30T12:00:00Z')});
+    await page.goto('/?fh_analytics_e2e=1&fh_cashflow_e2e=1&fh_budgets_e2e=1&fh_goals_e2e=1');
+    await page.bringToFront();
+    if(await page.locator('.sidebar-nav [data-view="analytics"]').isVisible())await view(page,'analytics');
+    else{await view(page,'settings');await page.locator('[data-settings-card="finance-analytics"] [data-view="analytics"]').click();}
+    await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH238 local passphrase');
+    await page.getByRole('button',{name:'Создать копию'}).click();
+    await page.getByLabel('Я сохранил ключ вне браузера').check();
+    await page.getByRole('button',{name:'Разблокировать'}).click();
+    const screen=page.locator('.fh-analytics');
+    await expect(screen.getByRole('heading',{name:'Аналитика',exact:true})).toBeVisible({timeout:20000});
+    const before=await state(second);
+    expect((await submit(second,before,'transaction.record',{
+      id:randomUUID(),account_id:account,kind:'income',signed_minor:250000,occurred_on:'2026-11-12',
+    },{[account]:versionOf(before,account)})).status()).toBe(201);
+    await page.clock.fastForward(31000);
+    await expect(screen.locator('.fh-an-metric strong')).toHaveText(['2 500,00 ₽','0,00 ₽','2 500,00 ₽'],{timeout:20000});
+    await context.setOffline(true);
+    await expect(screen.getByText(/Офлайн или нет подтверждения сети/)).toBeVisible();
+    await expect(screen.locator('.fh-an-metric strong')).toHaveText(['2 500,00 ₽','0,00 ₽','2 500,00 ₽']);
+    await context.setOffline(false);
+    expect((await state(second)).body.entities.filter(e=>e.kind==='transaction')).toHaveLength(1);
+  } finally { await second.close(); }
+});
+
 test('#38 real PostgreSQL + FH cookies: authenticated CSV bank import, replay and undo across devices', async ({page, context, browser}) => {
   test.setTimeout(180_000);
   if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getMonthEvents, monthTotals } from '../../finance.js';
 import { Calendar, type CalendarProps } from './Calendar';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
+import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
 
 function ServerCalendar(props: CalendarProps & { actor: string }) {
   const gateway = useMemo(() => new ReservesFinanceGateway(), [props.actor]);
@@ -10,37 +11,40 @@ function ServerCalendar(props: CalendarProps & { actor: string }) {
   useEffect(() => {
     const controller = new AbortController();
     let ready = false;
-    let seq = 0;
-    const load = async (initial = false) => {
-      if (!initial && !ready) return;
-      const current = ++seq;
+    let loading = false;
+    const load = async () => {
+      if (loading || controller.signal.aborted) return;
+      loading = true;
       try {
-        const next = initial
-          ? await gateway.open(props.actor, props.currentDate, controller.signal)
-          : await gateway.refresh(props.actor, props.currentDate, controller.signal);
-        if (!controller.signal.aborted && current === seq) {
+        const next = ready
+          ? await gateway.refresh(props.actor, props.currentDate, controller.signal)
+          : await gateway.open(props.actor, props.currentDate, controller.signal);
+        if (!controller.signal.aborted) {
           ready = true;
           setView(next);
           setError(false);
         }
       } catch {
-        if (!controller.signal.aborted && current === seq) setError(true);
+        if (!controller.signal.aborted) setError(true);
+      } finally {
+        loading = false;
       }
     };
     const refresh = () => {
-      if (document.visibilityState === 'visible') void load();
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) void load();
     };
-    void load(true);
+    void load();
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     return () => {
-      seq++;
       controller.abort();
       gateway.invalidate();
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     };
   }, [gateway, props.actor, props.currentDate]);
   if (error)
@@ -108,7 +112,7 @@ export function ConnectedCalendar(props: CalendarProps) {
         </div>
       )}
       {available && source === 'server' && props.verifiedActorUserId ? (
-        <ServerCalendar {...props} actor={props.verifiedActorUserId} />
+        <ServerCalendar key={props.verifiedActorUserId} {...props} actor={props.verifiedActorUserId} />
       ) : (
         <Calendar {...props} />
       )}

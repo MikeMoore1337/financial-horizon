@@ -3,6 +3,7 @@ import { getMonthEvents, monthTotals } from '../../finance.js';
 import { Overview, type OverviewProps } from './Overview';
 import { projectOverviewCategories } from './OverviewModels';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
+import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
 
 function ServerOverview(props: OverviewProps & { actor: string }) {
   const gateway = useMemo(() => new ReservesFinanceGateway(), [props.actor]);
@@ -10,38 +11,41 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
   const [error, setError] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    let ready = false,
-      sequence = 0;
-    const load = async (initial = false) => {
-      if (!initial && !ready) return;
-      const current = ++sequence;
+    let ready = false;
+    let loading = false;
+    const load = async () => {
+      if (loading || controller.signal.aborted) return;
+      loading = true;
       try {
-        const next = initial
-          ? await gateway.open(props.actor, props.currentDate, controller.signal)
-          : await gateway.refresh(props.actor, props.currentDate, controller.signal);
-        if (!controller.signal.aborted && current === sequence) {
+        const next = ready
+          ? await gateway.refresh(props.actor, props.currentDate, controller.signal)
+          : await gateway.open(props.actor, props.currentDate, controller.signal);
+        if (!controller.signal.aborted) {
           ready = true;
           setView(next);
           setError(false);
         }
       } catch {
-        if (!controller.signal.aborted && current === sequence) setError(true);
+        if (!controller.signal.aborted) setError(true);
+      } finally {
+        loading = false;
       }
     };
     const refresh = () => {
-      if (document.visibilityState === 'visible') void load();
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) void load();
     };
-    void load(true);
+    void load();
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     return () => {
-      sequence++;
       controller.abort();
       gateway.invalidate();
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     };
   }, [gateway, props.actor, props.currentDate]);
   if (error) return <p role="alert">Не удалось загрузить обзор аккаунта. Проверьте подключение.</p>;
@@ -108,7 +112,7 @@ export function ConnectedOverview(props: OverviewProps) {
         </div>
       )}
       {available && source === 'server' && props.verifiedActorUserId ? (
-        <ServerOverview {...props} actor={props.verifiedActorUserId} />
+        <ServerOverview key={props.verifiedActorUserId} {...props} actor={props.verifiedActorUserId} />
       ) : (
         <Overview {...props} />
       )}

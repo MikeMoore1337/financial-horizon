@@ -12,6 +12,7 @@ import {
 } from '../domain/accounts/server-snapshot.ts';
 import { formatRubMinor, isValidLedgerDate, parseRubMinor } from './accounts-view-model';
 import { FinanceSyncController } from '../cloud/finance-sync-controller.mjs';
+import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
 import './offline-sync.css';
 import { Budgets } from './Budgets';
 import { GoalWorkspace } from './goals/GoalWorkspace';
@@ -570,6 +571,70 @@ export function OfflineSyncAccounts({
     needsVerification,
     autoPaused,
     send,
+  ]);
+
+  // #238: refresh an explicitly unlocked encrypted cache while a read-only
+  // forecast or analytics screen is active. Never auto-rebase an edit form or
+  // take over a pending/conflicting command; existing queue recovery owns those.
+  useEffect(() => {
+    if (
+      (!analyticsMode && !cashflowMode) ||
+      offlineOnly ||
+      !online ||
+      needsVerification ||
+      busy ||
+      !state?.onlineVerified ||
+      state.outbox.length !== 0 ||
+      state.conflicts.length !== 0
+    )
+      return;
+    let active = true;
+    let reading = false;
+    const refreshVisible = () => {
+      const current = controller.current;
+      if (
+        !active ||
+        reading ||
+        !current ||
+        sending.current ||
+        timer.current !== null ||
+        document.visibilityState !== 'visible' ||
+        !navigator.onLine
+      )
+        return;
+      reading = true;
+      void current
+        .refresh()
+        .then((value) => {
+          if (active && mounted.current && controller.current === current) show(value as SyncState);
+        })
+        .catch((error: unknown) => {
+          if (!active || controller.current !== current || isSyncBusy(error)) return;
+          current.markOffline();
+          setNeedsVerification(true);
+          showError(error);
+        })
+        .finally(() => {
+          reading = false;
+        });
+    };
+    window.addEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refreshVisible);
+    return () => {
+      active = false;
+      window.removeEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refreshVisible);
+    };
+  }, [
+    analyticsMode,
+    cashflowMode,
+    offlineOnly,
+    online,
+    needsVerification,
+    busy,
+    state?.onlineVerified,
+    state?.outbox.length,
+    state?.conflicts.length,
+    show,
+    showError,
   ]);
 
   const enqueue = async (command: Command) => {

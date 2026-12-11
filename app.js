@@ -23,6 +23,7 @@ import {addGuestBankAccount,commitGuestBankBatch,undoGuestBankBatch} from './src
 import {prepareLivePersonalImportCandidate,preparePersonalMergeReviewCandidate,executeConfirmedPersonalImportCandidate} from './src/cloud/personal-import-transport-candidate.mjs';
 import {verifySavedFinancialBackupReadOnly} from './src/cloud/read-only-backup-verification.mjs';
 import {readAccountResetStatus,prepareAccountReset,executeAccountReset,reconcileLocalAccountReset} from './src/cloud/account-reset-client.mjs';
+import {createVerifiedForegroundRefresh,FOREGROUND_ACCOUNT_REFRESH_MS,FOREGROUND_ACCOUNT_REFRESH_EVENT} from './src/cloud/foreground-account-refresh.mjs';
 
 const $=sel=>document.querySelector(sel);
 const svg=name=>`<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-${name}"></use></svg>`;
@@ -1575,6 +1576,21 @@ function bindEvents(){
    if(reminderRefresh===pending)reminderRefresh=null;
   });
  };
+ // #238: periodically refresh read-only account views, not the independent
+ // legacy planner. Revalidate session and reset generation before publishing.
+ const foregroundRefresh=createVerifiedForegroundRefresh({
+  getTarget:()=>{
+   if(guestMode||!state||!activeUserId||emailSession.userId!==activeUserId||
+      emailSession.busy||busy||accountResetInProgress||!lastStorageContext||
+      navigator.onLine===false||document.visibilityState!=='visible')return null;
+   const serverRead=!lastSyncContext&&['overview','calendar'].includes(ui.view);
+   const encryptedRead=lastSyncContext&&['cashflow','analytics'].includes(ui.view);
+   return serverRead||encryptedRead?activeUserId+':'+ui.view:null;
+  },
+  verify:()=>refreshEmailSession(),
+  publish:()=>window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT)),
+ });
+ window.setInterval(()=>{void foregroundRefresh();},FOREGROUND_ACCOUNT_REFRESH_MS);
  window.addEventListener('focus',refreshVisibleLedger);
  window.addEventListener('online',refreshVisibleLedger);
  document.addEventListener('visibilitychange',()=>{
