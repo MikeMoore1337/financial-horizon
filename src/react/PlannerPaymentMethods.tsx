@@ -155,10 +155,11 @@ export function PlannerPaymentMethods({
   function remove(index: number) {
     if (!draft) return;
     const methods = draft.methods.filter((_, i) => i !== index);
-    if (methods.length && !methods.some((method) => method.primary)) {
-      methods[0] = { ...methods[0], primary: true };
-    }
-    setDraft({ ...draft, methods });
+    const primary = methods.some((method) => method.primary);
+    setDraft({
+      ...draft,
+      methods: primary ? methods : methods.map((method, i) => ({ ...method, primary: i === 0 })),
+    });
   }
 
   function add() {
@@ -181,6 +182,7 @@ export function PlannerPaymentMethods({
       if (!item || draft.methods.some((method) => method.id === item.method.id))
         throw Error('Способ оплаты уже добавлен или недоступен');
       const [method] = validateCloudPaymentMethods([{ ...item.method, primary: true }]);
+      if (!method) throw Error('Способ оплаты недоступен');
       setDraft({
         ...draft,
         methods: [...draft.methods, { ...method, primary: draft.methods.length === 0 }],
