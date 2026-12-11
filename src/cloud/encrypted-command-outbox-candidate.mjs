@@ -20,7 +20,18 @@ const EPOCH = /^[a-f0-9]{32}$/;
 const STRONG_ETAG = /^"[^"\r\n]{1,254}"$/;
 const MAX_BYTES = 32768;
 const MAX_QUEUE = 1000;
+const PLANNER_OBLIGATION_FIELDS = ['title','direction','amount_minor','starts_on','timezone','recurrence_unit','recurrence_every','category'];
+const PLANNER_LOAN_FIELDS = ['title','opening_minor','payment_minor','apr_basis_points','term_months','due_day','as_of_date'];
 const ACTION_FIELDS = Object.freeze({
+  'planner.obligation.create': ['id', ...PLANNER_OBLIGATION_FIELDS],
+  'planner.obligation.update': ['id', ...PLANNER_OBLIGATION_FIELDS],
+  'planner.obligation.archive': ['id'],
+  'planner.obligation.restore': ['id'],
+  'planner.loan.create': ['id', ...PLANNER_LOAN_FIELDS],
+  'planner.loan.update': ['id', ...PLANNER_LOAN_FIELDS],
+  'planner.loan.archive': ['id'],
+  'planner.loan.restore': ['id'],
+  'planner.loan.schedule': ['id','imported_schedule'],
   'goal.append': ['goal_id','account_id','event'],
   'budget.category.create': ['id', 'name'],
   'budget.category.rename': ['id', 'name'],
@@ -909,6 +920,121 @@ function verifyReserveAllocationReceipt(command, changes, entities, previouslyAp
     hold('Изменение истории или распределения резерва не совпадает с командой');
   }
 }
+function plannerDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !value.startsWith('0000-') && Number.isFinite(Date.parse(value+'T00:00:00Z')) &&
+    new Date(value+'T00:00:00Z').toISOString().slice(0,10) === value;
+}
+function validatePlannerSchedule(schedule) {
+  if (schedule === null) return;
+  if (!Array.isArray(schedule) || schedule.length > 1500) hold('Недопустимый график платежей');
+  let last = '';
+  for (const row of schedule) {
+    keysExactly(row, ['date','amountCents'], ['interestCents','principalCents','balanceCents']);
+    if (!plannerDate(row.date) || row.date <= last || !integer(row.amountCents,0,1_000_000_000_000))
+      hold('Некорректная строка графика');
+    last = row.date;
+    for (const key of ['interestCents','principalCents','balanceCents']) {
+      if (row[key] != null && !integer(row[key],0,1_000_000_000_000)) hold('Некорректная сумма графика');
+    }
+  }
+}
+function validatePlannerFields(kind, p) {
+  if (typeof p.title !== 'string' || !p.title.trim() || p.title.length > 160 || p.title.includes('\0'))
+    hold('Некорректное название записи');
+  if (kind === 'obligation') {
+    if (!['income','expense'].includes(p.direction) || !integer(p.amount_minor,0,1_000_000_000_000) ||
+        !plannerDate(p.starts_on) || !['none','month','year'].includes(p.recurrence_unit) ||
+        !integer(p.recurrence_every,1,120) || typeof p.timezone !== 'string' ||
+        p.timezone.length < 1 || p.timezone.length > 64 ||
+        (p.category !== null && (typeof p.category !== 'string' || p.category.length > 100 || p.category.includes('\0'))))
+      hold('Некорректные поля обязательства');
+    try { new Intl.DateTimeFormat('en',{timeZone:p.timezone}); }
+    catch { hold('Недопустимый часовой пояс'); }
+  } else {
+    if (!integer(p.opening_minor,1,1_000_000_000_000) || !integer(p.payment_minor,1,1_000_000_000_000) ||
+        !integer(p.apr_basis_points,0,10000) || !integer(p.term_months,1,1200) ||
+        !integer(p.due_day,1,31) || !plannerDate(p.as_of_date) ||
+        BigInt(p.payment_minor) <= (BigInt(p.opening_minor)*BigInt(p.apr_basis_points)+60000n)/120000n)
+      hold('Некорректные условия кредита');
+  }
+}
+function validatePlannerCommand(dto) {
+  const [,kind,operation] = dto.action.split('.');
+  const p = dto.payload, keys = Object.keys(dto.expected_entity_revisions);
+  if (!UUID.test(p.id) || keys.length !== (operation === 'create' ? 0 : 1) ||
+      (operation !== 'create' && keys[0] !== p.id)) hold('Не указана исходная ревизия записи');
+  if (operation === 'create' || operation === 'update') validatePlannerFields(kind,p);
+  if (operation === 'schedule') validatePlannerSchedule(p.imported_schedule);
+}
+function verifyPlannerDependencies(command, entities) {
+  if (!command.action.startsWith('planner.')) return;
+  const [,kind,operation] = command.action.split('.');
+  const p = command.payload, found = entities.filter(e=>e.id===p.id);
+  if (operation === 'create') {
+    if (found.length) hold('Идентификатор записи уже используется');
+    return;
+  }
+  if (found.length !== 1 || found[0].kind !== kind ||
+      found[0].entity_revision !== command.expected_entity_revisions[p.id])
+    hold('Запись изменилась на другом устройстве');
+  const old = found[0].data;
+  if ((old.deleted_at !== null) !== (operation === 'restore')) hold('Запись в другом состоянии');
+  if (kind === 'obligation') {
+    const reserve = entities.some(e=>e.kind==='reserve'&&e.data.obligation_id===p.id&&e.data.archived_at===null);
+    const history = entities.some(e=>e.kind==='settlement'&&e.data.obligation_id===p.id);
+    if (operation === 'archive' && reserve) hold('Сначала завершите действующий резерв');
+    if (operation === 'update' && (reserve || history) &&
+        PLANNER_OBLIGATION_FIELDS.filter(k=>!['title','category'].includes(k)).some(k=>old[k]!==p[k]))
+      hold('Условия оплаченного обязательства или резерва требуют сверки');
+  } else {
+    if (['update','schedule'].includes(operation) && old.calculation_version !== 1)
+      hold('Версия расчёта кредита не поддерживает изменение');
+    if (operation === 'update' && entities.some(e=>e.kind==='loan_payment'&&e.data.loan_id===p.id) &&
+        PLANNER_LOAN_FIELDS.filter(k=>k!=='title').some(k=>old[k]!==p[k]))
+      hold('Условия кредита с историей требуют отдельной сверки');
+  }
+}
+function verifyPlannerReceipt(command, changes, entities, previouslyApplied) {
+  if (!command.action.startsWith('planner.')) return;
+  const [,kind,operation] = command.action.split('.');
+  const p = command.payload, change=changes[0], e=change?.payload?.entity;
+  const creating=operation==='create', revision=creating?1:command.expected_entity_revisions[p.id]+1;
+  if (changes.length !== 1 || change?.kind !== 'upsert' || !consistentEvent(change) ||
+      e.kind !== kind || e.id !== p.id || e.entity_revision !== revision) hold('Не подтверждено изменение планировщика');
+  keysExactly(change.payload,['entity']);
+  const data=e.data;
+  keysExactly(data,[...(kind==='obligation'?PLANNER_OBLIGATION_FIELDS:PLANNER_LOAN_FIELDS),
+    ...(kind==='loan'?['calculation_version','imported_schedule']:[]),'deleted_at']);
+  if (operation==='archive') {
+    if (typeof data.deleted_at !== 'string' || !Number.isFinite(Date.parse(data.deleted_at)))
+      hold('Архивирование не подтверждено');
+  } else if (data.deleted_at !== null) hold('Активная запись не подтверждена');
+  if (creating || operation==='update') {
+    for (const key of kind==='obligation'?PLANNER_OBLIGATION_FIELDS:PLANNER_LOAN_FIELDS) {
+      if (data[key] !== (key==='title'?p[key].trim():p[key])) hold('Поля подтверждённой записи не совпадают');
+    }
+    if (kind==='loan' && (data.calculation_version!==1 || (creating&&data.imported_schedule!==null)))
+      hold('Неподтверждённые условия кредита');
+  }
+  if (operation==='schedule' && (data.calculation_version!==1 ||
+      canonical(data.imported_schedule)!==canonical(p.imported_schedule))) hold('График не подтверждён');
+  const prior=entities.find(x=>x.id===p.id&&x.kind===kind);
+  if (previouslyApplied) {
+    if (!prior || prior.entity_revision < revision ||
+        (prior.entity_revision===revision && canonical(prior)!==canonical(e)))
+      hold('Подтверждённая запись отсутствует в снимке');
+    return;
+  }
+  verifyPlannerDependencies(command,entities);
+  if (!creating) {
+    const changed=new Set(operation==='update'?(kind==='obligation'?PLANNER_OBLIGATION_FIELDS:PLANNER_LOAN_FIELDS):
+      operation==='schedule'?['imported_schedule']:['deleted_at']);
+    if (Object.keys(data).some(key=>!changed.has(key)&&canonical(data[key])!==canonical(prior.data[key])))
+      hold('Непредусмотренное изменение финансовой записи');
+  }
+}
+
 function validateCommand(command) {
   const dto = safeJson(command);
   keysExactly(dto, [
@@ -935,6 +1061,10 @@ function validateCommand(command) {
       Object.keys(dto.expected_entity_revisions).length > 100 ||
       Object.entries(dto.expected_entity_revisions).some(([id, rev]) =>
         !UUID.test(id) || !integer(rev, 1))) hold('Неверные ревизии сущностей');
+  if (dto.action.startsWith('planner.')) {
+    validatePlannerCommand(dto);
+    return dto;
+  }
   // Mirror the exact account IDs whose revisions the server will lock.
   // Rejecting invalid commands before queueing prevents persistent offline
   // entries that can never succeed after a network reconnect.
@@ -1583,6 +1713,7 @@ export async function enqueueEncryptedFinanceCommandCandidate({
   verifyTransferDependencies(pinned, cloud.entities);
   verifyBudgetDependencies(pinned, cloud.entities, identity.profileId);
   verifyGoalDependencies(pinned, cloud.entities);
+  verifyPlannerDependencies(pinned, cloud.entities);
   if (current.outbox.length >= MAX_QUEUE) hold('Достигнут лимит офлайн-операций');
   const item = {
     scope, profileId: identity.profileId,
@@ -1734,6 +1865,7 @@ export async function persistAuthenticatedFinanceReceiptCandidate({
   verifyReserveEventVoidReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
   verifyReserveCycleReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
   verifyObligationReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
+  verifyPlannerReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
   verifyAccountReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
   verifyCashMovementReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
   verifyReversalReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
@@ -1782,7 +1914,8 @@ export async function persistAuthenticatedFinanceReceiptCandidate({
     status: 'DURABLY_CONFIRMED',
     bundleEpoch: nextEpoch, serverRevision: ack.revision,
     pending: current.outbox.length - 1,
-    serverBalanceChanged: !previouslyApplied && !first.command.action.startsWith('budget.'),
+    serverBalanceChanged: !previouslyApplied && !first.command.action.startsWith('budget.') &&
+      !first.command.action.startsWith('planner.'),
     // The server already committed it; this method only reconciles locally.
     sentByThisFunction: false,
   });
@@ -1830,6 +1963,8 @@ export async function persistSnapshotVerifiedFinanceReceiptCandidate({
       head.command.schema_version !== ack.schema_version ||
       !['account.create', 'account.update', 'account.archive', 'account.unarchive',
         'transaction.record', 'transaction.reverse', 'account.transfer', 'obligation.create',
+        'planner.obligation.create','planner.obligation.update','planner.obligation.archive','planner.obligation.restore',
+        'planner.loan.create','planner.loan.update','planner.loan.archive','planner.loan.restore','planner.loan.schedule',
         'settlement.payment.record', 'settlement.payment.void', 'loan.payment.record', 'loan.payment.void',
         'reserve.create', 'reserve.update', 'reserve.allocate', 'reserve.archive',
         'reserve.skip', 'reserve.event.void', 'reserve.cycle.close', 'reserve.cycle.void',
@@ -1865,6 +2000,7 @@ export async function persistSnapshotVerifiedFinanceReceiptCandidate({
   verifyBudgetReceiptCandidate(head.command, ack.changes, base.entities, false, identity.profileId);
   const goalAllocation = verifyGoalReceiptCandidate(head.command, ack.changes, base.entities, false);
   verifyObligationReceipt(head.command, ack.changes, base.entities, false);
+  verifyPlannerReceipt(head.command, ack.changes, base.entities, false);
   if (['settlement.payment.record', 'settlement.payment.void'].includes(head.command.action) &&
       ack.changes.length !== (Object.hasOwn(head.command.payload, 'reserve_id') ? 3 : 2)) {
     hold('Неполная квитанция оплаты');
@@ -2305,6 +2441,7 @@ export async function resolveStaleFinanceConflict({
   if (!stale && !cancelled) hold('Исходная операция не отменена и не доказан отказ');
   let nextItem = null;
   if (replacement) {
+    if (head.command.action.startsWith('planner.')) hold('Сначала примите серверную версию и заново откройте форму');
     if (replacement.client_mutation_id === mutationId ||
         replacement.action !== head.command.action || replacement.base_revision !== cloud.revision ||
         current.outbox.some(x => x.mutationId === replacement.client_mutation_id) ||

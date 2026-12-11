@@ -82,7 +82,7 @@ function validatedReceipts(value) {
  * snapshot downloader in the same live session; this function does no HTTP. */
 export async function refreshEncryptedCloudSnapshot({
   scope, session, identity, pages, etag, expectedEpoch, pendingJournalPage = null,
-  budgetCommandsV1, goalCommandsV1,
+  budgetCommandsV1, goalCommandsV1, plannerCommandsV1,
 }) {
   active(scope, session, identity);
   const verified = verifyFinanceSnapshotPagesCandidate(pages, identity);
@@ -111,7 +111,9 @@ export async function refreshEncryptedCloudSnapshot({
   if (goalCommandsV1 !== undefined && typeof goalCommandsV1 !== 'boolean') hold('Неверная возможность целей');
   const capabilityChanged = (budgetCommandsV1 !== undefined &&
     (bundle.snapshot.budgetCommandsV1 === true) !== budgetCommandsV1) ||
-    (goalCommandsV1 !== undefined && (bundle.snapshot.goalCommandsV1 === true) !== goalCommandsV1);
+    (goalCommandsV1 !== undefined && (bundle.snapshot.goalCommandsV1 === true) !== goalCommandsV1) ||
+    (plannerCommandsV1 !== undefined && (bundle.snapshot.plannerCommandsV1 === true) !== plannerCommandsV1);
+  if (plannerCommandsV1 !== undefined && typeof plannerCommandsV1 !== 'boolean') hold('Неверная возможность планировщика');
   if (verified.revision === before.revision && before.serverEtag === serverEtag && pendingJournalPage === null && !capabilityChanged) {
     return Object.freeze({status: 'NO_NEW_REVISION', bundleEpoch: expectedEpoch,
       serverRevision: verified.revision, pending: bundle.outbox.length});
@@ -124,6 +126,10 @@ export async function refreshEncryptedCloudSnapshot({
   if (goalCommandsV1 !== undefined) {
     if (goalCommandsV1) snapshot.goalCommandsV1 = true;
     else delete snapshot.goalCommandsV1;
+  }
+  if (plannerCommandsV1 !== undefined) {
+    if (plannerCommandsV1) snapshot.plannerCommandsV1 = true;
+    else delete snapshot.plannerCommandsV1;
   }
   snapshot.cloudFinance = verified.revision === before.revision
     ? {...before, serverEtag}
@@ -159,6 +165,8 @@ export async function refreshEncryptedCloudSnapshot({
       head && !head.recoveryBase &&
       ['account.create', 'account.update', 'account.archive', 'account.unarchive',
         'transaction.record', 'transaction.reverse', 'account.transfer', 'obligation.create',
+        'planner.obligation.create','planner.obligation.update','planner.obligation.archive','planner.obligation.restore',
+        'planner.loan.create','planner.loan.update','planner.loan.archive','planner.loan.restore','planner.loan.schedule',
         'settlement.payment.record', 'settlement.payment.void', 'loan.payment.record', 'loan.payment.void',
         'reserve.create', 'reserve.update', 'reserve.allocate', 'reserve.archive',
         'reserve.skip', 'reserve.event.void', 'reserve.cycle.close', 'reserve.cycle.void',
@@ -185,7 +193,7 @@ export async function refreshEncryptedCloudSnapshot({
  */
 export async function initializeEncryptedCloudCacheCandidate({
   scope, session, identity, pages, etag = null, expectedEpoch,
-  confirmedAccountCacheInitialization, budgetCommandsV1, goalCommandsV1,
+  confirmedAccountCacheInitialization, budgetCommandsV1, goalCommandsV1, plannerCommandsV1,
 }) {
   if (confirmedAccountCacheInitialization !== true) {
     hold('Не подтверждена локальная подготовка облачного снимка');
@@ -206,6 +214,8 @@ export async function initializeEncryptedCloudCacheCandidate({
   if (budgetCommandsV1 === true) snapshot.budgetCommandsV1 = true;
   if (goalCommandsV1 !== undefined && typeof goalCommandsV1 !== 'boolean') hold('Неверная возможность целей');
   if (goalCommandsV1 === true) snapshot.goalCommandsV1 = true;
+  if (plannerCommandsV1 !== undefined && typeof plannerCommandsV1 !== 'boolean') hold('Неверная возможность планировщика');
+  if (plannerCommandsV1 === true) snapshot.plannerCommandsV1 = true;
   snapshot.cloudFinance = cloudImage(verified, [], serverEtag);
   const nextEpoch = await compareAndSwapAtomicEncryptedCandidate(
     scope, session, expectedEpoch, 2,

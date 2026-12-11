@@ -3416,3 +3416,72 @@ test('#68 manual choice is explicit, immutable and fenced by the encrypted CAS',
   assert.equal((await readAtomicEncryptedCandidate(USER_A, session)).epoch, 4);
   session.logout();
 });
+
+
+test('#238 planner commands persist exact intent and reject unrelated receipt changes', async () => {
+  const {session, identity} = await preparedOfflineQueue();
+  const command = {schema_version:2,client_mutation_id:PENDING_ID,base_revision:0,
+    action:'planner.loan.create',expected_entity_revisions:{},
+    payload:{id:NEW_ACCOUNT_ID,title:'Synthetic FH238 loan',opening_minor:100000,
+      payment_minor:10000,apr_basis_points:900,term_months:12,due_day:15,as_of_date:'2026-11-01'}};
+  const args={scope:USER_A,session,identity,ifMatch:CLOUD_ETAG,expectedEpoch:1};
+  await assert.rejects(()=>enqueueEncryptedFinanceCommandCandidate({...args,command:{
+    ...command,payload:{...command.payload,payment_minor:1}}}),/SYNC_HOLD/);
+  const queued=await enqueueEncryptedFinanceCommandCandidate({...args,command});
+  assert.equal(queued.status,'QUEUED_ENCRYPTED');
+  const before=await readAtomicEncryptedCandidate(USER_A,session);
+  assert.deepEqual(before.outbox[0].command,command);
+  const {id,...fields}=command.payload;
+  const event={revision:1,ordinal:0,kind:'upsert',entity_id:id,entity_revision:1,
+    payload:{entity:{id,kind:'loan',entity_revision:1,
+      data:{...fields,calculation_version:1,imported_schedule:null,deleted_at:null}}}};
+  for (const alter of [
+    e=>{e.payload.entity.data.opening_minor++;},
+    e=>{e.payload.entity.data.calculation_version=2;},
+    e=>{e.payload.entity.data.imported_schedule=[];},
+    e=>{e.payload.accounts=[];},
+  ]) {
+    const wrong=structuredClone(event);alter(wrong);
+    await assert.rejects(()=>persistAuthenticatedFinanceReceiptCandidate({scope:USER_A,session,identity,
+      expectedEpoch:2,...confirmedReceiptData(wrong)}),/SYNC_HOLD/);
+    assert.deepEqual(await readAtomicEncryptedCandidate(USER_A,session),before);
+  }
+  const result=await persistAuthenticatedFinanceReceiptCandidate({scope:USER_A,session,identity,
+    expectedEpoch:2,...confirmedReceiptData(event)});
+  assert.equal(result.status,'DURABLY_CONFIRMED');
+  assert.equal(result.serverBalanceChanged,false);
+  const after=await readAtomicEncryptedCandidate(USER_A,session);
+  assert.equal(after.outbox.length,0);
+  assert.deepEqual(after.snapshot.cloudFinance.entities.find(x=>x.id===id),event.payload.entity);
+  assert.deepEqual(after.snapshot.cloudFinance.entities.filter(x=>x.kind==='account'),
+    before.snapshot.cloudFinance.entities.filter(x=>x.kind==='account'));
+  session.logout();
+});
+
+test('#238 planner editing retains original revision and refuses rewrite of paid terms',async()=>{
+  mount();
+  await createAtomicEncryptedCandidate(USER_A,PASS,{...clone(SOURCE),outbox:[],conflicts:[]});
+  const session=await unlock(USER_A),identity=cloudAuth(session),pages=cloudPages();
+  const id=NEW_ACCOUNT_ID;
+  const data={title:'Synthetic paid rent',direction:'expense',amount_minor:1200,
+    starts_on:'2026-11-12',timezone:'UTC',recurrence_unit:'month',recurrence_every:1,
+    category:'Housing',deleted_at:null};
+  pages[0].body.entities.push({id,kind:'obligation',entity_revision:1,data},
+    {id:'c0000000-0000-4000-8000-000000000001',kind:'settlement',entity_revision:1,
+      data:{obligation_id:id,amount_minor:300,occurrence_on:'2026-11-12',paid_on:'2026-11-12',voided_at:null}});
+  await initializeEncryptedCloudCacheCandidate({scope:USER_A,session,identity,pages,expectedEpoch:0,
+    confirmedAccountCacheInitialization:true,plannerCommandsV1:true});
+  const before=await readAtomicEncryptedCandidate(USER_A,session);
+  assert.equal(before.snapshot.plannerCommandsV1,true);
+  const {deleted_at,...payload}=data;
+  const command={schema_version:2,client_mutation_id:PENDING_ID,base_revision:0,
+    action:'planner.obligation.update',expected_entity_revisions:{[id]:1},payload:{id,...payload,title:'Renamed'}};
+  const args={scope:USER_A,session,identity,ifMatch:CLOUD_ETAG,expectedEpoch:1};
+  await assert.rejects(()=>enqueueEncryptedFinanceCommandCandidate({...args,command:{
+    ...command,payload:{...command.payload,direction:'income'}}}),/SYNC_HOLD/);
+  await assert.rejects(()=>enqueueEncryptedFinanceCommandCandidate({...args,command:{
+    ...command,expected_entity_revisions:{[id]:2}}}),/SYNC_HOLD/);
+  assert.deepEqual(await readAtomicEncryptedCandidate(USER_A,session),before);
+  assert.equal((await enqueueEncryptedFinanceCommandCandidate({...args,command})).status,'QUEUED_ENCRYPTED');
+  session.logout();
+});
