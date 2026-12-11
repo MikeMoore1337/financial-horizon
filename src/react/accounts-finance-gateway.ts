@@ -84,7 +84,6 @@ export class AccountsFinanceGateway {
     status: number; body: unknown; etag: string | null;
   }> {
     const url = new URL(path, this.origin);
-    const responseLimit = url.pathname === '/api/finance/v1/state' ? 8_000_000 : MAX_RESPONSE_BYTES;
     if (url.origin !== this.origin) throw new FinanceBridgeError('error');
     let response: Response;
     try {
@@ -116,6 +115,9 @@ export class AccountsFinanceGateway {
     if (!response.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
       throw new FinanceBridgeError('error');
     }
+    const responseLimit =
+      url.pathname === '/api/finance/v1/state' &&
+      response.headers.get('x-fh-state-payment-metadata') === '1' ? 8_000_000 : MAX_RESPONSE_BYTES;
     const length = response.headers.get('content-length');
     if (length !== null &&
       (!/^[0-9]{1,10}$/.test(length) || Number(length) > responseLimit)) {

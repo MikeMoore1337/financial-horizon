@@ -310,7 +310,13 @@ describe('#33 candidate v2 boundary is never treated as an approved production A
 });
 
 describe('#33 bounded authenticated response parsing', () => {
-  it('aborts a deceptive, oversized server stream before buffering or displaying balances', async () => {
+  it.each([
+    { paymentMetadata: false, maxChunks: 8 },
+    { paymentMetadata: true, maxChunks: 20 },
+  ])('aborts oversized streams with payment metadata=$paymentMetadata', async ({
+    paymentMetadata,
+    maxChunks,
+  }) => {
     let chunksSent = 0;
     let cancelled = false;
     const untrustedBody = new ReadableStream<Uint8Array>({
@@ -327,6 +333,7 @@ describe('#33 bounded authenticated response parsing', () => {
       headers: {
         'Content-Type': 'application/json',
         'Content-Length': '1',
+        ...(paymentMetadata ? { 'X-FH-State-Payment-Metadata': '1' } : {}),
         etag: '"fh.1.1.example"',
       },
     });
@@ -335,7 +342,7 @@ describe('#33 bounded authenticated response parsing', () => {
     await expect(gateway.open(ACTOR)).rejects.toMatchObject({ kind: 'error' });
     expect(gateway.writeBlocked).toBe(true);
     expect(cancelled).toBe(true);
-    expect(chunksSent).toBeLessThan(8);
+    expect(chunksSent).toBeLessThan(maxChunks);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 });

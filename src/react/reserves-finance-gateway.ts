@@ -383,7 +383,6 @@ export class ReservesFinanceGateway {
     path: string, init: RequestInit, signal?: AbortSignal,
   ): Promise<ResponseEnvelope> {
     const url = new URL(path, this.origin);
-    const responseLimit = url.pathname === '/api/finance/v1/state' ? 8_000_000 : MAX_RESPONSE_BYTES;
     if (url.origin !== this.origin) throw new ReservesFinanceError('error');
     let response: Response;
     try {
@@ -409,6 +408,9 @@ export class ReservesFinanceGateway {
     if (response.status !== 409 && (response.status < 200 || response.status >= 300)) throw new ReservesFinanceError('error');
     if (!response.headers.get('content-type')?.toLowerCase().startsWith('application/json') ||
         !response.body) throw new ReservesFinanceError('error');
+    const responseLimit =
+      url.pathname === '/api/finance/v1/state' &&
+      response.headers.get('x-fh-state-payment-metadata') === '1' ? 8_000_000 : MAX_RESPONSE_BYTES;
     const declared = response.headers.get('content-length');
     if (declared !== null &&
         (!/^[0-9]{1,10}$/.test(declared) || Number(declared) > responseLimit)) {

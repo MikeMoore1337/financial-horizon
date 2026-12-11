@@ -151,7 +151,8 @@ export async function prepareLivePersonalImportCandidate({
   const snapshotResponse = await request(fetchImpl, origin,
     '/api/finance/v1/state?limit_entities=5000', 'GET', null, signal,
     {actor:verifiedActorUserId,profileId:session.profile_id});
-  const snapshot = await responseJson(snapshotResponse,8_000_000);
+  const snapshot = await responseJson(snapshotResponse,
+    snapshotResponse.headers.get('x-fh-state-payment-metadata') === '1' ? 8_000_000 : 2_000_000);
   const etag = snapshotResponse.headers.get('etag');
   if (snapshotResponse.status !== 200 || !STRONG_ETAG.test(etag || '') ||
       snapshot.profile_id !== session.profile_id || snapshot.currency !== 'RUB' ||

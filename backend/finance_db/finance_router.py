@@ -64,7 +64,8 @@ def _finance_response(result, *, payment_snapshot: bool = False) -> JSONResponse
         result.body,
         status_code=result.status,
         headers={"ETag": result.etag, "Cache-Control": "private, no-store",
-                 "Vary": "Cookie", "X-Content-Type-Options": "nosniff"},
+                 "Vary": "Cookie", "X-Content-Type-Options": "nosniff",
+                 **({"X-FH-State-Payment-Metadata": "1"} if payment_snapshot and encoded > 2_000_000 else {})},
     )
 
 
