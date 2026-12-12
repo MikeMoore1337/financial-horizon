@@ -350,7 +350,7 @@ def local_app(directory):
             # for all legacy coverage. Exact opt-in exercises the live v2 UI.
             # Production serves dist/index.html unchanged and does NOT use this.
             contents = target.read_text(encoding="utf-8")
-            if not account_only:
+            if not account_only or request.query_params.get("fh_previous_version_e2e") == "1":
                 contents = contents.replace('name="fh-finance-account-only" content="enabled"', 'name="fh-finance-account-only" content="disabled"')
             on_flag = '<meta name="fh-finance-reserves" content="enabled">'
             off_flag = '<meta name="fh-finance-reserves" content="disabled">'

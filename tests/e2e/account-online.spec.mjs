@@ -173,3 +173,56 @@ test('#240 one-time owner transfer retains source until explicit removal',async(
  await expect((await records(page)).getByText(title,{exact:true})).toBeVisible();
  expect(await scopedState(page,key)).toBeNull();
 });
+
+test('#240 reconcile one pre-existing encrypted queued operation explicitly',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(150000);
+ const session=await context.request.post('/__e2e__/personal-session');
+ expect(session.status()).toBe(200);
+ const title='Synthetic old queued '+randomUUID();
+ const password='Synthetic legacy retirement phrase 2026!';
+ await page.goto('/?fh_previous_version_e2e=1');
+ await expect(page.locator('#toolbar-title')).toHaveText('Обзор');
+ await view(page,'settings');
+ await page.locator('[data-settings-card="finance-accounts"] [data-view="accounts-connected"]').click();
+ await page.getByRole('button',{name:'Офлайн-синхронизация',exact:true}).click();
+ await page.getByLabel('Парольная фраза',{exact:true}).fill(password);
+ await page.getByRole('button',{name:'Создать копию'}).click();
+ await page.getByLabel('Я сохранил ключ вне браузера').check();
+ await page.getByRole('button',{name:'Разблокировать',exact:true}).click();
+ const region=await records(page),before=await ledger(context);
+ await context.setOffline(true);
+ try{
+  await region.getByRole('button',{name:'Новое обязательство'}).click();
+  const form=region.getByRole('form',{name:'Редактор планировщика'});
+  await form.locator('[name=title]').fill(title);
+  await form.locator('[name=amount]').fill('50');
+  await form.getByRole('button',{name:'Сохранить в очередь'}).click();
+  await expect(page.getByText('Ожидает отправки',{exact:true})).toBeVisible();
+  await page.close();
+ }finally{await context.setOffline(false);}
+ const onlinePage=await context.newPage();
+ await onlinePage.goto('/');
+ await expect(onlinePage.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30000});
+ await view(onlinePage,'settings');
+ const card=onlinePage.locator('[data-settings-card="previous-device-data"]');
+ await card.getByText('Проверить прежние зашифрованные операции',{exact:true}).click();
+ await card.getByLabel('Прежняя парольная фраза',{exact:true}).fill(password);
+ await card.getByRole('button',{name:'Прочитать прежние операции'}).click();
+ await expect(card.getByText('Ожидающих операций: 1',{exact:true})).toBeVisible();
+ expect((await ledger(context)).revision).toBe(before.revision);
+ await card.getByRole('button',{name:'Сверить и отправить первую операцию'}).click();
+ await expect(card.getByText('Ожидающих операций: 0',{exact:true})).toBeVisible({timeout:30000});
+ const after=await ledger(context);
+ expect(after.revision).toBe(before.revision+1);
+ expect(after.entities.filter(x=>x.kind==='obligation'&&x.data.title===title)).toHaveLength(1);
+ await card.locator('[data-action="retire-account-local"]').click();
+ await onlinePage.locator('#confirmation-phrase').fill('УДАЛИТЬ');
+ await onlinePage.locator('#confirm-yes').click();
+ await expect(card).toHaveCount(0,{timeout:30000});
+ expect((await ledger(context)).revision).toBe(after.revision);
+ await onlinePage.reload();
+ await view(onlinePage,'obligations');
+ await expect((await records(onlinePage)).getByText(title,{exact:true})).toBeVisible();
+ await onlinePage.close();
+});

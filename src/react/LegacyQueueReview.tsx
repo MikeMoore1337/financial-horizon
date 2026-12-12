@@ -36,7 +36,9 @@ export function LegacyQueueReview({
 
   const report = (error: unknown) => {
     if (mounted.current)
-      setMessage(error instanceof Error ? error.message.replace(/^SYNC_HOLD: /, '') : 'Ошибка сверки');
+      setMessage(
+        error instanceof Error ? error.message.replace(/^SYNC_HOLD: /, '') : 'Ошибка сверки',
+      );
   };
 
   async function unlock(event: FormEvent<HTMLFormElement>) {
@@ -46,7 +48,7 @@ export function LegacyQueueReview({
     onBusyChange?.(true);
     setBusy(true);
     setMessage('');
-    const current = new FinanceSyncController({
+    const current: FinanceSyncController = new FinanceSyncController({
       verifiedActorUserId: actor,
       retirementOnly: true,
       onClose: () => {
@@ -135,8 +137,7 @@ export function LegacyQueueReview({
 
   const head = state?.outbox[0];
   const conflict = state?.conflicts.find(
-    (item) =>
-      item.kind === 'finance_sync_hold' && item.mutationId === head?.mutationId,
+    (item) => item.kind === 'finance_sync_hold' && item.mutationId === head?.mutationId,
   );
 
   return (
@@ -163,7 +164,9 @@ export function LegacyQueueReview({
             </select>
           </label>
           <label className="field">
-            {credentialKind === 'passphrase' ? 'Прежняя парольная фраза' : 'Прежний ключ восстановления'}
+            {credentialKind === 'passphrase'
+              ? 'Прежняя парольная фраза'
+              : 'Прежний ключ восстановления'}
             <input
               type="password"
               autoComplete="off"
