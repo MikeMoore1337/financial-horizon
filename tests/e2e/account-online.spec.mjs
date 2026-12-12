@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
 import {ORIGIN,observe,view,loginViaUi} from './helpers.mjs';
 
 const enabled=process.env.FH_E2E_REAL_FINANCE==='yes'&&process.env.FH_E2E_ACCOUNT_ONLY==='yes';
@@ -37,11 +38,14 @@ test('#240 account-only login, direct writes and reload across two devices',asyn
  const session=await context.request.post('/__e2e__/personal-session');
  expect(session.status()).toBe(200);
  const actor=(await session.json()).user;
+ const suffix=randomUUID();
+ const title='Synthetic account-only '+suffix;
+ const secondTitle='Synthetic other device '+suffix;
  await page.goto('/');
  await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
  await expect(page.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30000});
  await view(page,'settings');
- await expect(page.getByText('Бюджет аккаунта',{exact:true}).first()).toBeVisible();
+ await expect(page.locator('[data-settings-card="account-budget"]').getByRole('heading',{name:'Бюджет аккаунта'})).toBeVisible();
  for(const action of ['connect-account-sync','backup','restore','verify-backup','persist','cloud-import'])
   await expect(page.locator('[data-action="'+action+'"]')).toHaveCount(0);
  await expect(page.getByRole('heading',{name:'Прежние данные устройства'})).toHaveCount(0);
@@ -51,13 +55,13 @@ test('#240 account-only login, direct writes and reload across two devices',asyn
  await expect(first.getByRole('button',{name:'Новое обязательство'})).toBeEnabled();
  await first.getByRole('button',{name:'Новое обязательство'}).click();
  const form=first.getByRole('form',{name:'Редактор планировщика'});
- await form.locator('[name=title]').fill('Synthetic server only obligation');
+ await form.locator('[name=title]').fill(title);
  await form.locator('[name=amount]').fill('1250');
  await form.getByRole('button',{name:'Сохранить',exact:true}).click();
  await expect(page.getByText('Операция подтверждена сервером.',{exact:true})).toBeVisible({timeout:30000});
- await expect(first.getByText('Synthetic server only obligation',{exact:true})).toBeVisible();
+ await expect(first.getByText(title,{exact:true})).toBeVisible();
  const initial=await ledger(context);
- expect(initial.entities.filter(x=>x.kind==='obligation'&&x.data.title==='Synthetic server only obligation')).toHaveLength(1);
+ expect(initial.entities.filter(x=>x.kind==='obligation'&&x.data.title===title)).toHaveLength(1);
  await assertNoFinancialDatabase(page);
  const other=await browser.newContext({baseURL:ORIGIN});
  try{
@@ -66,20 +70,20 @@ test('#240 account-only login, direct writes and reload across two devices',asyn
   await loginViaUi(second,actor.email);
   await view(second,'obligations');
   const remote=await records(second);
-  await expect(remote.getByText('Synthetic server only obligation',{exact:true})).toBeVisible();
+  await expect(remote.getByText(title,{exact:true})).toBeVisible();
   await remote.getByRole('button',{name:'Новое обязательство'}).click();
   const form2=remote.getByRole('form',{name:'Редактор планировщика'});
-  await form2.locator('[name=title]').fill('Synthetic second device obligation');
+  await form2.locator('[name=title]').fill(secondTitle);
   await form2.locator('[name=amount]').fill('750');
   await form2.getByRole('button',{name:'Сохранить',exact:true}).click();
   await expect(second.getByText('Операция подтверждена сервером.',{exact:true})).toBeVisible({timeout:30000});
   await assertNoFinancialDatabase(second);
   await page.reload();
   await view(page,'obligations');
-  await expect((await records(page)).getByText('Synthetic second device obligation',{exact:true})).toBeVisible();
+  await expect((await records(page)).getByText(secondTitle,{exact:true})).toBeVisible();
   const final=await ledger(context);
   expect(final.revision).toBe(initial.revision+1);
-  expect(final.entities.filter(x=>x.kind==='obligation').map(x=>x.data.title).sort()).toEqual(['Synthetic second device obligation','Synthetic server only obligation']);
+  expect(final.entities.filter(x=>x.kind==='obligation'&&[title,secondTitle].includes(x.data.title)).map(x=>x.data.title).sort()).toEqual([secondTitle,title].sort());
   await assertNoFinancialDatabase(page);
   secondWatch.assertClean();
  }finally{await other.close();}

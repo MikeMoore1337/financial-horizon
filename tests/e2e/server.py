@@ -71,6 +71,14 @@ def local_app(directory):
     inbox = SyntheticInbox()
     store = AuthStore(config.database_path)
     real_finance = os.environ.get("FH_E2E_REAL_FINANCE") == "yes"
+    account_only = real_finance and os.environ.get("FH_E2E_ACCOUNT_ONLY") == "yes"
+    owner_email = None
+    owner_actor = None
+    if account_only:
+        owner_email = "online-owner-" + uuid4().hex + "@example.invalid"
+        token = store.create_account(owner_email)
+        session = store.confirm_email(token, "Synthetic-test-passphrase-2026!")
+        owner_actor = store.current(session)["id"]
     finance_args = {}
     if real_finance:
         from backend.finance_db.db import create_finance_engine
@@ -78,7 +86,8 @@ def local_app(directory):
             finance_engine=create_finance_engine(),
             finance_profile_namespace=UUID("e15ea001-d512-4fb7-a0ee-e05b4df1d45e"),
             enable_account_v2_candidate=True,
-            enable_import_candidate=True,
+            enable_import_candidate=not account_only,
+            enable_owner_import_candidate=account_only,
             # Only the disposable SQL E2E server opts into the #38 candidate.
             # The actual application startup defaults to OFF.
             enable_bank_import_candidate=True,
@@ -86,7 +95,8 @@ def local_app(directory):
             enable_goal_candidate=True,
             enable_account_reset_candidate=os.environ.get("FH_E2E_ACCOUNT_RESET") == "yes",
             # Synthetic disposable actors only; production cannot opt into this.
-            finance_sync_test_allow_all=True,
+            finance_sync_test_allow_all=not account_only,
+            finance_sync_allowed_actor=owner_actor,
         )
     app = create_app(
         config=config,
@@ -171,11 +181,14 @@ def local_app(directory):
             )
             with store._db() as db:
                 db.executemany("DELETE FROM counters WHERE key = ?", ((key,) for key in keys))
-        email = "personal-" + uuid4().hex + "@example.invalid"
-        token = store.create_account(email)
-        if not token:
-            raise HTTPException(503)
-        session = store.confirm_email(token, "Synthetic-test-passphrase-2026!")
+        if account_only:
+            session = store.login(owner_email, "Synthetic-test-passphrase-2026!")
+        else:
+            email = "personal-" + uuid4().hex + "@example.invalid"
+            token = store.create_account(email)
+            if not token:
+                raise HTTPException(503)
+            session = store.confirm_email(token, "Synthetic-test-passphrase-2026!")
         response.set_cookie(
             SESSION_COOKIE, session, path="/api/auth", httponly=True,
             samesite="lax", secure=False,
