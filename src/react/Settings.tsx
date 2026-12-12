@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import { Icon, type CalendarProps } from './Calendar';
+import { LegacyQueueReview } from './LegacyQueueReview';
 
 export interface SettingsArchiveItem {
   id: string;
@@ -32,6 +33,7 @@ export interface SettingsProps {
     canTransfer: boolean;
   };
   legacyInspectionFailed?: boolean;
+  legacyQueueIdentity?: { actor: string; profileId: string };
   showBankStatementImport?: boolean;
   showLoansShortcut?: boolean;
   showCashflowShortcuts?: boolean;
@@ -80,6 +82,7 @@ export function Settings({
   accountOnly = false,
   legacyTransition,
   legacyInspectionFailed = false,
+  legacyQueueIdentity,
   showBankStatementImport = false,
   showLoansShortcut = false,
   showCashflowShortcuts = false,
@@ -181,6 +184,12 @@ export function Settings({
                     Старое хранилище может содержать неподтверждённые операции. Проверьте бюджет
                     аккаунта перед удалением.
                   </p>
+                )}
+                {legacyTransition?.encrypted && legacyQueueIdentity && (
+                  <LegacyQueueReview
+                    key={legacyQueueIdentity.actor + ':' + legacyQueueIdentity.profileId}
+                    {...legacyQueueIdentity}
+                  />
                 )}
                 <div className="setting-actions">
                   {legacyTransition?.canTransfer && showFinanceImport && (

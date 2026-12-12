@@ -74,7 +74,7 @@ const isSyncBusy = (error: unknown): boolean =>
 const isSyncNetwork = (error: unknown): boolean =>
   error instanceof Error && (error as Error & { code?: string }).code === 'SYNC_NETWORK';
 
-function operationLabel(command: Command, state: SyncState): string {
+export function operationLabel(command: Command, state: Pick<SyncState, 'cloud'>): string {
   const p = command.payload;
   const accountName = (id: unknown) => {
     const entity = state.cloud.entities.find((x) => x.kind === 'account' && x.id === id);
