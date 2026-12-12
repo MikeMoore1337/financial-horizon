@@ -1695,6 +1695,91 @@ async function fingerprint(scope, profileId, ifMatch, command) {
  * A local duplicate with an identical immutable fingerprint is a no-op;
  * a reused mutation ID with different funds/ETag is rejected.
  */
+function verifyCommandDependencies(pinned, entities, profileId) {
+  verifySettlementDependencies(pinned, entities);
+  verifyLoanDependencies(pinned, entities);
+  verifyReserveAllocationDependencies(pinned, entities);
+  verifyReserveArchiveDependencies(pinned, entities);
+  verifyReserveCreateDependencies(pinned, entities);
+  verifyReserveUpdateDependencies(pinned, entities);
+  verifyReserveSkipDependencies(pinned, entities);
+  verifyReserveEventVoidDependencies(pinned, entities);
+  verifyReserveCycleDependencies(pinned, entities);
+  verifyCashMovementDependencies(pinned, entities);
+  verifyReversalDependencies(pinned, entities);
+  verifyTransferDependencies(pinned, entities);
+  verifyBudgetDependencies(pinned, entities, profileId);
+  verifyGoalDependencies(pinned, entities);
+  verifyPlannerDependencies(pinned, entities);
+}
+
+function verifyCommandReceiptFacts(command, changes, entities, previouslyApplied, profileId) {
+  verifySettlementReceipt(command, changes, entities, previouslyApplied);
+  verifySettlementReversalReceipt(command, changes, entities, previouslyApplied);
+  verifyLoanReceipt(command, changes, entities, previouslyApplied);
+  verifyReserveAllocationReceipt(command, changes, entities, previouslyApplied);
+  verifyReserveArchiveReceipt(command, changes, entities, previouslyApplied);
+  verifyReserveCreateReceipt(command, changes, entities, previouslyApplied);
+  verifyReserveUpdateReceipt(command, changes, entities, previouslyApplied);
+  verifyReserveSkipReceipt(command, changes, entities, previouslyApplied);
+  verifyReserveEventVoidReceipt(command, changes, entities, previouslyApplied);
+  verifyReserveCycleReceipt(command, changes, entities, previouslyApplied);
+  verifyObligationReceipt(command, changes, entities, previouslyApplied);
+  verifyPlannerReceipt(command, changes, entities, previouslyApplied);
+  verifyAccountReceipt(command, changes, entities, previouslyApplied);
+  verifyCashMovementReceipt(command, changes, entities, previouslyApplied);
+  verifyReversalReceipt(command, changes, entities, previouslyApplied);
+  verifyTransferReceipt(command, changes, entities, previouslyApplied);
+  verifyBudgetReceiptCandidate(command, changes, entities, previouslyApplied, profileId);
+  verifyGoalReceiptCandidate(command, changes, entities, previouslyApplied);
+}
+
+/** #240: validate the exact server-bound intent without creating any local
+ * vault, IndexedDB record or durable queue. Both transports share the same
+ * domain and receipt rules. The authenticated online controller owns I/O. */
+export function prepareOnlineFinanceCommandCandidate(command, cloud, identity) {
+  const pinned = validateCommand(command);
+  if (!plain(cloud) || cloud.profileId !== identity.profileId ||
+      cloud.scope !== identity.scope || cloud.epoch !== identity.epoch ||
+      cloud.generation !== identity.generation || identity.signal?.aborted ||
+      !integer(cloud.revision) || cloud.revision !== pinned.base_revision ||
+      typeof cloud.serverEtag !== 'string' || !STRONG_ETAG.test(cloud.serverEtag) ||
+      !Array.isArray(cloud.entities)) hold('Серверная версия изменилась');
+  const bytes = new TextEncoder().encode(canonical([identity.scope, identity.profileId,
+    cloud.serverEtag, pinned]));
+  const limit = pinned.action === 'planner.obligation.payment_methods' ? MAX_PAYMENT_COMMAND_BYTES : MAX_BYTES;
+  if (bytes.byteLength > limit) hold('Финансовая команда превышает лимит');
+  for (const [id, revision] of Object.entries(pinned.expected_entity_revisions)) {
+    if (!cloud.entities.some(entity => entity.id === id && entity.entity_revision === revision))
+      hold('Финансовая запись изменилась');
+  }
+  verifyCommandDependencies(pinned, cloud.entities, identity.profileId);
+  return pinned;
+}
+
+/** Confirm one exact command against the independent journal, then derive
+ * only the verified next in-memory image. Never infer success from HTTP 2xx. */
+export function verifyOnlineFinanceReceiptCandidate({command, cloud, identity, receipt, deltaPage, commandHttpStatus}) {
+  const pinned = prepareOnlineFinanceCommandCandidate(command, cloud, identity);
+  const ack = safeJson(receipt), delta = safeJson(deltaPage);
+  if (![200, 201].includes(commandHttpStatus) || !plain(ack) ||
+      ack.schema_version !== pinned.schema_version || ack.client_mutation_id !== pinned.client_mutation_id ||
+      ack.revision !== pinned.base_revision + 1 || ack.replayed !== (commandHttpStatus === 200) ||
+      !Array.isArray(ack.changes) || !ack.changes.length || ack.changes.length > 100 ||
+      !plain(delta) || delta.schema_version !== 1 || delta.from_revision !== cloud.revision ||
+      delta.to_revision !== ack.revision || delta.next_since_revision !== ack.revision ||
+      delta.has_more !== false ||
+      ack.changes.some((entry, index) => !plain(entry) || entry.revision !== ack.revision ||
+        entry.ordinal !== index) || !Array.isArray(delta.changes) ||
+      canonical(ack.changes) !== canonical(delta.changes)) {
+    hold('Квитанция не совпадает с независимым серверным журналом');
+  }
+  verifyCommandReceiptFacts(pinned, ack.changes, cloud.entities, false, identity.profileId);
+  const checked = applyFinanceDeltaCandidate({...cloud, pending:[], conflicts:[]}, delta, identity);
+  if (checked.revision !== ack.revision) hold('Не подтверждена серверная ревизия');
+  return checked;
+}
+
 export async function enqueueEncryptedFinanceCommandCandidate({
   scope, session, identity, command, ifMatch, expectedEpoch,
 }) {
@@ -1749,21 +1834,7 @@ export async function enqueueEncryptedFinanceCommandCandidate({
   if (cloud.serverEtag !== undefined && cloud.serverEtag !== ifMatch) {
     hold('Условие записи не соответствует сохранённому серверному снимку');
   }
-  verifySettlementDependencies(pinned, cloud.entities);
-  verifyLoanDependencies(pinned, cloud.entities);
-  verifyReserveAllocationDependencies(pinned, cloud.entities);
-  verifyReserveArchiveDependencies(pinned, cloud.entities);
-  verifyReserveCreateDependencies(pinned, cloud.entities);
-  verifyReserveUpdateDependencies(pinned, cloud.entities);
-  verifyReserveSkipDependencies(pinned, cloud.entities);
-  verifyReserveEventVoidDependencies(pinned, cloud.entities);
-  verifyReserveCycleDependencies(pinned, cloud.entities);
-  verifyCashMovementDependencies(pinned, cloud.entities);
-  verifyReversalDependencies(pinned, cloud.entities);
-  verifyTransferDependencies(pinned, cloud.entities);
-  verifyBudgetDependencies(pinned, cloud.entities, identity.profileId);
-  verifyGoalDependencies(pinned, cloud.entities);
-  verifyPlannerDependencies(pinned, cloud.entities);
+  verifyCommandDependencies(pinned, cloud.entities, identity.profileId);
   if (current.outbox.length >= MAX_QUEUE) hold('Достигнут лимит офлайн-операций');
   const item = {
     scope, profileId: identity.profileId,
@@ -1904,24 +1975,7 @@ export async function persistAuthenticatedFinanceReceiptCandidate({
       canonical(ack.changes) !== canonical(delta.changes)) {
     hold('Квитанция не совпадает с независимым серверным журналом');
   }
-  verifySettlementReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifySettlementReversalReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyLoanReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyReserveAllocationReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyReserveArchiveReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyReserveCreateReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyReserveUpdateReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyReserveSkipReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyReserveEventVoidReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyReserveCycleReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyObligationReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyPlannerReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyAccountReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyCashMovementReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyReversalReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyTransferReceipt(first.command, ack.changes, cloud.entities, previouslyApplied);
-  verifyBudgetReceiptCandidate(first.command, ack.changes, cloud.entities, previouslyApplied, identity.profileId);
-  verifyGoalReceiptCandidate(first.command, ack.changes, cloud.entities, previouslyApplied);
+  verifyCommandReceiptFacts(first.command, ack.changes, cloud.entities, previouslyApplied, identity.profileId);
   let checked;
   if (previouslyApplied) {
     // The authenticated cloud image already contains revision ack.revision.
