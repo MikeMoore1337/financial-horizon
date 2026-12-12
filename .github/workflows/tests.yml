@@ -22,13 +22,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
-      - name: Check formatting (print exact corrections on failure)
-        run: |
-          if ! npm run format:check; then
-            npx prettier --write src/react/OfflineSyncAccounts.tsx src/react/ScreenRoot.tsx src/react/PlannerRecords.tsx src/react/PlannerPreferences.tsx src/react/Settings.tsx src/react/AuxiliaryDialogs.tsx
-            git diff -- src/react
-            exit 1
-          fi
+      - run: npm run format:check
       - run: npm run build
       - run: npm run test:build
       - run: npm test

@@ -187,7 +187,10 @@ export function CloudImportDialog() {
       <label className="field">
         <span>
           <input type="checkbox" id="cloud-import-final-consent" />{' '}
-          <span id="cloud-import-consent-note">Я сохранил зашифрованную копию вне браузера, проверил данные и разрешаю однократный перенос в свой аккаунт.</span>
+          <span id="cloud-import-consent-note">
+            Я сохранил зашифрованную копию вне браузера, проверил данные и разрешаю однократный
+            перенос в свой аккаунт.
+          </span>
         </span>
       </label>
       <p className="form-note">

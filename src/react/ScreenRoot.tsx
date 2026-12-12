@@ -47,7 +47,9 @@ export function createOfflineSyncRoot(
 ) {
   const root = createRoot(host);
   let pending = false;
-  const onPendingChange = (value: boolean) => { pending = value; };
+  const onPendingChange = (value: boolean) => {
+    pending = value;
+  };
   const render = (
     budgetMode = false,
     goalMode = false,
