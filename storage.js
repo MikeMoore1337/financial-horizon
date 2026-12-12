@@ -4,9 +4,11 @@ const DB='financial-horizon-browser-v1', STORE='finance', KEY='state';
 const CLAIM_KEY='legacy-account-claim-v2', GUEST_KEY='guest-state-v2';
 const RESET_PREFIX='account-reset-generation-v1:';
 const RESET_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-// Passive marker. The running app NEVER writes it: an approved migration must
-// quiesce old tabs and establish rollback before activating a protected scope.
+// Every legacy writer rejects this fence. The explicit #238 connection
+// may install a distinct archive-only format; encrypted cutover and reset
+// fences retain their original fail-closed behavior.
 const FENCE_PREFIX='encrypted-cutover-fence-v1:';
+const LINK_FORMAT='account-sync-linked-v1';
 const FENCED_MESSAGE='Локальная база заблокирована для перехода на защищённое хранение. Перезагрузите приложение.';
 const REVOKED_MESSAGE='Локальный финансовый профиль изменён. Обновите страницу и повторите вход.';
 let dbPromise,activeKey=KEY,scopeEpoch=0,scopeController=new AbortController(),activeResetGeneration=0;
@@ -43,6 +45,14 @@ function resetMarker(value){
     !RESET_UUID.test(value.profileId||'')||typeof value.complete!=='boolean')
   throw Error('Повреждена отметка сброса аккаунта');
  return value;
+}
+function linkedArchive(fence,key,generation){
+ if(fence===undefined||fence?.format!==LINK_FORMAT)return null;
+ if(!key.startsWith('account-state-v2:')||fence.actor!==key.slice('account-state-v2:'.length)||
+    !RESET_UUID.test(fence.profileId||'')||fence.generation!==generation||
+    !Number.isSafeInteger(fence.sourceRevision)||fence.sourceRevision<0||
+    fence.disposition!=='keep-cloud')throw Error('Повреждена привязка бюджета аккаунта');
+ return fence;
 }
 function resetMarkerRequest(object,key){
  return key.startsWith('account-state-v2:')?object.get(RESET_PREFIX+key.slice('account-state-v2:'.length)):null;
@@ -136,11 +146,18 @@ export async function selectStateScope(userId=null){
    const owner=claim.result,existing=object.get(key);
    existing.onsuccess=()=>{
     if(epoch!==scopeEpoch){fail(Error(REVOKED_MESSAGE));return;}
-    if(accountFence.result!==undefined){fail(Error(FENCED_MESSAGE));return;}
     try{
      const marker=resetMarker(reset.result);
      if(marker?.complete===false)throw Error(REVOKED_MESSAGE);
      selectedResetGeneration=marker?.generation??0;
+     const link=linkedArchive(accountFence.result,key,selectedResetGeneration);
+     if(accountFence.result!==undefined&&!link)throw Error(FENCED_MESSAGE);
+     if(link){
+      if(!existing.result||existing.result.revision!==link.sourceRevision||
+         (marker&&marker.profileId!==link.profileId))throw Error('Локальный архив изменился. Требуется сверка.');
+      // Do not migrate, claim or overwrite a frozen local archive.
+      return;
+     }
     }catch(error){fail(error);return;}
     if(existing.result!==undefined){
      try{
@@ -323,8 +340,16 @@ export async function readState(){
   req.onsuccess=()=>{
    try{
     assertScope(epoch,key);
-    if(fence.result!==undefined)throw Error(FENCED_MESSAGE);
     assertActiveResetMarker(reset);
+    const link=linkedArchive(fence.result,key,activeResetGeneration);
+    if(fence.result!==undefined&&!link)throw Error(FENCED_MESSAGE);
+    if(link){
+     if(!req.result||req.result.revision!==link.sourceRevision)
+      throw Error('Локальный архив изменился. Требуется сверка.');
+     value=structuredClone(req.result);
+     validateState(value);
+     return;
+    }
     if(req.result===undefined){value=emptyState();return;}
     value=migrateState(req.result);
     if(value!==req.result)object.put(value,key);
@@ -338,6 +363,73 @@ export async function readState(){
   tx.onerror=()=>{cleanup();reject(failure||tx.error||new Error('Ошибка чтения финансовой базы'));};
   tx.onabort=()=>{cleanup();reject(failure||(signal.aborted?Error(REVOKED_MESSAGE):null)||
    tx.error||new Error('Миграция отменена: исходные данные сохранены'));};
+ });
+}
+
+/** Read only the connection metadata of the already selected verified account. */
+export async function readAccountSyncLink(actor){
+ const {key,epoch,signal}=currentScope();
+ if(typeof actor!=='string'||key!=='account-state-v2:'+actor)throw Error(REVOKED_MESSAGE);
+ const db=await openDb();assertScope(epoch,key);
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(STORE,'readonly'),object=tx.objectStore(STORE);
+  const cleanup=abortOnScopeChange(tx,signal);
+  const reset=resetMarkerRequest(object,key),fence=object.get(FENCE_PREFIX+key);
+  tx.oncomplete=()=>{
+   cleanup();
+   try{
+    assertScope(epoch,key);assertActiveResetMarker(reset);
+    const link=linkedArchive(fence.result,key,activeResetGeneration);
+    if(fence.result!==undefined&&!link)throw Error(FENCED_MESSAGE);
+    resolve(link?structuredClone(link):null);
+   }catch(error){reject(error);}
+  };
+  tx.onerror=()=>{cleanup();reject(tx.error||Error('Не удалось проверить подключение'));};
+  tx.onabort=()=>{cleanup();reject(Error(REVOKED_MESSAGE));};
+ });
+}
+
+/** Freeze the exact legacy source, never copy it to the cloud or delete it.
+ * The caller obtains a fresh authenticated profile and explicit user consent.
+ * The shared existing fence also blocks older app versions and other tabs.
+ */
+export async function confirmAccountSyncLink(actor,status,sourceRevision,explicitConsent){
+ const {key,epoch,signal}=currentScope();
+ if(typeof actor!=='string'||key!=='account-state-v2:'+actor||explicitConsent!==true||
+    !status||!RESET_UUID.test(status.profileId||'')||status.generation!==activeResetGeneration||
+    !Number.isSafeInteger(status.revision)||status.revision<0||
+    !Number.isSafeInteger(sourceRevision)||sourceRevision<0)
+  throw Error('Подключение аккаунта не подтверждено');
+ const db=await openDb();assertScope(epoch,key);
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(STORE,'readwrite'),object=tx.objectStore(STORE);
+  const cleanup=abortOnScopeChange(tx,signal);
+  const fence=object.get(FENCE_PREFIX+key),reset=resetMarkerRequest(object,key);
+  const pending=object.get('online-payment-pending-v1:'+actor),source=object.get(key);
+  let link=null,failure=null;
+  source.onsuccess=()=>{
+   try{
+    assertScope(epoch,key);assertActiveResetMarker(reset);
+    const marker=resetMarker(reset.result);
+    if(marker&&marker.profileId!==status.profileId)throw Error(REVOKED_MESSAGE);
+    if(fence.result!==undefined)throw Error(FENCED_MESSAGE);
+    if(pending.result!==undefined)throw Error('Сначала завершите сверку последней оплаты');
+    const base=source.result===undefined?emptyState():migrateState(source.result);
+    if(base.revision!==sourceRevision)throw Error('Локальные данные изменились. Подготовьте новое сравнение.');
+    validateState(base);
+    // Persist only the existing unchanged source (or its existing schema
+    // migration) and the typed fence in a single native transaction.
+    if(source.result===undefined||source.result!==base)object.put(base,key);
+    link={format:LINK_FORMAT,actor,profileId:status.profileId,generation:status.generation,
+      sourceRevision,disposition:'keep-cloud'};
+    object.put(link,FENCE_PREFIX+key);
+   }catch(error){failure=error;try{tx.abort();}catch{}}
+  };
+  tx.oncomplete=()=>{
+   cleanup();try{assertScope(epoch,key);resolve(structuredClone(link));}catch(error){reject(error);}
+  };
+  tx.onerror=()=>{cleanup();reject(failure||tx.error||Error('Подключение не сохранено'));};
+  tx.onabort=()=>{cleanup();reject(failure||Error('Подключение отменено'));};
  });
 }
 

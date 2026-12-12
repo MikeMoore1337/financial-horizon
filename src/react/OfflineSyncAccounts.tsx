@@ -12,6 +12,7 @@ import {
 } from '../domain/accounts/server-snapshot.ts';
 import { formatRubMinor, isValidLedgerDate, parseRubMinor } from './accounts-view-model';
 import { FinanceSyncController } from '../cloud/finance-sync-controller.mjs';
+import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
 import './offline-sync.css';
 import { Budgets } from './Budgets';
 import { GoalWorkspace } from './goals/GoalWorkspace';
@@ -19,6 +20,8 @@ import { CashflowWorkspace } from './cashflow/CashflowWorkspace';
 import { AnalyticsWorkspace } from './analytics/AnalyticsWorkspace';
 import { localCalendarDate } from '../domain/cashflow/in-app-reminders.ts';
 import { ServerLoanComparison } from './ServerLoanComparison';
+import { PlannerRecords } from './PlannerRecords';
+import { PlannerPreferences, type ArchivedPlannerPreferences } from './PlannerPreferences';
 
 type Command = {
   schema_version: number;
@@ -51,6 +54,7 @@ type SyncState = {
   canCancel: boolean;
   canBudget?: boolean;
   canGoal?: boolean;
+  canPlanner?: boolean;
   onlineVerified: boolean;
   confirmedServerAt?: string | null;
 };
@@ -70,6 +74,21 @@ function operationLabel(command: Command, state: SyncState): string {
     typeof value === 'number' && Number.isSafeInteger(value)
       ? formatRubMinor(value)
       : 'сумма недоступна';
+  if (command.action.startsWith('planner.preferences.')) return 'Настройки бюджета';
+  if (command.action.startsWith('planner.')) {
+    const [, kind, operation] = command.action.split('.');
+    const noun = kind === 'loan' ? 'Кредит' : 'Обязательство';
+    const target = state.cloud.entities.find((e) => e.id === p.id);
+    const title = p.title ?? (target?.data as { title?: string } | undefined)?.title ?? '';
+    const action = {
+      create: 'Создать',
+      update: 'Изменить',
+      archive: 'Архивировать',
+      restore: 'Восстановить',
+      schedule: 'Обновить график',
+    }[operation ?? ''];
+    return `${action ?? 'Проверить'}: ${noun} «${String(title)}»`;
+  }
   switch (command.action) {
     case 'goal.append':
       return 'Изменение финансовой цели: ' + accountName(p.account_id);
@@ -169,6 +188,9 @@ export function OfflineSyncAccounts({
   allowOfflineCashflow = false,
   analyticsMode: initialAnalyticsMode = false,
   allowOfflineAnalytics = false,
+  plannerMode = null,
+  linkedAccount = false,
+  archivedPreferences,
 }: {
   actor: string;
   onBack: () => void;
@@ -182,6 +204,9 @@ export function OfflineSyncAccounts({
   allowOfflineCashflow?: boolean;
   analyticsMode?: boolean;
   allowOfflineAnalytics?: boolean;
+  plannerMode?: 'obligations' | 'loans' | null;
+  linkedAccount?: boolean;
+  archivedPreferences?: ArchivedPlannerPreferences;
 }) {
   const controller = useRef<FinanceSyncController | null>(null);
   const mounted = useRef(true);
@@ -570,6 +595,80 @@ export function OfflineSyncAccounts({
     needsVerification,
     autoPaused,
     send,
+  ]);
+
+  // #238: refresh an explicitly unlocked encrypted cache while a read-only
+  // forecast or analytics screen is active. Never auto-rebase an edit form or
+  // take over a pending/conflicting command; existing queue recovery owns those.
+  useEffect(() => {
+    if (
+      (!analyticsMode && !cashflowMode && !linkedAccount) ||
+      offlineOnly ||
+      !online ||
+      needsVerification ||
+      busy ||
+      !state?.onlineVerified ||
+      state.outbox.length !== 0 ||
+      state.conflicts.length !== 0
+    )
+      return;
+    let active = true;
+    let reading = false;
+    const hasOpenEditor = () =>
+      linkedAccount &&
+      Boolean(
+        document.querySelector(
+          '#offline-sync-main details[open] form, #offline-sync-main [role="dialog"], #offline-sync-main form[aria-label="Редактор планировщика"], #offline-sync-main form[aria-label="Редактор способов оплаты"], #offline-sync-main form[aria-label="Редактор настроек бюджета"]',
+        ),
+      );
+    const refreshVisible = () => {
+      const current = controller.current;
+      if (
+        !active ||
+        reading ||
+        !current ||
+        hasOpenEditor() ||
+        sending.current ||
+        timer.current !== null ||
+        document.visibilityState !== 'visible' ||
+        !navigator.onLine
+      )
+        return;
+      reading = true;
+      void current
+        .refresh()
+        .then((value) => {
+          if (active && mounted.current && controller.current === current && !hasOpenEditor())
+            show(value as SyncState);
+        })
+        .catch((error: unknown) => {
+          if (!active || controller.current !== current || isSyncBusy(error)) return;
+          current.markOffline();
+          setNeedsVerification(true);
+          showError(error);
+        })
+        .finally(() => {
+          reading = false;
+        });
+    };
+    window.addEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refreshVisible);
+    return () => {
+      active = false;
+      window.removeEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refreshVisible);
+    };
+  }, [
+    analyticsMode,
+    cashflowMode,
+    linkedAccount,
+    offlineOnly,
+    online,
+    needsVerification,
+    busy,
+    state?.onlineVerified,
+    state?.outbox.length,
+    state?.conflicts.length,
+    show,
+    showError,
   ]);
 
   const enqueue = async (command: Command) => {
@@ -1325,6 +1424,8 @@ export function OfflineSyncAccounts({
     try {
       let replacement: Command | null = null;
       if (choice === 'REAPPLY') {
+        if (pending.command.action.startsWith('planner.'))
+          throw Error('Примите серверную версию и заново откройте редактор.');
         const revisions: Record<string, number> = {};
         for (const id of Object.keys(pending.command.expected_entity_revisions)) {
           const entity = state.cloud.entities.find((x) => x.id === id);
@@ -1386,7 +1487,11 @@ export function OfflineSyncAccounts({
                 ? 'Финансовые цели'
                 : budgetMode
                   ? 'Бюджеты'
-                  : 'Офлайн-синхронизация'}
+                  : plannerMode === 'loans'
+                    ? 'Кредиты аккаунта'
+                    : plannerMode === 'obligations'
+                      ? 'Обязательства аккаунта'
+                      : 'Офлайн-синхронизация'}
         </h2>
         {offlineOnly && (
           <p>
@@ -1536,12 +1641,18 @@ export function OfflineSyncAccounts({
               ? 'Конфликт'
               : state.outbox.length
                 ? 'Ожидает отправки'
-                : online
+                : online && state.onlineVerified
                   ? 'Синхронизировано'
                   : 'Локально'}
         </strong>
         {!online && ' · Нет сети'} · Подтверждённые сервером остатки · В очереди:{' '}
         {state.outbox.length}
+        {state.confirmedServerAt && (
+          <p>
+            Последняя подтверждённая сверка:{' '}
+            {new Date(state.confirmedServerAt).toLocaleString('ru-RU')}
+          </p>
+        )}
         <p>{message}</p>
       </div>
       {state.outbox.length > 0 && (
@@ -1561,7 +1672,7 @@ export function OfflineSyncAccounts({
           disabled={busy || !online}
           onClick={() => void refresh()}
         >
-          Обновить с сервера
+          {linkedAccount ? 'Синхронизировать' : 'Обновить с сервера'}
         </button>
         <button
           type="button"
@@ -1711,7 +1822,7 @@ export function OfflineSyncAccounts({
       )}
       {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <>
-          <details>
+          <details hidden={Boolean(plannerMode)}>
             <summary>Записать доход или расход</summary>
             <form onSubmit={(event) => void recordCashMovement(event)}>
               <label className="field">
@@ -1781,7 +1892,7 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details>
+          <details hidden={plannerMode === 'loans'}>
             <summary>Создать резерв</summary>
             <form onSubmit={(event) => void createReserve(event)}>
               <label className="field">
@@ -1934,7 +2045,7 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details>
+          <details hidden={plannerMode === 'loans'}>
             <summary>Завершить или восстановить цикл резерва</summary>
             <label className="field">
               <span>Резерв для цикла</span>
@@ -1995,7 +2106,7 @@ export function OfflineSyncAccounts({
               </button>
             </div>
           </details>
-          <details>
+          <details hidden={plannerMode === 'loans'}>
             <summary>Отменить событие резерва</summary>
             <form onSubmit={(event) => void voidReserveEventAction(event)}>
               <label className="field">
@@ -2100,7 +2211,7 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details>
+          <details hidden={plannerMode === 'loans'}>
             <summary>Отметить пропущенный взнос</summary>
             <form onSubmit={(event) => void skipReserveContribution(event)}>
               <label className="field">
@@ -2158,7 +2269,7 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details>
+          <details hidden={plannerMode === 'loans'}>
             <summary>Изменить название или цель резерва</summary>
             <form onSubmit={(event) => void updateReserve(event)}>
               <label className="field">
@@ -2317,7 +2428,7 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details>
+          <details hidden={plannerMode === 'loans'}>
             <summary>Пополнить или освободить резерв</summary>
             <form onSubmit={(event) => void allocateReserve(event)}>
               <label className="field">
@@ -2397,7 +2508,46 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details>
+          {state.canPlanner === true && plannerMode !== 'loans' && (
+            <PlannerPreferences
+              key={actor + ':' + state.cloud.profileId}
+              actor={actor}
+              profileId={state.cloud.profileId}
+              revision={state.cloud.revision}
+              entities={state.cloud.entities}
+              currentDate={localCalendarDate(new Date())}
+              archivedPreferences={linkedAccount && !offlineOnly ? archivedPreferences : undefined}
+              writable={!busy && state.status !== 'CONFLICT' && state.outbox.length === 0}
+              onCommand={enqueue}
+            />
+          )}
+          {state.canPlanner === true && (
+            <PlannerRecords
+              key={actor + ':' + state.cloud.profileId}
+              revision={state.cloud.revision}
+              profileId={state.cloud.profileId}
+              entities={state.cloud.entities}
+              currentDate={localCalendarDate(new Date())}
+              archivedPaymentSources={
+                linkedAccount &&
+                !offlineOnly &&
+                archivedPreferences?.actor === actor &&
+                archivedPreferences.profileId === state.cloud.profileId
+                  ? archivedPreferences.paymentSources
+                  : undefined
+              }
+              onlyKind={
+                plannerMode === 'loans'
+                  ? 'loan'
+                  : plannerMode === 'obligations'
+                    ? 'obligation'
+                    : undefined
+              }
+              writable={!busy && state.status !== 'CONFLICT' && state.outbox.length === 0}
+              onCommand={enqueue}
+            />
+          )}
+          <details hidden={linkedAccount || plannerMode === 'loans'}>
             <summary>Создать обязательство</summary>
             <form onSubmit={(event) => void createObligation(event)}>
               <label className="field">
@@ -2462,7 +2612,7 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details>
+          <details hidden={plannerMode === 'loans'}>
             <summary>Записать оплату обязательства</summary>
             <form onSubmit={(event) => void recordSettlement(event)}>
               <label className="field">
@@ -2583,7 +2733,7 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details>
+          <details hidden={plannerMode === 'obligations'}>
             <summary>Записать платёж по кредиту</summary>
             <form onSubmit={(event) => void recordLoanPayment(event)}>
               <label className="field">
@@ -2817,21 +2967,27 @@ export function OfflineSyncAccounts({
           >
             Принять серверную версию
           </button>
-          <button
-            type="button"
-            className="button-secondary"
-            disabled={
-              busy ||
-              (conflict.httpStatus !== 412 &&
-                (!state.canCancel || !online || ![409, 410].includes(conflict.httpStatus)))
-            }
-            onClick={() => void resolve('REAPPLY')}
-          >
-            Применить заново
-          </button>
+          {pending.command.action.startsWith('planner.') ? (
+            <p className="small-hint">
+              После принятия серверной версии откройте запись заново и проверьте условия.
+            </p>
+          ) : (
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={
+                busy ||
+                (conflict.httpStatus !== 412 &&
+                  (!state.canCancel || !online || ![409, 410].includes(conflict.httpStatus)))
+              }
+              onClick={() => void resolve('REAPPLY')}
+            >
+              Применить заново
+            </button>
+          )}
         </section>
       )}
-      {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
+      {!plannerMode && !budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <Accounts
           snapshot={view.ledger}
           activeProfileId={state.cloud.profileId}
@@ -2848,7 +3004,7 @@ export function OfflineSyncAccounts({
           onTransfer={transfer}
         />
       )}
-      {(budgetMode || goalMode || cashflowMode || analyticsMode) && (
+      {(plannerMode || budgetMode || goalMode || cashflowMode || analyticsMode) && (
         <button type="button" className="button-secondary" onClick={leave}>
           {offlineOnly && <span className="lucide-logout-icon" aria-hidden="true" />}
           {offlineOnly ? 'Выйти' : 'Назад'}

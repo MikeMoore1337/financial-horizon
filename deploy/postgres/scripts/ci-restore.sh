@@ -22,13 +22,13 @@ gpg --batch --yes --pinentry-mode loopback --passphrase 'CI-ONLY-NOT-A-REAL-SECR
     --exit-on-error
 tables="$(docker exec "$pg" psql -U postgres -d fh_finance_ci_restore -Atc \
   "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='finance' AND tablename <> 'alembic_version'")"
-test "$tables" = 24
+test "$tables" = 25
 test "$(docker exec "$pg" psql -U postgres -d fh_finance_ci_restore -Atc \
   "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname='finance'")" = fh_finance_migrator
 test "$(docker exec "$pg" psql -U postgres -d fh_finance_ci_restore -Atc \
   "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
      WHERE n.nspname='finance' AND c.relkind='r' AND c.relname<>'alembic_version'
-       AND pg_get_userbyid(c.relowner)='fh_finance_migrator'")" = 24
+       AND pg_get_userbyid(c.relowner)='fh_finance_migrator'")" = 25
 # Verify at least the two synthetic owner profiles are present after restore.\n# The expanded ledger suite may legitimately add more isolated profiles.
 test "$(docker exec "$pg" psql -U postgres -d fh_finance_ci_restore -Atc \
   "SELECT count(*) FROM finance.finance_profiles")" -ge 2
@@ -40,14 +40,14 @@ test "$(docker exec "$pg" psql -U fh_finance_runtime -d fh_finance_ci_restore -A
   "SELECT has_schema_privilege(current_user,'finance','CREATE')")" = f
 # #35: ensure budget rules, assignments, catalogue and their history survived
 # the encrypted dump/restore without publishing row contents or digests.
-for table in budget_categories budget_rules budget_assignments financial_goals goal_events; do
+for table in budget_categories budget_rules budget_assignments financial_goals goal_events planner_preferences; do
   query="SELECT count(*) || ':' || md5(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY profile_id,id),'')) FROM finance.$table t"
   original="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci -Atc "$query")"
   restored="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci_restore -Atc "$query")"
   test "${original%%:*}" -gt 0
   test "$original" = "$restored"
 done
-query="SELECT count(*) || ':' || md5(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY profile_id,revision,ordinal),'')) FROM finance.change_log t WHERE payload->'entity'->>'kind' IN ('budget_rule','budget_category','budget_assignment','goal')"
+query="SELECT count(*) || ':' || md5(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY profile_id,revision,ordinal),'')) FROM finance.change_log t WHERE payload->'entity'->>'kind' IN ('budget_rule','budget_category','budget_assignment','goal','planner_preferences')"
 original="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci -Atc "$query")"
 restored="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci_restore -Atc "$query")"
 test "${original%%:*}" -gt 0
@@ -58,4 +58,4 @@ echo "CI_BUDGET_AND_GOAL_HISTORY_RESTORE_PASS"
 docker exec "$pg" psql -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci_restore \
   -c 'CREATE EXTENSION IF NOT EXISTS amcheck' >/dev/null
 docker exec "$pg" pg_amcheck -U postgres -d fh_finance_ci_restore --no-dependent-indexes >/dev/null
-echo "CI_ENCRYPTED_RESTORE_PASS: 24 tables, temporary restored database"
+echo "CI_ENCRYPTED_RESTORE_PASS: 25 tables, temporary restored database"

@@ -20,7 +20,7 @@ function fail(message) { throw Error('SYNC_HOLD: ' + message); }
 export class FinanceSyncController {
   #actor; #scope; #origin; #fetch; #session; #identity = null;
   #abort = new AbortController(); #generation = 0; #busy = false; #closed = false; #channel = null; #onClose;
-  #cancelSupported = false; #budgetAllowed = false; #goalAllowed = false;
+  #cancelSupported = false; #budgetAllowed = false; #goalAllowed = false; #plannerAllowed = false;
   #offlineStart = false; #onlineVerified = false;
   #connectivityGeneration = 0;
   #analyticsObservation = null;
@@ -130,6 +130,7 @@ export class FinanceSyncController {
     this.#cancelSupported = result.sync_cancel_fence_v1 === true;
     this.#budgetAllowed = result.budget_commands_v1 === true;
     this.#goalAllowed = result.goal_commands_v1 === true;
+    this.#plannerAllowed = result.planner_commands_v1 === true;
     return result.profile_id;
   }
   /** Explicitly create a separate empty encrypted container. The returned
@@ -216,6 +217,7 @@ export class FinanceSyncController {
           signal:this.#session.lifecycleSignal};
         this.#budgetAllowed = bundle.snapshot.budgetCommandsV1 === true;
         this.#goalAllowed = bundle.snapshot.goalCommandsV1 === true;
+        this.#plannerAllowed = bundle.snapshot.plannerCommandsV1 === true;
         return await this.#read(generation);
       } catch (error) { this.#identity = null; this.#session.logout(); throw error; }
     });
@@ -234,7 +236,7 @@ export class FinanceSyncController {
         ? this.#analyticsObservation.serverAt : null,
       cloud:structuredClone(cloud), outbox:structuredClone(bundle.outbox),
       conflicts:structuredClone(bundle.conflicts), bundleEpoch:bundle.epoch,
-      canCancel:this.#cancelSupported, canBudget:this.#budgetAllowed, canGoal:this.#goalAllowed, onlineVerified:this.#onlineVerified};
+      canCancel:this.#cancelSupported, canBudget:this.#budgetAllowed, canGoal:this.#goalAllowed, canPlanner:this.#plannerAllowed, onlineVerified:this.#onlineVerified};
   }
   async read() { return this.#exclusive(generation => this.#read(generation)); }
   async reissueRecovery(passphrase) { return this.#exclusive(async generation => {
@@ -273,7 +275,7 @@ export class FinanceSyncController {
     }
     const input = {scope:this.#scope, session:this.#session, identity,
       pages:pulled.pages, etag:pulled.etag, expectedEpoch:bundle.epoch, pendingJournalPage,
-      budgetCommandsV1:this.#budgetAllowed,goalCommandsV1:this.#goalAllowed};
+      budgetCommandsV1:this.#budgetAllowed,goalCommandsV1:this.#goalAllowed,plannerCommandsV1:this.#plannerAllowed};
     if (!Object.hasOwn(bundle.snapshot, 'cloudFinance')) {
       await initializeEncryptedCloudCacheCandidate({...input, confirmedAccountCacheInitialization:true});
     } else await refreshEncryptedCloudSnapshot(input);
@@ -311,6 +313,8 @@ export class FinanceSyncController {
   }); }
   async enqueue(command) { return this.#exclusive(async generation => {
     if (!this.#identity) fail('Локальная копия заблокирована');
+    if (typeof command?.action === 'string' && command.action.startsWith('planner.') && !this.#plannerAllowed)
+      fail('Доступ к планировщику аккаунта не подтверждён');
     if (command?.action === 'goal.append' && !this.#goalAllowed) fail('Доступ к финансовым целям не подтверждён');
     if (typeof command?.action === 'string' && command.action.startsWith('budget.') && !this.#budgetAllowed)
       fail('Доступ к бюджетам не подтверждён');
@@ -329,6 +333,8 @@ export class FinanceSyncController {
     await this.#assertActor(generation);
     const bundle = await readAtomicEncryptedCandidate(this.#scope, this.#session);
     this.#active(generation);
+    if (bundle?.outbox?.[0]?.command?.action?.startsWith('planner.') && !this.#plannerAllowed)
+      fail('Доступ к планировщику отключён. Операция сохранена в очереди');
     if (bundle?.outbox?.[0]?.command?.action === 'goal.append' && !this.#goalAllowed) fail('Доступ к целям отключён. Операция сохранена в очереди');
     if (bundle?.outbox?.[0]?.command?.action?.startsWith('budget.') && !this.#budgetAllowed)
       fail('Серверный доступ к бюджетам отключён. Операция сохранена в очереди');
@@ -345,6 +351,8 @@ export class FinanceSyncController {
     let bundle = await readAtomicEncryptedCandidate(this.#scope, this.#session);
     this.#active(generation);
     const conflict = bundle.conflicts.find(x => x?.kind === 'finance_sync_hold' && x.mutationId === input.mutationId);
+    if (bundle.outbox?.[0]?.command?.action?.startsWith('planner.') && !this.#plannerAllowed)
+      fail('Доступ к планировщику отключён. Конфликт сохранён');
     if ((bundle.outbox?.[0]?.command?.action === 'goal.append' || input.replacementCommand?.action === 'goal.append') && !this.#goalAllowed) fail('Доступ к целям отключён. Конфликт сохранён');
     if ((bundle.outbox?.[0]?.command?.action?.startsWith('budget.') ||
         input.replacementCommand?.action?.startsWith('budget.')) && !this.#budgetAllowed)
@@ -357,7 +365,8 @@ export class FinanceSyncController {
       const ack = await this.#json('/api/finance/v' + head.command.schema_version + '/commands/cancel',
         {method:'POST', headers:{'Content-Type':'application/json',
           'X-FH-Expected-Profile':this.#identity.profileId,
-          'If-Match':head.ifMatch, 'Idempotency-Key':head.mutationId},
+          'If-Match':head.ifMatch, 'Idempotency-Key':head.mutationId,
+          ...(head.command.action === 'planner.obligation.payment_methods' ? {'X-FH-Payment-Metadata':'1'} : {})},
           body:JSON.stringify(head.command)}, generation);
       await recordVerifiedFinanceCancellation({scope:this.#scope, session:this.#session,
         identity:this.#identity, expectedEpoch:bundle.epoch, mutationId:head.mutationId,
@@ -373,7 +382,7 @@ export class FinanceSyncController {
     if (this.#closed) return;
     this.#closed = true; this.#generation++; this.#abort.abort();
     this.#session.logout(); this.#identity = null; this.#analyticsObservation = null;
-    this.#cancelSupported = false; this.#budgetAllowed = false; this.#goalAllowed = false;
+    this.#cancelSupported = false; this.#budgetAllowed = false; this.#goalAllowed = false; this.#plannerAllowed = false;
     this.#channel?.close(); this.#channel = null;
     this.#onClose();
   }

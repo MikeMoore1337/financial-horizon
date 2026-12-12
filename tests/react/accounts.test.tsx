@@ -185,6 +185,70 @@ describe('approved accounts interface (feature not exposed)', () => {
     expect(data.snapshot!.accounts[0]!.openingMinor).toBe(13_500_000);
     expect(data.onRefresh).toHaveBeenCalledTimes(1);
   });
+  it('does not silently rebase an open account edit onto a refreshed revision', async () => {
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    const data = props({ onUpdate });
+    const view = render(<Accounts {...data} />);
+    fireEvent.click(
+      within(screen.getByText('Основной').closest('article')!).getByRole('button', {
+        name: 'Изменить',
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Название'), { target: { value: 'Моя правка' } });
+    const latest = snapshot();
+    latest.revision = 2;
+    latest.accounts[0]!.entityRevision = 2;
+    latest.accounts[0]!.name = 'Правка другого устройства';
+    view.rerender(<Accounts {...data} snapshot={latest} />);
+    expect(screen.getByLabelText('Название')).toHaveProperty('value', 'Моя правка');
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('alert').textContent).toMatch(/Данные изменились/);
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form')!);
+    expect(onUpdate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+    fireEvent.click(
+      within(screen.getByText('Правка другого устройства').closest('article')!).getByRole(
+        'button',
+        { name: 'Изменить' },
+      ),
+    );
+    expect(screen.getByLabelText('Название')).toHaveProperty('value', 'Правка другого устройства');
+    fireEvent.change(screen.getByLabelText('Название'), { target: { value: 'Сверенная правка' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() =>
+      expect(onUpdate).toHaveBeenCalledWith({
+        accountId: A,
+        name: 'Сверенная правка',
+        kind: 'bank',
+        expectedEntityRevision: 2,
+        baseRevision: 2,
+      }),
+    );
+  });
+
+  it('retains the open transfer input but blocks it after the profile revision changes', () => {
+    const data = props();
+    const view = render(<Accounts {...data} />);
+    fireEvent.click(
+      within(screen.getByText('Основной').closest('article')!).getByRole('button', {
+        name: 'Перевести',
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Сумма в рублях'), { target: { value: '1 000,00' } });
+    fireEvent.change(screen.getByLabelText('Дата перевода'), { target: { value: '2026-11-08' } });
+    const latest = snapshot();
+    latest.revision = 2;
+    latest.accounts[0]!.entityRevision = 2;
+    view.rerender(<Accounts {...data} snapshot={latest} />);
+    expect(screen.getByLabelText('Сумма в рублях')).toHaveProperty('value', '1 000,00');
+    expect(screen.getByRole('button', { name: 'Подтвердить перевод' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form')!);
+    expect(data.onTransfer).not.toHaveBeenCalled();
+  });
+
   it('cannot consume explicitly reserved funds via a transfer preview', () => {
     const data = props({ reservedMinorByAccount: { [A]: 13_400_000, [B]: 0 } });
     render(<Accounts {...data} />);

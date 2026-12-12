@@ -55,6 +55,8 @@ case "$version" in
     expected_tables=23 ;;
   0010_account_reset)
     expected_tables=24 ;;
+  0011_planner_preferences)
+    expected_tables=25 ;;
   *)
     echo "Unsupported finance migration version in backup" >&2
     exit 1 ;;

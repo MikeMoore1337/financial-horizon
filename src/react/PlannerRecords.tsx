@@ -1,0 +1,455 @@
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { formatRubMinor, parseRubMinor } from './accounts-view-model';
+import { parseSchedule } from '../../schedule.js';
+import { readPlannerPreferences } from '../domain/planner/preferences.mjs';
+import { PlannerPaymentMethods, type ArchivedPaymentSource } from './PlannerPaymentMethods';
+
+type Entity = { id: string; kind: string; entity_revision: number; data: unknown };
+type Command = {
+  schema_version: 2;
+  client_mutation_id: string;
+  base_revision: number;
+  action: string;
+  expected_entity_revisions: Record<string, number>;
+  payload: Record<string, unknown>;
+};
+type Kind = 'obligation' | 'loan';
+type Editor = {
+  kind: Kind;
+  operation: 'create' | 'update' | 'archive' | 'restore' | 'schedule';
+  profileId: string;
+  revision: number;
+  id: string;
+  entityRevision: number;
+  data: Record<string, unknown>;
+};
+type Props = {
+  profileId: string;
+  revision: number;
+  entities: readonly Entity[];
+  currentDate: string;
+  onlyKind?: Kind;
+  archivedPaymentSources?: readonly ArchivedPaymentSource[];
+  writable: boolean;
+  onCommand: (command: Command) => Promise<void>;
+};
+
+function record(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Запись недоступна');
+  return raw as Record<string, unknown>;
+}
+const str = (value: unknown) => (typeof value === 'string' ? value : '');
+const amount = (value: unknown) =>
+  typeof value === 'number' && Number.isSafeInteger(value) ? (value / 100).toFixed(2) : '';
+const integer = (value: unknown, fallback: number) =>
+  typeof value === 'number' && Number.isSafeInteger(value) ? value : fallback;
+const hasHistory = (entities: readonly Entity[], kind: Kind, id: string) =>
+  entities.some((e) => {
+    const d = record(e.data);
+    return kind === 'loan'
+      ? e.kind === 'loan_payment' && d.loan_id === id
+      : (e.kind === 'settlement' && d.obligation_id === id) ||
+          (e.kind === 'reserve' && d.obligation_id === id && d.archived_at === null);
+  });
+
+export function PlannerRecords(props: Props) {
+  const { entities, profileId, revision, currentDate, writable, onCommand, onlyKind } = props;
+  const categoryListId = useId();
+  const preferences = readPlannerPreferences(entities);
+  const categories = [
+    ...new Set<string>([
+      ...preferences.data.categories,
+      ...entities.filter((e) => e.kind === 'obligation').map((e) => str(record(e.data).category)),
+    ]),
+  ].filter(Boolean);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const active = useRef(true);
+  const latest = useRef({ profileId, revision, writable });
+  latest.current = { profileId, revision, writable };
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  const changedProfile =
+    editor?.profileId !== profileId || Boolean(onlyKind && editor?.kind !== onlyKind);
+  const changedRevision = editor?.revision !== revision;
+  const stale = Boolean(editor && (changedProfile || changedRevision));
+
+  function open(kind: Kind, operation: Editor['operation'], entity?: Entity) {
+    if (!writable || busy) return;
+    setError('');
+    setEditor({
+      kind,
+      operation,
+      profileId,
+      revision,
+      id: entity?.id ?? crypto.randomUUID(),
+      entityRevision: entity?.entity_revision ?? 0,
+      data: entity ? record(entity.data) : {},
+    });
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editor || !writable || stale || inFlight.current) return;
+    const captured = editor;
+    const form = new FormData(event.currentTarget);
+    const field = (name: string) => String(form.get(name) ?? '').trim();
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const payload: Record<string, unknown> = { id: captured.id };
+      const d = captured.data;
+      if (captured.operation === 'create' || captured.operation === 'update') {
+        payload.title = field('title');
+        if (captured.kind === 'obligation') {
+          Object.assign(payload, {
+            direction: field('direction'),
+            amount_minor: parseRubMinor(field('amount')),
+            starts_on: field('starts'),
+            timezone: str(d.timezone) || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+            recurrence_unit: field('recurrence'),
+            recurrence_every: Number(field('every')),
+            category: field('category') || null,
+          });
+        } else {
+          Object.assign(payload, {
+            opening_minor: parseRubMinor(field('opening')),
+            payment_minor: parseRubMinor(field('payment')),
+            apr_basis_points: parseRubMinor(field('apr')),
+            term_months: Number(field('term')),
+            due_day: Number(field('due')),
+            as_of_date: field('starts'),
+          });
+        }
+        // Paid terms are read-only. Preserve their exact wire values rather
+        // than converting legacy nulls or dates through form strings.
+        if (captured.operation === 'update' && hasHistory(entities, captured.kind, captured.id)) {
+          for (const key of Object.keys(payload)) {
+            if (!['id', 'title', 'category'].includes(key)) payload[key] = d[key];
+          }
+        }
+      } else if (captured.operation === 'schedule') {
+        const file = form.get('schedule');
+        if (form.get('clear') === 'on') {
+          if (file instanceof File && file.size) throw Error('Выберите файл или очистку графика');
+          payload.imported_schedule = null;
+        } else {
+          if (!(file instanceof File) || !file.size || file.size > 1_000_000)
+            throw Error('Выберите CSV до 1 МБ');
+          payload.imported_schedule = parseSchedule(await file.text());
+        }
+      }
+      if (
+        !active.current ||
+        !latest.current.writable ||
+        latest.current.profileId !== captured.profileId ||
+        latest.current.revision !== captured.revision
+      )
+        throw Error('Данные изменились. Откройте запись повторно.');
+      await onCommand({
+        schema_version: 2,
+        client_mutation_id: crypto.randomUUID(),
+        base_revision: captured.revision,
+        action: 'planner.' + captured.kind + '.' + captured.operation,
+        expected_entity_revisions:
+          captured.operation === 'create' ? {} : { [captured.id]: captured.entityRevision },
+        payload,
+      });
+      if (active.current) setEditor(null);
+    } catch (failure) {
+      if (active.current)
+        setError(failure instanceof Error ? failure.message : 'Операция не сохранена');
+    } finally {
+      inFlight.current = false;
+      if (active.current) setBusy(false);
+    }
+  }
+
+  const d = editor?.data ?? {};
+  const history = Boolean(
+    editor && editor.operation === 'update' && hasHistory(entities, editor.kind, editor.id),
+  );
+  const editing = editor?.operation === 'create' || editor?.operation === 'update';
+  const startDate = str(editor?.kind === 'loan' ? d.as_of_date : d.starts_on) || currentDate;
+  return (
+    <section className="surface" aria-label="Планировщик аккаунта">
+      <h2>Планировщик аккаунта</h2>
+      <p className="small-hint">
+        Подтверждённые записи аккаунта. Изменения отправляются через очередь без повторных оплат.
+      </p>
+      <div className="setting-actions">
+        <button
+          type="button"
+          className="button-secondary"
+          disabled={!writable || busy || Boolean(editor)}
+          hidden={onlyKind === 'loan'}
+          onClick={() => open('obligation', 'create')}
+        >
+          Новое обязательство
+        </button>
+        <button
+          type="button"
+          className="button-secondary"
+          disabled={!writable || busy || Boolean(editor)}
+          hidden={onlyKind === 'obligation'}
+          onClick={() => open('loan', 'create')}
+        >
+          Новый кредит
+        </button>
+      </div>
+      {entities
+        .filter(
+          (e) =>
+            (e.kind === 'obligation' || e.kind === 'loan') && (!onlyKind || onlyKind === e.kind),
+        )
+        .map((entity) => {
+          const kind = entity.kind as Kind;
+          const data = record(entity.data);
+          const archived = data.deleted_at !== null;
+          const minor = kind === 'loan' ? data.opening_minor : data.amount_minor;
+          const direction = data.direction === 'income' ? 'Доход' : 'Расход';
+          const label = kind === 'loan' ? 'Кредит' : direction;
+          return (
+            <article key={entity.id} className="surface fh-account-card">
+              <h3>{str(data.title)}</h3>
+              <p>
+                {label} ·{' '}
+                {typeof minor === 'number' && Number.isSafeInteger(minor)
+                  ? formatRubMinor(minor)
+                  : 'Сумма недоступна'}
+                {archived && ' · Архив'}
+              </p>
+              <div className="setting-actions">
+                {!archived && (
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    disabled={!writable || busy || Boolean(editor)}
+                    onClick={() => open(kind, 'update', entity)}
+                  >
+                    Изменить запись
+                  </button>
+                )}
+                {!archived && kind === 'loan' && (
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    disabled={!writable || busy || Boolean(editor)}
+                    onClick={() => open(kind, 'schedule', entity)}
+                  >
+                    График кредита
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="button-secondary"
+                  disabled={!writable || busy || Boolean(editor)}
+                  onClick={() => open(kind, archived ? 'restore' : 'archive', entity)}
+                >
+                  {archived ? 'Восстановить запись' : 'Архивировать запись'}
+                </button>
+              </div>
+              {kind === 'obligation' &&
+                !archived &&
+                data.direction === 'expense' &&
+                ['month', 'year'].includes(str(data.recurrence_unit)) && (
+                  <PlannerPaymentMethods
+                    profileId={profileId}
+                    revision={revision}
+                    id={entity.id}
+                    entityRevision={entity.entity_revision}
+                    data={data}
+                    writable={writable && !busy && !editor}
+                    archivedSources={props.archivedPaymentSources}
+                    onCommand={onCommand}
+                  />
+                )}
+            </article>
+          );
+        })}
+      {editor && (
+        <form className="fh-accounts-form" aria-label="Редактор планировщика" onSubmit={submit}>
+          {editing && (
+            <>
+              <label className="field">
+                Название записи
+                <input name="title" maxLength={160} required defaultValue={str(d.title)} />
+              </label>
+              {editor.kind === 'obligation' ? (
+                <>
+                  <label className="field">
+                    Категория
+                    <input
+                      name="category"
+                      list={categoryListId}
+                      maxLength={100}
+                      defaultValue={str(d.category)}
+                    />
+                    <datalist id={categoryListId}>
+                      {categories.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                  </label>
+                  <label className="field">
+                    Направление
+                    <select
+                      name="direction"
+                      disabled={history}
+                      defaultValue={str(d.direction) || 'expense'}
+                    >
+                      <option value="expense">Расход</option>
+                      <option value="income">Доход</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    Сумма, ₽
+                    <input
+                      name="amount"
+                      inputMode="decimal"
+                      required
+                      defaultValue={amount(d.amount_minor)}
+                      readOnly={history}
+                    />
+                  </label>
+                  <label className="field">
+                    Повторение
+                    <select
+                      name="recurrence"
+                      disabled={history}
+                      defaultValue={str(d.recurrence_unit) || 'month'}
+                    >
+                      <option value="none">Один раз</option>
+                      <option value="month">Ежемесячно</option>
+                      <option value="year">Ежегодно</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    Интервал
+                    <input
+                      name="every"
+                      type="number"
+                      min={1}
+                      max={120}
+                      required
+                      readOnly={history}
+                      defaultValue={integer(d.recurrence_every, 1)}
+                    />
+                  </label>
+                </>
+              ) : (
+                <>
+                  <label className="field">
+                    Остаток долга, ₽
+                    <input
+                      name="opening"
+                      inputMode="decimal"
+                      required
+                      readOnly={history}
+                      defaultValue={amount(d.opening_minor)}
+                    />
+                  </label>
+                  <label className="field">
+                    Ежемесячный платёж, ₽
+                    <input
+                      name="payment"
+                      inputMode="decimal"
+                      required
+                      readOnly={history}
+                      defaultValue={amount(d.payment_minor)}
+                    />
+                  </label>
+                  <label className="field">
+                    Годовая ставка, %
+                    <input
+                      name="apr"
+                      inputMode="decimal"
+                      required
+                      readOnly={history}
+                      defaultValue={amount(d.apr_basis_points)}
+                    />
+                  </label>
+                  <label className="field">
+                    Срок, месяцев
+                    <input
+                      name="term"
+                      type="number"
+                      min={1}
+                      max={1200}
+                      required
+                      readOnly={history}
+                      defaultValue={integer(d.term_months, 12)}
+                    />
+                  </label>
+                  <label className="field">
+                    День платежа
+                    <input
+                      name="due"
+                      type="number"
+                      min={1}
+                      max={31}
+                      required
+                      readOnly={history}
+                      defaultValue={integer(d.due_day, 1)}
+                    />
+                  </label>
+                </>
+              )}
+              <label className="field">
+                Дата начала
+                <input
+                  name="starts"
+                  type="date"
+                  required
+                  readOnly={history}
+                  defaultValue={startDate}
+                />
+              </label>
+              {history && <p className="small-hint">Условия оплаченных записей не меняются.</p>}
+            </>
+          )}
+          {editor.operation === 'schedule' && (
+            <>
+              <p>График является справочным. История фактических платежей сохраняется.</p>
+              <label className="field">
+                CSV график
+                <input name="schedule" type="file" accept=".csv,text/csv" />
+              </label>
+              <label>
+                <input name="clear" type="checkbox" /> Очистить справочный график
+              </label>
+            </>
+          )}
+          {(editor.operation === 'archive' || editor.operation === 'restore') && (
+            <p>
+              {editor.operation === 'archive' ? 'Архивировать' : 'Восстановить'} «{str(d.title)}»?{' '}
+              История платежей сохраняется.
+            </p>
+          )}
+          {stale && <p role="alert">Данные изменились. Откройте редактор повторно.</p>}
+          {error && <p role="alert">{error}</p>}
+          <div className="setting-actions">
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={busy}
+              onClick={() => setEditor(null)}
+            >
+              Отмена
+            </button>
+            <button type="submit" className="button-primary" disabled={busy || stale || !writable}>
+              Сохранить в очередь
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}

@@ -120,7 +120,11 @@ def test_double_patch_and_missing_original_marker_rejected():
         m.bank_caddy_patch(b"unknown caddy configuration")
 
 
-@pytest.mark.parametrize("version,table_count", [("0007_bank_statements", "18"), ("0008_budget_rules", "21")])
+@pytest.mark.parametrize("version,table_count", [
+    ("0007_bank_statements", "18"), ("0008_budget_rules", "21"),
+    ("0009_financial_goals", "23"), ("0010_account_reset", "24"),
+    ("0011_planner_preferences", "25"),
+])
 def test_postgres_schema_checks_exact_head_rls_and_runtime_grants(monkeypatch, version, table_count):
     m = load()
     statements = []

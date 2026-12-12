@@ -59,6 +59,16 @@ def profile_fk():
     return ForeignKeyConstraint(["profile_id"], ["finance.finance_profiles.id"], ondelete="RESTRICT")
 
 
+class PlannerPreferences(ProfileEntity, Revisable, Base):
+    __tablename__ = "planner_preferences"
+    __table_args__ = (
+        ForeignKeyConstraint(["profile_id"], ["finance.finance_profiles.id"], ondelete="CASCADE"),
+        UniqueConstraint("profile_id"),
+    )
+    categories: Mapped[list[str]] = mapped_column(JSONB)
+    payment_reminders: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
 class Account(ProfileEntity, Revisable, Base):
     __tablename__ = "accounts"
     __table_args__ = (profile_fk(),)
@@ -82,6 +92,7 @@ class Obligation(ProfileEntity, Revisable, Base):
     recurrence_unit: Mapped[str] = mapped_column(String(8), server_default=text("'none'"))
     recurrence_every: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     category: Mapped[str | None] = mapped_column(String(100))
+    payment_methods: Mapped[list[dict] | None] = mapped_column(JSONB)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))

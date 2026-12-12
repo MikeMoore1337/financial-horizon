@@ -22,6 +22,9 @@ const testModules = {
   goalEngine: '/__e2e_138_goal_engine__.js',
   goalSnapshot: '/__e2e_138_goal_snapshot__.js',
   goalCommand: '/__e2e_138_goal_command__.js',
+  plannerPreferences: '/__e2e_138_planner_preferences__.js',
+  finance: '/__e2e_138_finance__.js',
+  plannerPaymentMethods: '/__e2e_138_planner_payment_methods__.js',
 };
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const compile = path => ts.transpileModule(source(path), {
@@ -29,6 +32,10 @@ const compile = path => ts.transpileModule(source(path), {
 }).outputText;
 const testModuleSources = new Map([
   [testModules.hint, source('../../src/cloud/offline-access-hint.mjs')],
+  [testModules.plannerPreferences, source('../../src/domain/planner/preferences.mjs')],
+  [testModules.finance, source('../../finance.js')],
+  [testModules.plannerPaymentMethods, source('../../src/domain/planner/payment-methods.mjs')
+    .replaceAll("'../../../finance.js'", JSON.stringify(testModules.finance))],
   [testModules.vault, compile('../../src/security/local-vault.ts')],
   [testModules.session, compile('../../src/security/local-budget-session.ts')
     .replaceAll("'./local-vault.ts'", JSON.stringify(testModules.vault))],
@@ -50,6 +57,8 @@ const testModuleSources = new Map([
     .replaceAll("'./calendar.ts'", JSON.stringify(testModules.goalCalendar))
     .replaceAll("'./server-goals.ts'", JSON.stringify(testModules.goalSnapshot))],
   [testModules.delta, source('../../src/cloud/verified-delta-candidate.mjs')
+    .replaceAll("'../domain/planner/preferences.mjs'", JSON.stringify(testModules.plannerPreferences))
+    .replaceAll("'../domain/planner/payment-methods.mjs'", JSON.stringify(testModules.plannerPaymentMethods))
     .replaceAll("'../domain/goals/server-goals.ts'", JSON.stringify(testModules.goalSnapshot))
     .replaceAll("'../domain/budgets/server-snapshot.ts'", JSON.stringify(testModules.budgetSnapshot))],
   [testModules.cache, source('../../src/cloud/encrypted-cloud-cache-candidate.mjs')
@@ -57,6 +66,8 @@ const testModuleSources = new Map([
     .replaceAll("'../security/protected-atomic-candidate.ts'", JSON.stringify(testModules.atomic))
     .replaceAll("'./verified-delta-candidate.mjs'", JSON.stringify(testModules.delta))],
   [testModules.outbox, source('../../src/cloud/encrypted-command-outbox-candidate.mjs')
+    .replaceAll("'../domain/planner/preferences.mjs'", JSON.stringify(testModules.plannerPreferences))
+    .replaceAll("'../domain/planner/payment-methods.mjs'", JSON.stringify(testModules.plannerPaymentMethods))
     .replaceAll("'../domain/goals/goal-command-candidate.mjs'", JSON.stringify(testModules.goalCommand))
     .replaceAll("'../security/protected-atomic-candidate.ts'", JSON.stringify(testModules.atomic))
     .replaceAll("'./verified-delta-candidate.mjs'", JSON.stringify(testModules.delta))],
@@ -74,6 +85,15 @@ const testModuleSources = new Map([
     .replaceAll("'./offline-access-hint.mjs'", JSON.stringify(testModules.hint))
     .replaceAll("'./finance-offline-dispatch-candidate.mjs'", JSON.stringify(testModules.dispatch))],
 ]);
+// All browser imports below must use the exact intercepted module namespace.
+// Fail immediately at test collection instead of spending retries on 404s.
+for (const [path, code] of testModuleSources) {
+  if (!/^\/__e2e_138_[a-z_]+__\.js$/.test(path) || typeof code !== 'string')
+    throw Error('Invalid real-browser module registration: ' + path);
+  for (const match of code.matchAll(/(?:from\s+|import\s*)['"](\/__e2e_\d+_[^'"]+\.js)['"]/g)) {
+    if (!testModuleSources.has(match[1])) throw Error('Missing real-browser dependency: ' + match[1]);
+  }
+}
 async function state(context) {
   const response = await context.request.get(ORIGIN + '/api/finance/v1/state?limit_entities=5000');
   expect(response.status(), 'Only the signed-in owner may read the live SQL snapshot').toBe(200);
@@ -2499,6 +2519,123 @@ test('#70 personal online matrix: two users, two devices and two tabs each see t
   } finally {
     for (const device of extra.reverse()) await device.close();
   }
+});
+
+
+test('#238 foreground server overview and calendar observe another device without reload', async ({page, context, browser}) => {
+  test.setTimeout(90000);
+  if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();
+  const second = await browser.newContext({baseURL:ORIGIN});
+  try {
+    const created = await context.request.post('/__e2e__/personal-session');
+    expect(created.status()).toBe(200);
+    const owner = (await created.json()).user;
+    await loginViaUi(await second.newPage(), owner.email);
+    expect(await bootstrap(context)).toBe(await bootstrap(second));
+    await page.clock.install({time:new Date('2026-11-12T12:00:00')});
+    await page.goto('/?fh_reserves_e2e=1');
+    await page.bringToFront();
+    await expect(page.getByRole('heading',{name:'В аккаунте пока нет обязательств'})).toBeVisible();
+    const create = async (title, date) => {
+      expect((await submit(second, await state(second), 'obligation.create', {
+        title, direction:'expense', amount_minor:12345, starts_on:date,
+        timezone:'UTC', recurrence_unit:'none', recurrence_every:1,
+      },{},1)).status()).toBe(201);
+    };
+    await create('Synthetic FH238 foreground first','2026-11-15');
+    await page.clock.fastForward(31000);
+    await expect(page.locator('#main').getByText('Synthetic FH238 foreground first',{exact:true})).toBeVisible({timeout:20000});
+    await view(page,'calendar');
+    await expect(page.locator('.cal-day[data-date="2026-11-15"]')).toContainText('Synthetic FH238 foreground first');
+    await create('Synthetic FH238 foreground second','2026-11-16');
+    await page.clock.fastForward(31000);
+    await expect(page.locator('.cal-day[data-date="2026-11-16"]')).toContainText('Synthetic FH238 foreground second',{timeout:20000});
+    expect((await state(context)).body.entities.filter(e=>e.kind==='obligation')).toHaveLength(2);
+  } finally { await second.close(); }
+});
+
+test('#238 unlocked encrypted analytics refreshes a confirmed second-device operation automatically', async ({page, context, browser}) => {
+  test.setTimeout(120000);
+  if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();
+  const second = await browser.newContext({baseURL:ORIGIN});
+  try {
+    const created = await context.request.post('/__e2e__/personal-session');
+    expect(created.status()).toBe(200);
+    await loginViaUi(await second.newPage(), (await created.json()).user.email);
+    expect(await bootstrap(context)).toBe(await bootstrap(second));
+    const account = randomUUID();
+    expect((await submit(second, await state(second), 'account.create', {
+      id:account, name:'Synthetic FH238 account', kind:'cash', currency:'RUB', opening_minor:0,
+    })).status()).toBe(201);
+    await page.clock.install({time:new Date('2026-11-30T12:00:00Z')});
+    await page.goto('/?fh_analytics_e2e=1&fh_cashflow_e2e=1&fh_budgets_e2e=1&fh_goals_e2e=1');
+    await page.bringToFront();
+    if(await page.locator('.sidebar-nav [data-view="analytics"]').isVisible())await view(page,'analytics');
+    else{await view(page,'settings');await page.locator('[data-settings-card="finance-analytics"] [data-view="analytics"]').click();}
+    await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH238 local passphrase');
+    await page.getByRole('button',{name:'Создать копию'}).click();
+    await page.getByLabel('Я сохранил ключ вне браузера').check();
+    await page.getByRole('button',{name:'Разблокировать'}).click();
+    const screen=page.locator('.fh-analytics');
+    await expect(screen.getByRole('heading',{name:'Аналитика',exact:true})).toBeVisible({timeout:20000});
+    const before=await state(second);
+    expect((await submit(second,before,'transaction.record',{
+      id:randomUUID(),account_id:account,kind:'income',signed_minor:250000,occurred_on:'2026-11-12',
+    },{[account]:versionOf(before,account)})).status()).toBe(201);
+    await page.clock.fastForward(31000);
+    await expect(screen.locator('.fh-an-metric strong')).toHaveText(['2 500,00 ₽','0,00 ₽','2 500,00 ₽'],{timeout:20000});
+    await context.setOffline(true);
+    await expect(screen.getByText(/Офлайн или нет подтверждения сети/)).toBeVisible();
+    await expect(screen.locator('.fh-an-metric strong')).toHaveText(['2 500,00 ₽','0,00 ₽','2 500,00 ₽']);
+    await context.setOffline(false);
+    expect((await state(second)).body.entities.filter(e=>e.kind==='transaction')).toHaveLength(1);
+  } finally { await second.close(); }
+});
+
+
+test('#238 account refresh does not silently rebase an open edit onto a newer SQL revision', async ({page, context, browser}) => {
+  test.setTimeout(90000);
+  if (process.env.FH_E2E_REAL_FINANCE !== 'yes') test.skip();
+  const second = await browser.newContext({baseURL:ORIGIN});
+  try {
+    const created = await context.request.post('/__e2e__/personal-session');
+    expect(created.status()).toBe(200);
+    await loginViaUi(await second.newPage(), (await created.json()).user.email);
+    expect(await bootstrap(context)).toBe(await bootstrap(second));
+    const account = randomUUID();
+    expect((await submit(second, await state(second), 'account.create', {
+      id:account, name:'Synthetic FH238 before edit', kind:'cash', currency:'RUB', opening_minor:12345,
+    })).status()).toBe(201);
+    await page.clock.install({time:new Date('2026-11-12T12:00:00')});
+    await page.goto('/');
+    await page.bringToFront();
+    await openAccounts(page);
+    const card = page.locator('.fh-account-card').filter({hasText:'Synthetic FH238 before edit'});
+    await card.getByRole('button',{name:'Изменить'}).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Название').fill('Synthetic unsubmitted local input');
+    const before = await state(second);
+    expect((await submit(second, before, 'account.update', {
+      account_id:account, name:'Synthetic FH238 remote change', kind:'cash',
+    },{[account]:versionOf(before,account)})).status()).toBe(201);
+    await page.clock.fastForward(31000);
+    await expect(dialog.getByRole('alert')).toContainText('Данные изменились',{timeout:20000});
+    await expect(dialog.getByLabel('Название')).toHaveValue('Synthetic unsubmitted local input');
+    await expect(dialog.getByRole('button',{name:'Сохранить'})).toBeDisabled();
+    const after = await state(second);
+    expect(after.revision).toBe(before.revision+1);
+    expect(entity(after,account).data.name).toBe('Synthetic FH238 remote change');
+    await dialog.getByRole('button',{name:'Отмена'}).click();
+    const current = page.locator('.fh-account-card').filter({hasText:'Synthetic FH238 remote change'});
+    await current.getByRole('button',{name:'Изменить'}).click();
+    await dialog.getByLabel('Название').fill('Synthetic FH238 reviewed change');
+    await dialog.getByRole('button',{name:'Сохранить'}).click();
+    await expect(page.locator('.fh-account-card').filter({hasText:'Synthetic FH238 reviewed change'})).toBeVisible();
+    const final = await state(second);
+    expect(final.revision).toBe(after.revision+1);
+    expect(entity(final,account).data.name).toBe('Synthetic FH238 reviewed change');
+    expect(entity(final,account).data.balance_minor).toBe(12345);
+  } finally { await second.close(); }
 });
 
 test('#38 real PostgreSQL + FH cookies: authenticated CSV bank import, replay and undo across devices', async ({page, context, browser}) => {

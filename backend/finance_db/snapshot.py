@@ -26,7 +26,7 @@ _MAX_PER_ENTITY = 5_000
 _ENTITY_FIELDS = {
     "obligations": ("obligation", (
         "title", "direction", "amount_minor", "starts_on", "timezone",
-        "recurrence_unit", "recurrence_every", "category", "deleted_at",
+        "recurrence_unit", "recurrence_every", "category", "deleted_at", "payment_methods",
     )),
     "loans": ("loan", (
         "title", "opening_minor", "payment_minor", "apr_basis_points",
@@ -55,6 +55,7 @@ _ENTITY_FIELDS = {
     )),
     "budget_assignments": ("budget_assignment", ("transaction_id", "category_id")),
     "financial_goals": ("goal", ("account_id", "saved_minor", "event_log")),
+    "planner_preferences": ("planner_preferences", ("categories", "payment_reminders")),
 }
 
 
@@ -62,7 +63,7 @@ _ENTITY_FIELDS = {
 _ENTITY_QUERIES = {
     "obligations": text(
         "SELECT id,entity_revision,title,direction,amount_minor,starts_on,timezone,"
-        "recurrence_unit,recurrence_every,category,deleted_at "
+        "recurrence_unit,recurrence_every,category,deleted_at,payment_methods "
         "FROM obligations WHERE profile_id=:p AND id>:after ORDER BY id LIMIT :n"
     ),
     "loans": text(
@@ -112,6 +113,10 @@ _ENTITY_QUERIES = {
         "WHERE e.profile_id=g.profile_id AND e.goal_id=g.id),'[]'::jsonb) AS event_log "
         "FROM financial_goals g WHERE g.profile_id=:p AND g.id>:after ORDER BY g.id LIMIT :n"
     ),
+    "planner_preferences": text(
+        "SELECT id,entity_revision,categories,payment_reminders "
+        "FROM planner_preferences WHERE profile_id=:p AND id>:after ORDER BY id LIMIT :n"
+    ),
 }
 
 
@@ -141,7 +146,7 @@ def _locked_profile(session: Session, scope: VerifiedFinanceScope):
 
 _PAGE_MAX = 5_000
 _CURSOR_RE = re.compile(
-    r"^(0|[1-9][0-9]{0,18}):(account|obligation|loan|reserve|transaction|settlement|loan_payment|budget_category|budget_rule|budget_assignment|goal):"
+    r"^(0|[1-9][0-9]{0,18}):(account|obligation|loan|reserve|transaction|settlement|loan_payment|budget_category|budget_rule|budget_assignment|goal|planner_preferences):"
     r"([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
 )
 _KIND_ORDER = ("account",) + tuple(value[0] for value in _ENTITY_FIELDS.values())
@@ -253,6 +258,7 @@ def get_finance_snapshot(
                                 if k == "budget_rule" and isinstance(row[field], date)
                                 else _as_json(row[field]))
                         for field in cols
+                        if field != "payment_methods" or row[field] is not None
                     },
                 })
                 if full_page:
@@ -374,6 +380,22 @@ def get_finance_delta(
             # profile revision, not merely the last available log row.
             # Never acknowledge an incomplete committed journal.
             raise FinanceCommandError("service_unavailable", "Журнал содержит пропуск", 503)
+        # Bound pages containing repeated full-size QR metadata before loading
+        # their JSON payloads. Never split a revision or skip the cursor.
+        if len(selected) > 1:
+            sizes = session.execute(text("""
+                SELECT revision,sum(octet_length(payload::text)+512) AS bytes
+                FROM change_log WHERE profile_id=:p AND revision>:low AND revision<=:high
+                GROUP BY revision ORDER BY revision
+            """), {"p": scope.profile_id, "low": since_revision, "high": upper}).all()
+            used = 0
+            for index, (_, size) in enumerate(sizes):
+                if index > 0 and used + int(size) > 1_900_000:
+                    selected = selected[:index]
+                    upper = int(selected[-1])
+                    has_more = True
+                    break
+                used += int(size)
         rows = session.execute(text("""
             SELECT revision,ordinal,schema_version,kind,entity_id,payload
             FROM change_log WHERE profile_id=:p AND revision>:low AND revision<=:high

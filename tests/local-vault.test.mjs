@@ -130,7 +130,27 @@ test('reject malformed scopes, short passwords, malformed context and huge paylo
   const {vault} = await createLocalKeyset(user1, pass);
   await assert.rejects(() => vault.encrypt(finance, {...context, revision: -1}));
   await assert.rejects(() => vault.encrypt(finance, {...context, recordId: 'private record name with spaces'}));
-  await assert.rejects(() => vault.encrypt({title: 'X'.repeat(4_000_100)}, context), /слишком большая/);
+  await assert.rejects(() => vault.encrypt({title: 'X'.repeat(4_000_100)},
+    {...context, recordId: 'other-state'}), /слишком большая/);
+  await assert.rejects(() => vault.encrypt({title: 'X'.repeat(10_000_100)}, context), /слишком большая/);
+});
+
+test('larger QR capacity is confined to versioned account atomic snapshot and outbox', async () => {
+  const {vault} = await createLocalKeyset(user1, pass);
+  const larger = {synthetic: 'X'.repeat(4_000_100)};
+  const outbox = {...context, kind: 'outbox', recordId: 'pending'};
+  for (const ctx of [context, outbox]) {
+    const sealed = await vault.encrypt(larger, ctx);
+    assert.deepEqual(await vault.decrypt(sealed, ctx), larger);
+  }
+  for (const ctx of [{...context, schemaVersion: 1}, {...context, recordId: 'other-state'},
+    {...context, kind: 'conflicts', recordId: 'inbox'}]) {
+    await assert.rejects(() => vault.encrypt(larger, ctx), /слишком большая/);
+  }
+  await assert.rejects(() => vault.encrypt({synthetic: 'X'.repeat(14_000_100)}, outbox), /слишком большая/);
+  const guestVault = (await createLocalKeyset(guest, pass)).vault;
+  await assert.rejects(() => guestVault.encrypt(larger, context), /слишком большая/);
+  await assert.rejects(() => guestVault.encrypt(larger, outbox), /слишком большая/);
 });
 
 test('offline encryption has no network dependency', async () => {

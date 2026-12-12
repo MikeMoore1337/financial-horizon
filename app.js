@@ -1,5 +1,5 @@
 import {cents,rubles,numberInput,monthKey,shiftMonth,monthLabel,dayInMonth,loanLedger,previewLoanPayment,getMonthEvents,getReminderMonthEvents,monthTotals,createSampleState,isActive,emptyState,payoffMonths,MAX_QR_BYTES,validQrData,safePaymentUrl,upsertPaymentMethod,deletePaymentMethod,choosePrimaryPaymentMethod} from './finance.js';
-import {readState,updateState,replaceState,withStableImportSnapshot,askPersistentStorage,storageStatus,selectStateScope,revokeStateScope,captureStateScope} from './storage.js?rev=auth-scopes-v18';
+import {readState,updateState,replaceState,withStableImportSnapshot,askPersistentStorage,storageStatus,selectStateScope,revokeStateScope,captureStateScope,readAccountSyncLink,confirmAccountSyncLink} from './storage.js?rev=auth-scopes-v18';
 import {encryptBackup,decryptBackup} from './backup.js';
 import {parseSchedule} from './schedule.js';
 import {readXlsxRows,parseBudgetRows,previewImportChanges} from './excel-import.js';
@@ -23,6 +23,8 @@ import {addGuestBankAccount,commitGuestBankBatch,undoGuestBankBatch} from './src
 import {prepareLivePersonalImportCandidate,preparePersonalMergeReviewCandidate,executeConfirmedPersonalImportCandidate} from './src/cloud/personal-import-transport-candidate.mjs';
 import {verifySavedFinancialBackupReadOnly} from './src/cloud/read-only-backup-verification.mjs';
 import {readAccountResetStatus,prepareAccountReset,executeAccountReset,reconcileLocalAccountReset} from './src/cloud/account-reset-client.mjs';
+import {createVerifiedForegroundRefresh,FOREGROUND_ACCOUNT_REFRESH_MS,FOREGROUND_ACCOUNT_REFRESH_EVENT} from './src/cloud/foreground-account-refresh.mjs';
+import {ReservesFinanceGateway} from './src/react/reserves-finance-gateway.ts';
 
 const $=sel=>document.querySelector(sel);
 const svg=name=>`<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-${name}"></use></svg>`;
@@ -40,13 +42,16 @@ const financeGoalsEnabled=document.querySelector('meta[name="fh-finance-goals"]'
 const financeCashflowEnabled=document.querySelector('meta[name="fh-finance-cashflow"]')?.content==='enabled';
 const financeAnalyticsEnabled=document.querySelector('meta[name="fh-finance-analytics"]')?.content==='enabled';
 const financeImportEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-import"]')?.content==='enabled';
+function canTransferLocalFinance(){return !accountSyncLink&&financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&
+ emailSession.userId===activeUserId&&!emailSession.busy&&
+ ((financeImportEnabled&&emailSession.financeLegacyImportEnabled===true)||emailSession.financeOwnerImportEnabled===true);}
 // #38 signed bank import needs an independently approved production backend.
 const bankImportEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-bank-import"]')?.content==='enabled';
 const financeReservesEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-reserves"]')?.content==='enabled';
 let state=null,ui={view:'overview',month:monthKey(today()),selectedDate:today(),filter:'all',selectedLoan:null,expandedEntry:null,obligationsSection:'payments',paymentSource:'local',calendarSource:'local',overviewSource:'local',focusReserveId:null,reserveSuggestions:[]},passwordMode='export',restoreFile=null,verifyBackupFile=null,cloudImportFile=null,pendingCloudImport=null,cloudImportController=null,cloudImportBusy=false,scheduleLoanId=null,channel=null,toastTimer=null,busy=false,installPrompt=null,pendingExcelImport=null;
 const emailSession=createEmailSession();
 let guestMode=false,activeUserId=null,authBroadcast=null,sessionValidation=null,lastDialogActivator=null;
-let accountResetStatus=null,accountResetInProgress=false;
+let accountResetStatus=null,accountResetInProgress=false,accountSyncLink=null,accountLinkBusy=false;
 let cloudImportSourceKind='account';
 const GUEST_MODE_KEY='fh-guest-session-v2';
 let screenRoot=null;
@@ -64,7 +69,53 @@ let storageStatusMessage='Браузер может удалить данные 
 let storageStatusRequest=0;
 let lastStorageContext=null;
 let offlineSyncView=false,lastSyncContext=false;
+function canLinkAccount(){return financeAccountsEnabled&&financeSyncEnabled&&financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&
+ emailSession.userId===activeUserId&&emailSession.financePlannerLinkEnabled&&Boolean(accountResetStatus);}
+function linkedAccountReady(){return Boolean(accountSyncLink&&canLinkAccount()&&accountSyncLink.actor===activeUserId&&
+ accountSyncLink.profileId===accountResetStatus.profileId&&accountSyncLink.generation===accountResetStatus.generation);}
+async function refreshAccountLinkBoundary(){
+ if(guestMode||!activeUserId)return true;
+ const marker=await readAccountSyncLink(activeUserId);
+ if(Boolean(marker)!==Boolean(accountSyncLink)||marker&&accountSyncLink&&
+   (marker.profileId!==accountSyncLink.profileId||marker.sourceRevision!==accountSyncLink.sourceRevision)){
+  revokeDisplayedLedger();window.location.reload();return false;
+ }
+ return true;
+}
+async function connectAccountSync(){
+ if(!canLinkAccount()||accountSyncLink||accountLinkBusy||busy||cloudImportBusy)return;
+ const actor=activeUserId,scopeGuard=captureStateScope();
+ const controller=new AbortController(),gateway=new ReservesFinanceGateway();
+ accountLinkBusy=true;
+ try{
+  if(!await refreshEmailSession()||!canLinkAccount())throw Error('Подключение аккаунта недоступно');
+  scopeGuard();
+  const local=await readState();
+  const remote=await gateway.open(actor,today(),controller.signal);
+  const status=await readAccountResetStatus(actor);
+  if(!accountResetStatus||status.profileId!==accountResetStatus.profileId||status.generation!==accountResetStatus.generation||
+     status.profileId!==remote.profileId||status.revision!==remote.revision)throw Error('Состояние аккаунта изменилось. Повторите сравнение.');
+  const localCount=local.entries.length+local.loans.length+local.settlements.length+local.loanPayments.length;
+  const bankCount=(local.bankStatements?.accounts?.length??0)+(local.bankStatements?.operations?.length??0);
+  const confirmed=await requireConfirm('Подключить устройство к бюджету аккаунта?',
+   'На устройстве: '+localCount+' плановых записей и фактических оплат, '+bankCount+' банковских записей. '+
+   'В аккаунте: '+Object.keys(remote.entityRevisions).length+' финансовых записей, остаток на счетах '+rubles(remote.totalMinor)+'. '+
+   'При подтверждении текущий бюджет аккаунта станет рабочим на этом устройстве. Все прежние локальные записи, категории и настройки останутся в неизменном архиве; они не будут отправлены или удалены. '+
+   'Если их нужно объединить, отмените подключение, сохраните шифрованную копию и воспользуйтесь переносом данных в аккаунт.');
+  if(!confirmed)return;
+  if(!await refreshEmailSession()||!canLinkAccount()||activeUserId!==actor)throw Error('Аккаунт изменился');
+  scopeGuard();
+  const fresh=await readAccountResetStatus(actor);
+  if(fresh.profileId!==status.profileId||fresh.generation!==status.generation||fresh.revision!==status.revision||fresh.etag!==status.etag)
+   throw Error('Серверные данные изменились. Подготовьте новое сравнение.');
+  accountSyncLink=await confirmAccountSyncLink(actor,fresh,local.revision,true);
+  scopeGuard();
+  try{channel?.postMessage('account-sync-linked');}catch{}
+  window.location.reload();
+ }finally{controller.abort();gateway.invalidate();accountLinkBusy=false;}
+}
 function revokeDisplayedLedger(){
+ accountSyncLink=null;
  revokeStateScope(); // invalidate pending IDB reads/writes before clearing the UI
  state=null;
  accountResetStatus=null;
@@ -112,7 +163,7 @@ function startOfflineSync(actor){
  const main=$('#main');main.replaceChildren();
  screenRoot=createOfflineSyncRoot(main,actor,()=>window.location.replace('./account.html'),true,undefined,financeBudgetsEnabled,financeGoalsEnabled,financeCashflowEnabled,financeAnalyticsEnabled);
 }
-function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false,analyticsMode=false){
+function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false,analyticsMode=false,plannerMode=null){
  if(!financeSyncEnabled||guestMode||!activeUserId||emailSession.userId!==activeUserId)return;
  if(!backgroundSyncRoot){
   const main=$('#main');
@@ -124,7 +175,13 @@ function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false,a
    forgetOfflineActor(actor);revokeDisplayedLedger();window.location.replace('./account.html');
   });
  }
- backgroundSyncRoot.setBudgetMode(budgetMode===true,goalMode===true,cashflowMode===true,analyticsMode===true);
+ // Only the verified, unchanged archive of this profile can supply a draft.
+ const archivedPreferences=linkedAccountReady()&&state?.revision===accountSyncLink.sourceRevision
+  ?{actor:activeUserId,profileId:accountSyncLink.profileId,categories:[...state.categories],
+    paymentReminders:state.settings?.paymentReminders,
+    paymentSources:state.entries.filter(entry=>entry.paymentMethods?.length)
+     .map(entry=>({id:entry.id,title:entry.title,date:entry.date,methods:structuredClone(entry.paymentMethods)}))}:undefined;
+ backgroundSyncRoot.setBudgetMode(budgetMode===true,goalMode===true,cashflowMode===true,analyticsMode===true,plannerMode,Boolean(accountSyncLink),archivedPreferences);
  $('#main').style.display='none';backgroundSyncHost.style.display='';
  offlineSyncView=true;syncStorageContext();syncAccountControls();
 }
@@ -148,6 +205,7 @@ function currentPaymentReminders(currentDate){
 function toast(message,kind='success'){$('#toast').textContent=message;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),3800);$('#save-indicator').textContent=kind==='error'?'Ошибка':'Сохранено на устройстве';}
 function fail(error){console.error(error);toast(error?.message||'Не удалось выполнить действие','error');}
 async function mutate(change,msg='Сохранено на устройстве',expectedRevision=state?.revision){
+ if(accountSyncLink)throw Error('Прежние локальные записи сохранены в архиве. Изменяйте бюджет аккаунта.');
  if(busy)return;busy=true;$('#save-indicator').textContent='Сохранение…';
  try{state=await updateState(s=>change(s),{expectedRevision});channel?.postMessage('updated');render();toast(msg);}catch(e){fail(e);throw e;}finally{busy=false;}
 }
@@ -159,13 +217,13 @@ function syncStorageContext(){
  const serverPayments=eligible&&ui.view==='obligations'&&ui.obligationsSection==='due'&&ui.paymentSource==='server';
  const serverCalendar=eligible&&ui.view==='calendar'&&ui.calendarSource==='server';
  const serverOverview=eligible&&ui.view==='overview'&&ui.overviewSource==='server';
- const serverAccounts=eligible&&((ui.view==='accounts-connected'||ui.view==='bank-import'||ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow'||ui.view==='analytics')||serverPayments||serverCalendar||serverOverview);
- const syncView=serverAccounts&&(ui.view==='accounts-connected'||ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow'||ui.view==='analytics')&&offlineSyncView;
+ const serverAccounts=Boolean(accountSyncLink)||eligible&&((ui.view==='accounts-connected'||ui.view==='bank-import'||ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow'||ui.view==='analytics')||serverPayments||serverCalendar||serverOverview);
+ const syncView=serverAccounts&&offlineSyncView&&(Boolean(accountSyncLink)||['accounts-connected','budgets','goals','cashflow','analytics'].includes(ui.view));
  const labels=[
   ['storage-context-chip',syncView?'Локальная копия':serverAccounts?'На сервере':'Локально'],
   ['storage-context-title',syncView?'Офлайн-синхронизация':serverOverview?'Обзор аккаунта':serverCalendar?'Календарь аккаунта':serverPayments?'Оплаты в аккаунте':serverAccounts?'Счета в аккаунте':'Хранится на устройстве'],
-  ['storage-context-detail',syncView?'Подтверждённый снимок и очередь':serverAccounts?'Локальный бюджет отдельно':'Без банковских подключений'],
-  ['storage-context-footnote',syncView?'Снимок и ожидающие операции хранятся на устройстве в зашифрованном виде.':serverOverview||serverCalendar||serverPayments?'Данные хранятся в аккаунте. Локальные записи остаются в этом браузере.':serverAccounts?'Счета хранятся на сервере. Локальная бухгалтерия остаётся в этом браузере.':'Данные остаются в этом браузере. Делайте резервные копии.'],
+  ['storage-context-detail',syncView?'Подтверждённый снимок и очередь':accountSyncLink?'Бюджет аккаунта':serverAccounts?'Локальный бюджет отдельно':'Без банковских подключений'],
+  ['storage-context-footnote',syncView?'Снимок и ожидающие операции хранятся на устройстве в зашифрованном виде.':accountSyncLink?'Прежние локальные записи сохранены отдельно в неизменном архиве.':serverOverview||serverCalendar||serverPayments?'Данные хранятся в аккаунте. Локальные записи остаются в этом браузере.':serverAccounts?'Счета хранятся на сервере. Локальная бухгалтерия остаётся в этом браузере.':'Данные остаются в этом браузере. Делайте резервные копии.'],
  ];
  for(const [id,value] of labels){
   const element=document.getElementById(id);
@@ -197,6 +255,21 @@ function render(){
  if(!state)return;
  syncStorageContext();
  const main=$('#main');
+ if(accountSyncLink&&!linkedAccountReady()){
+  hideBackgroundSync();
+  if(backgroundSyncRoot){backgroundSyncRoot.unmount();backgroundSyncRoot=null;}
+  if(backgroundSyncHost){backgroundSyncHost.remove();backgroundSyncHost=null;}
+ }
+ if(accountSyncLink&&ui.view!=='settings'&&!linkedAccountReady()){
+  if(screenRoot){screenRoot.unmount();screenRoot=null;}
+  const message=document.createElement('p');message.setAttribute('role','alert');
+  message.textContent='Подключение к бюджету аккаунта не подтверждено. Прежние записи остаются в архиве; локальные изменения запрещены.';
+  const link=document.createElement('button');link.className='button-secondary';link.dataset.view='settings';link.textContent='Настройки';
+  main.replaceChildren(message,link);syncAccountControls();return;
+ }
+ if(accountSyncLink&&['obligations','loans','accounts-connected'].includes(ui.view)){
+  openBackgroundSync(false,false,false,false,ui.view==='accounts-connected'?null:ui.view);return;
+ }
  if(ui.view==='analytics'){
   if(!guestMode){openBackgroundSync(false,false,false,true);return;}
   if(!screenRoot){main.replaceChildren();screenRoot=createScreenRoot(main,getAuthAccess);}
@@ -261,7 +334,7 @@ function render(){
    }});
   }else if(ui.view==='calendar'){
    const events=monthEvents(),totals=monthTotals(events,state,ui.month);
-   screenRoot.render({view:'calendar',props:{events,month:ui.month,selectedDate:ui.selectedDate,currentDate:today(),monthTitle:monthLabel(ui.month),netPlanCents:totals.netPlanCents,netFactCents:totals.netFactCents,formatDate,rubles,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.calendarSource=source;syncStorageContext();syncAccountControls();}}});
+   screenRoot.render({view:'calendar',props:{events,month:ui.month,selectedDate:ui.selectedDate,currentDate:today(),monthTitle:monthLabel(ui.month),netPlanCents:totals.netPlanCents,netFactCents:totals.netFactCents,formatDate,rubles,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:Boolean(accountSyncLink),verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.calendarSource=source;syncStorageContext();syncAccountControls();}}});
   }else if(ui.view==='overview'){
    const currentDate=today(),events=monthEvents(),totals=monthTotals(events);
    const upcoming=events.filter(event=>event.date>=currentDate).slice(0,4);
@@ -269,7 +342,7 @@ function render(){
    const loan=state.loans.find(isActive)||null;
    const snapshot=loan?loanLedger(loan,state.loanPayments):null;
    const loanSummary=projectOverviewLoan(loan,snapshot);
-   screenRoot.render({view:'overview',props:{currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
+   screenRoot.render({view:'overview',props:{currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:Boolean(accountSyncLink),connectionAvailable:canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
   }else if(ui.view==='obligations'){
    const rows=projectObligationRows(state.entries,state.settlements,ui.month,ui.filter,dayInMonth);
    const totals=monthTotals(monthEvents()),currentDate=today();
@@ -338,7 +411,7 @@ function render(){
    screenRoot.render({view:'settings',props:{
     currentDate:today(),categories:state.categories,archived,audit,storageMessage:storageStatusMessage,
     formatDate,showFinanceAccounts:financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId,
-    showFinanceImport:financeImportEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId,
+    showFinanceImport:canTransferLocalFinance(),showAccountLink:canLinkAccount(),accountLinked:Boolean(accountSyncLink),accountLinkReady:linkedAccountReady(),
     showBankStatementImport:guestMode||(bankImportEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showLoansShortcut:financeBudgetsEnabled||financeCashflowEnabled,
     showAnalyticsShortcut:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
@@ -413,6 +486,9 @@ async function requestAccountReset(){
  let serverConfirmed=false;
  accountResetInProgress=true;busy=true;
  const main=$('#main');main.inert=true;
+ if(backgroundSyncRoot){backgroundSyncRoot.unmount();backgroundSyncRoot=null;}
+ if(backgroundSyncHost){backgroundSyncHost.remove();backgroundSyncHost=null;}
+ offlineSyncView=false;
  try{
   if(sessionValidation&&!await sessionValidation)return;
   if(!state||activeUserId!==actor||!await emailSession.refresh()||
@@ -467,6 +543,7 @@ async function refreshEmailSession(){
  // in-flight check avoids a stale response falsely signing out a valid session.
  if(sessionValidation)return sessionValidation;
  const pending=(async()=>{
+  const previousOwnerImport=emailSession.financeOwnerImportEnabled,previousLegacyImport=emailSession.financeLegacyImportEnabled,previousPlannerLink=emailSession.financePlannerLinkEnabled;
   const verified=await emailSession.refresh();
   if(!verified||emailSession.userId!==activeUserId){
    // The connection may have dropped while the request was in flight. An
@@ -477,7 +554,8 @@ async function refreshEmailSession(){
    window.location.replace('./account.html');
    return false;
   }
-  if(!await refreshAccountResetBoundary(activeUserId))return false;
+  if(!await refreshAccountResetBoundary(activeUserId)||!await refreshAccountLinkBoundary())return false;
+  if((previousOwnerImport!==emailSession.financeOwnerImportEnabled||previousLegacyImport!==emailSession.financeLegacyImportEnabled||previousPlannerLink!==emailSession.financePlannerLinkEnabled)&&state)render();
   syncAccountControls();
   return true;
  })();
@@ -719,6 +797,11 @@ function requireConfirm(title,text,phrase){
 async function handleAction(button){
  const type=button.dataset.action,id=button.dataset.id;
  if(type==='account-logout'){await logoutEmailAccount();return;}
+ if(type==='connect-account-sync'){await connectAccountSync();return;}
+ if(type==='link-after-cloud-import'){$('#cloud-import-dialog').close();await connectAccountSync();return;}
+ if(accountSyncLink&&['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans'].includes(type)){
+  navigation(['new-loan','pay','edit-loan','open-server-loans'].includes(type)?'loans':'obligations');return;
+ }
  if(type==='new-entry'){openEntry(null,button.dataset.kind||'expense');return;}
  if(type==='copy-payment-requisites'){
   const entry=state.entries.find(row=>row.id===id&&isActive(row));
@@ -772,7 +855,7 @@ async function handleAction(button){
  if(type==='verify-backup'){$('#backup-verify-status').textContent='';$('#verify-backup-file').value='';$('#verify-backup-file').click();return;}
  if(type==='restore'){$('#restore-file').value='';$('#restore-file').click();return;}
  if(type==='cloud-import'||type==='cloud-import-guest'){
-  if(!financeImportEnabled||guestMode||!activeUserId||emailSession.userId!==activeUserId)throw Error('Перенос доступен только своему FH-аккаунту');
+  if(!canTransferLocalFinance())throw Error('Перенос доступен только своему FH-аккаунту');
   if(cloudImportBusy||busy)throw Error('Дождитесь завершения текущей проверки');
   cloudImportSourceKind=type==='cloud-import-guest'?'guest':'account';
   pendingCloudImport=null;cloudImportFile=null;
@@ -1011,11 +1094,11 @@ async function performRestore(password){
 
 // Owner-only, dormant by default. Preview NEVER posts financial data.
 async function prepareCloudImport(password){
- if(cloudImportBusy||busy||!financeImportEnabled||guestMode||!cloudImportFile)
+ if(cloudImportBusy||busy||!canTransferLocalFinance()||!cloudImportFile)
   throw Error('Перенос недоступен или уже выполняется');
  const actor=activeUserId,sourceKind=cloudImportSourceKind;
- if(!actor||emailSession.userId!==actor||!await refreshEmailSession())
-  throw Error('Сессия финансового аккаунта не подтверждена');
+ if(!actor||emailSession.userId!==actor||!await refreshEmailSession()||!canTransferLocalFinance())
+  throw Error('Сессия финансового аккаунта или право переноса не подтверждены');
  cloudImportBusy=true;
  cloudImportController?.abort();
  const controller=new AbortController();
@@ -1382,7 +1465,7 @@ async function prepareCloudMergeReview(){
  }finally{if(!finished)for(const select of [...choices,...bankChoices])select.disabled=false;cloudImportBusy=false;}
 }
 async function confirmCloudImport(){
- if(cloudImportBusy||busy||!financeImportEnabled||!pendingCloudImport)
+ if(cloudImportBusy||busy||!canTransferLocalFinance()||!pendingCloudImport)
   throw Error('Нет подтверждённого переноса. Сначала проверьте резервную копию.');
  if($('#cloud-import-final-consent').checked!==true)
   throw Error('Требуется отдельное подтверждение сохранённой шифрованной копии');
@@ -1397,8 +1480,8 @@ async function confirmCloudImport(){
  let requested=false;
  try{
   if(guestMode||actor!==activeUserId||emailSession.userId!==actor||
-     !await refreshEmailSession())
-   throw Error('Сессия изменилась. Перенос отменён.');
+     !await refreshEmailSession()||!canTransferLocalFinance())
+   throw Error('Сессия изменилась или перенос недоступен. Перенос отменён.');
   const result=await withStableImportSnapshot(
    current=>sameFinancialJSON(current,prepared.snapshot),
    signal=>{requested=true;return executeConfirmedPersonalImportCandidate({
@@ -1429,9 +1512,15 @@ async function confirmCloudImport(){
     result.bankCounts.operationsLinked+'; проводок '+result.bankCounts.postings+'. ':'')+
    'Сервер вернул точную копию исходных данных. '+
    (result.bankCounts?'Остатки и банковские операции сверены с сервером. ':'')+
-   'Локальная бухгалтерия не удалена. Пока синхронизация не включена, '+
-   'не ведите параллельные изменения на разных устройствах.'+
+   (canLinkAccount()&&!changedDuringTransfer?
+    'Локальная бухгалтерия сохранена. Можно подключить устройство к объединённому бюджету.':
+    'Локальная бухгалтерия не удалена. Пока синхронизация не включена, не ведите параллельные изменения на разных устройствах.')+
    (changedDuringTransfer?' Локальные данные изменились во время переноса: требуется новое сравнение.':'');
+  if(canLinkAccount()&&!changedDuringTransfer&&!prepared.guestSource){
+   const next=document.createElement('button');
+   next.type='button';next.className='button-primary';next.dataset.action='link-after-cloud-import';
+   next.textContent='Подключить к объединённому бюджету';$('#cloud-import-comparison').append(next);
+  }
   toast(changedDuringTransfer?'Перенос выполнен; нужны повторное сравнение и проверка локальных изменений':'Перенос подтверждён сервером, исходные данные сохранены',changedDuringTransfer?'error':'success');
  }catch(error){
   // A network failure AFTER commit is UNKNOWN. Do not retry automatically.
@@ -1498,7 +1587,7 @@ function bindEvents(){
     event.preventDefault();themeSet(document.body.dataset.theme==='dark'?'light':'dark');render();return;
    }
    if(event.target.closest('#top-add')){
-    event.preventDefault();if(lastStorageContext!==true)openEntry();return;
+    event.preventDefault();if(accountSyncLink)navigation('obligations');else if(lastStorageContext!==true)openEntry();return;
    }
   const nav=event.target.closest('[data-view]');if(nav){event.preventDefault();navigation(nav.dataset.view);return;}
   const actionEl=event.target.closest('[data-action]');if(actionEl){
@@ -1549,7 +1638,7 @@ function bindEvents(){
  });
  window.addEventListener('keydown',e=>{
   if((e.metaKey||e.ctrlKey)&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){
-   if(e.key.toLowerCase()==='n'){e.preventDefault();openEntry();}
+   if(e.key.toLowerCase()==='n'){e.preventDefault();if(accountSyncLink)navigation('obligations');else openEntry();}
    const nums=['overview','calendar','obligations','loans','settings'];if(/^[1-5]$/.test(e.key)){e.preventDefault();navigation(nums[Number(e.key)-1]);}
   }
  });
@@ -1575,6 +1664,21 @@ function bindEvents(){
    if(reminderRefresh===pending)reminderRefresh=null;
   });
  };
+ // #238: periodically refresh account views, not the independent legacy
+ // planner. Revalidate session and reset generation before publishing.
+ const foregroundRefresh=createVerifiedForegroundRefresh({
+  getTarget:()=>{
+   if(guestMode||!state||!activeUserId||emailSession.userId!==activeUserId||
+      emailSession.busy||busy||accountResetInProgress||!lastStorageContext||
+      navigator.onLine===false||document.visibilityState!=='visible')return null;
+   const serverRead=!lastSyncContext&&['overview','calendar','accounts-connected'].includes(ui.view);
+   const encryptedRead=lastSyncContext&&(Boolean(accountSyncLink)||['cashflow','analytics'].includes(ui.view));
+   return serverRead||encryptedRead?activeUserId+':'+ui.view:null;
+  },
+  verify:()=>refreshEmailSession(),
+  publish:()=>window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT)),
+ });
+ window.setInterval(()=>{void foregroundRefresh();},FOREGROUND_ACCOUNT_REFRESH_MS);
  window.addEventListener('focus',refreshVisibleLedger);
  window.addEventListener('online',refreshVisibleLedger);
  document.addEventListener('visibilitychange',()=>{
@@ -1603,7 +1707,7 @@ function bindEvents(){
    render();
   })().catch(()=>window.location.replace('./account.html'));
  });
- try{channel=new BroadcastChannel('financial-horizon-updates');channel.onmessage=async()=>{if(!state)return;try{state=await readState();render();}catch(e){fail(e);}};}catch{}
+ try{channel=new BroadcastChannel('financial-horizon-updates');channel.onmessage=async()=>{if(!state)return;try{if(!guestMode&&activeUserId&&!await refreshAccountLinkBoundary())return;state=await readState();render();}catch(e){fail(e);}};}catch{}
 }
 async function init(){
  try{themeSet(localStorage.getItem('fh-theme')||((window.matchMedia?.('(prefers-color-scheme: dark)').matches)?'dark':'light'));}catch{themeSet('light');}
@@ -1662,6 +1766,7 @@ async function init(){
    accountResetStatus=emailSession.financeResetEnabled?await readAccountResetStatus(activeUserId):null;
    await reconcileLocalAccountReset(activeUserId,accountResetStatus);
    await selectStateScope(activeUserId);
+   accountSyncLink=await readAccountSyncLink(activeUserId);
    try{
     authBroadcast=new BroadcastChannel('fh-auth-session-v2');
     authBroadcast.onmessage=event=>{

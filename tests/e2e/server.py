@@ -104,8 +104,21 @@ def local_app(directory):
     # Only E2E-created, explicitly opted-in FH identities may receive the
     # synthetic finance stub. The ordinary local auth/test suite remains OFF.
     finance_stub_users = set()
+    import_preview_stub_users = set()
     finance_requests = {}
     reserves_stub = ReserveStub()
+
+    @app.middleware("http")
+    async def synthetic_import_capability(request: Request, call_next):
+        # Only the explicitly opted-in, real AuthStore test identity can see
+        # the simulated legacy preview capability. Never used with real SQL.
+        if not real_finance and request.method == "GET" and request.url.path == "/api/auth/email/me":
+            user = store.current(request.cookies.get(SESSION_COOKIE))
+            if user and user["id"] in import_preview_stub_users:
+                return JSONResponse({"authenticated": True, "user": user,
+                                     "finance_legacy_import_v1": True},
+                                    headers={"Cache-Control": "no-store"})
+        return await call_next(request)
 
     @app.post("/api/finance/v1/__e2e__/synthetic-loan")
     def synthetic_loan(request: Request):
@@ -134,10 +147,13 @@ def local_app(directory):
     def synthetic_personal_session(response: Response, request: Request,
                                    enable_finance_stub: bool = False,
                                    enable_reserves_stub: bool = False,
-                                   enable_transaction_stub: bool = False):
+                                   enable_transaction_stub: bool = False,
+                                   enable_import_preview_stub: bool = False):
         # This route exists only in the isolated localhost E2E ASGI app.
         # Create a genuine revocable FH session without consuming the shared
         # public registration rate quota or exposing a raw token in JSON.
+        if real_finance and enable_import_preview_stub:
+            raise HTTPException(422)
         if enable_reserves_stub and not enable_finance_stub:
             raise HTTPException(422)
         if enable_transaction_stub and not enable_reserves_stub:
@@ -165,6 +181,8 @@ def local_app(directory):
             samesite="lax", secure=False,
         )
         user = store.current(session)
+        if enable_import_preview_stub:
+            import_preview_stub_users.add(user["id"])
         if enable_finance_stub:
             finance_stub_users.add(user["id"])
             finance_requests[user["id"]] = {"session": 0, "state": 0}

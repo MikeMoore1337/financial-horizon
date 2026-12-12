@@ -46,15 +46,26 @@ def _guard_origin(request: Request, origin: str) -> None:
         raise HTTPException(status_code=403, detail="Запрос с другого сайта")
 
 
-def _finance_response(result) -> JSONResponse:
-    # Enforce transport quota for all snapshots, deltas and command receipts.
-    if len(json.dumps(result.body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 2_000_000:
+def _finance_response(result, *, payment_snapshot: bool = False) -> JSONResponse:
+    # Keep the original 2 MB financial-response budget. Only state pages can
+    # carry the additional bounded, already-scoped payment metadata.
+    encoded = len(json.dumps(result.body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    payment_bytes = 0
+    if payment_snapshot and 2_000_000 < encoded <= 8_000_000:
+        payment_bytes = sum(
+            len(json.dumps(entity["data"]["payment_methods"], ensure_ascii=False,
+                           separators=(",", ":")).encode("utf-8"))
+            for entity in result.body["entities"]
+            if entity["kind"] == "obligation" and "payment_methods" in entity["data"]
+        )
+    if encoded > 8_000_000 or encoded - min(payment_bytes, 6_000_000) > 2_000_000:
         raise FinanceCommandError("service_unavailable", "Ответ превышает лимит", 503)
     return JSONResponse(
         result.body,
         status_code=result.status,
         headers={"ETag": result.etag, "Cache-Control": "private, no-store",
-                 "Vary": "Cookie", "X-Content-Type-Options": "nosniff"},
+                 "Vary": "Cookie", "X-Content-Type-Options": "nosniff",
+                 **({"X-FH-State-Payment-Metadata": "1"} if payment_snapshot and encoded > 2_000_000 else {})},
     )
 
 
@@ -89,6 +100,7 @@ def mount_finance_routes(
     secure_cookie: bool, rate_limiter: Callable[[Request, str], None] | None = None,
     enable_account_v2_candidate: bool = False,
     enable_import_candidate: bool = False,
+    enable_owner_import_candidate: bool = False,
     enable_bank_import_candidate: bool = False,
     enable_budget_candidate: bool = False,
     enable_goal_candidate: bool = False,
@@ -106,7 +118,7 @@ def mount_finance_routes(
         or not isinstance(namespace, UUID) or not public_origin):
         raise ValueError("Finance routes require validated PostgreSQL and server namespace")
     if (type(enable_account_v2_candidate) is not bool or
-        type(enable_import_candidate) is not bool or
+        type(enable_import_candidate) is not bool or type(enable_owner_import_candidate) is not bool or
         type(enable_bank_import_candidate) is not bool or type(enable_budget_candidate) is not bool
         or type(enable_goal_candidate) is not bool or type(enable_account_reset_candidate) is not bool
         or type(enable_account_reset_write) is not bool or type(sync_test_allow_all) is not bool):
@@ -124,6 +136,9 @@ def mount_finance_routes(
         raise ValueError("Bank import requires private finance v2 routing")
     if enable_import_candidate and not enable_account_v2_candidate:
         raise ValueError("Import requires approved private finance v2 runtime")
+    if enable_owner_import_candidate and (enable_import_candidate or not enable_account_v2_candidate
+            or not enable_account_reset_candidate or sync_allowed_actor is None or sync_test_allow_all):
+        raise ValueError("Owner import requires exclusive private v2, reset fencing and one approved actor")
 
     # The existing FH auth app has its own HTTPException wire shape.
     # Only finance endpoints use code/message so #68 can decode 401/403/429/503
@@ -276,7 +291,9 @@ def mount_finance_routes(
                 "sync_profile_fence_v1": True, "sync_cancel_fence_v1": True,
                 "sync_allowed_v1": sync_allowed(user_id),
                 **({"budget_commands_v1": True} if enable_budget_candidate and sync_allowed(user_id) else {}),
-                **({"goal_commands_v1": True} if enable_goal_candidate and sync_allowed(user_id) else {})}
+                **({"goal_commands_v1": True} if enable_goal_candidate and sync_allowed(user_id) else {}),
+                **({"planner_commands_v1": True} if enable_account_v2_candidate and sync_allowed(user_id)
+                   and enable_account_reset_candidate else {})}
 
     if enable_account_reset_candidate:
         from .account_reset import reset_account_profile
@@ -352,7 +369,7 @@ def mount_finance_routes(
             limit = _query_integer(request, "limit_entities", 1000, 1, 5000)
             return _finance_response(get_finance_snapshot(
                 engine, scope=verified, cursor=cursor, limit_entities=limit
-            ))
+            ), payment_snapshot=True)
         except FinanceCommandError as exc:
             return _finance_error(exc)
         except SQLAlchemyError:
@@ -449,7 +466,8 @@ def mount_finance_routes(
         require_sync(verified.user_id)
         try:
             body = await (parse_v2_account_command(request, allow_budget=enable_budget_candidate,
-                                                allow_goal=enable_goal_candidate)
+                                                allow_goal=enable_goal_candidate,
+                                                allow_planner=enable_account_reset_candidate)
                           if v2 else parse_v1_command(request))
         except FinanceCommandError as exc:
             return _finance_error(exc)
@@ -463,12 +481,15 @@ def mount_finance_routes(
             mutation = request.headers.get("idempotency-key", "")
             budget = v2 and body["action"].startswith("budget.")
             goal = v2 and body["action"] == "goal.append"
+            planner = v2 and body["action"].startswith("planner.")
+            if planner and request.headers.getlist("x-fh-expected-profile") != [str(current.profile_id)]:
+                raise HTTPException(status_code=403, detail="Финансовый профиль изменился")
             normalized = (prepare_account_v2_command(scope=current, command=body,
-                          if_match=tag, idempotency_key=mutation) if v2 and not budget and not goal else body)
+                          if_match=tag, idempotency_key=mutation) if v2 and not budget and not goal and not planner else body)
             return cancel_uncommitted_account_command(
                 engine, scope=current, command=normalized, if_match=tag,
-                idempotency_key=mutation, allow_account_v2=v2 and not budget and not goal,
-                allow_budget_candidate=budget, allow_goal_candidate=goal,
+                idempotency_key=mutation, allow_account_v2=v2 and not budget and not goal and not planner,
+                allow_budget_candidate=budget, allow_goal_candidate=goal, allow_planner_candidate=planner,
             )
 
         try:
@@ -487,7 +508,19 @@ def mount_finance_routes(
 
     # Inactive default: owner-confirmed, source-preserving personal import.
     # Actual authenticated FH session and idempotent SQL commit are mandatory.
-    if enable_import_candidate:
+    if enable_import_candidate or enable_owner_import_candidate:
+        # #238 is an independent, explicitly enabled owner-only mode. The
+        # historical #69 temporary window retains its existing contract.
+        # Neither an arbitrary actor header nor a finance profile UUID grants access.
+        def import_scope(request: Request) -> VerifiedFinanceScope:
+            verified = scope(request)
+            if enable_owner_import_candidate:
+                require_sync(verified.user_id)
+                if (request.headers.getlist("x-fh-expected-actor") != [verified.user_id] or
+                        request.headers.getlist("x-fh-expected-profile") != [str(verified.profile_id)]):
+                    raise HTTPException(status_code=403, detail="Аккаунт или финансовый профиль изменился")
+            return verified
+
         from backend.finance_api.import_http_candidate import (
             parse_personal_import_envelope, require_manifest_if_match,
         )
@@ -502,7 +535,7 @@ def mount_finance_routes(
         async def _import_payload(request: Request, action: str):
             _guard_origin(request, public_origin)
             await run_in_threadpool(rate, request, "finance-write")
-            verified = await run_in_threadpool(scope, request)
+            verified = await run_in_threadpool(import_scope, request)
             try:
                 payload = await parse_personal_import_envelope(request, action=action)
             except FinanceCommandError as error:
@@ -510,7 +543,7 @@ def mount_finance_routes(
             return verified, payload, None
 
         def _fresh_import_scope(request: Request, prior: VerifiedFinanceScope):
-            current = scope(request)
+            current = import_scope(request)
             if current != prior:
                 raise HTTPException(status_code=401, detail="Сеанс изменился")
             return current
@@ -525,7 +558,7 @@ def mount_finance_routes(
         @router.get("/import/bank/rows")
         def import_bank_rows(request: Request):
             rate(request, "finance-read")
-            verified = scope(request)
+            verified = import_scope(request)
             try:
                 if request.query_params:
                     raise FinanceCommandError("invalid_command", "Недопустимые параметры сверки", 422)
@@ -639,7 +672,8 @@ def mount_finance_routes(
                 require_sync(verified.user_id)
             try:
                 body = await parse_v2_account_command(request, allow_budget=enable_budget_candidate,
-                                                allow_goal=enable_goal_candidate)
+                                                allow_goal=enable_goal_candidate,
+                                                allow_planner=enable_account_reset_candidate and sync_allowed(verified.user_id))
             except FinanceCommandError as exc:
                 return _finance_error(exc)
 
@@ -652,8 +686,18 @@ def mount_finance_routes(
                     raise HTTPException(status_code=401, detail="Сеанс изменился")
                 budget = body["action"].startswith("budget.")
                 goal = body["action"] == "goal.append"
-                if is_sync or budget or goal:
+                planner = body["action"].startswith("planner.")
+                if is_sync or budget or goal or planner:
                     require_sync(current.user_id)
+                if planner:
+                    if request.headers.getlist("x-fh-expected-profile") != [str(current.profile_id)]:
+                        raise HTTPException(status_code=403, detail="Финансовый профиль изменился")
+                    return submit_account_command(
+                        engine, scope=current, command=body,
+                        if_match=request.headers.get("if-match", ""),
+                        idempotency_key=request.headers.get("idempotency-key", ""),
+                        allow_planner_candidate=True,
+                    )
                 if goal:
                     return submit_account_command(
                         engine, scope=current, command=body,

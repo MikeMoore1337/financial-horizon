@@ -1,12 +1,15 @@
 /* Only the auth API controls session state. Financial records stay in IndexedDB. */
 export function createEmailSession(request=fetch){
- let email=null,userId=null,revision=0,busy=false,lastRefreshFailure=null,financeResetEnabled=false;
+ let email=null,userId=null,revision=0,busy=false,lastRefreshFailure=null,financeResetEnabled=false,financeOwnerImportEnabled=false,financeLegacyImportEnabled=false,financePlannerLinkEnabled=false;
  return {
   get email(){return email;},
   get userId(){return userId;},
   get busy(){return busy;},
   get lastRefreshFailure(){return lastRefreshFailure;},
   get financeResetEnabled(){return financeResetEnabled;},
+  get financeOwnerImportEnabled(){return financeOwnerImportEnabled;},
+  get financeLegacyImportEnabled(){return financeLegacyImportEnabled;},
+  get financePlannerLinkEnabled(){return financePlannerLinkEnabled;},
   async refresh(){
    if(busy)return false;
    const current=++revision;
@@ -26,6 +29,9 @@ export function createEmailSession(request=fetch){
     email=valid?result.user.email:null;
     userId=valid?result.user.id:null;
     financeResetEnabled=valid&&result.finance_reset_v1===true;
+    financeOwnerImportEnabled=valid&&financeResetEnabled&&result.finance_owner_import_v1===true;
+    financeLegacyImportEnabled=valid&&result.finance_legacy_import_v1===true&&!financeOwnerImportEnabled;
+    financePlannerLinkEnabled=valid&&financeResetEnabled&&result.finance_planner_link_v1===true;
     return true;
    }catch{
     if(current===revision)lastRefreshFailure='invalid';
@@ -47,6 +53,9 @@ export function createEmailSession(request=fetch){
     email=null;
     userId=null;
     financeResetEnabled=false;
+    financeOwnerImportEnabled=false;
+    financeLegacyImportEnabled=false;
+    financePlannerLinkEnabled=false;
     return true;
    }finally{busy=false;}
   }

@@ -52,9 +52,12 @@ async function boundedJson(response) {
         !== 'application/json') {
     hold('Сервер не подтвердил формат финансового снимка');
   }
+  // This same-origin response hint changes only the bounded read capacity;
+  // profile, ETag and all entity validators remain mandatory.
+  const limit = response.headers.get('x-fh-state-payment-metadata') === '1' ? 8_000_000 : MAX_PAGE_BYTES;
   const announced = response.headers.get('content-length');
   if (announced != null && (!/^\d{1,10}$/.test(announced) ||
-      Number(announced) > MAX_PAGE_BYTES)) hold('Снимок превышает лимит');
+      Number(announced) > limit)) hold('Снимок превышает лимит');
   const reader = response.body.getReader();
   let length = 0;
   const chunks = [];
@@ -67,7 +70,7 @@ async function boundedJson(response) {
         hold('Повреждена финансовая страница');
       }
       length += result.value.byteLength;
-      if (length > MAX_PAGE_BYTES || chunks.length >= 8192) {
+      if (length > limit || chunks.length >= 8192) {
         hold('Финансовый снимок слишком большой');
       }
       chunks.push(result.value);

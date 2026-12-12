@@ -69,6 +69,7 @@ def _new_id(session: Session, profile: UUID, target: UUID) -> None:
           UNION ALL SELECT id FROM budget_rules WHERE profile_id=:p AND id=:id
           UNION ALL SELECT id FROM budget_assignments WHERE profile_id=:p AND id=:id
           UNION ALL SELECT id FROM financial_goals WHERE profile_id=:p AND id=:id
+          UNION ALL SELECT id FROM planner_preferences WHERE profile_id=:p AND id=:id
         ) AS existing LIMIT 1
     """), {"p": profile, "id": target}).first():
         raise conflict("Идентификатор уже используется")

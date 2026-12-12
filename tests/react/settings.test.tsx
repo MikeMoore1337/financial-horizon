@@ -176,3 +176,10 @@ it('account reset requires both server-backed account access and a complete hand
   rerender(<Settings {...empty} showFinanceAccounts />);
   expect(screen.queryByRole('button', { name: 'Сбросить данные аккаунта' })).toBeNull();
 });
+
+it('connected setup presents one account merge action, not two duplicate controls', () => {
+  render(<Settings {...empty} showFinanceAccounts showFinanceImport showAccountLink />);
+  expect(document.querySelectorAll('[data-action="cloud-import"]')).toHaveLength(1);
+  expect(screen.getByRole('button', { name: 'Объединить данные' })).toBeTruthy();
+  expect(document.querySelectorAll('[data-action="cloud-import-guest"]')).toHaveLength(1);
+});

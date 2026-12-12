@@ -24,6 +24,7 @@ from .db import finance_transaction
 
 MAX_MINOR = 1_000_000_000_000
 MAX_COMMAND_BYTES = 32_768
+MAX_PAYMENT_COMMAND_BYTES = 1_650_000
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 _STRONG_ETAG_RE = re.compile(r'^"[^"\r\n]{1,254}"$')
 _TYPES = frozenset(("bank", "card", "cash", "savings", "other"))
@@ -187,6 +188,7 @@ def provision_verified_profile(engine: Engine, scope: VerifiedFinanceScope) -> V
 def _validated(command: object, if_match: str, idem_key: str,
                *, allow_internal: bool, allow_account_v2: bool = False,
                allow_budget_candidate: bool = False, allow_goal_candidate: bool = False,
+               allow_planner_candidate: bool = False,
                ) -> tuple[Mapping[str, Any], UUID, int, dict[str, int], bytes]:
     body = _shape(command, {
         "schema_version", "client_mutation_id", "base_revision", "action",
@@ -198,7 +200,12 @@ def _validated(command: object, if_match: str, idem_key: str,
     if type(body["schema_version"]) is not int:
         raise _reject("Неподдерживаемая версия схемы")
     version = body["schema_version"]
-    if allow_goal_candidate:
+    if allow_planner_candidate:
+        if version != 2 or allow_internal or allow_account_v2 or allow_budget_candidate or allow_goal_candidate:
+            raise _reject("Недопустимый режим API планировщика")
+        from .planner_service import PLANNER_ACTIONS
+        actions = PLANNER_ACTIONS
+    elif allow_goal_candidate:
         if version != 2 or allow_internal or allow_account_v2 or allow_budget_candidate:
             raise _reject("Недопустимый режим API целей")
         from .goal_service import GOAL_ACTIONS
@@ -229,13 +236,18 @@ def _validated(command: object, if_match: str, idem_key: str,
     if allow_goal_candidate:
         from .goal_service import validate_goal_payload
         validate_goal_payload(body)
+    if allow_planner_candidate:
+        from .planner_service import validate_planner_payload
+        validate_planner_payload(body)
     try:
         serialized = json.dumps({"request": body, "if_match": if_match},
                                 ensure_ascii=False, sort_keys=True,
                                 separators=(",", ":"), allow_nan=False).encode("utf-8")
     except (ValueError, TypeError, OverflowError):
         raise _reject("Некорректные данные команды") from None
-    if len(serialized) > MAX_COMMAND_BYTES:
+    command_limit = (MAX_PAYMENT_COMMAND_BYTES if allow_planner_candidate
+                     and action == "planner.obligation.payment_methods" else MAX_COMMAND_BYTES)
+    if len(serialized) > command_limit:
         raise _reject("Слишком большой финансовый запрос")
     return body, mutation_id, revision, versions, sha256(serialized).digest()
 
@@ -284,6 +296,7 @@ def _reject_budget_id_collision(session: Session, profile_id: UUID,
           UNION ALL SELECT id FROM budget_categories WHERE profile_id=:p AND id=ANY(CAST(:ids AS uuid[]))
           UNION ALL SELECT id FROM budget_rules WHERE profile_id=:p AND id=ANY(CAST(:ids AS uuid[]))
           UNION ALL SELECT id FROM budget_assignments WHERE profile_id=:p AND id=ANY(CAST(:ids AS uuid[]))
+          UNION ALL SELECT id FROM planner_preferences WHERE profile_id=:p AND id=ANY(CAST(:ids AS uuid[]))
         ) AS occupied LIMIT 1
     """), {"p": profile_id, "ids": "{" + ",".join(targets) + "}"}).first():
         raise FinanceCommandError("semantic_conflict", "Идентификатор уже используется", 409)
@@ -706,7 +719,10 @@ def _apply(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
     change_payload: dict[str, Any] = {}
     extra_changes: list[tuple[str, UUID, int, dict[str, Any]]] = []
 
-    if action == "goal.append":
+    if action.startswith("planner."):
+        from .planner_service import apply_planner_candidate
+        target, affected_revision, change_payload = apply_planner_candidate(session, scope, cmd, versions)
+    elif action == "goal.append":
         from .goal_service import apply_goal_candidate
         changes = apply_goal_candidate(session, scope, cmd, versions)
         change_kind, target, affected_revision, change_payload = changes[0]
@@ -1834,7 +1850,7 @@ def _apply(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
     # A single profile revision may contain multiple logically coupled changes
     # (payment fact + signed ledger transaction). Never paginate half a revision.
     changes = [(change_kind, target, affected_revision, change_payload), *extra_changes]
-    if not action.startswith(("budget.", "goal.")):
+    if not action.startswith(("budget.", "goal.", "planner.preferences.")):
         _reject_budget_id_collision(session, p, (change[1] for change in changes))
     for ordinal, (kind, entity_id, entity_revision, event_payload) in enumerate(changes):
         audit_payload = {**event_payload, "_entity_revision": entity_revision}
@@ -1858,7 +1874,7 @@ def submit_account_command(
     engine: Engine, *, scope: VerifiedFinanceScope, command: object,
     if_match: str, idempotency_key: str, allow_internal: bool = False,
     allow_account_v2: bool = False, allow_budget_candidate: bool = False,
-    allow_goal_candidate: bool = False,
+    allow_goal_candidate: bool = False, allow_planner_candidate: bool = False,
 ) -> FinanceResult:
     """One RLS-protected SQL COMMIT for a validated finance command and its receipt.
 
@@ -1868,12 +1884,12 @@ def submit_account_command(
     The budget candidate flag is server-only and deliberately not mounted.
     No transport option may be set from an untrusted client request.
     """
-    if sum((allow_internal, allow_account_v2, allow_budget_candidate, allow_goal_candidate)) > 1:
+    if sum((allow_internal, allow_account_v2, allow_budget_candidate, allow_goal_candidate, allow_planner_candidate)) > 1:
         raise ValueError("Finance command modes are mutually exclusive")
     body, mutation_id, base_revision, versions, request_hash = _validated(
         command, if_match, idempotency_key, allow_internal=allow_internal,
         allow_account_v2=allow_account_v2, allow_budget_candidate=allow_budget_candidate,
-        allow_goal_candidate=allow_goal_candidate,
+        allow_goal_candidate=allow_goal_candidate, allow_planner_candidate=allow_planner_candidate,
     )
     with finance_transaction(engine, verified_user_id=scope.user_id,
                              profile_id=scope.profile_id) as session:
@@ -1921,6 +1937,7 @@ def cancel_uncommitted_account_command(
     engine: Engine, *, scope: VerifiedFinanceScope, command: object,
     if_match: str, idempotency_key: str, allow_account_v2: bool = False,
     allow_budget_candidate: bool = False, allow_goal_candidate: bool = False,
+    allow_planner_candidate: bool = False,
 ) -> FinanceResult:
     """Fence an exact pending request without reversing an already committed one.
 
@@ -1932,6 +1949,7 @@ def cancel_uncommitted_account_command(
         command, if_match, idempotency_key,
         allow_internal=False, allow_account_v2=allow_account_v2,
         allow_budget_candidate=allow_budget_candidate, allow_goal_candidate=allow_goal_candidate,
+        allow_planner_candidate=allow_planner_candidate,
     )
     if if_match != _opaque_etag(scope.profile_id, base_revision):
         raise FinanceCommandError("stale_revision", "Финансовый профиль изменился", 412)

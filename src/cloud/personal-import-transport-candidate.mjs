@@ -18,7 +18,7 @@ const STRONG_ETAG = /^"[^"\r\n]{1,254}"$/;
 const USER = /^[a-f0-9]{32}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const COUNT_KINDS = ['entries','loans','settlements','loanPayments'];
-const PRESERVED_KINDS = ['budget_category', 'budget_rule', 'budget_assignment', 'goal'];
+const PRESERVED_KINDS = ['budget_category', 'budget_rule', 'budget_assignment', 'goal','planner_preferences'];
 const SERVER_KINDS = [...['account', 'obligation', 'loan', 'reserve', 'transaction', 'settlement', 'loan_payment'], ...PRESERVED_KINDS];
 
 function matchingCounts(actual, expected) {
@@ -82,8 +82,10 @@ async function responseJson(response, limit = 2_000_000) {
   }
   return body;
 }
-async function request(fetchImpl, origin, path, method, body, signal, etag) {
+async function request(fetchImpl, origin, path, method, body, signal, {actor,profileId,etag}={}) {
   active(signal);
+  if (!USER.test(actor || '') || (path !== '/api/auth/email/finance/session' && !UUID.test(profileId || '')))
+    hold('Не подтверждён аккаунт или финансовый профиль');
   if (!path.startsWith('/api/')) hold('Недопустимый запрос');
   const url = origin + path;
   let result;
@@ -91,9 +93,11 @@ async function request(fetchImpl, origin, path, method, body, signal, etag) {
     result = await fetchImpl(url, {
       method, credentials: 'same-origin', cache: 'no-store',
       redirect: 'error', mode: 'same-origin', referrerPolicy: 'same-origin', signal,
-      headers: method === 'POST' ? {
-        'Content-Type': 'application/json', ...(etag ? {'If-Match': etag} : {}),
-      } : {},
+      headers: {
+        'X-FH-Expected-Actor':actor, ...(profileId ? {'X-FH-Expected-Profile':profileId} : {}),
+        ...(method === 'POST' ? {'Content-Type':'application/json'} : {}),
+        ...(etag ? {'If-Match':etag} : {}),
+      },
       ...(method === 'POST' ? {body: JSON.stringify(body)} : {}),
     });
   } catch {
@@ -139,14 +143,16 @@ export async function prepareLivePersonalImportCandidate({
     hold('Выбран не зашифрованный файл Financial Horizon');
   }
   const bootstrap = await request(fetchImpl, origin, '/api/auth/email/finance/session',
-    'POST', {}, signal);
+    'POST', {}, signal, {actor:verifiedActorUserId});
   const session = await responseJson(bootstrap);
   if (bootstrap.status !== 200 || session.ok !== true || !UUID.test(session.profile_id)) {
     hold('Не удалось подтвердить финансовый профиль');
   }
   const snapshotResponse = await request(fetchImpl, origin,
-    '/api/finance/v1/state?limit_entities=5000', 'GET', null, signal);
-  const snapshot = await responseJson(snapshotResponse);
+    '/api/finance/v1/state?limit_entities=5000', 'GET', null, signal,
+    {actor:verifiedActorUserId,profileId:session.profile_id});
+  const snapshot = await responseJson(snapshotResponse,
+    snapshotResponse.headers.get('x-fh-state-payment-metadata') === '1' ? 8_000_000 : 2_000_000);
   const etag = snapshotResponse.headers.get('etag');
   if (snapshotResponse.status !== 200 || !STRONG_ETAG.test(etag || '') ||
       snapshot.profile_id !== session.profile_id || snapshot.currency !== 'RUB' ||
@@ -219,7 +225,8 @@ export async function prepareLivePersonalImportCandidate({
   const bankSource = await verifyLiveLegacyBackup({selection,backupText,backupPassword,consent});
   const ledger=bankSource.snapshot.bankStatements;
   if (ledger && (ledger.accounts.length || ledger.operations.length || ledger.batches.length)) {
-    const historyResponse=await request(fetchImpl,origin,'/api/finance/v1/import/bank/rows','GET',null,signal);
+    const historyResponse=await request(fetchImpl,origin,'/api/finance/v1/import/bank/rows','GET',null,signal,
+      {actor:verifiedActorUserId,profileId:session.profile_id});
     const bankHistory=await responseJson(historyResponse);
     const bankComparison=compareGuestBankHistory({ledger,sourceRevision:bankSource.sourceRevision,snapshot,bankHistory,
       snapshotEtag:etag,bankEtag:historyResponse.headers.get('etag')});
@@ -365,7 +372,8 @@ function plannerProjection(kind,row,targets) {
 }
 
 async function verifyCommittedPlannerMerge(prepared,committed,fetchImpl,origin,signal){
-  const response=await request(fetchImpl,origin,'/api/finance/v1/state?limit_entities=5000','GET',null,signal);
+  const response=await request(fetchImpl,origin,'/api/finance/v1/state?limit_entities=5000','GET',null,signal,
+    {actor:prepared.actor,profileId:prepared.profileId});
   const state=await responseJson(response,10_000_000);
   if(response.status!==200||!STRONG_ETAG.test(response.headers.get('etag')||'')||
      state?.schema_version!==1||state.profile_id!==prepared.profileId||
@@ -408,6 +416,11 @@ async function verifyCommittedPlannerMerge(prepared,committed,fetchImpl,origin,s
       const same=entity=>{
         if(entity?.kind!==serverKind[kind]||!entity.data)return false;
         const actual={...entity.data};
+        // Explicit linking preserves the existing account payment metadata.
+        // The separate, reviewed archive editor transfers methods, never the
+        // financial merge or a title-based match. The full before/after
+        // comparison above still proves the existing record was unchanged.
+        if(kind==='entries'&&choice.decision==='link')delete actual.payment_methods;
         if(Object.hasOwn(actual,'deleted_at')&&actual.deleted_at!=null){
           const date=Date.parse(actual.deleted_at);
           if(!Number.isFinite(date))return false;
@@ -450,7 +463,8 @@ async function verifyCommittedBankImport(prepared,committed,fetchImpl,origin,sig
   // Reuse the already checked full snapshot rather than fetching twice while IDB is locked.
   if(!verifiedState)hold('Серверный снимок после объединения не проверен');
   const {state,etag:tag}=verifiedState;
-  const historyResponse=await request(fetchImpl,origin,'/api/finance/v1/import/bank/rows','GET',null,signal);
+  const historyResponse=await request(fetchImpl,origin,'/api/finance/v1/import/bank/rows','GET',null,signal,
+    {actor:prepared.actor,profileId:prepared.profileId});
   const history=await responseJson(historyResponse,10_000_000);
   if(state.profile_id!==prepared.profileId||state.revision!==committed.revision)
     hold('Не подтверждена серверная ревизия банковского переноса');
@@ -538,7 +552,7 @@ export async function executeConfirmedPersonalImportCandidate({
   const bank = prepared?.preview?.bankTransfer === true;
   if (!prepared || prepared.actor !== verifiedActorUserId ||
       explicitFinalConsent !== true || currentLocalSnapshotMatches !== true ||
-      !USER.test(verifiedActorUserId) || !STRONG_ETAG.test(prepared.etag || '') ||
+      !USER.test(verifiedActorUserId) || !UUID.test(prepared.profileId || '') || !STRONG_ETAG.test(prepared.etag || '') ||
       !HASH.test(prepared.preview?.sourceSha256 || '') ||
       !['PREVIEW_ONLY','MERGE_PREVIEW_ONLY'].includes(prepared.preview?.status) ||
       explicitGuestTransfer !== Boolean(prepared.guestSource) ||
@@ -559,7 +573,8 @@ export async function executeConfirmedPersonalImportCandidate({
   if (!isMerge) {
     const stageResponse = await request(fetchImpl, origin,
       '/api/finance/v1/import/manifest', 'POST',
-      {manifest: prepared.payload.manifest}, signal, prepared.etag);
+      {manifest: prepared.payload.manifest}, signal,
+      {actor:verifiedActorUserId,profileId:prepared.profileId,etag:prepared.etag});
     stage = await responseJson(stageResponse);
     if (![200, 202].includes(stageResponse.status) ||
         stage.status !== 'UNVERIFIED_MANIFEST_STAGED' ||
@@ -571,7 +586,7 @@ export async function executeConfirmedPersonalImportCandidate({
   // V2 stages and commits in one server transaction; neither mode retries.
   const committedResponse = await request(fetchImpl, origin,
     '/api/finance/v1/import/commit', 'POST', prepared.payload,
-    signal, prepared.etag);
+    signal, {actor:verifiedActorUserId,profileId:prepared.profileId,etag:prepared.etag});
   const committed = await responseJson(committedResponse);
   if (![200, 201].includes(committedResponse.status) ||
       committed.status !== 'COMMITTED' || !UUID.test(committed.batch_id || '') ||
@@ -597,7 +612,7 @@ export async function executeConfirmedPersonalImportCandidate({
       batch_id: committed.batch_id,
       source_sha256: prepared.preview.sourceSha256,
       confirm_restore: true,
-    }, signal);
+    }, signal, {actor:verifiedActorUserId,profileId:prepared.profileId});
   const restored = await bytes(restoreResponse, 8_000_000);
   if (restoreResponse.status !== 200 ||
       restored !== prepared.payload.source_canonical_json) {

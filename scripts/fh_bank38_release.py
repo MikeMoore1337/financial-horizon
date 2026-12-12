@@ -108,7 +108,11 @@ def postgres_ready() -> None:
         ).strip()
 
     version = sql("SELECT version_num FROM finance.alembic_version")
-    expected_tables = {"0007_bank_statements": "18", "0008_budget_rules": "21"}.get(version)
+    expected_tables = {
+        "0007_bank_statements": "18", "0008_budget_rules": "21",
+        "0009_financial_goals": "23", "0010_account_reset": "24",
+        "0011_planner_preferences": "25",
+    }.get(version)
     if expected_tables is None:
         refuse("BANK_SCHEMA_0007_REQUIRED")
     tables = sql("""

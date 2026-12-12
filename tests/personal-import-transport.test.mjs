@@ -76,6 +76,8 @@ test('confirmed owner import stages, commits once and recovers exact source byte
     assert.equal(x.init.cache,'no-store');
     assert.equal(x.init.mode,'same-origin');
     assert(!('Authorization' in x.init.headers));
+    assert.equal(x.init.headers['X-FH-Expected-Actor'],USER);
+    assert.equal(x.init.headers['X-FH-Expected-Profile'],PROFILE);
     assert(!x.url.includes('source_canonical_json'));
   }
   const [stage, commit, restore]=calls;

@@ -14,11 +14,12 @@ import {MAX_MINOR} from './money.ts';
 import {budgetEntityKinds, decodeBudgetEntities, type ServerBudgetView} from '../budgets/server-snapshot.ts';
 
 import {decodeGoalEntities, type ServerGoal} from '../goals/server-goals.ts';
+import {readPlannerPreferences} from '../planner/preferences.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const user = /^[0-9a-f]{32}$/;
 const kinds = new Set(['account','transaction','obligation','loan','reserve',
-  'settlement','loan_payment', ...budgetEntityKinds, 'goal']);
+  'settlement','loan_payment', ...budgetEntityKinds, 'goal','planner_preferences']);
 const accountKinds = new Set(['bank','card','cash','savings','other']);
 const txKinds = new Set(['income','expense','adjustment','transfer','payment','reversal']);
 function reject(message: string): never {
@@ -238,6 +239,7 @@ export function decodeCompleteFinanceState(
   if (!Number.isSafeInteger(totalMinor) || !Number.isSafeInteger(availableMinor)) {
     reject('Переполнение итогового остатка');
   }
+  readPlannerPreferences(raw.entities);
   return {ledger, budget: decodeBudgetEntities(raw.entities, expectedProfileId),
     goals: decodeGoalEntities(raw.entities),
     reservedMinorByAccount: reserved, totalMinor, availableMinor};

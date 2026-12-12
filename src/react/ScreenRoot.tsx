@@ -50,6 +50,9 @@ export function createOfflineSyncRoot(
     goalMode = false,
     cashflowMode = false,
     analyticsMode = false,
+    plannerMode: 'obligations' | 'loans' | null = null,
+    linkedAccount = false,
+    archivedPreferences?: ComponentProps<typeof OfflineSyncAccounts>['archivedPreferences'],
   ) =>
     flushSync(() =>
       root.render(
@@ -61,6 +64,9 @@ export function createOfflineSyncRoot(
             goalMode={goalMode}
             cashflowMode={cashflowMode}
             analyticsMode={analyticsMode}
+            plannerMode={plannerMode}
+            linkedAccount={linkedAccount}
+            archivedPreferences={archivedPreferences}
             allowOfflineAnalytics={allowOfflineAnalytics}
             allowOfflineCashflow={allowOfflineCashflow}
             allowOfflineGoals={allowOfflineGoals}

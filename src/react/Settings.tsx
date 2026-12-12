@@ -20,6 +20,9 @@ export interface SettingsProps {
   formatDate: CalendarProps['formatDate'];
   showFinanceAccounts?: boolean;
   showFinanceImport?: boolean;
+  showAccountLink?: boolean;
+  accountLinked?: boolean;
+  accountLinkReady?: boolean;
   showBankStatementImport?: boolean;
   showLoansShortcut?: boolean;
   showCashflowShortcuts?: boolean;
@@ -62,6 +65,9 @@ export function Settings({
   formatDate,
   showFinanceAccounts = false,
   showFinanceImport = false,
+  showAccountLink = false,
+  accountLinked = false,
+  accountLinkReady = false,
   showBankStatementImport = false,
   showLoansShortcut = false,
   showCashflowShortcuts = false,
@@ -123,11 +129,61 @@ export function Settings({
             </div>
           </SettingsCard>
         )}
+        {(showAccountLink || accountLinked) && (
+          <SettingsCard id="account-sync" icon="layers">
+            <h2>Синхронизация бюджета</h2>
+            <p>
+              {accountLinked
+                ? accountLinkReady
+                  ? 'Устройство подключено. Прежняя локальная база сохранена как архив.'
+                  : 'Доступ к бюджету аккаунта не подтверждён. Архив защищён от изменений.'
+                : 'Сравните данные и выберите бюджет аккаунта для работы на разных устройствах.'}
+            </p>
+            <div className="setting-actions">
+              {!accountLinked ? (
+                <>
+                  <button className="button-primary" data-action="connect-account-sync">
+                    Подключить устройство
+                  </button>
+                  {showFinanceImport && (
+                    <button className="button-secondary" data-action="cloud-import">
+                      Объединить данные
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <button
+                    className="button-primary"
+                    data-view="accounts-connected"
+                    disabled={!accountLinkReady}
+                  >
+                    Синхронизировать
+                  </button>
+                  <button
+                    className="button-secondary"
+                    data-view="obligations"
+                    disabled={!accountLinkReady}
+                  >
+                    Категории и напоминания
+                  </button>
+                </>
+              )}
+            </div>
+            {!accountLinked && (
+              <p className="small-hint">
+                Для объединения существующих записей сначала сохраните копию и выполните перенос.
+                Подключение само по себе ничего не отправляет и не удаляет.
+              </p>
+            )}
+          </SettingsCard>
+        )}
         <SettingsCard id="security" icon="shield">
           <h2>Локальная безопасность</h2>
           <p>
-            Финансовые записи хранятся в этом браузере и не передаются на сервер. В приватном режиме
-            они могут быть удалены после закрытия окна.
+            {accountLinked
+              ? 'Прежние локальные записи хранятся в архиве. Подтверждённый бюджет находится в аккаунте.'
+              : 'Финансовые записи хранятся в этом браузере и не передаются на сервер. В приватном режиме они могут быть удалены после закрытия окна.'}
           </p>
           <div className="setting-actions">
             <button className="button-secondary" data-action="persist">
@@ -139,10 +195,11 @@ export function Settings({
           </p>
         </SettingsCard>
         <SettingsCard id="backup" icon="download">
-          <h2>Зашифрованная копия</h2>
+          <h2>{accountLinked ? 'Архив прежних локальных записей' : 'Зашифрованная копия'}</h2>
           <p>
-            Сохраните записи в зашифрованный файл (AES-256-GCM) для переноса на другое устройство
-            или восстановления.
+            {accountLinked
+              ? 'Скачайте архив в зашифрованном виде. Эта копия не содержит новые данные аккаунта.'
+              : 'Сохраните записи в зашифрованный файл (AES-256-GCM) для переноса на другое устройство или восстановления.'}
           </p>
           <div className="setting-actions">
             <button className="button-primary" data-action="backup">
@@ -151,14 +208,18 @@ export function Settings({
             <button className="button-secondary" data-action="verify-backup">
               <Icon name="shield" /> Проверить копию
             </button>
-            <button className="button-secondary" data-action="restore">
-              <Icon name="upload" /> Восстановить
-            </button>
+            {!accountLinked && (
+              <button className="button-secondary" data-action="restore">
+                <Icon name="upload" /> Восстановить
+              </button>
+            )}
             {showFinanceAccounts && showFinanceImport && (
               <>
-                <button className="button-secondary" data-action="cloud-import">
-                  <Icon name="upload" /> Перенести данные в аккаунт
-                </button>
+                {!showAccountLink && (
+                  <button className="button-secondary" data-action="cloud-import">
+                    <Icon name="upload" /> Перенести данные в аккаунт
+                  </button>
+                )}
                 <button className="button-secondary" data-action="cloud-import-guest">
                   <Icon name="upload" /> Перенести гостевые данные
                 </button>
@@ -172,22 +233,26 @@ export function Settings({
             aria-live="polite"
           />
         </SettingsCard>
-        <SettingsCard id="import" icon="sheet">
-          <h2>Импорт из Excel</h2>
-          <p>
-            Выберите XLSX для предварительного просмотра. Файл обрабатывается в браузере, текущие
-            записи не заменяются.
-          </p>
-          <div className="setting-actions">
-            <button className="button-secondary" data-action="excel-import">
-              <Icon name="upload" /> Выбрать файл
-            </button>
-          </div>
-          <p className="small-hint settings-footnote">
-            Поддерживается шаблон с доходами и кредитами. Перед импортом проверьте суммы, даты и
-            остатки.
-          </p>
-        </SettingsCard>
+        {!accountLinked && (
+          <>
+            <SettingsCard id="import" icon="sheet">
+              <h2>Импорт из Excel</h2>
+              <p>
+                Выберите XLSX для предварительного просмотра. Файл обрабатывается в браузере,
+                текущие записи не заменяются.
+              </p>
+              <div className="setting-actions">
+                <button className="button-secondary" data-action="excel-import">
+                  <Icon name="upload" /> Выбрать файл
+                </button>
+              </div>
+              <p className="small-hint settings-footnote">
+                Поддерживается шаблон с доходами и кредитами. Перед импортом проверьте суммы, даты и
+                остатки.
+              </p>
+            </SettingsCard>
+          </>
+        )}
         {showBankStatementImport && (
           <SettingsCard id="bank-statement-import" icon="sheet">
             <h2>Импорт банковской выписки</h2>
@@ -202,107 +267,111 @@ export function Settings({
             </div>
           </SettingsCard>
         )}
-        <SettingsCard id="categories" icon="tag">
-          <h2>Категории</h2>
-          <p>
-            Добавляйте, переименовывайте и удаляйте категории. Используемую категорию сначала
-            замените в записях.
-          </p>
-          <div className="category-items">
-            {categories.map((category) => (
-              <span className="category-chip" key={category}>
-                <span className="category-name">{category}</span>
-                <button
-                  type="button"
-                  data-action="edit-category"
-                  data-category={category}
-                  aria-label={'Переименовать категорию ' + category}
-                  title="Переименовать"
-                >
-                  <Icon name="edit" />
+        {!accountLinked && (
+          <>
+            <SettingsCard id="categories" icon="tag">
+              <h2>Категории</h2>
+              <p>
+                Добавляйте, переименовывайте и удаляйте категории. Используемую категорию сначала
+                замените в записях.
+              </p>
+              <div className="category-items">
+                {categories.map((category) => (
+                  <span className="category-chip" key={category}>
+                    <span className="category-name">{category}</span>
+                    <button
+                      type="button"
+                      data-action="edit-category"
+                      data-category={category}
+                      aria-label={'Переименовать категорию ' + category}
+                      title="Переименовать"
+                    >
+                      <Icon name="edit" />
+                    </button>
+                    <button
+                      type="button"
+                      data-action="delete-category"
+                      data-category={category}
+                      aria-label={'Удалить категорию ' + category}
+                      title="Удалить"
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <form id="category-form" className="category-add">
+                <input
+                  name="name"
+                  maxLength={40}
+                  required
+                  aria-label="Новая категория"
+                  placeholder="Название категории"
+                />
+                <button className="button-primary" type="submit">
+                  Добавить
                 </button>
-                <button
-                  type="button"
-                  data-action="delete-category"
-                  data-category={category}
-                  aria-label={'Удалить категорию ' + category}
-                  title="Удалить"
-                >
-                  <Icon name="trash" />
+              </form>
+            </SettingsCard>
+            <SettingsCard id="archive" icon="archive">
+              <h2>Архив записей</h2>
+              <p>Удалённые записи остаются в архиве и доступны для восстановления.</p>
+              <div className="archive-list">
+                {archived.length ? (
+                  archived.map((item) => (
+                    <div className="archive-row" key={item.entity + ':' + item.id}>
+                      <span>{item.title}</span>
+                      <button
+                        className="button-text"
+                        data-action="restore-item"
+                        data-id={item.id}
+                        data-entity={item.entity}
+                      >
+                        Восстановить
+                      </button>
+                    </div>
+                  ))
+                ) : (
+                  <div className="small-hint">Архив пуст.</div>
+                )}
+              </div>
+            </SettingsCard>
+            <SettingsCard id="history" icon="database">
+              <h2>Пример и история</h2>
+              <p>Загрузите пример записей для знакомства с интерфейсом или очистите бухгалтерию.</p>
+              <div className="setting-actions">
+                <button className="button-secondary" data-action="sample">
+                  Загрузить пример
                 </button>
-              </span>
-            ))}
-          </div>
-          <form id="category-form" className="category-add">
-            <input
-              name="name"
-              maxLength={40}
-              required
-              aria-label="Новая категория"
-              placeholder="Название категории"
-            />
-            <button className="button-primary" type="submit">
-              Добавить
-            </button>
-          </form>
-        </SettingsCard>
-        <SettingsCard id="archive" icon="archive">
-          <h2>Архив записей</h2>
-          <p>Удалённые записи остаются в архиве и доступны для восстановления.</p>
-          <div className="archive-list">
-            {archived.length ? (
-              archived.map((item) => (
-                <div className="archive-row" key={item.entity + ':' + item.id}>
-                  <span>{item.title}</span>
-                  <button
-                    className="button-text"
-                    data-action="restore-item"
-                    data-id={item.id}
-                    data-entity={item.entity}
-                  >
-                    Восстановить
-                  </button>
-                </div>
-              ))
-            ) : (
-              <div className="small-hint">Архив пуст.</div>
-            )}
-          </div>
-        </SettingsCard>
-        <SettingsCard id="history" icon="database">
-          <h2>Пример и история</h2>
-          <p>Загрузите пример записей для знакомства с интерфейсом или очистите бухгалтерию.</p>
-          <div className="setting-actions">
-            <button className="button-secondary" data-action="sample">
-              Загрузить пример
-            </button>
-            <button className="button-secondary danger-zone" data-action="clear">
-              {showFinanceAccounts ? 'Очистить локальные записи' : 'Очистить бухгалтерию'}
-            </button>
-          </div>
-          {showFinanceAccounts && (
-            <p className="small-hint settings-footnote">
-              Локальная очистка не удаляет финансовые записи на сервере.
-            </p>
-          )}
-          <details className="settings-history">
-            <summary>
-              Последние изменения{audit.length ? ' (' + Math.min(audit.length, 8) + ')' : ''}
-            </summary>
-            <div className="archive-list">
-              {audit.length ? (
-                audit.map((item) => (
-                  <div className="archive-row" key={item.id}>
-                    <span>{item.description}</span>
-                    <span className="muted">{formatDate(item.date)}</span>
-                  </div>
-                ))
-              ) : (
-                <div className="small-hint">Пока изменений нет.</div>
+                <button className="button-secondary danger-zone" data-action="clear">
+                  {showFinanceAccounts ? 'Очистить локальные записи' : 'Очистить бухгалтерию'}
+                </button>
+              </div>
+              {showFinanceAccounts && (
+                <p className="small-hint settings-footnote">
+                  Локальная очистка не удаляет финансовые записи на сервере.
+                </p>
               )}
-            </div>
-          </details>
-        </SettingsCard>
+              <details className="settings-history">
+                <summary>
+                  Последние изменения{audit.length ? ' (' + Math.min(audit.length, 8) + ')' : ''}
+                </summary>
+                <div className="archive-list">
+                  {audit.length ? (
+                    audit.map((item) => (
+                      <div className="archive-row" key={item.id}>
+                        <span>{item.description}</span>
+                        <span className="muted">{formatDate(item.date)}</span>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="small-hint">Пока изменений нет.</div>
+                  )}
+                </div>
+              </details>
+            </SettingsCard>
+          </>
+        )}
         {showFinanceAccounts && onAccountReset && (
           <SettingsCard id="account-reset" icon="trash">
             <h2>Сброс данных аккаунта</h2>
@@ -325,8 +394,8 @@ export function Settings({
           <h2>Установка приложения</h2>
           <p>
             Установите приложение через меню браузера. На iPhone используйте «Поделиться» → «На
-            экран Домой», на Mac - «Добавить в Dock». Данные разных устройств автоматически не
-            объединяются.
+            экран Домой», на Mac - «Добавить в Dock». Подключённые устройства используют бюджет
+            аккаунта.
           </p>
           <div className="setting-actions">
             <button className="button-secondary" data-action="install">

@@ -15,7 +15,7 @@ from typing import Any, Literal
 from fastapi import Request
 from pydantic import Field, StrictInt, field_validator, model_validator
 
-from backend.finance_db.ledger_service import FinanceCommandError
+from backend.finance_db.ledger_service import FinanceCommandError, MAX_PAYMENT_COMMAND_BYTES
 from .contracts import (
     MAX_JS_INT, MAX_MINOR, MAX_REQUEST_BYTES, UUID_PATTERN, Wire,
     _reject_duplicate_json_keys,
@@ -468,6 +468,29 @@ def validate_v2_goal_candidate(
     return body
 
 
+class PlannerV2Candidate(AccountV2Candidate):
+    action: Literal[
+        "planner.obligation.create", "planner.obligation.update", "planner.obligation.archive",
+        "planner.obligation.restore", "planner.loan.create", "planner.loan.update",
+        "planner.loan.archive", "planner.loan.restore", "planner.loan.schedule",
+        "planner.preferences.create", "planner.preferences.update",
+        "planner.obligation.payment_methods",
+    ]
+
+
+def validate_v2_planner_candidate(
+    command: object, *, if_match: str, idempotency_key: str,
+) -> dict[str, Any]:
+    from backend.finance_db.planner_service import validate_planner_payload
+    candidate = PlannerV2Candidate.model_validate(command)
+    if (not isinstance(if_match, str) or re.fullmatch(r'"[^"\r\n]{1,254}"', if_match) is None
+            or idempotency_key != candidate.client_mutation_id):
+        raise ValueError("Missing planner preconditions")
+    result = candidate.model_dump()
+    validate_planner_payload(result)
+    return result
+
+
 def validate_v2_account_candidate(
     command: object, *, if_match: str, idempotency_key: str,
 ) -> dict[str, Any]:
@@ -515,7 +538,7 @@ def validate_v2_account_candidate(
     }
 
 async def parse_v2_account_command(request: Request, *, allow_budget: bool = False,
-                                   allow_goal: bool = False) -> dict[str, Any]:
+                                   allow_goal: bool = False, allow_planner: bool = False) -> dict[str, Any]:
     """Validate an opt-in candidate with v1-equivalent bounded JSON transport.
 
     Revalidate the real FH session after the final streamed chunk and before
@@ -523,10 +546,14 @@ async def parse_v2_account_command(request: Request, *, allow_budget: bool = Fal
     """
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
         raise FinanceCommandError("invalid_command", "Требуется application/json", 422)
+    # A transport hint alone grants nothing: the route has already verified
+    # the owner capability and the parsed action must match below.
+    payment_transport = allow_planner and request.headers.getlist("x-fh-payment-metadata") == ["1"]
+    request_limit = MAX_PAYMENT_COMMAND_BYTES if payment_transport else MAX_REQUEST_BYTES
     declared = request.headers.get("content-length")
     if declared is not None and (
         not declared.isascii() or not declared.isdecimal()
-        or len(declared) > 12 or int(declared) > MAX_REQUEST_BYTES
+        or len(declared) > 12 or int(declared) > request_limit
     ):
         raise FinanceCommandError("invalid_command", "Слишком большой запрос", 413)
     # Match the accepted v1 precondition contract, without reading or
@@ -540,7 +567,7 @@ async def parse_v2_account_command(request: Request, *, allow_budget: bool = Fal
     total = 0
     async for chunk in request.stream():
         total += len(chunk)
-        if total > MAX_REQUEST_BYTES:
+        if total > request_limit:
             raise FinanceCommandError("invalid_command", "Слишком большой запрос", 413)
         chunks.append(chunk)
     try:
@@ -549,9 +576,16 @@ async def parse_v2_account_command(request: Request, *, allow_budget: bool = Fal
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite")),
             object_pairs_hook=_reject_duplicate_json_keys,
         )
+        if total > MAX_REQUEST_BYTES and (
+            not payment_transport or not isinstance(raw, dict)
+            or raw.get("action") != "planner.obligation.payment_methods"
+        ):
+            raise FinanceCommandError("invalid_command", "Слишком большой запрос", 413)
         validator = (
             validate_v2_goal_candidate if allow_goal and isinstance(raw, dict)
             and raw.get("action") == "goal.append"
+            else validate_v2_planner_candidate if allow_planner and isinstance(raw, dict)
+            and isinstance(raw.get("action"), str) and raw["action"].startswith("planner.")
             else validate_v2_budget_candidate if allow_budget and isinstance(raw, dict)
             and isinstance(raw.get("action"), str) and raw["action"].startswith("budget.")
             else validate_v2_account_candidate
