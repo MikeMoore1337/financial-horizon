@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
+<meta name="fh-finance-account-only" content="enabled">
 <meta name="theme-color" content="#ffffff" id="theme-color">
 <title>Аккаунт - Финансовый горизонт</title>
 <link rel="icon" type="image/svg+xml" href="./assets/brand/favicon.svg">
@@ -19,7 +20,7 @@
     <div class="auth-lockup"><img src="./assets/brand/symbol.svg" alt="" width="56" height="56"><div><strong>Финансовый горизонт</strong><small>Личная бухгалтерия</small></div></div>
     <h1 id="app-heading">Личные финансы под контролем</h1>
     <p>Выберите удобный способ входа. Учётные записи и финансовые данные остаются в Финансовом горизонте.</p>
-    <a class="button-secondary" href="./?guest=1">Продолжить без регистрации</a>
+    <a class="button-secondary" href="./?guest=1" data-legacy-guest hidden>Продолжить без регистрации</a>
   </section>
   <section class="auth-card surface" aria-labelledby="form-heading">
     <span class="eyebrow">Защищённый доступ</span>
@@ -45,7 +46,7 @@
       <button type="button" id="auth-config-retry" hidden>Повторить проверку входа</button>
       <button type="button" data-mode="reset">Восстановить доступ</button>
       <button type="button" data-mode="resend" hidden>Не пришло письмо? Отправить повторно</button>
-      <a href="./?guest=1">Без регистрации</a>
+      <a href="./?guest=1" data-legacy-guest hidden>Без регистрации</a>
     </div>
     <section id="oauth-login" aria-label="Другие способы входа" hidden>
       <p class="oauth-divider"><span>или через сервис</span></p>
@@ -79,7 +80,7 @@
         <button type="submit" id="change-email-submit" class="button-primary" disabled>Отправить подтверждение</button>
       </form>
     </section>
-    <p class="small-hint">Без аккаунта все записи сохраняются локально. До включения синхронизации вход не переносит бюджет между устройствами.</p>
+    <p class="small-hint" id="account-storage-hint">Войдите, чтобы работать с единым бюджетом аккаунта на всех устройствах.</p>
   </section>
 </main>
 </body>

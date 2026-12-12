@@ -19,7 +19,7 @@ const handler=source.slice(linkStart,linkEnd)+'\n'+source.slice(revokeStart,revo
 function setup(refresh){
  const events=[],user='a'.repeat(32);
  const session={busy:false,userId:user,email:'qa@example.invalid',refresh};
- const ctx={guestMode:false,activeUserId:user,sessionValidation:null,emailSession:session,
+ const ctx={accountOnlyMode:false,accountOnlyAbort:new AbortController(),legacyTransition:null,transitionPreferences:null,guestMode:false,activeUserId:user,sessionValidation:null,emailSession:session,
   financeAccountsEnabled:true,accountResetInProgress:false,accountResetStatus:null,accountSyncLink:null,ui:{view:'overview'},
   readAccountSyncLink:async()=>null,
   readAccountResetStatus:async()=>{throw Error('Unexpected reset status request');},
@@ -193,7 +193,7 @@ test('hidden accounts UI must not disable verified reset generation checks',asyn
 });
 
 test('initial account scope reconciles the server reset even when accounts UI is hidden',()=>{
- assert.match(source,/accountResetStatus=emailSession\.financeResetEnabled\?await readAccountResetStatus\(activeUserId\):null;\s*await reconcileLocalAccountReset\(activeUserId,accountResetStatus\);\s*await selectStateScope\(activeUserId\);/);
+ assert.match(source,/accountResetStatus=emailSession\.financeResetEnabled\?await readAccountResetStatus\(activeUserId\):null;\s*if\(accountOnlyMode\)\{revokeStateScope\(\);await inspectLegacyTransition\(\);\}\s*else\{await reconcileLocalAccountReset\(activeUserId,accountResetStatus\);await selectStateScope\(activeUserId\);/);
 });
 
 

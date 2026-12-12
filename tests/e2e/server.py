@@ -71,6 +71,14 @@ def local_app(directory):
     inbox = SyntheticInbox()
     store = AuthStore(config.database_path)
     real_finance = os.environ.get("FH_E2E_REAL_FINANCE") == "yes"
+    account_only = real_finance and os.environ.get("FH_E2E_ACCOUNT_ONLY") == "yes"
+    owner_email = None
+    owner_actor = None
+    if account_only:
+        owner_email = "online-owner-" + uuid4().hex + "@example.invalid"
+        token = store.create_account(owner_email)
+        session = store.confirm_email(token, "Synthetic-test-passphrase-2026!")
+        owner_actor = store.current(session)["id"]
     finance_args = {}
     if real_finance:
         from backend.finance_db.db import create_finance_engine
@@ -78,7 +86,8 @@ def local_app(directory):
             finance_engine=create_finance_engine(),
             finance_profile_namespace=UUID("e15ea001-d512-4fb7-a0ee-e05b4df1d45e"),
             enable_account_v2_candidate=True,
-            enable_import_candidate=True,
+            enable_import_candidate=not account_only,
+            enable_owner_import_candidate=account_only,
             # Only the disposable SQL E2E server opts into the #38 candidate.
             # The actual application startup defaults to OFF.
             enable_bank_import_candidate=True,
@@ -86,7 +95,8 @@ def local_app(directory):
             enable_goal_candidate=True,
             enable_account_reset_candidate=os.environ.get("FH_E2E_ACCOUNT_RESET") == "yes",
             # Synthetic disposable actors only; production cannot opt into this.
-            finance_sync_test_allow_all=True,
+            finance_sync_test_allow_all=not account_only,
+            finance_sync_allowed_actor=owner_actor,
         )
     app = create_app(
         config=config,
@@ -171,11 +181,14 @@ def local_app(directory):
             )
             with store._db() as db:
                 db.executemany("DELETE FROM counters WHERE key = ?", ((key,) for key in keys))
-        email = "personal-" + uuid4().hex + "@example.invalid"
-        token = store.create_account(email)
-        if not token:
-            raise HTTPException(503)
-        session = store.confirm_email(token, "Synthetic-test-passphrase-2026!")
+        if account_only:
+            session = store.login(owner_email, "Synthetic-test-passphrase-2026!")
+        else:
+            email = "personal-" + uuid4().hex + "@example.invalid"
+            token = store.create_account(email)
+            if not token:
+                raise HTTPException(503)
+            session = store.confirm_email(token, "Synthetic-test-passphrase-2026!")
         response.set_cookie(
             SESSION_COOKIE, session, path="/api/auth", httponly=True,
             samesite="lax", secure=False,
@@ -326,11 +339,19 @@ def local_app(directory):
         target = (base / resource).resolve()
         if not target.is_relative_to(base.resolve()) or not target.is_file():
             raise HTTPException(404)
+        account_only = real_finance and os.environ.get("FH_E2E_ACCOUNT_ONLY") == "yes"
+        if resource == "account.html":
+            contents = target.read_text(encoding="utf-8")
+            if not account_only:
+                contents = contents.replace('name="fh-finance-account-only" content="enabled"', 'name="fh-finance-account-only" content="disabled"')
+            return Response(contents, media_type="text/html", headers={"Cache-Control": "no-store"})
         if resource == "index.html":
             # The localhost fixture deliberately starts in reserve-feature OFF
             # for all legacy coverage. Exact opt-in exercises the live v2 UI.
             # Production serves dist/index.html unchanged and does NOT use this.
             contents = target.read_text(encoding="utf-8")
+            if not account_only:
+                contents = contents.replace('name="fh-finance-account-only" content="enabled"', 'name="fh-finance-account-only" content="disabled"')
             on_flag = '<meta name="fh-finance-reserves" content="enabled">'
             off_flag = '<meta name="fh-finance-reserves" content="disabled">'
             if contents.count(on_flag) + contents.count(off_flag) != 1:
@@ -353,7 +374,7 @@ def local_app(directory):
             budget_disabled = '<meta name="fh-finance-budgets" content="disabled">'
             if contents.count(budget_enabled) + contents.count(budget_disabled) != 1:
                 raise HTTPException(503)
-            budget_test = real_finance and request.query_params.get("fh_budgets_e2e") == "1"
+            budget_test = real_finance and (account_only or request.query_params.get("fh_budgets_e2e") == "1")
             contents = contents.replace(
                 budget_disabled if budget_test else budget_enabled,
                 budget_enabled if budget_test else budget_disabled,
@@ -362,7 +383,7 @@ def local_app(directory):
             goal_disabled = '<meta name="fh-finance-goals" content="disabled">'
             if contents.count(goal_enabled) + contents.count(goal_disabled) != 1:
                 raise HTTPException(503)
-            goal_test = real_finance and request.query_params.get("fh_goals_e2e") == "1"
+            goal_test = real_finance and (account_only or request.query_params.get("fh_goals_e2e") == "1")
             contents = contents.replace(
                 goal_disabled if goal_test else goal_enabled,
                 goal_enabled if goal_test else goal_disabled,
@@ -371,7 +392,7 @@ def local_app(directory):
             analytics_disabled = '<meta name="fh-finance-analytics" content="disabled">'
             if contents.count(analytics_enabled) + contents.count(analytics_disabled) != 1:
                 raise HTTPException(503)
-            analytics_test = request.query_params.get("fh_analytics_e2e") == "1"
+            analytics_test = account_only or request.query_params.get("fh_analytics_e2e") == "1"
             contents = contents.replace(
                 analytics_disabled if analytics_test else analytics_enabled,
                 analytics_enabled if analytics_test else analytics_disabled,
@@ -380,7 +401,7 @@ def local_app(directory):
             forecast_disabled = '<meta name="fh-finance-cashflow" content="disabled">'
             if contents.count(forecast_enabled) + contents.count(forecast_disabled) != 1:
                 raise HTTPException(503)
-            forecast_test = request.query_params.get("fh_cashflow_e2e") == "1"
+            forecast_test = account_only or request.query_params.get("fh_cashflow_e2e") == "1"
             contents = contents.replace(
                 forecast_disabled if forecast_test else forecast_enabled,
                 forecast_enabled if forecast_test else forecast_disabled,
@@ -398,7 +419,7 @@ def local_app(directory):
                     '<meta name="fh-finance-accounts" content="enabled">',
                     '<meta name="fh-finance-accounts" content="disabled">',
                 )
-            active = request.query_params.get("fh_reserves_e2e") == "1"
+            active = account_only or request.query_params.get("fh_reserves_e2e") == "1"
             contents = contents.replace(
                 off_flag if active else on_flag,
                 on_flag if active else off_flag,

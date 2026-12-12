@@ -21,10 +21,13 @@ test('eight Settings cards include approved bank import; optional accounts, plan
  for(const id of ['security','backup','import','categories','archive','history','install'])
   assert.ok(settings.includes('<SettingsCard id="'+id+'"'),id);
  const cards=[...settings.matchAll(/<SettingsCard id="([^"]+)"/g)].map(x=>x[1]);
- assert.equal(cards.length,13);
- assert.equal(cards.filter(id=>!['finance-accounts','finance-planning','finance-analytics','account-reset','account-sync'].includes(id)).length,8);
+ assert.equal(cards.length,15);
+ assert.equal(cards.filter(id=>!['finance-accounts','finance-planning','finance-analytics','account-reset','account-sync','account-budget','previous-device-data'].includes(id)).length,8);
  assert.equal(cards.filter(id=>id==='account-sync').length,1);
- assert.match(settings,/\{\(showAccountLink \|\| accountLinked\) && \(/);
+ assert.match(settings,/\{!accountOnly && \(showAccountLink \|\| accountLinked\) && \(/);
+ assert.match(settings,/\{accountOnly && \(legacyTransition \|\| legacyInspectionFailed\) && \(/);
+ assert.ok(cards.includes("account-budget"));
+ assert.match(settings,/\{!accountOnly && \(\s*<SettingsCard id="backup"/);
  assert.match(settings,/showAccountLink = false/);
  assert.match(settings,/data-action="connect-account-sync"/);
  assert.equal(cards.filter(id=>id==='account-reset').length,1);

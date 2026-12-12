@@ -23,6 +23,15 @@ export interface SettingsProps {
   showAccountLink?: boolean;
   accountLinked?: boolean;
   accountLinkReady?: boolean;
+  accountOnly?: boolean;
+  legacyTransition?: {
+    legacy: boolean;
+    pendingPayment: boolean;
+    encrypted: boolean;
+    staging: boolean;
+    canTransfer: boolean;
+  };
+  legacyInspectionFailed?: boolean;
   showBankStatementImport?: boolean;
   showLoansShortcut?: boolean;
   showCashflowShortcuts?: boolean;
@@ -68,6 +77,9 @@ export function Settings({
   showAccountLink = false,
   accountLinked = false,
   accountLinkReady = false,
+  accountOnly = false,
+  legacyTransition,
+  legacyInspectionFailed = false,
   showBankStatementImport = false,
   showLoansShortcut = false,
   showCashflowShortcuts = false,
@@ -121,7 +133,11 @@ export function Settings({
         {showFinanceAccounts && (
           <SettingsCard id="finance-accounts" icon="credit">
             <h2>Счета и кошельки</h2>
-            <p>Подтверждённые остатки с сервера. Локальные данные не меняются.</p>
+            <p>
+              {accountOnly
+                ? 'Остатки и операции из бюджета аккаунта.'
+                : 'Подтверждённые остатки с сервера. Локальные данные не меняются.'}
+            </p>
             <div className="setting-actions">
               <button type="button" className="button-secondary" data-view="accounts-connected">
                 <Icon name="credit" /> Открыть счета
@@ -129,7 +145,69 @@ export function Settings({
             </div>
           </SettingsCard>
         )}
-        {(showAccountLink || accountLinked) && (
+        {accountOnly && (
+          <SettingsCard id="account-budget" icon="layers">
+            <h2>Бюджет аккаунта</h2>
+            <p>Все данные сохраняются на сервере и доступны после входа с любого устройства.</p>
+            <div className="setting-actions">
+              <button className="button-secondary" data-view="obligations">
+                Категории и напоминания
+              </button>
+            </div>
+          </SettingsCard>
+        )}
+        {accountOnly && (legacyTransition || legacyInspectionFailed) && (
+          <SettingsCard id="previous-device-data" icon="database">
+            <h2>Прежние данные устройства</h2>
+            {legacyInspectionFailed ? (
+              <>
+                <p>
+                  Не удалось проверить прежние данные. Бюджет аккаунта доступен; ничего не удалено.
+                </p>
+                <button className="button-secondary" data-action="inspect-account-local">
+                  Проверить ещё раз
+                </button>
+              </>
+            ) : (
+              <>
+                <p>
+                  На устройстве остались данные прежней версии. Перенос или удаление нужны только
+                  один раз; новые записи сохраняются только в аккаунте.
+                </p>
+                {(legacyTransition?.pendingPayment ||
+                  legacyTransition?.encrypted ||
+                  legacyTransition?.staging) && (
+                  <p>
+                    Старое хранилище может содержать неподтверждённые операции. Проверьте бюджет
+                    аккаунта перед удалением.
+                  </p>
+                )}
+                <div className="setting-actions">
+                  {legacyTransition?.canTransfer && showFinanceImport && (
+                    <button className="button-primary" data-action="direct-account-import">
+                      Перенести прежние записи
+                    </button>
+                  )}
+                  {legacyTransition?.canTransfer && showFinanceImport && (
+                    <button
+                      className="button-secondary"
+                      data-action="review-account-local-preferences"
+                    >
+                      Проверить прежние настройки и способы оплаты
+                    </button>
+                  )}
+                  <button
+                    className="button-secondary danger-zone"
+                    data-action="retire-account-local"
+                  >
+                    Удалить прежние данные устройства
+                  </button>
+                </div>
+              </>
+            )}
+          </SettingsCard>
+        )}
+        {!accountOnly && (showAccountLink || accountLinked) && (
           <SettingsCard id="account-sync" icon="layers">
             <h2>Синхронизация бюджета</h2>
             <p>
@@ -178,61 +256,65 @@ export function Settings({
             )}
           </SettingsCard>
         )}
-        <SettingsCard id="security" icon="shield">
-          <h2>Локальная безопасность</h2>
-          <p>
-            {accountLinked
-              ? 'Прежние локальные записи хранятся в архиве. Подтверждённый бюджет находится в аккаунте.'
-              : 'Финансовые записи хранятся в этом браузере и не передаются на сервер. В приватном режиме они могут быть удалены после закрытия окна.'}
-          </p>
-          <div className="setting-actions">
-            <button className="button-secondary" data-action="persist">
-              <Icon name="lock" /> Запросить постоянное хранение
-            </button>
-          </div>
-          <p id="storage-status" className="small-hint settings-footnote" role="status">
-            {storageMessage}
-          </p>
-        </SettingsCard>
-        <SettingsCard id="backup" icon="download">
-          <h2>{accountLinked ? 'Архив прежних локальных записей' : 'Зашифрованная копия'}</h2>
-          <p>
-            {accountLinked
-              ? 'Скачайте архив в зашифрованном виде. Эта копия не содержит новые данные аккаунта.'
-              : 'Сохраните записи в зашифрованный файл (AES-256-GCM) для переноса на другое устройство или восстановления.'}
-          </p>
-          <div className="setting-actions">
-            <button className="button-primary" data-action="backup">
-              <Icon name="download" /> Скачать копию
-            </button>
-            <button className="button-secondary" data-action="verify-backup">
-              <Icon name="shield" /> Проверить копию
-            </button>
-            {!accountLinked && (
-              <button className="button-secondary" data-action="restore">
-                <Icon name="upload" /> Восстановить
+        {!accountOnly && (
+          <SettingsCard id="security" icon="shield">
+            <h2>Локальная безопасность</h2>
+            <p>
+              {accountLinked
+                ? 'Прежние локальные записи хранятся в архиве. Подтверждённый бюджет находится в аккаунте.'
+                : 'Финансовые записи хранятся в этом браузере и не передаются на сервер. В приватном режиме они могут быть удалены после закрытия окна.'}
+            </p>
+            <div className="setting-actions">
+              <button className="button-secondary" data-action="persist">
+                <Icon name="lock" /> Запросить постоянное хранение
               </button>
-            )}
-            {showFinanceAccounts && showFinanceImport && (
-              <>
-                {!showAccountLink && (
-                  <button className="button-secondary" data-action="cloud-import">
-                    <Icon name="upload" /> Перенести данные в аккаунт
-                  </button>
-                )}
-                <button className="button-secondary" data-action="cloud-import-guest">
-                  <Icon name="upload" /> Перенести гостевые данные
+            </div>
+            <p id="storage-status" className="small-hint settings-footnote" role="status">
+              {storageMessage}
+            </p>
+          </SettingsCard>
+        )}
+        {!accountOnly && (
+          <SettingsCard id="backup" icon="download">
+            <h2>{accountLinked ? 'Архив прежних локальных записей' : 'Зашифрованная копия'}</h2>
+            <p>
+              {accountLinked
+                ? 'Скачайте архив в зашифрованном виде. Эта копия не содержит новые данные аккаунта.'
+                : 'Сохраните записи в зашифрованный файл (AES-256-GCM) для переноса на другое устройство или восстановления.'}
+            </p>
+            <div className="setting-actions">
+              <button className="button-primary" data-action="backup">
+                <Icon name="download" /> Скачать копию
+              </button>
+              <button className="button-secondary" data-action="verify-backup">
+                <Icon name="shield" /> Проверить копию
+              </button>
+              {!accountLinked && (
+                <button className="button-secondary" data-action="restore">
+                  <Icon name="upload" /> Восстановить
                 </button>
-              </>
-            )}
-          </div>
-          <p
-            id="backup-verify-status"
-            className="small-hint settings-footnote"
-            role="status"
-            aria-live="polite"
-          />
-        </SettingsCard>
+              )}
+              {showFinanceAccounts && showFinanceImport && (
+                <>
+                  {!showAccountLink && (
+                    <button className="button-secondary" data-action="cloud-import">
+                      <Icon name="upload" /> Перенести данные в аккаунт
+                    </button>
+                  )}
+                  <button className="button-secondary" data-action="cloud-import-guest">
+                    <Icon name="upload" /> Перенести гостевые данные
+                  </button>
+                </>
+              )}
+            </div>
+            <p
+              id="backup-verify-status"
+              className="small-hint settings-footnote"
+              role="status"
+              aria-live="polite"
+            />
+          </SettingsCard>
+        )}
         {!accountLinked && (
           <>
             <SettingsCard id="import" icon="sheet">
@@ -377,7 +459,8 @@ export function Settings({
             <h2>Сброс данных аккаунта</h2>
             <p>
               Удаление финансовых данных текущего аккаунта на сервере и устройстве. Сам аккаунт и
-              способы входа сохраняются. При необходимости скачайте локальную копию заранее.
+              способы входа сохраняются.{' '}
+              {!accountOnly && 'При необходимости скачайте локальную копию заранее.'}
             </p>
             <div className="setting-actions">
               <button
