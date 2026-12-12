@@ -47,8 +47,17 @@ export function createOfflineSyncRoot(
 ) {
   const root = createRoot(host);
   let pending = false;
+  const warn = (event: BeforeUnloadEvent) => {
+    event.preventDefault();
+    event.returnValue = '';
+  };
+  // Arm synchronously before submit() can issue a network request. React
+  // effects would run too late to protect the initial, ambiguous response.
   const onPendingChange = (value: boolean) => {
+    if (pending === value) return;
     pending = value;
+    if (value) window.addEventListener('beforeunload', warn);
+    else window.removeEventListener('beforeunload', warn);
   };
   const render = (
     budgetMode = false,
@@ -85,7 +94,14 @@ export function createOfflineSyncRoot(
       ),
     );
   render();
-  return { unmount: () => root.unmount(), setBudgetMode: render, hasPending: () => pending };
+  return {
+    unmount: () => {
+      onPendingChange(false);
+      root.unmount();
+    },
+    setBudgetMode: render,
+    hasPending: () => pending,
+  };
 }
 
 /** One React owner for any migrated screen, never shared with legacy innerHTML. */

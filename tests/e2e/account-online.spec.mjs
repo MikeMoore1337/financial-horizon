@@ -57,8 +57,26 @@ test('#240 account-only login, direct writes and reload across two devices',asyn
  const form=first.getByRole('form',{name:'Редактор планировщика'});
  await form.locator('[name=title]').fill(title);
  await form.locator('[name=amount]').fill('1250');
- await form.getByRole('button',{name:'Сохранить',exact:true}).click();
+ // Hold the real command's first HTTP response in the browser, without
+ // replacing its payload or receipt. The unload guard must already be armed
+ // while the mutation is still in flight, not only after an uncertain result.
+ let release;
+ const held=new Promise(resolve=>{release=resolve;});
+ let intercepted=false;
+ const commandRoute='**/api/finance/v2/commands';
+ await page.route(commandRoute,async route=>{
+  if(route.request().method()!=='POST'){await route.continue();return;}
+  intercepted=true;
+  await held;
+  await route.continue();
+ });
+ try{
+  await form.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await expect.poll(()=>intercepted).toBe(true);
+  expect(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
+ }finally{release();await page.unroute(commandRoute);}
  await expect(page.getByText('Операция подтверждена сервером.',{exact:true})).toBeVisible({timeout:30000});
+ expect(await page.evaluate(()=>window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
  await expect(first.getByText(title,{exact:true})).toBeVisible();
  const initial=await ledger(context);
  expect(initial.entities.filter(x=>x.kind==='obligation'&&x.data.title===title)).toHaveLength(1);
@@ -141,7 +159,8 @@ test('#240 one-time owner transfer retains source until explicit removal',async(
  expect(after.revision).toBe(before.revision+1);
  expect(after.entities.filter(x=>x.kind==='obligation'&&x.data.title===title)).toHaveLength(1);
  expect(await scopedState(page,key)).toEqual(original);
- await page.locator('[data-action="cancel-cloud-import"]').click();
+ await page.locator('#cloud-import-dialog').getByRole('button',{name:'Закрыть',exact:true}).click();
+ await expect(page.locator('#cloud-import-dialog')).not.toBeVisible();
  await page.locator('[data-action="retire-account-local"]').click();
  await page.locator('#confirmation-phrase').fill('УДАЛИТЬ');
  await page.locator('#confirm-yes').click();

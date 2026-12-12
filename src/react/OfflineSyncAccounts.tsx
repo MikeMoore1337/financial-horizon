@@ -653,16 +653,6 @@ export function OfflineSyncAccounts({
     read,
   ]);
 
-  useEffect(() => {
-    if (!accountOnly || !state?.onlinePending) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [accountOnly, state?.onlinePending]);
-
   const settleOnlinePending = async (cancel: boolean) => {
     const current = onlineController.current;
     if (!current || busy || !online || !state?.onlinePending) return;

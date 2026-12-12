@@ -37,8 +37,16 @@ export async function visitGuest(page){
 }
 export async function view(page,name){
  const side=page.locator('.sidebar-nav [data-view="'+name+'"]');
+ const bottom=page.locator('.bottom-nav [data-view="'+name+'"]');
  if(await side.isVisible())await side.click();
- else await page.locator('.bottom-nav [data-view="'+name+'"]').click();
+ else if(await bottom.isVisible())await bottom.click();
+ else{
+  // With the forecast tab enabled the compact mobile navigation intentionally
+  // moves obligations, loans and budgets into the hamburger menu.
+  await page.locator('#menu-toggle').click();
+  await expect(side).toBeVisible();
+  await side.click();
+ }
  await expect(side).toHaveAttribute('aria-current','page');
 }
 export async function nativeDb(page){
