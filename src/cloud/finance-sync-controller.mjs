@@ -155,7 +155,9 @@ export class FinanceSyncController {
       return {status:'RECOVERY_KEY', recoveryKey:result.recoveryKey};
     });
   }
-  /** A fresh live FH session and server snapshot are mandatory on each open. */
+  /** A fresh live FH session and server snapshot are mandatory on each open.
+   * @param {any} credential
+   * @param {string|null} [expectedProfile] */
   async unlock(credential, expectedProfile = null) {
     return this.#exclusive(async generation => {
       if (this.#offlineStart) fail('Используйте локальную разблокировку');
@@ -334,6 +336,7 @@ export class FinanceSyncController {
     this.#active(generation);
     return result;
   }); }
+  /** @param {string|null} [expectedMutationId] */
   async dispatchOnce(expectedMutationId = null) { return this.#exclusive(async generation => {
     if (!this.#identity) fail('Локальная копия заблокирована');
     await this.#revalidateOnline(generation);
