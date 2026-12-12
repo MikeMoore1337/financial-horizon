@@ -41,11 +41,20 @@ export async function view(page,name){
  if(await side.isVisible())await side.click();
  else if(await bottom.isVisible())await bottom.click();
  else{
-  // With the forecast tab enabled the compact mobile navigation intentionally
-  // moves obligations, loans and budgets into the hamburger menu.
-  await page.locator('#menu-toggle').click();
-  await expect(side).toBeVisible();
-  await side.click();
+  // The compact mobile layout exposes omitted destinations in Settings,
+  // not in a hamburger that is hidden at the mobile breakpoint.
+  const settings=page.locator('.bottom-nav [data-view="settings"]');
+  if(await settings.getAttribute('aria-current')!=='page')await settings.click();
+  const selectors={
+   obligations:'[data-settings-card="finance-planning"] [data-view="obligations"]',
+   budgets:'[data-settings-card="finance-planning"] [data-view="budgets"]',
+   loans:'#main .header-tools [data-view="loans"]',
+   analytics:'[data-settings-card="finance-analytics"] [data-view="analytics"]'
+  };
+  if(!selectors[name])throw Error('Missing mobile destination: '+name);
+  const shortcut=page.locator(selectors[name]);
+  await expect(shortcut).toBeVisible();
+  await shortcut.click();
  }
  await expect(side).toHaveAttribute('aria-current','page');
 }

@@ -225,6 +225,7 @@ export function OfflineSyncAccounts({
 }) {
   const controller = useRef<FinanceSyncController | null>(null);
   const onlineController = useRef<AccountOnlineController | null>(null);
+  const submittingOnline = useRef(false);
   const mounted = useRef(true);
   const [password, setPassword] = useState('');
   const [credentialKind, setCredentialKind] = useState<'passphrase' | 'recoveryKey'>('passphrase');
@@ -388,7 +389,7 @@ export function OfflineSyncAccounts({
       if (!mounted.current) return;
       setState(value);
       setView(decoded);
-      if (accountOnly) onPendingChange?.(Boolean(value.onlinePending));
+      if (accountOnly) onPendingChange?.(submittingOnline.current || Boolean(value.onlinePending));
     },
     [actor, accountOnly, onPendingChange],
   );
@@ -844,19 +845,27 @@ export function OfflineSyncAccounts({
   const enqueue = async (command: Command) => {
     if (accountOnly) {
       const current = onlineController.current;
-      if (!current || !online || !state?.onlineVerified || state.onlinePending)
+      if (
+        !current ||
+        !online ||
+        !state?.onlineVerified ||
+        state.onlinePending ||
+        submittingOnline.current
+      )
         throw Error('Нет подтверждённого доступа к записи. Обновите данные аккаунта.');
+      submittingOnline.current = true;
       onPendingChange?.(true);
       try {
         await current.submit(command);
-        await read();
         setMessage('Операция подтверждена сервером.');
-        window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
       } catch (error) {
-        await read();
         showError(error);
         throw error;
+      } finally {
+        submittingOnline.current = false;
+        await read();
       }
+      window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
       return;
     }
     if (!controller.current) throw Error('Локальная копия заблокирована');

@@ -65,7 +65,7 @@ async function inspectLegacyTransition(){
  catch{legacyInspectionFailed=true;}
 }
 async function reviewLegacyPreferences(){
- if(!accountOnlyMode||!canTransferLocalFinance()||busy||cloudImportBusy||backgroundSyncRoot?.hasPending?.())return;
+ if(!accountOnlyMode||!canTransferLocalFinance()||busy||legacyReviewBusy||cloudImportBusy||backgroundSyncRoot?.hasPending?.())return;
  const actor=activeUserId,signal=accountOnlyAbort.signal;
  if(!await refreshEmailSession()||actor!==activeUserId||signal.aborted)throw Error('Аккаунт изменился');
  const status=accountResetStatus,source=await readAccountOnlySource(actor,status,signal);
@@ -500,7 +500,7 @@ function render(){
     formatDate,showFinanceAccounts:financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId,
     showFinanceImport:canTransferLocalFinance(),showAccountLink:!accountOnlyMode&&canLinkAccount(),accountLinked:usingAccountBudget(),accountLinkReady:accountOnlyMode?canLinkAccount():linkedAccountReady(),
     accountOnly:accountOnlyMode,legacyTransition:hasLegacyTransition()?legacyTransition:undefined,legacyInspectionFailed,
-    legacyQueueIdentity:accountOnlyMode&&canLinkAccount()?{actor:activeUserId,profileId:accountResetStatus.profileId,onBusyChange:value=>{legacyReviewBusy=value;}}:undefined,
+    legacyQueueIdentity:accountOnlyMode&&canLinkAccount()?{actor:activeUserId,profileId:accountResetStatus.profileId,onBusyChange:value=>{if(value&&(busy||cloudImportBusy||legacyReviewBusy||backgroundSyncRoot?.hasPending?.()))return false;legacyReviewBusy=value;return true;}}:undefined,
     showBankStatementImport:guestMode||(bankImportEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showLoansShortcut:financeBudgetsEnabled||financeCashflowEnabled,
     showAnalyticsShortcut:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
@@ -1196,7 +1196,7 @@ async function performRestore(password){
 
 // Owner-only, dormant by default. Preview NEVER posts financial data.
 async function startDirectAccountImport(){
- if(!accountOnlyMode||!canTransferLocalFinance()||cloudImportBusy||busy)return;
+ if(!accountOnlyMode||!canTransferLocalFinance()||cloudImportBusy||busy||legacyReviewBusy)return;
  if(!await requireConfirm('Перенести прежние записи?','Проверьте записи с этого устройства и выберите, какие добавить в аккаунт. До подтверждения ничего не изменится.'))return;
  directImportSource=true;cloudImportSourceKind='account';
  await prepareCloudImport(null);

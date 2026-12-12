@@ -33,7 +33,11 @@ export interface SettingsProps {
     canTransfer: boolean;
   };
   legacyInspectionFailed?: boolean;
-  legacyQueueIdentity?: { actor: string; profileId: string; onBusyChange?: (busy: boolean) => void };
+  legacyQueueIdentity?: {
+    actor: string;
+    profileId: string;
+    onBusyChange?: (busy: boolean) => boolean;
+  };
   showBankStatementImport?: boolean;
   showLoansShortcut?: boolean;
   showCashflowShortcuts?: boolean;

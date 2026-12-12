@@ -675,7 +675,7 @@ export class ReservesFinanceGateway {
         // semantic validation. These specific replies prove no commit occurred.
         if (error instanceof ReservesFinanceError &&
             (error.httpStatus === 412 || error.httpStatus === 409 && error.serverCode === 'semantic_conflict') &&
-            generation === this.generation && !signal?.aborted) await clear();
+            !acknowledge && generation === this.generation && !signal?.aborted) await clear();
         throw error;
       }
       if (generation !== this.generation || !object(response.body) ||

@@ -20,6 +20,9 @@ async function assertNoFinancialDatabase(page){
   return found;
  },databases);
  expect(existing).toEqual([]);
+ const residue=await page.evaluate(async()=>({offlineHint:localStorage.getItem('fh-offline-sync-actor-v1'),
+  guestHint:sessionStorage.getItem('fh-guest-session-v2'),apiCache:(await Promise.all((await caches.keys()).map(async name=>(await (await caches.open(name)).keys()).map(request=>new URL(request.url).pathname)))).flat().filter(path=>path.startsWith('/api/'))}));
+ expect(residue).toEqual({offlineHint:null,guestHint:null,apiCache:[]});
 }
 async function records(page){
  const result=page.getByRole('region',{name:'Планировщик аккаунта'});
@@ -35,6 +38,20 @@ test('#240 account-only login, direct writes and reload across two devices',asyn
  test.skip(!enabled,'requires account-only real PostgreSQL fixture');
  test.setTimeout(150000);
  const watch=await observe(context,page);
+ // Delay only the actual browser fetch invocation, not the SQL endpoint or
+ // response. Avoid Playwright route/worker lifecycle races.
+ await page.addInitScript(()=>{
+  const actual=window.fetch.bind(window);
+  window.fetch=async (input,init)=>{
+   if(window.__holdNextCommand&&init?.method==='POST'&&
+      new URL(typeof input==='string'?input:input.url,location.origin).pathname==='/api/finance/v2/commands'){
+    window.__holdNextCommand=false;
+    window.__heldCommand=true;
+    await new Promise(resolve=>{window.__releaseCommand=resolve;});
+   }
+   return actual(input,init);
+  };
+ });
  const session=await context.request.post('/__e2e__/personal-session');
  expect(session.status()).toBe(200);
  const actor=(await session.json()).user;
@@ -57,24 +74,13 @@ test('#240 account-only login, direct writes and reload across two devices',asyn
  const form=first.getByRole('form',{name:'Редактор планировщика'});
  await form.locator('[name=title]').fill(title);
  await form.locator('[name=amount]').fill('1250');
- // Hold the real command's first HTTP response in the browser, without
- // replacing its payload or receipt. The unload guard must already be armed
- // while the mutation is still in flight, not only after an uncertain result.
- let release;
- const held=new Promise(resolve=>{release=resolve;});
- let intercepted=false;
- const commandRoute='**/api/finance/v2/commands';
- await page.route(commandRoute,async route=>{
-  if(route.request().method()!=='POST'){await route.continue();return;}
-  intercepted=true;
-  await held;
-  await route.continue();
- });
+ // Assert the synchronous unload guard before the delayed real HTTP send.
+ await page.evaluate(()=>{window.__holdNextCommand=true;});
  try{
   await form.getByRole('button',{name:'Сохранить',exact:true}).click();
-  await expect.poll(()=>intercepted).toBe(true);
+  await expect.poll(()=>page.evaluate(()=>window.__heldCommand===true)).toBe(true);
   expect(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
- }finally{release();await page.unroute(commandRoute);}
+ }finally{await page.evaluate(()=>window.__releaseCommand?.());}
  await expect(page.getByText('Операция подтверждена сервером.',{exact:true})).toBeVisible({timeout:30000});
  expect(await page.evaluate(()=>window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
  await expect(first.getByText(title,{exact:true})).toBeVisible();

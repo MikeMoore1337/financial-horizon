@@ -13,7 +13,7 @@ export function LegacyQueueReview({
 }: {
   actor: string;
   profileId: string;
-  onBusyChange?: (busy: boolean) => void;
+  onBusyChange?: (busy: boolean) => boolean;
 }) {
   const controller = useRef<FinanceSyncController | null>(null);
   const mounted = useRef(false);
@@ -44,8 +44,8 @@ export function LegacyQueueReview({
   async function unlock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (locked.current || !password || !navigator.onLine) return;
+    if (onBusyChange?.(true) === false) return;
     locked.current = true;
-    onBusyChange?.(true);
     setBusy(true);
     setMessage('');
     const current: FinanceSyncController = new FinanceSyncController({
@@ -91,8 +91,8 @@ export function LegacyQueueReview({
     const head = state?.outbox[0];
     if (!current || !state || locked.current || !navigator.onLine) return;
     if (choice !== 'refresh' && !head) return;
+    if (onBusyChange?.(true) === false) return;
     locked.current = true;
-    onBusyChange?.(true);
     setBusy(true);
     try {
       if (choice === 'send' && head) {
@@ -144,8 +144,8 @@ export function LegacyQueueReview({
     <details>
       <summary>Проверить прежние зашифрованные операции</summary>
       <p className="small-hint">
-        Старый ключ нужен только для чтения оставшихся зашифрованных операций. Для обычной работы
-        с аккаунтом он не требуется. Новые копии не создаются.
+        Старый ключ нужен только для чтения оставшихся зашифрованных операций. Для обычной работы с
+        аккаунтом он не требуется. Новые копии не создаются.
       </p>
       {!state ? (
         <form onSubmit={unlock}>
@@ -206,7 +206,9 @@ export function LegacyQueueReview({
                     disabled={busy}
                     onClick={() => {
                       if (
-                        window.confirm('Принять серверную версию без повторного проведения операции?')
+                        window.confirm(
+                          'Принять серверную версию без повторного проведения операции?',
+                        )
                       )
                         void review('accept');
                     }}
