@@ -30,6 +30,7 @@ type Props = {
   data: Record<string, unknown>;
   writable: boolean;
   archivedSources?: readonly ArchivedPaymentSource[];
+  accountOnly?: boolean;
   onCommand: (command: Command) => Promise<void>;
 };
 
@@ -90,6 +91,7 @@ export function PlannerPaymentMethods({
   data,
   writable,
   archivedSources = [],
+  accountOnly = false,
   onCommand,
 }: Props) {
   const confirmed = validateObligationPaymentMethods(data);
@@ -359,7 +361,7 @@ export function PlannerPaymentMethods({
             {archiveOptions.length > 0 && (
               <>
                 <label className="field">
-                  Способ из локального архива
+                  {accountOnly ? 'Прежний способ оплаты' : 'Способ из локального архива'}
                   <select value={selected} onChange={(event) => setSelected(event.target.value)}>
                     <option value="">Выберите запись и способ</option>
                     {archiveOptions.map((option) => (
@@ -375,7 +377,7 @@ export function PlannerPaymentMethods({
                   disabled={!selected || draft.methods.length >= 6}
                   onClick={addArchived}
                 >
-                  Добавить из архива в черновик
+                  {accountOnly ? 'Добавить прежний способ' : 'Добавить из архива в черновик'}
                 </button>
               </>
             )}

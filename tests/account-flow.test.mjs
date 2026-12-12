@@ -64,6 +64,7 @@ async function boot({initialSignedIn=false,sessionReadable=true,hash="",search="
  };
  const document={
   querySelector(selector){
+   if(selector==='meta[name="fh-finance-account-only"]')return {content:"enabled"};
    if(!elements[selector])throw Error("Unknown selector "+selector);
    return elements[selector];
   },

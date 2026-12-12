@@ -84,6 +84,7 @@ class ImportSourceManifestCandidate(BaseModel):
     source_sha256: str
     expected_server_revision: StrictInt = Field(ge=0, le=_MAX_SAFE_REVISION)
     external_encrypted_backup_checked: StrictBool
+    source_retained_until_verified: StrictBool = False
     explicit_owner_consent: StrictBool
     explicit_guest_transfer: StrictBool = False
     preserve_zero_account_id: str | None = Field(default=None, pattern=_UUID.pattern)
@@ -117,7 +118,9 @@ class ImportSourceManifestCandidate(BaseModel):
 def _safe_manifest(value: object) -> ImportSourceManifestCandidate:
     try:
         request = ImportSourceManifestCandidate.model_validate(value)
-        if (request.external_encrypted_backup_checked is not True
+        if (request.external_encrypted_backup_checked == request.source_retained_until_verified
+            or (request.source_retained_until_verified and
+                (not request.source_scope.startswith("account:") or request.schema_version not in (2, 3)))
             or request.explicit_owner_consent is not True
             or (request.source_scope.startswith("guest:")
                 and request.explicit_guest_transfer is not True)

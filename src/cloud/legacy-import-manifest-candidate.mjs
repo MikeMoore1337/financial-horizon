@@ -242,7 +242,9 @@ export async function planVerifiedLegacyImportCandidate({
     fail('Не подтверждена исходная гостевая область');
   }
   if (typeof allowBank !== 'boolean') fail('Не подтверждён режим банковского переноса');
-  if (!consent || consent.externalEncryptedBackupVerified !== true ||
+  const direct = verified.directAccountSource === true;
+  if ((direct && (!userScope.test(verified.scope) || consent?.sourceRetainedUntilVerified !== true || consent?.externalEncryptedBackupVerified === true)) ||
+      (!direct && consent?.externalEncryptedBackupVerified !== true) ||
       consent.confirmedTargetAccount !== true || consent.previewRequested !== true ||
       (verified.scope.startsWith('guest:') && consent.explicitGuestTransfer !== true)) {
     fail('Не получены обязательные подтверждения переноса');
@@ -275,6 +277,7 @@ export async function planVerifiedLegacyImportCandidate({
       ? 'NEEDS_CONFLICT_DECISION' : 'PREVIEW_ONLY',
     bankTransfer: allowBank,
     preservedZeroAccountId: approvedZeroAccount ? target.preserveZeroAccountId : null,
+    ...(direct ? {directAccountSource:true} : {}),
     sourceScope: verified.scope,
     targetScope: target.accountScope,
     sourceKey: verified.sourceKey,
@@ -311,6 +314,9 @@ export async function prepareVerifiedLegacyImportTransportCandidate({
 }) {
   const merging = preview?.status === 'NEEDS_CONFLICT_DECISION' && Array.isArray(mergeDecisions);
   const guest = guestScope.test(preview?.sourceScope || '');
+  const direct = preview?.directAccountSource === true;
+  if (direct !== (verified?.directAccountSource === true) || (direct && (!merging || guest)))
+    fail('Не подтверждён прямой перенос');
   const sourceAllowed = guest ?
     (confirmedGuestTransfer === true && preview?.guestTransferApproved === true &&
      userScope.test(preview?.targetScope || '') && confirmedTargetScope === preview.targetScope &&
@@ -485,7 +491,8 @@ export async function prepareVerifiedLegacyImportTransportCandidate({
       source_revision: preview.sourceRevision,
       source_sha256: hash,
       expected_server_revision: preview.expectedServerRevision,
-      external_encrypted_backup_checked: true,
+      external_encrypted_backup_checked: !direct,
+      ...(direct ? {source_retained_until_verified:true} : {}),
       explicit_owner_consent: true,
       explicit_guest_transfer: guest,
       ...(preview.preservedZeroAccountId ? {

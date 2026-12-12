@@ -21,15 +21,17 @@ export class FinanceSyncController {
   #actor; #scope; #origin; #fetch; #session; #identity = null;
   #abort = new AbortController(); #generation = 0; #busy = false; #closed = false; #channel = null; #onClose;
   #cancelSupported = false; #budgetAllowed = false; #goalAllowed = false; #plannerAllowed = false;
-  #offlineStart = false; #onlineVerified = false;
+  #offlineStart = false; #onlineVerified = false; #retirementOnly = false;
   #connectivityGeneration = 0;
   #analyticsObservation = null;
 
   /** @param {{verifiedActorUserId?: string, lastVerifiedActorUserId?: string,
-   * origin?: string, fetchImpl?: typeof fetch, onClose?: () => void}} options */
-  constructor({verifiedActorUserId, lastVerifiedActorUserId, origin = globalThis.location?.origin, fetchImpl = globalThis.fetch, onClose = () => {}}) {
+   * origin?: string, fetchImpl?: typeof fetch, onClose?: () => void, retirementOnly?: boolean}} options */
+  constructor({verifiedActorUserId, lastVerifiedActorUserId, origin = globalThis.location?.origin, fetchImpl = globalThis.fetch, onClose = () => {}, retirementOnly = false}) {
     const offlineStart = lastVerifiedActorUserId !== undefined;
     const actor = offlineStart ? lastVerifiedActorUserId : verifiedActorUserId;
+    if (typeof retirementOnly !== 'boolean' || (retirementOnly && offlineStart)) fail('Некорректный режим восстановления');
+    this.#retirementOnly = retirementOnly;
     if (!USER.test(actor || '') || (offlineStart && (verifiedActorUserId !== undefined ||
         readOfflineActor() !== actor)) ||
         typeof origin !== 'string' || typeof fetchImpl !== 'function' || typeof onClose !== 'function') {
@@ -120,7 +122,7 @@ export class FinanceSyncController {
   async #bootstrap(generation) {
     await this.#assertActor(generation);
     const result = await this.#json('/api/auth/email/finance/session', {method:'POST',
-      headers:{'Content-Type':'application/json'}, body:'{}'}, generation);
+      headers:{'Content-Type':'application/json','X-FH-Expected-Actor':this.#actor}, body:'{}'}, generation);
     if (result?.ok !== true || !UUID.test(result.profile_id || '') ||
         result.sync_profile_fence_v1 !== true || result.payment_guard_v1 !== true ||
         result.sync_allowed_v1 !== true) {
@@ -137,7 +139,7 @@ export class FinanceSyncController {
    * recovery secret must be shown once; a passphrase can reissue it. */
   async createLocal(passphrase, explicitConsent = false) {
     return this.#exclusive(async generation => {
-      if (this.#offlineStart) fail('Для создания копии нужен вход в аккаунт');
+      if (this.#retirementOnly || this.#offlineStart) fail('Создание новой локальной копии недоступно');
       if (explicitConsent !== true) fail('Создание локальной копии не подтверждено');
       await this.#bootstrap(generation);
       if (await getAtomicEncryptedKeyset(this.#scope)) fail('Зашифрованная копия уже существует');
@@ -153,8 +155,10 @@ export class FinanceSyncController {
       return {status:'RECOVERY_KEY', recoveryKey:result.recoveryKey};
     });
   }
-  /** A fresh live FH session and server snapshot are mandatory on each open. */
-  async unlock(credential) {
+  /** A fresh live FH session and server snapshot are mandatory on each open.
+   * @param {any} credential
+   * @param {string|null} [expectedProfile] */
+  async unlock(credential, expectedProfile = null) {
     return this.#exclusive(async generation => {
       if (this.#offlineStart) fail('Используйте локальную разблокировку');
       this.#onlineVerified = false;
@@ -162,6 +166,7 @@ export class FinanceSyncController {
       this.#identity = null;
       this.#session.logout();
       const profileId = await this.#bootstrap(generation);
+      if (this.#retirementOnly && expectedProfile !== profileId) fail('Финансовый профиль изменился');
       const keyset = await getAtomicEncryptedKeyset(this.#scope);
       this.#active(generation);
       if (!keyset) fail('Сначала создайте зашифрованную копию');
@@ -185,7 +190,8 @@ export class FinanceSyncController {
       }
       catch (error) { this.#identity = null; this.#session.logout(); throw error; }
       this.#onlineVerified = true;
-      rememberOfflineActor(this.#actor);
+      if (this.#retirementOnly) forgetOfflineActor(this.#actor);
+      else rememberOfflineActor(this.#actor);
       return this.#read(generation);
     });
   }
@@ -240,6 +246,7 @@ export class FinanceSyncController {
   }
   async read() { return this.#exclusive(generation => this.#read(generation)); }
   async reissueRecovery(passphrase) { return this.#exclusive(async generation => {
+    if (this.#retirementOnly) fail('Новые ключи для прежней копии не выпускаются');
     if (!this.#identity) fail('Локальная копия заблокирована');
     await this.#assertActor(generation);
     const result = await rotateAtomicEncryptedRecoveryKey(this.#scope, this.#session, passphrase);
@@ -303,7 +310,8 @@ export class FinanceSyncController {
       fail('Связь прервалась до подтверждения аккаунта');
     }
     this.#onlineVerified = true;
-    rememberOfflineActor(this.#actor);
+    if (this.#retirementOnly) forgetOfflineActor(this.#actor);
+    else rememberOfflineActor(this.#actor);
   }
   markOffline() { this.#connectivityGeneration++; this.#onlineVerified = false; this.#cancelSupported = false; }
   async refresh() { return this.#exclusive(async generation => {
@@ -312,6 +320,7 @@ export class FinanceSyncController {
     return this.#read(generation);
   }); }
   async enqueue(command) { return this.#exclusive(async generation => {
+    if (this.#retirementOnly) fail('Новые операции сохраняются только в аккаунте');
     if (!this.#identity) fail('Локальная копия заблокирована');
     if (typeof command?.action === 'string' && command.action.startsWith('planner.') && !this.#plannerAllowed)
       fail('Доступ к планировщику аккаунта не подтверждён');
@@ -327,12 +336,15 @@ export class FinanceSyncController {
     this.#active(generation);
     return result;
   }); }
-  async dispatchOnce() { return this.#exclusive(async generation => {
+  /** @param {string|null} [expectedMutationId] */
+  async dispatchOnce(expectedMutationId = null) { return this.#exclusive(async generation => {
     if (!this.#identity) fail('Локальная копия заблокирована');
     await this.#revalidateOnline(generation);
     await this.#assertActor(generation);
     const bundle = await readAtomicEncryptedCandidate(this.#scope, this.#session);
     this.#active(generation);
+    if (this.#retirementOnly && (!UUID.test(expectedMutationId || '') || bundle?.outbox?.[0]?.mutationId !== expectedMutationId))
+      fail('Ожидающая операция изменилась. Сначала обновите список');
     if (bundle?.outbox?.[0]?.command?.action?.startsWith('planner.') && !this.#plannerAllowed)
       fail('Доступ к планировщику отключён. Операция сохранена в очереди');
     if (bundle?.outbox?.[0]?.command?.action === 'goal.append' && !this.#goalAllowed) fail('Доступ к целям отключён. Операция сохранена в очереди');
@@ -347,7 +359,8 @@ export class FinanceSyncController {
   }); }
   async resolve(input) { return this.#exclusive(async generation => {
     if (!this.#identity) fail('Локальная копия заблокирована');
-    if (input?.explicitUserChoice !== true) fail('Решение конфликта не подтверждено');
+    if (input?.explicitUserChoice !== true || (this.#retirementOnly && input.choice !== 'ACCEPT_SERVER'))
+      fail('Решение конфликта не подтверждено');
     let bundle = await readAtomicEncryptedCandidate(this.#scope, this.#session);
     this.#active(generation);
     const conflict = bundle.conflicts.find(x => x?.kind === 'finance_sync_hold' && x.mutationId === input.mutationId);

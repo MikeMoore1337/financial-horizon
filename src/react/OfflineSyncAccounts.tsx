@@ -12,6 +12,7 @@ import {
 } from '../domain/accounts/server-snapshot.ts';
 import { formatRubMinor, isValidLedgerDate, parseRubMinor } from './accounts-view-model';
 import { FinanceSyncController } from '../cloud/finance-sync-controller.mjs';
+import { AccountOnlineController } from '../cloud/account-online-controller.mjs';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
 import './offline-sync.css';
 import { Budgets } from './Budgets';
@@ -41,7 +42,7 @@ type TransactionData = {
   payment_link?: { settlement_id?: string | null; loan_payment_id?: string | null };
   reserve_allocation?: { reserve_id?: string };
 };
-type SyncState = {
+export type SyncState = {
   status: string;
   cloud: {
     profileId: string;
@@ -57,13 +58,23 @@ type SyncState = {
   canPlanner?: boolean;
   onlineVerified: boolean;
   confirmedServerAt?: string | null;
+  onlinePending?: string | null;
 };
+function onlineView(value: ReturnType<AccountOnlineController['read']>): SyncState {
+  return {
+    ...value,
+    outbox: [],
+    conflicts: [],
+    bundleEpoch: 0,
+    onlinePending: value.pendingMutationId,
+  } as SyncState;
+}
 const isSyncBusy = (error: unknown): boolean =>
   error instanceof Error && (error as Error & { code?: string }).code === 'SYNC_BUSY';
 const isSyncNetwork = (error: unknown): boolean =>
   error instanceof Error && (error as Error & { code?: string }).code === 'SYNC_NETWORK';
 
-function operationLabel(command: Command, state: SyncState): string {
+export function operationLabel(command: Command, state: Pick<SyncState, 'cloud'>): string {
   const p = command.payload;
   const accountName = (id: unknown) => {
     const entity = state.cloud.entities.find((x) => x.kind === 'account' && x.id === id);
@@ -190,6 +201,8 @@ export function OfflineSyncAccounts({
   allowOfflineAnalytics = false,
   plannerMode = null,
   linkedAccount = false,
+  accountOnly = false,
+  onPendingChange,
   archivedPreferences,
 }: {
   actor: string;
@@ -206,9 +219,13 @@ export function OfflineSyncAccounts({
   allowOfflineAnalytics?: boolean;
   plannerMode?: 'obligations' | 'loans' | null;
   linkedAccount?: boolean;
+  accountOnly?: boolean;
+  onPendingChange?: (pending: boolean) => void;
   archivedPreferences?: ArchivedPlannerPreferences;
 }) {
   const controller = useRef<FinanceSyncController | null>(null);
+  const onlineController = useRef<AccountOnlineController | null>(null);
+  const submittingOnline = useRef(false);
   const mounted = useRef(true);
   const [password, setPassword] = useState('');
   const [credentialKind, setCredentialKind] = useState<'passphrase' | 'recoveryKey'>('passphrase');
@@ -238,7 +255,9 @@ export function OfflineSyncAccounts({
     (initialBudgetMode || (offlineOnly && allowOfflineBudgets && localBudgetMode));
   const [view, setView] = useState<AccountServerView | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('Для доступа нужна отдельная парольная фраза.');
+  const [message, setMessage] = useState(
+    accountOnly ? 'Загрузка бюджета аккаунта…' : 'Для доступа нужна отдельная парольная фраза.',
+  );
   const [online, setOnline] = useState(navigator.onLine);
   const [needsVerification, setNeedsVerification] = useState(offlineOnly);
   const [autoPaused, setAutoPaused] = useState(false);
@@ -318,6 +337,7 @@ export function OfflineSyncAccounts({
         setAutoPaused(false);
       } else {
         controller.current?.markOffline();
+        onlineController.current?.markOffline();
         setNeedsVerification(true);
       }
     };
@@ -330,6 +350,8 @@ export function OfflineSyncAccounts({
       if (timer.current !== null) clearTimeout(timer.current);
       controller.current?.close();
       controller.current = null;
+      onlineController.current?.close();
+      onlineController.current = null;
     };
   }, []);
 
@@ -367,12 +389,13 @@ export function OfflineSyncAccounts({
       if (!mounted.current) return;
       setState(value);
       setView(decoded);
+      if (accountOnly) onPendingChange?.(submittingOnline.current || Boolean(value.onlinePending));
     },
-    [actor],
+    [actor, accountOnly, onPendingChange],
   );
   const showError = useCallback((error: unknown) => {
     if (!mounted.current) return;
-    if (!controller.current) {
+    if (!controller.current && !onlineController.current) {
       setMessage('Доступ к аккаунту отозван. Войдите снова.');
       return;
     }
@@ -423,13 +446,23 @@ export function OfflineSyncAccounts({
     }
   };
   const read = useCallback(async () => {
+    if (accountOnly) {
+      if (onlineController.current) {
+        try {
+          show(onlineView(onlineController.current.read()));
+        } catch (error) {
+          showError(error);
+        }
+      }
+      return;
+    }
     if (!controller.current) return;
     try {
       show((await controller.current.read()) as SyncState);
     } catch (error) {
       showError(error);
     }
-  }, [show, showError]);
+  }, [accountOnly, show, showError]);
   const announce = useCallback(() => {
     try {
       syncChannel.current?.postMessage('changed');
@@ -457,6 +490,22 @@ export function OfflineSyncAccounts({
     }
   }, [show]);
   const refresh = async () => {
+    if (accountOnly) {
+      const current = onlineController.current;
+      if (busy || !current || !online) return;
+      setBusy(true);
+      try {
+        show(onlineView(await current.refresh()));
+        setNeedsVerification(false);
+        setMessage('Данные аккаунта обновлены.');
+      } catch (error) {
+        await read();
+        showError(error);
+      } finally {
+        if (mounted.current) setBusy(false);
+      }
+      return;
+    }
     if (busy || !controller.current) return;
     setBusy(true);
     try {
@@ -503,6 +552,128 @@ export function OfflineSyncAccounts({
       if (retry !== undefined) clearTimeout(retry);
     };
   }, [online, needsVerification, Boolean(state), show, showError]);
+  // The account-only path never constructs or unlocks a local vault. Keep the
+  // same financial forms and independent receipt validation, without a second
+  // authoritative source or an automatic offline retry.
+  const openAccount = useCallback(async () => {
+    if (!accountOnly || !navigator.onLine || onlineController.current) return;
+    const current: AccountOnlineController = new AccountOnlineController({
+      verifiedActorUserId: actor,
+      onClose: () => {
+        if (onlineController.current !== current) return;
+        onlineController.current = null;
+        if (mounted.current) {
+          onPendingChange?.(false);
+          setState(null);
+          setView(null);
+          onSessionRevoked?.();
+        }
+      },
+    });
+    onlineController.current = current;
+    setBusy(true);
+    try {
+      const result = await current.open();
+      if (mounted.current && onlineController.current === current) {
+        show(onlineView(result));
+        setNeedsVerification(false);
+        setMessage('Данные аккаунта загружены.');
+      }
+    } catch (error) {
+      if (mounted.current && onlineController.current === current) {
+        onlineController.current = null;
+        current.close();
+        setMessage(error instanceof Error ? error.message : 'Не удалось открыть бюджет аккаунта.');
+      }
+    } finally {
+      if (mounted.current && (!onlineController.current || onlineController.current === current))
+        setBusy(false);
+    }
+  }, [accountOnly, actor, onSessionRevoked, show, onPendingChange]);
+
+  useEffect(() => {
+    if (accountOnly && online && !onlineController.current) void openAccount();
+  }, [accountOnly, online, openAccount]);
+
+  useEffect(() => {
+    if (!accountOnly || !state || !online || busy || state.onlinePending) return;
+    let active = true;
+    let reading = false;
+    const hasEditor = () =>
+      Boolean(
+        document.querySelector(
+          '#offline-sync-main details[open] form, #offline-sync-main [role="dialog"], #offline-sync-main form[aria-label="Редактор планировщика"], #offline-sync-main form[aria-label="Редактор способов оплаты"], #offline-sync-main form[aria-label="Редактор настроек бюджета"]',
+        ),
+      );
+    const load = () => {
+      const current = onlineController.current;
+      if (
+        !active ||
+        reading ||
+        !current ||
+        !navigator.onLine ||
+        hasEditor() ||
+        document.querySelector<HTMLElement>('#offline-sync-main')?.style.display === 'none'
+      )
+        return;
+      reading = true;
+      void current
+        .refresh()
+        .then((value) => {
+          if (active && mounted.current && onlineController.current === current) {
+            show(onlineView(value));
+            setNeedsVerification(false);
+          }
+        })
+        .catch((error: unknown) => {
+          if (!active || onlineController.current !== current) return;
+          if ((error as { code?: string })?.code === 'ACCOUNT_BUSY') return;
+          showError(error);
+          void read();
+        })
+        .finally(() => {
+          reading = false;
+        });
+    };
+    if (needsVerification || !state.onlineVerified) load();
+    window.addEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, load);
+    return () => {
+      active = false;
+      window.removeEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, load);
+    };
+  }, [
+    accountOnly,
+    Boolean(state),
+    state?.onlinePending,
+    state?.onlineVerified,
+    online,
+    busy,
+    needsVerification,
+    show,
+    showError,
+    read,
+  ]);
+
+  const settleOnlinePending = async (cancel: boolean) => {
+    const current = onlineController.current;
+    if (!current || busy || !online || !state?.onlinePending) return;
+    if (cancel && !window.confirm('Проверить и отменить только ещё не проведённую операцию?'))
+      return;
+    setBusy(true);
+    try {
+      if (cancel) await current.cancelPending(true);
+      else await current.retryPending();
+      await read();
+      setNeedsVerification(false);
+      setMessage(cancel ? 'Отмена подтверждена сервером.' : 'Операция подтверждена сервером.');
+      window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
+    } catch (error) {
+      await read();
+      showError(error);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
   const reissueRecovery = async () => {
     if (!controller.current || busy || !confirmRecoveryChange || !recoveryPassphrase) return;
     setBusy(true);
@@ -672,6 +843,31 @@ export function OfflineSyncAccounts({
   ]);
 
   const enqueue = async (command: Command) => {
+    if (accountOnly) {
+      const current = onlineController.current;
+      if (
+        !current ||
+        !online ||
+        !state?.onlineVerified ||
+        state.onlinePending ||
+        submittingOnline.current
+      )
+        throw Error('Нет подтверждённого доступа к записи. Обновите данные аккаунта.');
+      submittingOnline.current = true;
+      onPendingChange?.(true);
+      try {
+        await current.submit(command);
+        setMessage('Операция подтверждена сервером.');
+      } catch (error) {
+        showError(error);
+        throw error;
+      } finally {
+        submittingOnline.current = false;
+        await read();
+      }
+      window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
+      return;
+    }
     if (!controller.current) throw Error('Локальная копия заблокирована');
     await controller.current.enqueue(command);
     await read();
@@ -728,7 +924,14 @@ export function OfflineSyncAccounts({
 
   const recordCashMovement = async (event: FormEvent) => {
     event.preventDefault();
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     const account = state.cloud.entities.find(
       (entity) => entity.kind === 'account' && entity.id === cashAccount,
     );
@@ -776,7 +979,14 @@ export function OfflineSyncAccounts({
 
   const reverseCashMovement = async (event: FormEvent) => {
     event.preventDefault();
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     try {
       const original = state.cloud.entities.find(
         (x) => x.kind === 'transaction' && x.id === reverseId,
@@ -909,7 +1119,14 @@ export function OfflineSyncAccounts({
   };
 
   const changeReserveCycle = async (closing: boolean) => {
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     try {
       const reserve = state.cloud.entities.find(
         (x) => x.kind === 'reserve' && x.id === cycleReserveId,
@@ -951,7 +1168,14 @@ export function OfflineSyncAccounts({
 
   const voidReserveEventAction = async (event: FormEvent) => {
     event.preventDefault();
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     try {
       const reserve = state.cloud.entities.find(
         (x) => x.kind === 'reserve' && x.id === voidReserveId,
@@ -1019,7 +1243,14 @@ export function OfflineSyncAccounts({
 
   const skipReserveContribution = async (event: FormEvent) => {
     event.preventDefault();
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     try {
       const reserve = state.cloud.entities.find(
         (x) => x.kind === 'reserve' && x.id === skipReserveId,
@@ -1051,7 +1282,14 @@ export function OfflineSyncAccounts({
 
   const updateReserve = async (event: FormEvent) => {
     event.preventDefault();
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     try {
       const reserve = state.cloud.entities.find(
         (x) => x.kind === 'reserve' && x.id === editReserveId,
@@ -1111,7 +1349,14 @@ export function OfflineSyncAccounts({
 
   const createReserve = async (event: FormEvent) => {
     event.preventDefault();
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     try {
       const obligation = state.cloud.entities.find(
         (x) => x.kind === 'obligation' && x.id === reserveObligation,
@@ -1172,7 +1417,14 @@ export function OfflineSyncAccounts({
   };
 
   const archiveReserve = async () => {
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     try {
       const reserve = state.cloud.entities.find(
         (x) => x.kind === 'reserve' && x.id === allocationReserve,
@@ -1201,7 +1453,14 @@ export function OfflineSyncAccounts({
 
   const allocateReserve = async (event: FormEvent) => {
     event.preventDefault();
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     try {
       const reserve = state.cloud.entities.find(
         (x) => x.kind === 'reserve' && x.id === allocationReserve,
@@ -1249,7 +1508,14 @@ export function OfflineSyncAccounts({
 
   const createObligation = async (event: FormEvent) => {
     event.preventDefault();
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     try {
       const amount = parseRubMinor(obligationAmount);
       if (
@@ -1290,7 +1556,14 @@ export function OfflineSyncAccounts({
 
   const recordLoanPayment = async (event: FormEvent) => {
     event.preventDefault();
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     try {
       const loan = state.cloud.entities.find((x) => x.kind === 'loan' && x.id === loanId);
       const account = state.cloud.entities.find(
@@ -1334,7 +1607,14 @@ export function OfflineSyncAccounts({
 
   const recordSettlement = async (event: FormEvent) => {
     event.preventDefault();
-    if (!state || busy || state.status === 'CONFLICT') return;
+    if (
+      !state ||
+      busy ||
+      state.status === 'CONFLICT' ||
+      (accountOnly &&
+        (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending)))
+    )
+      return;
     try {
       const obligation = state.cloud.entities.find(
         (x) => x.kind === 'obligation' && x.id === paymentObligation,
@@ -1471,6 +1751,20 @@ export function OfflineSyncAccounts({
     }
   };
 
+  if (accountOnly && (!state || !view))
+    return (
+      <section className="fh-sync" aria-label="Бюджет аккаунта">
+        <p role="status">{online ? message : 'Нет сети. Для работы с бюджетом нужен интернет.'}</p>
+        <button
+          type="button"
+          className="button-secondary"
+          disabled={busy || !online}
+          onClick={() => void openAccount()}
+        >
+          Обновить данные
+        </button>
+      </section>
+    );
   if (!state || !view)
     return (
       <section className="fh-sync" aria-labelledby="sync-unlock-title">
@@ -1579,15 +1873,27 @@ export function OfflineSyncAccounts({
       </section>
     );
 
+  const accountWriteBlocked =
+    accountOnly &&
+    (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending));
   const canCompareServerLoan =
     online &&
     !offlineOnly &&
     !needsVerification &&
     state.onlineVerified &&
     state.status !== 'CONFLICT' &&
+    !accountWriteBlocked &&
     !state.outbox.length &&
     !state.conflicts.length;
   const leave = () => {
+    if (
+      accountOnly &&
+      state.onlinePending &&
+      !window.confirm(
+        'Результат операции ещё не подтверждён. Перед повтором проверьте данные аккаунта. Перейти в другой раздел?',
+      )
+    )
+      return;
     if (
       state.outbox.length &&
       !window.confirm(
@@ -1626,7 +1932,7 @@ export function OfflineSyncAccounts({
   });
   return (
     <section className="fh-sync">
-      {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
+      {!accountOnly && !budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <p>
           Синхронизация счетов, переводов, отдельных доходов и расходов, обязательств и платежей по
           кредитам и распределения существующих резервов. Остальные операции с резервами и разделы
@@ -1635,18 +1941,24 @@ export function OfflineSyncAccounts({
       )}
       <div role="status" aria-live="polite">
         <strong>
-          {online && needsVerification
-            ? 'Проверяем доступ'
-            : state.status === 'CONFLICT'
-              ? 'Конфликт'
-              : state.outbox.length
-                ? 'Ожидает отправки'
-                : online && state.onlineVerified
-                  ? 'Синхронизировано'
-                  : 'Локально'}
+          {accountOnly
+            ? state.onlinePending
+              ? 'Результат операции не подтверждён'
+              : accountWriteBlocked
+                ? 'Данные требуют обновления'
+                : 'Данные аккаунта'
+            : online && needsVerification
+              ? 'Проверяем доступ'
+              : state.status === 'CONFLICT'
+                ? 'Конфликт'
+                : state.outbox.length
+                  ? 'Ожидает отправки'
+                  : online && state.onlineVerified
+                    ? 'Синхронизировано'
+                    : 'Локально'}
         </strong>
-        {!online && ' · Нет сети'} · Подтверждённые сервером остатки · В очереди:{' '}
-        {state.outbox.length}
+        {!online && ' · Нет сети'} · Подтверждённые сервером остатки
+        {!accountOnly && <> · В очереди: {state.outbox.length}</>}
         {state.confirmedServerAt && (
           <p>
             Последняя подтверждённая сверка:{' '}
@@ -1669,23 +1981,49 @@ export function OfflineSyncAccounts({
         <button
           type="button"
           className="button-secondary"
-          disabled={busy || !online}
+          disabled={busy || !online || Boolean(state.onlinePending)}
           onClick={() => void refresh()}
         >
-          {linkedAccount ? 'Синхронизировать' : 'Обновить с сервера'}
+          {accountOnly
+            ? 'Обновить данные'
+            : linkedAccount
+              ? 'Синхронизировать'
+              : 'Обновить с сервера'}
         </button>
-        <button
-          type="button"
-          className="button-secondary"
-          disabled={busy || !online || !state.outbox.length}
-          onClick={() => {
-            retries.current = 0;
-            setAutoPaused(false);
-            void send();
-          }}
-        >
-          Повторить отправку
-        </button>
+        {!accountOnly && (
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={busy || !online || !state.outbox.length}
+            onClick={() => {
+              retries.current = 0;
+              setAutoPaused(false);
+              void send();
+            }}
+          >
+            Повторить отправку
+          </button>
+        )}
+        {accountOnly && state.onlinePending && (
+          <>
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={busy || !online}
+              onClick={() => void settleOnlinePending(false)}
+            >
+              Проверить результат
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={busy || !online}
+              onClick={() => void settleOnlinePending(true)}
+            >
+              Отменить неподтверждённую операцию
+            </button>
+          </>
+        )}
       </div>
       {offlineOnly && allowOfflineBudgets && state.canBudget === true && (
         <button
@@ -1797,7 +2135,9 @@ export function OfflineSyncAccounts({
           }))}
           entities={state.cloud.entities}
           revision={state.cloud.revision}
-          writable={state.canGoal === true && !busy && state.status !== 'CONFLICT'}
+          writable={
+            state.canGoal === true && !busy && !accountWriteBlocked && state.status !== 'CONFLICT'
+          }
           pending={state.outbox.length > 0}
           onCommand={enqueue}
         />
@@ -1806,7 +2146,9 @@ export function OfflineSyncAccounts({
         <Budgets
           view={view}
           entities={state.cloud.entities}
-          writable={state.canBudget === true && !busy && state.status !== 'CONFLICT'}
+          writable={
+            state.canBudget === true && !busy && !accountWriteBlocked && state.status !== 'CONFLICT'
+          }
           pending={state.outbox.length > 0}
           onCommand={(action, payload, versions) =>
             enqueue({
@@ -1886,7 +2228,7 @@ export function OfflineSyncAccounts({
               <button
                 type="submit"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT'}
+                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
               >
                 Сохранить операцию
               </button>
@@ -2039,9 +2381,9 @@ export function OfflineSyncAccounts({
               <button
                 type="submit"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT'}
+                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
               >
-                Сохранить резерв в очередь
+                {accountOnly ? 'Сохранить резерв' : 'Сохранить резерв в очередь'}
               </button>
             </form>
           </details>
@@ -2091,7 +2433,9 @@ export function OfflineSyncAccounts({
               <button
                 type="button"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT' || !cycleReserveId}
+                disabled={
+                  busy || state.status === 'CONFLICT' || accountWriteBlocked || !cycleReserveId
+                }
                 onClick={() => void changeReserveCycle(true)}
               >
                 Завершить цикл
@@ -2099,7 +2443,9 @@ export function OfflineSyncAccounts({
               <button
                 type="button"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT' || !cycleReserveId}
+                disabled={
+                  busy || state.status === 'CONFLICT' || accountWriteBlocked || !cycleReserveId
+                }
                 onClick={() => void changeReserveCycle(false)}
               >
                 Отменить закрытие цикла
@@ -2205,9 +2551,9 @@ export function OfflineSyncAccounts({
               <button
                 type="submit"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT'}
+                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
               >
-                Сохранить отмену события в очередь
+                {accountOnly ? 'Сохранить отмену события' : 'Сохранить отмену события в очередь'}
               </button>
             </form>
           </details>
@@ -2263,9 +2609,9 @@ export function OfflineSyncAccounts({
               <button
                 type="submit"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT'}
+                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
               >
-                Сохранить пропуск в очередь
+                {accountOnly ? 'Сохранить пропуск' : 'Сохранить пропуск в очередь'}
               </button>
             </form>
           </details>
@@ -2422,9 +2768,11 @@ export function OfflineSyncAccounts({
               <button
                 type="submit"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT'}
+                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
               >
-                Сохранить изменение резерва в очередь
+                {accountOnly
+                  ? 'Сохранить изменение резерва'
+                  : 'Сохранить изменение резерва в очередь'}
               </button>
             </form>
           </details>
@@ -2494,15 +2842,17 @@ export function OfflineSyncAccounts({
               <button
                 type="submit"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT'}
+                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
               >
-                Сохранить распределение в очередь
+                {accountOnly ? 'Сохранить распределение' : 'Сохранить распределение в очередь'}
               </button>
               <button
                 type="button"
                 className="button-secondary"
                 onClick={() => void archiveReserve()}
-                disabled={busy || state.status === 'CONFLICT' || !allocationReserve}
+                disabled={
+                  busy || state.status === 'CONFLICT' || accountWriteBlocked || !allocationReserve
+                }
               >
                 Архивировать выбранный резерв
               </button>
@@ -2517,7 +2867,13 @@ export function OfflineSyncAccounts({
               entities={state.cloud.entities}
               currentDate={localCalendarDate(new Date())}
               archivedPreferences={linkedAccount && !offlineOnly ? archivedPreferences : undefined}
-              writable={!busy && state.status !== 'CONFLICT' && state.outbox.length === 0}
+              accountOnly={accountOnly}
+              writable={
+                !busy &&
+                !accountWriteBlocked &&
+                state.status !== 'CONFLICT' &&
+                state.outbox.length === 0
+              }
               onCommand={enqueue}
             />
           )}
@@ -2528,6 +2884,7 @@ export function OfflineSyncAccounts({
               profileId={state.cloud.profileId}
               entities={state.cloud.entities}
               currentDate={localCalendarDate(new Date())}
+              accountOnly={accountOnly}
               archivedPaymentSources={
                 linkedAccount &&
                 !offlineOnly &&
@@ -2543,7 +2900,12 @@ export function OfflineSyncAccounts({
                     ? 'obligation'
                     : undefined
               }
-              writable={!busy && state.status !== 'CONFLICT' && state.outbox.length === 0}
+              writable={
+                !busy &&
+                !accountWriteBlocked &&
+                state.status !== 'CONFLICT' &&
+                state.outbox.length === 0
+              }
               onCommand={enqueue}
             />
           )}
@@ -2602,13 +2964,17 @@ export function OfflineSyncAccounts({
                   <option value="year">Каждый год</option>
                 </select>
               </label>
-              <p>Обязательство появится в подтверждённой копии после ответа сервера.</p>
+              <p>
+                {accountOnly
+                  ? 'Запись появится после подтверждения сервером.'
+                  : 'Обязательство появится в подтверждённой копии после ответа сервера.'}
+              </p>
               <button
                 type="submit"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT'}
+                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
               >
-                Сохранить обязательство в очередь
+                {accountOnly ? 'Сохранить обязательство' : 'Сохранить обязательство в очередь'}
               </button>
             </form>
           </details>
@@ -2727,9 +3093,9 @@ export function OfflineSyncAccounts({
               <button
                 type="submit"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT'}
+                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
               >
-                Сохранить оплату в очередь
+                {accountOnly ? 'Сохранить оплату' : 'Сохранить оплату в очередь'}
               </button>
             </form>
           </details>
@@ -2806,9 +3172,9 @@ export function OfflineSyncAccounts({
               <button
                 type="submit"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT'}
+                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
               >
-                Сохранить платёж в очередь
+                {accountOnly ? 'Сохранить платёж' : 'Сохранить платёж в очередь'}
               </button>
             </form>
             {loanId &&
@@ -2873,49 +3239,53 @@ export function OfflineSyncAccounts({
               <button
                 type="submit"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT' || !reversible.length}
+                disabled={
+                  busy || state.status === 'CONFLICT' || accountWriteBlocked || !reversible.length
+                }
               >
                 Сохранить отмену
               </button>
             </form>
           </details>
-          <details>
-            <summary>Ключ восстановления</summary>
-            <p>
-              Новый ключ заменит прежний; парольная фраза останется прежней. Для выпуска требуется
-              сеть и действующая сессия.
-            </p>
-            <label className="field">
-              <span>Парольная фраза для нового ключа</span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={recoveryPassphrase}
-                onChange={(event) => setRecoveryPassphrase(event.target.value)}
-              />
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={confirmRecoveryChange}
-                onChange={(event) => setConfirmRecoveryChange(event.target.checked)}
-              />{' '}
-              Понимаю, что прежний ключ перестанет действовать
-            </label>
-            <button
-              type="button"
-              className="button-secondary"
-              disabled={busy || !online || !confirmRecoveryChange || !recoveryPassphrase}
-              onClick={() => void reissueRecovery()}
-            >
-              Выпустить новый ключ
-            </button>
-            {replacementRecovery && (
+          {!accountOnly && (
+            <details>
+              <summary>Ключ восстановления</summary>
               <p>
-                Новый ключ восстановления: <output>{replacementRecovery}</output>
+                Новый ключ заменит прежний; парольная фраза останется прежней. Для выпуска требуется
+                сеть и действующая сессия.
               </p>
-            )}
-          </details>
+              <label className="field">
+                <span>Парольная фраза для нового ключа</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={recoveryPassphrase}
+                  onChange={(event) => setRecoveryPassphrase(event.target.value)}
+                />
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={confirmRecoveryChange}
+                  onChange={(event) => setConfirmRecoveryChange(event.target.checked)}
+                />{' '}
+                Понимаю, что прежний ключ перестанет действовать
+              </label>
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={busy || !online || !confirmRecoveryChange || !recoveryPassphrase}
+                onClick={() => void reissueRecovery()}
+              >
+                Выпустить новый ключ
+              </button>
+              {replacementRecovery && (
+                <p>
+                  Новый ключ восстановления: <output>{replacementRecovery}</output>
+                </p>
+              )}
+            </details>
+          )}
         </>
       )}
       {conflict && pending && (
@@ -2993,10 +3363,10 @@ export function OfflineSyncAccounts({
           activeProfileId={state.cloud.profileId}
           reservedMinorByAccount={view.reservedMinorByAccount}
           status="ready"
-          writable={!busy && state.status !== 'CONFLICT'}
+          writable={!busy && !accountWriteBlocked && state.status !== 'CONFLICT'}
           onBack={leave}
           exitLocalCopy={offlineOnly}
-          onRefresh={() => void read()}
+          onRefresh={() => void (accountOnly ? refresh() : read())}
           onCreate={createAccount}
           onUpdate={updateAccount}
           onArchive={(x) => archive(x, false)}

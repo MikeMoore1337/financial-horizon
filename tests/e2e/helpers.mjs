@@ -37,8 +37,25 @@ export async function visitGuest(page){
 }
 export async function view(page,name){
  const side=page.locator('.sidebar-nav [data-view="'+name+'"]');
+ const bottom=page.locator('.bottom-nav [data-view="'+name+'"]');
  if(await side.isVisible())await side.click();
- else await page.locator('.bottom-nav [data-view="'+name+'"]').click();
+ else if(await bottom.isVisible())await bottom.click();
+ else{
+  // The compact mobile layout exposes omitted destinations in Settings,
+  // not in a hamburger that is hidden at the mobile breakpoint.
+  const settings=page.locator('.bottom-nav [data-view="settings"]');
+  if(await settings.getAttribute('aria-current')!=='page')await settings.click();
+  const selectors={
+   obligations:'[data-settings-card="finance-planning"] [data-view="obligations"]',
+   budgets:'[data-settings-card="finance-planning"] [data-view="budgets"]',
+   loans:'#main .header-tools [data-view="loans"]',
+   analytics:'[data-settings-card="finance-analytics"] [data-view="analytics"]'
+  };
+  if(!selectors[name])throw Error('Missing mobile destination: '+name);
+  const shortcut=page.locator(selectors[name]);
+  await expect(shortcut).toBeVisible();
+  await shortcut.click();
+ }
  await expect(side).toHaveAttribute('aria-current','page');
 }
 export async function nativeDb(page){
@@ -105,7 +122,7 @@ export async function loginViaUi(page,email,password=TEST_PASSWORD,{reuseAccount
  await page.locator('#email').fill(email);await page.locator('#password').fill(password);
  await page.locator('#auth-submit').click();await expect(page).toHaveURL(ORIGIN+'/');
  await expect(page.locator('#toolbar-title')).toHaveText('Обзор');
- await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
+ await expect(page.locator('#save-indicator')).toHaveText(process.env.FH_E2E_ACCOUNT_ONLY==='yes'?'Бюджет аккаунта':'Локальная база готова');
  await page.waitForLoadState('networkidle');
 }
 export async function logoutViaUi(page){

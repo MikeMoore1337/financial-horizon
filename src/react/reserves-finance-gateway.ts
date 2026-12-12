@@ -624,7 +624,26 @@ export class ReservesFinanceGateway {
     });
   }
 
-  private async deliverOnlinePayment(pending: JsonObject, asOfDate: string): Promise<ReservesServerView> {
+  /** One-time retirement of an existing intent. The caller supplies only
+   * read/CAS-clear callbacks; this path cannot create another local record. */
+  async resumeRetiredOnlinePayment(
+    read: () => Promise<unknown>, acknowledge: () => Promise<unknown>,
+    asOfDate: string, signal: AbortSignal,
+  ): Promise<ReservesServerView> {
+    if (!this.paymentGuard || signal.aborted) throw new ReservesFinanceError('locked');
+    return this.withPaymentLock(async () => {
+      if (!this.actor || !this.profile || !this.view || signal.aborted ||
+          navigator.onLine === false) throw new ReservesFinanceError('locked');
+      const pending = await read();
+      if (!object(pending)) throw new ReservesFinanceError('conflict');
+      return this.deliverOnlinePayment(pending, asOfDate, acknowledge, signal);
+    });
+  }
+
+  private async deliverOnlinePayment(
+    pending: JsonObject, asOfDate: string,
+    acknowledge?: () => Promise<unknown>, signal?: AbortSignal,
+  ): Promise<ReservesServerView> {
     const actor = this.actor, profile = this.profile, generation = this.generation;
     if (!actor || !profile || pending.actor !== actor || pending.profile !== profile ||
         typeof pending.mutationId !== 'string' || typeof pending.ifMatch !== 'string' ||
@@ -641,20 +660,22 @@ export class ReservesFinanceGateway {
       clientMutationId: pending.mutationId, ifMatch: pending.ifMatch,
       baseRevision: body.base_revision as number, payload: body.payload as JsonObject,
       expectedEntityRevisions: body.expected_entity_revisions as Record<string, number>});
+    const clear = () => acknowledge ? acknowledge() : pendingOnlinePayment(actor, 'clear', pending.mutationId);
     this.reads += 1;
     this.writing = true;
     this.uncertain = true;
     try {
       let response: ResponseEnvelope;
       try {
-        response = await this.request(wire.path, {method: 'POST', headers: wire.headers,
-          body: JSON.stringify(wire.body)});
+        response = await this.request(wire.path, {method: 'POST', headers: {...wire.headers,
+          ...(acknowledge ? {'X-FH-Expected-Profile':profile,'X-FH-Offline-Sync':'1'} : {})},
+          body: JSON.stringify(wire.body)},signal);
       } catch (error) {
         // The server checks an existing idempotency receipt before revisions or
         // semantic validation. These specific replies prove no commit occurred.
         if (error instanceof ReservesFinanceError &&
             (error.httpStatus === 412 || error.httpStatus === 409 && error.serverCode === 'semantic_conflict') &&
-            generation === this.generation) await pendingOnlinePayment(actor, 'clear', pending.mutationId);
+            !acknowledge && generation === this.generation && !signal?.aborted) await clear();
         throw error;
       }
       if (generation !== this.generation || !object(response.body) ||
@@ -673,7 +694,7 @@ export class ReservesFinanceGateway {
       const reversalId = action === 'settlement.payment.void'
         ? reversalReceiptId(response.body.changes, wire.body.payload, receiptRevision, before)
         : null;
-      const after = await this.load(actor, asOfDate, undefined, true);
+      const after = await this.load(actor, asOfDate, signal, true);
       if (generation !== this.generation || after.revision < receiptRevision) throw new ReservesFinanceError('conflict');
       if (proof) {
         const transaction = after.ledger.transactions.find(item => item.id === proof.transaction_id);
@@ -696,7 +717,8 @@ export class ReservesFinanceGateway {
             !after.ledger.linkedPaymentVoids?.some(item => item.factId === fact.id &&
               item.reversedByTransactionId === reversalId)) throw new ReservesFinanceError('conflict');
       }
-      await pendingOnlinePayment(actor, 'clear', pending.mutationId);
+      if (signal?.aborted) throw new ReservesFinanceError('locked');
+      await clear();
       if (generation !== this.generation) throw new ReservesFinanceError('locked');
       this.uncertain = false;
       return after;

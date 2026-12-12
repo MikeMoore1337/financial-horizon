@@ -538,6 +538,10 @@ def mount_finance_routes(
             verified = await run_in_threadpool(import_scope, request)
             try:
                 payload = await parse_personal_import_envelope(request, action=action)
+                if (action in ("manifest", "commit") and
+                        _safe_manifest(payload["manifest"]).source_retained_until_verified and
+                        not enable_owner_import_candidate):
+                    raise FinanceCommandError("forbidden", "Прямой перенос недоступен", 403)
             except FinanceCommandError as error:
                 return verified, None, _finance_error(error)
             return verified, payload, None

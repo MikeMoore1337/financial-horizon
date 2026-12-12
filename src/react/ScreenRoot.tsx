@@ -43,8 +43,22 @@ export function createOfflineSyncRoot(
   allowOfflineGoals = false,
   allowOfflineCashflow = false,
   allowOfflineAnalytics = false,
+  accountOnly = false,
 ) {
   const root = createRoot(host);
+  let pending = false;
+  const warn = (event: BeforeUnloadEvent) => {
+    event.preventDefault();
+    event.returnValue = '';
+  };
+  // Arm synchronously before submit() can issue a network request. React
+  // effects would run too late to protect the initial, ambiguous response.
+  const onPendingChange = (value: boolean) => {
+    if (pending === value) return;
+    pending = value;
+    if (value) window.addEventListener('beforeunload', warn);
+    else window.removeEventListener('beforeunload', warn);
+  };
   const render = (
     budgetMode = false,
     goalMode = false,
@@ -66,6 +80,8 @@ export function createOfflineSyncRoot(
             analyticsMode={analyticsMode}
             plannerMode={plannerMode}
             linkedAccount={linkedAccount}
+            accountOnly={accountOnly}
+            onPendingChange={onPendingChange}
             archivedPreferences={archivedPreferences}
             allowOfflineAnalytics={allowOfflineAnalytics}
             allowOfflineCashflow={allowOfflineCashflow}
@@ -78,7 +94,14 @@ export function createOfflineSyncRoot(
       ),
     );
   render();
-  return { unmount: () => root.unmount(), setBudgetMode: render };
+  return {
+    unmount: () => {
+      onPendingChange(false);
+      root.unmount();
+    },
+    setBudgetMode: render,
+    hasPending: () => pending,
+  };
 }
 
 /** One React owner for any migrated screen, never shared with legacy innerHTML. */

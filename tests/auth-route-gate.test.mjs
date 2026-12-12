@@ -11,7 +11,7 @@ test('ledger validates authenticated identity before reading any user records',(
  const gate=init.indexOf('await emailSession.refresh()');
  const reject=init.indexOf('window.location.replace');
  const scope=init.indexOf('await selectStateScope(activeUserId)');
- const read=init.indexOf('state=await readState()');
+ const read=init.indexOf('state=accountOnlyMode?emptyState():await readState()');
  assert.ok(begin>=0&&gate>=0&&reject>gate&&scope>reject&&read>scope);
  assert.match(init,/if\(!verified\|\|!emailSession\.userId\)/);
  const revoke=app.slice(app.indexOf('function revokeDisplayedLedger(){'),app.indexOf('\nconst hasData='));
@@ -32,7 +32,9 @@ test('ledger validates authenticated identity before reading any user records',(
 
 test('login clears explicit guest mode, logout returns to auth without erasing finance data',()=>{
  const page=get('account.html'),js=get('account.js'),app=get('app.js');
- assert.match(page,/href="\.\/\?guest=1">Продолжить без регистрации/);
+ assert.match(page,/<meta name="fh-finance-account-only" content="enabled">/);
+ assert.match(page,/href="\.\/\?guest=1" data-legacy-guest hidden>Продолжить без регистрации/);
+ assert.match(app,/if\(accountOnlyMode\)\{\s*guestMode=false/);
  assert.match(js,/sessionStorage\.removeItem\('fh-guest-session-v2'\)/);
  assert.match(js,/location\.assign\("\.\/"\)/);
  assert.match(app,/window\.location\.replace\('\.\/account\.html'\)/);

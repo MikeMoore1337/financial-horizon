@@ -37,6 +37,7 @@ type Props = {
   currentDate: string;
   archivedPreferences?: ArchivedPlannerPreferences;
   writable: boolean;
+  accountOnly?: boolean;
   onCommand: (command: Command) => Promise<void>;
 };
 type Edit = {
@@ -83,6 +84,7 @@ export function PlannerPreferences({
   entities,
   currentDate,
   archivedPreferences,
+  accountOnly = false,
   writable,
   onCommand,
 }: Props) {
@@ -212,14 +214,14 @@ export function PlannerPreferences({
                 disabled={!writable}
                 onClick={() => open(archiveDraft)}
               >
-                Подготовить настройки из архива
+                {accountOnly ? 'Перенести прежние настройки' : 'Подготовить настройки из архива'}
               </button>
             )}
           </div>
           {archiveDraft && archiveDiffers && (
             <p className="small-hint">
-              Категории аккаунта сохранятся, к ним будут добавлены категории из архива. Настройки
-              напоминаний из архива можно проверить и изменить в редакторе. До сохранения ничего не
+              Категории аккаунта сохранятся, к ним будут добавлены прежние категории. Настройки
+              напоминаний можно проверить и изменить в редакторе. До сохранения ничего не
               отправляется.
             </p>
           )}
@@ -273,7 +275,7 @@ export function PlannerPreferences({
               Отмена
             </button>
             <button type="submit" className="button-primary" disabled={busy || stale || !writable}>
-              Сохранить настройки в очередь
+              {accountOnly ? 'Сохранить настройки' : 'Сохранить настройки в очередь'}
             </button>
           </div>
         </form>

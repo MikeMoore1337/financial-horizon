@@ -8,7 +8,8 @@
  */
 import {verifyLiveLegacyBackup} from '../security/live-legacy-preflight.ts';
 import {planLiveLegacyImportPreviewCandidate} from './live-legacy-import-preview-candidate.mjs';
-import {prepareVerifiedLegacyImportTransportCandidate} from './legacy-import-manifest-candidate.mjs';
+import {prepareVerifiedLegacyImportTransportCandidate,planVerifiedLegacyImportCandidate} from './legacy-import-manifest-candidate.mjs';
+import {readAccountOnlySource} from './account-only-transition.mjs';
 import {compareLegacyWithServer} from './legacy-merge-comparison.mjs';
 import {compareGuestBankHistory} from './legacy-bank-merge-comparison.mjs';
 import {sameFinancialJSON} from '../security/protected-staging.ts';
@@ -119,18 +120,21 @@ async function request(fetchImpl, origin, path, method, body, signal, {actor,pro
 export async function prepareLivePersonalImportCandidate({
   verifiedActorUserId, backupText, backupPassword, fetchImpl,
   origin, signal, explicitConsent = false, sourceKind = 'account', explicitGuestTransfer = false,
+  directAccountSource = false, transitionStatus = null,
 }) {
   active(signal); safeOrigin(origin);
   if (!USER.test(verifiedActorUserId) ||
       explicitConsent !== true ||
-      typeof backupText !== 'string' || backupText.length < 100 ||
-      backupText.length > 8_000_000 || typeof backupPassword !== 'string' ||
-      backupPassword.length < 12 || typeof fetchImpl !== 'function' ||
+      (directAccountSource !== true && (typeof backupText !== 'string' || backupText.length < 100 ||
+      backupText.length > 8_000_000 || typeof backupPassword !== 'string' || backupPassword.length < 12)) ||
+      (directAccountSource === true && (sourceKind !== 'account' || !UUID.test(transitionStatus?.profileId || '') || !Number.isSafeInteger(transitionStatus?.generation))) ||
+      typeof fetchImpl !== 'function' ||
       !['account','guest'].includes(sourceKind) || explicitGuestTransfer !== (sourceKind === 'guest')) {
     hold('Нужны подтверждённый FH-аккаунт и внешняя шифрованная копия');
   }
   // Reject obviously unprotected or malformed files BEFORE creating a
   // server finance session. Actual AES-GCM authentication follows below.
+  if (!directAccountSource) {
   let archive;
   try { archive = JSON.parse(backupText); } catch {
     hold('Выбран не зашифрованный файл Financial Horizon');
@@ -142,12 +146,14 @@ export async function prepareLivePersonalImportCandidate({
       typeof archive.ciphertext !== 'string') {
     hold('Выбран не зашифрованный файл Financial Horizon');
   }
+  }
   const bootstrap = await request(fetchImpl, origin, '/api/auth/email/finance/session',
     'POST', {}, signal, {actor:verifiedActorUserId});
   const session = await responseJson(bootstrap);
   if (bootstrap.status !== 200 || session.ok !== true || !UUID.test(session.profile_id)) {
     hold('Не удалось подтвердить финансовый профиль');
   }
+  if (directAccountSource && session.profile_id !== transitionStatus.profileId) hold('Финансовый профиль изменился');
   const snapshotResponse = await request(fetchImpl, origin,
     '/api/finance/v1/state?limit_entities=5000', 'GET', null, signal,
     {actor:verifiedActorUserId,profileId:session.profile_id});
@@ -176,7 +182,7 @@ export async function prepareLivePersonalImportCandidate({
       existing.data.reserved_minor !== 0 ||
       existing.data.available_minor !== 0 ||
       existing.data.archived_at != null);
-  const needsComparison = snapshot.entities.length > 0 && !compatible;
+  const needsComparison = directAccountSource || (snapshot.entities.length > 0 && !compatible);
   const seen = new Set();
   if (needsComparison) {
     // A bank batch can increment an account multiple times in one profile revision.
@@ -209,20 +215,26 @@ export async function prepareLivePersonalImportCandidate({
   const selection = sourceKind === 'guest' ? {kind:'guest',guestNamespace:'local-guest-v1'} :
     {kind:'account',verifiedUserId:verifiedActorUserId};
   const consent = {
-    savedEncryptedBackupOutsideThisBrowser: true, confirmedReadOnlyPreflight: true,
-    externalEncryptedBackupVerified: true, confirmedTargetAccount: true,
+    savedEncryptedBackupOutsideThisBrowser: !directAccountSource, confirmedReadOnlyPreflight: true,
+    externalEncryptedBackupVerified: !directAccountSource, confirmedTargetAccount: true,
+    sourceRetainedUntilVerified: directAccountSource,
     previewRequested: true, explicitGuestTransfer,
     // This only prepares a proposal; the SECOND explicit checkbox is still
     // required before HTTP stage/commit.
-    confirmPreserveZeroAccount: Boolean(compatible),
+    confirmPreserveZeroAccount: !directAccountSource && Boolean(compatible),
   };
   const target = {
     accountScope: 'account:' + verifiedActorUserId,
     profileId: session.profile_id, serverRevision: snapshot.revision,
-    hasRemoteRecords: snapshot.entities.length > 0,
-    preserveZeroAccountId: compatible ? existing.id : null,
+    hasRemoteRecords: directAccountSource || snapshot.entities.length > 0,
+    preserveZeroAccountId: !directAccountSource && compatible ? existing.id : null,
   };
-  const bankSource = await verifyLiveLegacyBackup({selection,backupText,backupPassword,consent});
+  const readSource = () => directAccountSource ? readAccountOnlySource(verifiedActorUserId,transitionStatus,signal) :
+    verifyLiveLegacyBackup({selection,backupText,backupPassword,consent});
+  const planSource = async (target,allowBank=false) => directAccountSource ?
+    planVerifiedLegacyImportCandidate({verified:await readSource(),target,consent,signal,allowBank}) :
+    planLiveLegacyImportPreviewCandidate({selection,backupText,backupPassword,consent,target,signal,allowBank});
+  const bankSource = await readSource();
   const ledger=bankSource.snapshot.bankStatements;
   if (ledger && (ledger.accounts.length || ledger.operations.length || ledger.batches.length)) {
     const historyResponse=await request(fetchImpl,origin,'/api/finance/v1/import/bank/rows','GET',null,signal,
@@ -230,13 +242,12 @@ export async function prepareLivePersonalImportCandidate({
     const bankHistory=await responseJson(historyResponse);
     const bankComparison=compareGuestBankHistory({ledger,sourceRevision:bankSource.sourceRevision,snapshot,bankHistory,
       snapshotEtag:etag,bankEtag:historyResponse.headers.get('etag')});
-    const again=await verifyLiveLegacyBackup({selection,backupText,backupPassword,consent});
+    const again=await readSource();
     if (bankSource.sourceKey!==again.sourceKey || bankSource.guestClaim!==again.guestClaim ||
         !sameFinancialJSON(bankSource.snapshot,again.snapshot)) hold('Исходная банковская история изменилась');
     active(signal);
-    const preview=await planLiveLegacyImportPreviewCandidate({selection,backupText,backupPassword,consent,
-      target:{...target,hasRemoteRecords:true,preserveZeroAccountId:null},signal,allowBank:true});
-    const checked=await verifyLiveLegacyBackup({selection,backupText,backupPassword,consent});
+    const preview=await planSource({...target,hasRemoteRecords:true,preserveZeroAccountId:null},true);
+    const checked=await readSource();
     if (bankSource.sourceKey!==checked.sourceKey || bankSource.guestClaim!==checked.guestClaim ||
         !sameFinancialJSON(bankSource.snapshot,checked.snapshot)) hold('Исходная банковская история изменилась');
     return Object.freeze({actor:verifiedActorUserId,origin,etag,profileId:session.profile_id,
@@ -245,14 +256,10 @@ export async function prepareLivePersonalImportCandidate({
       ...(sourceKind==='guest'?{guestSource:Object.freeze({sourceKey:checked.sourceKey,claim:checked.guestClaim})}:{}),
       comparison:compareLegacyWithServer(checked.snapshot,snapshot.entities)});
   }
-  const preview = await planLiveLegacyImportPreviewCandidate({
-    selection, backupText, backupPassword, consent, target, signal,
-  });
+  const preview = await planSource(target);
   // Re-read actual browser IndexedDB and verify the saved encrypted file
   // against the source even after the SHA-256 preview has completed.
-  const source = await verifyLiveLegacyBackup({
-    selection, backupText, backupPassword, consent,
-  });
+  const source = await readSource();
   if (preview.sourceKey !== source.sourceKey || preview.guestClaim !== source.guestClaim)
     hold('Исходный профиль изменился во время проверки');
   const guestSource=sourceKind === 'guest' ?
@@ -297,7 +304,8 @@ export async function preparePersonalMergeReviewCandidate({
   const payload = await prepareVerifiedLegacyImportTransportCandidate({
     verified: {scope:prepared.preview.sourceScope,sourceKey:prepared.preview.sourceKey,
       ...(prepared.guestSource ? {guestClaim:prepared.guestSource.claim} : {}),
-      sourceRevision:prepared.preview.sourceRevision,snapshot:prepared.snapshot,backupVersion:1},
+      sourceRevision:prepared.preview.sourceRevision,snapshot:prepared.snapshot,backupVersion:1,
+      ...(prepared.preview.directAccountSource ? {directAccountSource:true} : {})},
     preview:prepared.preview, signal, mergeDecisions:decisions,
     comparison:prepared.comparison,confirmedGuestTransfer:Boolean(prepared.guestSource),
     confirmedTargetScope:prepared.guestSource ? 'account:'+verifiedActorUserId : null,
