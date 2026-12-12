@@ -56,7 +56,7 @@ const emailSession=createEmailSession();
 let guestMode=false,activeUserId=null,authBroadcast=null,sessionValidation=null,lastDialogActivator=null;
 let accountResetStatus=null,accountResetInProgress=false,accountSyncLink=null,accountLinkBusy=false;
 let cloudImportSourceKind='account';
-let legacyTransition=null,legacyInspectionFailed=false,accountOnlyAbort=new AbortController(),directImportSource=false,transitionPreferences=null;
+let legacyTransition=null,legacyInspectionFailed=false,accountOnlyAbort=new AbortController(),directImportSource=false,transitionPreferences=null,legacyReviewBusy=false;
 const usingAccountBudget=()=>accountOnlyMode||Boolean(accountSyncLink);
 const hasLegacyTransition=()=>Boolean(legacyTransition&&(legacyTransition.legacy||legacyTransition.pendingPayment||legacyTransition.encrypted||legacyTransition.staging));
 async function inspectLegacyTransition(){
@@ -77,7 +77,7 @@ async function reviewLegacyPreferences(){
  navigation('obligations');
 }
 async function retireLegacyTransition(){
- if(!accountOnlyMode||!canLinkAccount()||busy||cloudImportBusy||!hasLegacyTransition())return;
+ if(!accountOnlyMode||!canLinkAccount()||busy||legacyReviewBusy||cloudImportBusy||!hasLegacyTransition())return;
  const actor=activeUserId,signal=accountOnlyAbort.signal;
  busy=true;
  try{
@@ -291,7 +291,7 @@ function syncStorageContext(){
  }
 }
 function navigation(view){
- if(accountOnlyMode&&view!==ui.view&&backgroundSyncRoot?.hasPending?.()){toast('Сначала проверьте результат предыдущей операции','error');return;}
+ if(accountOnlyMode&&view!==ui.view&&(legacyReviewBusy||backgroundSyncRoot?.hasPending?.())){toast('Сначала проверьте результат предыдущей операции','error');return;}
  if(view==='analytics'&&(!financeAnalyticsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='cashflow'&&(!financeCashflowEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='goals'&&(!financeGoalsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
@@ -473,7 +473,7 @@ function render(){
     formatDate,showFinanceAccounts:financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId,
     showFinanceImport:canTransferLocalFinance(),showAccountLink:!accountOnlyMode&&canLinkAccount(),accountLinked:usingAccountBudget(),accountLinkReady:accountOnlyMode?canLinkAccount():linkedAccountReady(),
     accountOnly:accountOnlyMode,legacyTransition:hasLegacyTransition()?legacyTransition:undefined,legacyInspectionFailed,
-    legacyQueueIdentity:accountOnlyMode&&canLinkAccount()?{actor:activeUserId,profileId:accountResetStatus.profileId}:undefined,
+    legacyQueueIdentity:accountOnlyMode&&canLinkAccount()?{actor:activeUserId,profileId:accountResetStatus.profileId,onBusyChange:value=>{legacyReviewBusy=value;}}:undefined,
     showBankStatementImport:guestMode||(bankImportEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showLoansShortcut:financeBudgetsEnabled||financeCashflowEnabled,
     showAnalyticsShortcut:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
@@ -542,7 +542,7 @@ async function refreshAccountResetBoundary(actor){
  return true;
 }
 async function requestAccountReset(){
- if(busy||accountResetInProgress||guestMode||!state||!activeUserId||backgroundSyncRoot?.hasPending?.()||
+ if(busy||legacyReviewBusy||accountResetInProgress||guestMode||!state||!activeUserId||backgroundSyncRoot?.hasPending?.()||
     emailSession.userId!==activeUserId||!accountResetStatus?.canReset)return;
  const actor=activeUserId,scopeGuard=accountOnlyMode?()=>{if(actor!==activeUserId||emailSession.userId!==actor)throw Error('Аккаунт изменился');}:captureStateScope(),originalRevision=state.revision;
  let serverConfirmed=false;

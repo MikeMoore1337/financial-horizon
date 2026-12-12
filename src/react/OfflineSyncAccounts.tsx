@@ -42,7 +42,7 @@ type TransactionData = {
   payment_link?: { settlement_id?: string | null; loan_payment_id?: string | null };
   reserve_allocation?: { reserve_id?: string };
 };
-type SyncState = {
+export type SyncState = {
   status: string;
   cloud: {
     profileId: string;

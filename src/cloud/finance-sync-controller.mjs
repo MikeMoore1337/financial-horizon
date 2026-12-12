@@ -309,7 +309,7 @@ export class FinanceSyncController {
     }
     this.#onlineVerified = true;
     if (this.#retirementOnly) forgetOfflineActor(this.#actor);
-      else rememberOfflineActor(this.#actor);
+    else rememberOfflineActor(this.#actor);
   }
   markOffline() { this.#connectivityGeneration++; this.#onlineVerified = false; this.#cancelSupported = false; }
   async refresh() { return this.#exclusive(async generation => {
