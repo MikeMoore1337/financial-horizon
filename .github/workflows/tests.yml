@@ -22,7 +22,13 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm run format:check
+      - name: Check formatting (print exact corrections on failure)
+        run: |
+          if ! npm run format:check; then
+            npx prettier --write src/react/OfflineSyncAccounts.tsx src/react/ScreenRoot.tsx src/react/PlannerRecords.tsx src/react/PlannerPreferences.tsx src/react/Settings.tsx src/react/AuxiliaryDialogs.tsx
+            git diff -- src/react
+            exit 1
+          fi
       - run: npm run build
       - run: npm run test:build
       - run: npm test
@@ -93,7 +99,7 @@ jobs:
 
   finance-sync-browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     services:
       pg:
         image: postgres:17@sha256:5b96f1a16bd9768b060dd2ffe55cb6225c4d9ef4d214a8b21eb08134869a97e4
@@ -138,6 +144,11 @@ jobs:
         env:
           FH_E2E_ACCOUNT_RESET: "yes"
         run: npx playwright test tests/e2e/account-reset.spec.mjs --project=chromium-desktop --project=webkit-mobile
+      - name: Run account-only workflow on two devices against real PostgreSQL
+        env:
+          FH_E2E_ACCOUNT_RESET: "yes"
+          FH_E2E_ACCOUNT_ONLY: "yes"
+        run: npx playwright test tests/e2e/account-online.spec.mjs --project=chromium-desktop --project=webkit-mobile
       - name: Upload synthetic-only failing browser artifacts
         if: failure()
         uses: actions/upload-artifact@v4

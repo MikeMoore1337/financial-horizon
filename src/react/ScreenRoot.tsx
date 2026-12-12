@@ -46,6 +46,8 @@ export function createOfflineSyncRoot(
   accountOnly = false,
 ) {
   const root = createRoot(host);
+  let pending = false;
+  const onPendingChange = (value: boolean) => { pending = value; };
   const render = (
     budgetMode = false,
     goalMode = false,
@@ -68,6 +70,7 @@ export function createOfflineSyncRoot(
             plannerMode={plannerMode}
             linkedAccount={linkedAccount}
             accountOnly={accountOnly}
+            onPendingChange={onPendingChange}
             archivedPreferences={archivedPreferences}
             allowOfflineAnalytics={allowOfflineAnalytics}
             allowOfflineCashflow={allowOfflineCashflow}
@@ -80,7 +83,7 @@ export function createOfflineSyncRoot(
       ),
     );
   render();
-  return { unmount: () => root.unmount(), setBudgetMode: render };
+  return { unmount: () => root.unmount(), setBudgetMode: render, hasPending: () => pending };
 }
 
 /** One React owner for any migrated screen, never shared with legacy innerHTML. */

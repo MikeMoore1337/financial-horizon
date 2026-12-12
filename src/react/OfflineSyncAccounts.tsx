@@ -196,6 +196,7 @@ export function OfflineSyncAccounts({
   plannerMode = null,
   linkedAccount = false,
   accountOnly = false,
+  onPendingChange,
   archivedPreferences,
 }: {
   actor: string;
@@ -213,6 +214,7 @@ export function OfflineSyncAccounts({
   plannerMode?: 'obligations' | 'loans' | null;
   linkedAccount?: boolean;
   accountOnly?: boolean;
+  onPendingChange?: (pending: boolean) => void;
   archivedPreferences?: ArchivedPlannerPreferences;
 }) {
   const controller = useRef<FinanceSyncController | null>(null);
@@ -380,8 +382,9 @@ export function OfflineSyncAccounts({
       if (!mounted.current) return;
       setState(value);
       setView(decoded);
+      if(accountOnly)onPendingChange?.(Boolean(value.onlinePending));
     },
-    [actor],
+    [actor, accountOnly, onPendingChange],
   );
   const showError = useCallback((error: unknown) => {
     if (!mounted.current) return;
@@ -547,12 +550,13 @@ export function OfflineSyncAccounts({
   // authoritative source or an automatic offline retry.
   const openAccount = useCallback(async () => {
     if (!accountOnly || !navigator.onLine || onlineController.current) return;
-    const current = new AccountOnlineController({
+    const current: AccountOnlineController = new AccountOnlineController({
       verifiedActorUserId: actor,
       onClose: () => {
         if (onlineController.current !== current) return;
         onlineController.current = null;
         if (mounted.current) {
+          onPendingChange?.(false);
           setState(null);
           setView(null);
           onSessionRevoked?.();
@@ -578,7 +582,7 @@ export function OfflineSyncAccounts({
       if (mounted.current && (!onlineController.current || onlineController.current === current))
         setBusy(false);
     }
-  }, [accountOnly, actor, onSessionRevoked, show]);
+  }, [accountOnly, actor, onSessionRevoked, show, onPendingChange]);
 
   useEffect(() => {
     if (accountOnly && online && !onlineController.current) void openAccount();
@@ -596,7 +600,7 @@ export function OfflineSyncAccounts({
       );
     const load = () => {
       const current = onlineController.current;
-      if (!active || reading || !current || !navigator.onLine || hasEditor()) return;
+      if (!active || reading || !current || !navigator.onLine || hasEditor() || document.querySelector<HTMLElement>('#offline-sync-main')?.style.display === 'none') return;
       reading = true;
       void current
         .refresh()
@@ -826,6 +830,7 @@ export function OfflineSyncAccounts({
       const current = onlineController.current;
       if (!current || !online || !state?.onlineVerified || state.onlinePending)
         throw Error('Нет подтверждённого доступа к записи. Обновите данные аккаунта.');
+      onPendingChange?.(true);
       try {
         await current.submit(command);
         await read();

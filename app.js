@@ -232,7 +232,7 @@ function currentPaymentReminders(currentDate){
   payments,maxAlerts:100,
  });
 }
-function toast(message,kind='success'){$('#toast').textContent=message;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),3800);$('#save-indicator').textContent=kind==='error'?'Ошибка':'Сохранено на устройстве';}
+function toast(message,kind='success'){$('#toast').textContent=message;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),3800);$('#save-indicator').textContent=kind==='error'?'Ошибка':accountOnlyMode?'Бюджет аккаунта':'Сохранено на устройстве';}
 function fail(error){console.error(error);toast(error?.message||'Не удалось выполнить действие','error');}
 async function mutate(change,msg='Сохранено на устройстве',expectedRevision=state?.revision){
  if(usingAccountBudget())throw Error('Изменения доступны только в бюджете аккаунта.');
@@ -548,7 +548,7 @@ async function requestAccountReset(){
    reloadAfterObservedReset(actor);return;
   }
   const confirmed=await requireConfirm('Сбросить данные аккаунта?',
-   accountOnlyMode?'Будут удалены все финансовые данные текущего аккаунта, в том числе счета, обязательства, операции, кредиты, бюджеты и цели. Прежние данные этого аккаунта на устройстве также будут удалены. Email, пароль и способы входа сохранятся. Сброс нельзя отменить.':'Будут удалены счета, операции, доходы и расходы, кредиты, обязательства, резервы, бюджеты, цели, архив, история и импорты текущего аккаунта. Локальные данные и очередь синхронизации тоже очистятся. Email, пароль и способы входа сохранятся. Скачайте нужную локальную копию заранее; она не содержит серверные записи. Старые серверные резервные копии хранятся по действующей политике: три последних независимо от возраста, остальные до 30 дней. Сброс нельзя отменить.',
+   accountOnlyMode?'Будут удалены все финансовые данные текущего аккаунта, в том числе счета, обязательства, операции, кредиты, бюджеты и цели. Прежние данные этого аккаунта на устройстве также будут удалены. Email, пароль и способы входа сохранятся. Серверные резервные копии хранятся по действующей политике: три последних независимо от возраста, остальные до 30 дней. Сброс нельзя отменить.':'Будут удалены счета, операции, доходы и расходы, кредиты, обязательства, резервы, бюджеты, цели, архив, история и импорты текущего аккаунта. Локальные данные и очередь синхронизации тоже очистятся. Email, пароль и способы входа сохранятся. Скачайте нужную локальную копию заранее; она не содержит серверные записи. Старые серверные резервные копии хранятся по действующей политике: три последних независимо от возраста, остальные до 30 дней. Сброс нельзя отменить.',
    'СБРОСИТЬ');
   if(!confirmed)return;
   scopeGuard();
@@ -1152,8 +1152,25 @@ async function performRestore(password){
 }
 
 // Owner-only, dormant by default. Preview NEVER posts financial data.
+async function startDirectAccountImport(){
+ if(!accountOnlyMode||!canTransferLocalFinance()||cloudImportBusy||busy)return;
+ if(!await requireConfirm('Перенести прежние записи?','Проверьте записи с этого устройства и выберите, какие добавить в аккаунт. До подтверждения ничего не изменится.'))return;
+ directImportSource=true;cloudImportSourceKind='account';
+ await prepareCloudImport(null);
+ if(pendingCloudImport)openDialog('#cloud-import-dialog');
+}
+function withCurrentImportSource(prepared,operation){
+ const signal=cloudImportController?.signal;
+ if(accountOnlyMode&&prepared.preview.directAccountSource){
+  if(prepared.profileId!==accountResetStatus?.profileId)throw Error('Финансовый профиль изменился');
+  return withStableAccountOnlySource(prepared.actor,accountResetStatus,prepared.snapshot,operation,signal);
+ }
+ return withStableImportSnapshot(current=>sameFinancialJSON(current,prepared.snapshot),operation,
+  {signal,...(prepared.guestSource?{guestSource:prepared.guestSource}:{})});
+}
 async function prepareCloudImport(password){
- if(cloudImportBusy||busy||!canTransferLocalFinance()||!cloudImportFile)
+ const direct=accountOnlyMode&&directImportSource;
+ if(cloudImportBusy||busy||!canTransferLocalFinance()||(!direct&&!cloudImportFile))
   throw Error('Перенос недоступен или уже выполняется');
  const actor=activeUserId,sourceKind=cloudImportSourceKind;
  if(!actor||emailSession.userId!==actor||!await refreshEmailSession()||!canTransferLocalFinance())
@@ -1164,17 +1181,22 @@ async function prepareCloudImport(password){
  cloudImportController=controller;
  pendingCloudImport=null;
  try{
-  const text=await cloudImportFile.text();
+  const text=direct?'':await cloudImportFile.text();
   if(text.length>8_000_000)throw Error('Зашифрованный файл превышает 8 МБ');
   const prepared=await prepareLivePersonalImportCandidate({
    verifiedActorUserId:actor,backupText:text,backupPassword:password,
    fetchImpl:window.fetch.bind(window),origin:window.location.origin,
    signal:controller.signal,explicitConsent:true,sourceKind,
-   explicitGuestTransfer:sourceKind==='guest',
+   explicitGuestTransfer:sourceKind==='guest',directAccountSource:direct,
+   transitionStatus:direct?accountResetStatus:null,
   });
   if(controller.signal.aborted||guestMode||activeUserId!==actor||emailSession.userId!==actor)
    throw Error('Сессия изменилась во время проверки импорта');
   pendingCloudImport=prepared;
+  if(direct){
+   $('#cloud-import-source-note').textContent='Прежние записи остаются на устройстве до проверки результата. На сервере пока ничего не изменено.';
+   $('#cloud-import-consent-note').textContent='Я проверил записи и разрешаю однократный перенос в свой аккаунт.';
+  }
   if(prepared.bankComparison){
    if(prepared.preview.bankTransfer)renderCloudImportComparison(prepared);
    renderCloudBankHistory(prepared,Boolean(prepared.preview.bankTransfer));
@@ -1487,10 +1509,9 @@ async function prepareCloudMergeReview(){
  try{
   if(guestMode||actor!==activeUserId||emailSession.userId!==actor||!await refreshEmailSession())
    throw Error('Сессия изменилась. Проверка остановлена.');
-  const reviewed=await withStableImportSnapshot(current=>sameFinancialJSON(current,prepared.snapshot),
+  const reviewed=await withCurrentImportSource(prepared,
    signal=>preparePersonalMergeReviewCandidate({prepared,verifiedActorUserId:actor,
-    currentLocalSnapshotMatches:true,decisions,bankDecisions,signal}),
-   {signal:cloudImportController?.signal,...(prepared.guestSource?{guestSource:prepared.guestSource}:{})});
+    currentLocalSnapshotMatches:true,decisions,bankDecisions,signal}));
   if(cloudImportController?.signal.aborted||guestMode||activeUserId!==actor||emailSession.userId!==actor)
    throw Error('Сессия изменилась. Проверка остановлена.');
   pendingCloudImport=reviewed;
@@ -1514,7 +1535,8 @@ async function prepareCloudMergeReview(){
     '; банковские операции: добавить '+reviewed.bankCounts.operationsAdded+', связать '+reviewed.bankCounts.operationsLinked+
     '; проводок '+reviewed.bankCounts.postings:'')+
    '. Все существующие серверные счета, резервы, операции и цели сохраняются. '+
-   'Исходная копия сохраняется целиком; дополнительные поля из неё могут быть доступны только в архиве. Сервер повторно проверит связи и ревизию до записи. Пока ничего не отправлено.';
+   (prepared.preview.directAccountSource?'Прежние записи останутся на устройстве до отдельного решения. Проверьте также способы оплаты и настройки. ':'Исходная копия сохраняется целиком; дополнительные поля из неё могут быть доступны только в архиве. ')+
+   'Сервер повторно проверит связи и ревизию до записи. Пока ничего не отправлено.';
   $('#cloud-import-final-consent').closest('label').hidden=false;
   $('#cloud-import-final-consent').checked=false;
   $('#cloud-import-dialog [data-action="prepare-cloud-merge"]').hidden=true;
@@ -1525,9 +1547,9 @@ async function prepareCloudMergeReview(){
 }
 async function confirmCloudImport(){
  if(cloudImportBusy||busy||!canTransferLocalFinance()||!pendingCloudImport)
-  throw Error('Нет подтверждённого переноса. Сначала проверьте резервную копию.');
+  throw Error(accountOnlyMode?'Сначала проверьте прежние записи.':'Нет подтверждённого переноса. Сначала проверьте резервную копию.');
  if($('#cloud-import-final-consent').checked!==true)
-  throw Error('Требуется отдельное подтверждение сохранённой шифрованной копии');
+  throw Error(accountOnlyMode?'Подтвердите перенос записей.':'Требуется отдельное подтверждение сохранённой шифрованной копии');
  const prepared=pendingCloudImport, actor=prepared.actor;
  if(prepared.guestSource&&$('#cloud-import-guest-consent').checked!==true)
   throw Error('Отдельно подтвердите перенос гостевой копии в текущий аккаунт');
@@ -1541,8 +1563,7 @@ async function confirmCloudImport(){
   if(guestMode||actor!==activeUserId||emailSession.userId!==actor||
      !await refreshEmailSession()||!canTransferLocalFinance())
    throw Error('Сессия изменилась или перенос недоступен. Перенос отменён.');
-  const result=await withStableImportSnapshot(
-   current=>sameFinancialJSON(current,prepared.snapshot),
+  const result=await withCurrentImportSource(prepared,
    signal=>{requested=true;return executeConfirmedPersonalImportCandidate({
     prepared,verifiedActorUserId:actor,currentLocalSnapshotMatches:true,
     explicitFinalConsent:true,
@@ -1550,10 +1571,12 @@ async function confirmCloudImport(){
     explicitPreserveZeroAccountConsent:prepared.preservedZeroAccountId ?
      $('#cloud-import-preserve-zero-account').checked===true : false,
     fetchImpl:window.fetch.bind(window),signal,
-   });},{signal:cloudImportController?.signal,...(prepared.guestSource?{guestSource:prepared.guestSource}:{})},
-  );
+   });});
   let changedDuringTransfer;
-  if(prepared.guestSource){
+  if(prepared.preview.directAccountSource){
+   try{changedDuringTransfer=!sameFinancialJSON((await readAccountOnlySource(actor,accountResetStatus,cloudImportController.signal)).snapshot,prepared.snapshot);}
+   catch{changedDuringTransfer=true;}
+  }else if(prepared.guestSource){
    try{await withStableImportSnapshot(current=>sameFinancialJSON(current,prepared.snapshot),()=>true,
     {signal:cloudImportController?.signal,guestSource:prepared.guestSource});changedDuringTransfer=false;}
    catch{changedDuringTransfer=true;}
@@ -1571,11 +1594,13 @@ async function confirmCloudImport(){
     result.bankCounts.operationsLinked+'; проводок '+result.bankCounts.postings+'. ':'')+
    'Сервер вернул точную копию исходных данных. '+
    (result.bankCounts?'Остатки и банковские операции сверены с сервером. ':'')+
-   (canLinkAccount()&&!changedDuringTransfer?
+   (prepared.preview.directAccountSource?'Записи сверены с аккаунтом. Проверьте настройки и способы оплаты, затем удалите прежние данные устройства.':canLinkAccount()&&!changedDuringTransfer?
     'Локальная бухгалтерия сохранена. Можно подключить устройство к объединённому бюджету.':
     'Локальная бухгалтерия не удалена. Пока синхронизация не включена, не ведите параллельные изменения на разных устройствах.')+
    (changedDuringTransfer?' Локальные данные изменились во время переноса: требуется новое сравнение.':'');
-  if(canLinkAccount()&&!changedDuringTransfer&&!prepared.guestSource){
+  if(prepared.preview.directAccountSource){
+   window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
+  }else if(canLinkAccount()&&!changedDuringTransfer&&!prepared.guestSource){
    const next=document.createElement('button');
    next.type='button';next.className='button-primary';next.dataset.action='link-after-cloud-import';
    next.textContent='Подключить к объединённому бюджету';$('#cloud-import-comparison').append(next);
@@ -1683,7 +1708,7 @@ function bindEvents(){
  $('#cloud-import-file').addEventListener('change',event=>{const file=event.target.files[0];if(!file)return;if(file.size>8_000_000){toast('Зашифрованная копия превышает 8 МБ','error');return;}cloudImportFile=file;passwordMode='cloud';$('#password-heading').textContent='Проверить шифрованную копию для переноса';$('#password-form').reset();openDialog('#password-dialog');});
  $('#cloud-import-dialog').addEventListener('close',()=>{
   cloudImportController?.abort();cloudImportController=null;
-  pendingCloudImport=null;cloudImportFile=null;
+  pendingCloudImport=null;cloudImportFile=null;directImportSource=false;
   $('#cloud-import-comparison').replaceChildren();
   $('#cloud-import-dialog [data-action="prepare-cloud-merge"]').hidden=true;
   $('#cloud-import-final-consent').checked=false;

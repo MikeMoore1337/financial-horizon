@@ -145,7 +145,7 @@ export async function withStableAccountOnlySource(actor,status,expected,operatio
  const key=account(actor,status),db=await openExisting(LEGACY,[STORE]);
  if(!db||typeof operation!=='function'||!signal)throw Error('Исходные записи недоступны');
  try{
-  return await transaction(db,[STORE],'readwrite',signal,(tx,finish,cancel)=>{
+  const result=await transaction(db,[STORE],'readwrite',signal,(tx,finish,cancel)=>{
    let finished=false;
    const controller=new AbortController();
    const stop=()=>controller.abort();
@@ -153,7 +153,7 @@ export async function withStableAccountOnlySource(actor,status,expected,operatio
    const timer=setTimeout(()=>{stop();cancel(Error('Сверка прервана; проверьте результат переноса'));},45000);
    const clear=()=>{clearTimeout(timer);signal.removeEventListener('abort',stop);};
    tx.addEventListener('abort',()=>{stop();clear();},{once:true});
-   tx.addEventListener('complete',clear,{once:true});
+   tx.addEventListener('complete',()=>{if(!finished)stop();clear();},{once:true});
    legacyRows(tx,actor,key,(rows,error)=>{
     if(error){cancel(error);return;}
     try{
@@ -173,6 +173,8 @@ export async function withStableAccountOnlySource(actor,status,expected,operatio
     }catch(error){cancel(error);}
    });
   });
+  if(result===undefined)throw Error('Сверка прервана до завершения; проверьте результат');
+  return result;
  }finally{db.close();}
 }
 export async function prepareAccountOnlyRetirement(actor,status,signal){

@@ -164,7 +164,7 @@ export function CloudImportDialog() {
           <Icon name="close" />
         </button>
       </div>
-      <p className="form-note">
+      <p className="form-note" id="cloud-import-source-note">
         Шифрованная копия сверена с текущей бухгалтерией. На сервере пока ничего не изменено. После
         подтверждения сервер получит расшифрованные финансовые данные. Локальные данные останутся на
         устройстве даже после импорта.
@@ -186,8 +186,8 @@ export function CloudImportDialog() {
       </label>
       <label className="field">
         <span>
-          <input type="checkbox" id="cloud-import-final-consent" /> Я сохранил зашифрованную копию
-          вне браузера, проверил данные и разрешаю однократный перенос в свой аккаунт.
+          <input type="checkbox" id="cloud-import-final-consent" />{' '}
+          <span id="cloud-import-consent-note">Я сохранил зашифрованную копию вне браузера, проверил данные и разрешаю однократный перенос в свой аккаунт.</span>
         </span>
       </label>
       <p className="form-note">
