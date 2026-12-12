@@ -130,6 +130,38 @@ export async function inspectAccountOnlyLegacy(actor,status,signal){
   encrypted:hasPair(pairs[0]),staging:hasPair(pairs[1]),canTransfer,
  };
 }
+function verifiedPendingPayment(actor,status,rows){
+ const pending=rows?.values[1];
+ if(pending===undefined)return null;
+ const reset=rows.values[3];
+ if((status.generation===0?reset!==undefined:
+     !reset||reset.complete!==true||reset.generation!==status.generation||reset.profileId!==status.profileId)||
+    !pending||pending.actor!==actor||pending.profile!==status.profileId||
+    !UUID.test(pending.mutationId||'')||pending.body?.client_mutation_id!==pending.mutationId||
+    pending.body.schema_version!==2||!['settlement.payment.record','settlement.payment.void'].includes(pending.body.action)||
+    !pending.body.payload||typeof pending.body.payload!=='object')
+  throw Error('Прежняя оплата не соответствует текущему аккаунту');
+ return structuredClone(pending);
+}
+export async function readAccountOnlyPendingPayment(actor,status,signal){
+ const key=account(actor,status);
+ return verifiedPendingPayment(actor,status,await legacyRead(actor,key,signal));
+}
+export async function acknowledgeAccountOnlyPendingPayment(actor,status,expected,signal){
+ const key=account(actor,status),db=await openExisting(LEGACY,[STORE]);
+ if(!db)throw Error('Прежняя оплата недоступна');
+ try{return await transaction(db,[STORE],'readwrite',signal,(tx,finish,cancel)=>{
+  legacyRows(tx,actor,key,(rows,error)=>{
+   if(error){cancel(error);return;}
+   try{
+    if(!sameFinancialJSON(verifiedPendingPayment(actor,status,rows),expected))
+     throw Error('Прежняя операция изменилась');
+    tx.objectStore(STORE).delete('online-payment-pending-v1:'+actor);
+    finish(true);
+   }catch(error){cancel(error);}
+  });
+ });}finally{db.close();}
+}
 /** A genuine read-only source proof, no fabricated external backup consent. */
 export async function readAccountOnlySource(actor,status,signal){
  const key=account(actor,status);

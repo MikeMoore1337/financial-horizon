@@ -25,7 +25,7 @@ import {verifySavedFinancialBackupReadOnly} from './src/cloud/read-only-backup-v
 import {readAccountResetStatus,prepareAccountReset,executeAccountReset,reconcileLocalAccountReset} from './src/cloud/account-reset-client.mjs';
 import {createVerifiedForegroundRefresh,FOREGROUND_ACCOUNT_REFRESH_MS,FOREGROUND_ACCOUNT_REFRESH_EVENT} from './src/cloud/foreground-account-refresh.mjs';
 import {ReservesFinanceGateway} from './src/react/reserves-finance-gateway.ts';
-import {inspectAccountOnlyLegacy,readAccountOnlySource,withStableAccountOnlySource,prepareAccountOnlyRetirement,retireAccountOnlyData} from './src/cloud/account-only-transition.mjs';
+import {inspectAccountOnlyLegacy,readAccountOnlySource,withStableAccountOnlySource,prepareAccountOnlyRetirement,retireAccountOnlyData,readAccountOnlyPendingPayment,acknowledgeAccountOnlyPendingPayment} from './src/cloud/account-only-transition.mjs';
 
 const $=sel=>document.querySelector(sel);
 const svg=name=>`<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-${name}"></use></svg>`;
@@ -75,6 +75,33 @@ async function reviewLegacyPreferences(){
   paymentReminders:local.settings?.paymentReminders,paymentSources:local.entries.filter(entry=>entry.paymentMethods?.length)
    .map(entry=>({id:entry.id,title:entry.title,date:entry.date,methods:structuredClone(entry.paymentMethods)}))};
  navigation('obligations');
+}
+async function reviewLegacyPayment(){
+ if(!accountOnlyMode||!canLinkAccount()||busy||legacyReviewBusy||cloudImportBusy||backgroundSyncRoot?.hasPending?.())return;
+ const actor=activeUserId,signal=accountOnlyAbort.signal,gateway=new ReservesFinanceGateway();
+ busy=true;
+ try{
+  if(!await refreshEmailSession()||signal.aborted||actor!==activeUserId)throw Error('Аккаунт изменился');
+  const status=accountResetStatus,pending=await readAccountOnlyPendingPayment(actor,status,signal);
+  if(!pending)throw Error('Прежняя оплата уже сверена');
+  const view=await gateway.open(actor,today(),signal);
+  if(view.profileId!==status.profileId)throw Error('Финансовый профиль изменился');
+  const p=pending.body.payload;
+  const account=view.accounts.find(item=>item.id===p.account_id);
+  const obligation=view.obligations.find(item=>item.id===p.obligation_id);
+  const fact=view.planner.settlements.find(item=>item.id===p.fact_id);
+  const description=pending.body.action==='settlement.payment.record'?
+   'Оплата «'+(obligation?.title||'обязательство')+'» на '+rubles(p.amount_minor)+' от '+p.paid_on+'.':
+   'Отмена прежней оплаты'+(fact?' на '+rubles(fact.amountCents)+' от '+fact.date:'')+'.';
+  if(!await requireConfirm('Сверить прежнюю оплату?',description+' Счёт: '+(account?.name||'не найден')+'. Будет проверена или отправлена только прежняя операция с тем же идентификатором. Повторное списание не создаётся.'))return;
+  if(!await refreshEmailSession()||actor!==activeUserId||signal.aborted||accountResetStatus?.profileId!==status.profileId||accountResetStatus?.generation!==status.generation)throw Error('Аккаунт изменился');
+  await gateway.resumeRetiredOnlinePayment(async()=>{
+   const current=await readAccountOnlyPendingPayment(actor,status,signal);
+   if(!sameFinancialJSON(current,pending))throw Error('Прежняя операция изменилась. Проверьте её ещё раз.');
+   return current;
+  },()=>acknowledgeAccountOnlyPendingPayment(actor,status,pending,signal),today(),signal);
+  toast('Прежняя оплата подтверждена сервером.');
+ }finally{busy=false;gateway.invalidate();if(state){await inspectLegacyTransition();render();}}
 }
 async function retireLegacyTransition(){
  if(!accountOnlyMode||!canLinkAccount()||busy||legacyReviewBusy||cloudImportBusy||!hasLegacyTransition())return;
@@ -869,6 +896,7 @@ async function handleAction(button){
  if(type==='inspect-account-local'){await inspectLegacyTransition();render();return;}
  if(type==='direct-account-import'){await startDirectAccountImport();return;}
  if(type==='review-account-local-preferences'){await reviewLegacyPreferences();return;}
+ if(type==='review-account-local-payment'){await reviewLegacyPayment();return;}
  if(accountOnlyMode&&!['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans','open-server-payments','select-day','prev-month','next-month','filter','theme','install','cancel-cloud-import','prepare-cloud-merge','confirm-cloud-import'].includes(type))return;
  if(type==='connect-account-sync'){await connectAccountSync();return;}
  if(type==='link-after-cloud-import'){$('#cloud-import-dialog').close();await connectAccountSync();return;}

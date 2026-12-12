@@ -185,6 +185,11 @@ export function Settings({
                     аккаунта перед удалением.
                   </p>
                 )}
+                {legacyTransition?.pendingPayment && (
+                  <button className="button-secondary" data-action="review-account-local-payment">
+                    Сверить прежнюю оплату
+                  </button>
+                )}
                 {legacyTransition?.encrypted && legacyQueueIdentity && (
                   <LegacyQueueReview
                     key={legacyQueueIdentity.actor + ':' + legacyQueueIdentity.profileId}
