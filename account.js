@@ -384,6 +384,8 @@ async function submit(event){
 }
 
 async function init(){
+ const accountOnly=document.querySelector('meta[name="fh-finance-account-only"]')?.content==='enabled';
+ if(!accountOnly){document.querySelectorAll('[data-legacy-guest]').forEach(element=>{element.hidden=false;});const hint=$('#account-storage-hint');if(hint)hint.textContent='Без аккаунта все записи сохраняются локально. До включения синхронизации вход не переносит бюджет между устройствами.';}
  try {
   const chosen=localStorage.getItem("fh-theme");
   if(chosen==="dark")document.body.dataset.theme="dark";

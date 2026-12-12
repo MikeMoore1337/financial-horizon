@@ -31,6 +31,7 @@ type Props = {
   onlyKind?: Kind;
   archivedPaymentSources?: readonly ArchivedPaymentSource[];
   writable: boolean;
+  accountOnly?: boolean;
   onCommand: (command: Command) => Promise<void>;
 };
 
@@ -182,7 +183,7 @@ export function PlannerRecords(props: Props) {
     <section className="surface" aria-label="Планировщик аккаунта">
       <h2>Планировщик аккаунта</h2>
       <p className="small-hint">
-        Подтверждённые записи аккаунта. Изменения отправляются через очередь без повторных оплат.
+        {props.accountOnly ? 'Подтверждённые записи аккаунта. Изменения сохраняются на сервере.' : 'Подтверждённые записи аккаунта. Изменения отправляются через очередь без повторных оплат.'}
       </p>
       <div className="setting-actions">
         <button
@@ -445,7 +446,7 @@ export function PlannerRecords(props: Props) {
               Отмена
             </button>
             <button type="submit" className="button-primary" disabled={busy || stale || !writable}>
-              Сохранить в очередь
+              {props.accountOnly ? 'Сохранить' : 'Сохранить в очередь'}
             </button>
           </div>
         </form>

@@ -37,6 +37,7 @@ type Props = {
   currentDate: string;
   archivedPreferences?: ArchivedPlannerPreferences;
   writable: boolean;
+  accountOnly?: boolean;
   onCommand: (command: Command) => Promise<void>;
 };
 type Edit = {
@@ -83,6 +84,7 @@ export function PlannerPreferences({
   entities,
   currentDate,
   archivedPreferences,
+  accountOnly = false,
   writable,
   onCommand,
 }: Props) {
@@ -273,7 +275,7 @@ export function PlannerPreferences({
               Отмена
             </button>
             <button type="submit" className="button-primary" disabled={busy || stale || !writable}>
-              Сохранить настройки в очередь
+              {accountOnly ? 'Сохранить настройки' : 'Сохранить настройки в очередь'}
             </button>
           </div>
         </form>

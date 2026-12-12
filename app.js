@@ -25,6 +25,7 @@ import {verifySavedFinancialBackupReadOnly} from './src/cloud/read-only-backup-v
 import {readAccountResetStatus,prepareAccountReset,executeAccountReset,reconcileLocalAccountReset} from './src/cloud/account-reset-client.mjs';
 import {createVerifiedForegroundRefresh,FOREGROUND_ACCOUNT_REFRESH_MS,FOREGROUND_ACCOUNT_REFRESH_EVENT} from './src/cloud/foreground-account-refresh.mjs';
 import {ReservesFinanceGateway} from './src/react/reserves-finance-gateway.ts';
+import {inspectAccountOnlyLegacy,readAccountOnlySource,withStableAccountOnlySource,prepareAccountOnlyRetirement,retireAccountOnlyData} from './src/cloud/account-only-transition.mjs';
 
 const $=sel=>document.querySelector(sel);
 const svg=name=>`<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-${name}"></use></svg>`;
@@ -35,6 +36,7 @@ const uuid=()=>crypto.randomUUID();
 const titles={overview:'Обзор',calendar:'Календарь',obligations:'Обязательства',loans:'Кредиты',budgets:'Бюджеты',goals:'Финансовые цели',cashflow:'Прогноз',analytics:'Аналитика',settings:'Настройки','accounts-connected':'Счета и кошельки','bank-import':'Импорт выписки'};
 // Only an explicit reviewed release can present the optional server-backed accounts view.
 // FastAPI authentication and profile scoping remain the sole authorization boundary.
+const accountOnlyMode=document.querySelector('meta[name="fh-finance-account-only"]')?.content==='enabled';
 const financeAccountsEnabled=document.querySelector('meta[name="fh-finance-accounts"]')?.content==='enabled';
 const financeSyncEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-sync"]')?.content==='enabled';
 const financeBudgetsEnabled=financeSyncEnabled&&document.querySelector('meta[name="fh-finance-budgets"]')?.content==='enabled';
@@ -42,7 +44,8 @@ const financeGoalsEnabled=document.querySelector('meta[name="fh-finance-goals"]'
 const financeCashflowEnabled=document.querySelector('meta[name="fh-finance-cashflow"]')?.content==='enabled';
 const financeAnalyticsEnabled=document.querySelector('meta[name="fh-finance-analytics"]')?.content==='enabled';
 const financeImportEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-import"]')?.content==='enabled';
-function canTransferLocalFinance(){return !accountSyncLink&&financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&
+function canTransferLocalFinance(){if(accountOnlyMode)return canLinkAccount()&&Boolean(legacyTransition?.canTransfer)&&emailSession.financeOwnerImportEnabled===true;
+ return !accountSyncLink&&financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&
  emailSession.userId===activeUserId&&!emailSession.busy&&
  ((financeImportEnabled&&emailSession.financeLegacyImportEnabled===true)||emailSession.financeOwnerImportEnabled===true);}
 // #38 signed bank import needs an independently approved production backend.
@@ -53,6 +56,31 @@ const emailSession=createEmailSession();
 let guestMode=false,activeUserId=null,authBroadcast=null,sessionValidation=null,lastDialogActivator=null;
 let accountResetStatus=null,accountResetInProgress=false,accountSyncLink=null,accountLinkBusy=false;
 let cloudImportSourceKind='account';
+let legacyTransition=null,legacyInspectionFailed=false,accountOnlyAbort=new AbortController(),directImportSource=false;
+const usingAccountBudget=()=>accountOnlyMode||Boolean(accountSyncLink);
+const hasLegacyTransition=()=>Boolean(legacyTransition&&(legacyTransition.legacy||legacyTransition.pendingPayment||legacyTransition.encrypted||legacyTransition.staging));
+async function inspectLegacyTransition(){
+ if(!accountOnlyMode||!activeUserId||!accountResetStatus)return;
+ try{legacyTransition=await inspectAccountOnlyLegacy(activeUserId,accountResetStatus,accountOnlyAbort.signal);legacyInspectionFailed=false;}
+ catch{legacyInspectionFailed=true;}
+}
+async function retireLegacyTransition(){
+ if(!accountOnlyMode||!canLinkAccount()||busy||cloudImportBusy||!hasLegacyTransition())return;
+ const actor=activeUserId,signal=accountOnlyAbort.signal;
+ busy=true;
+ try{
+  if(!await refreshEmailSession()||actor!==activeUserId)throw Error('Аккаунт изменился');
+  const status=accountResetStatus;
+  const prepared=await prepareAccountOnlyRetirement(actor,status,signal);
+  if(!await requireConfirm('Удалить прежние данные устройства?',
+   'Останется только бюджет аккаунта. Будут удалены прежние локальные записи этого аккаунта, старые зашифрованные данные и неотправленные операции на этом устройстве. Серверный бюджет не изменится. Перед удалением проверьте, что все нужные данные уже в аккаунте. Это действие необратимо.', 'УДАЛИТЬ'))return;
+  if(!await refreshEmailSession()||actor!==activeUserId||signal.aborted||accountResetStatus.profileId!==status.profileId||accountResetStatus.generation!==status.generation||accountResetStatus.revision!==status.revision)throw Error('Данные аккаунта изменились. Проверьте их ещё раз.');
+  legacyTransition=await retireAccountOnlyData(actor,status,prepared,true,signal);
+  forgetOfflineActor(actor);
+  try{authBroadcast?.postMessage({type:'session-changed'});}catch{}
+  render();toast('Прежние данные устройства удалены. Бюджет аккаунта сохранён.');
+ }finally{busy=false;if(state){await inspectLegacyTransition();render();}}
+}
 const GUEST_MODE_KEY='fh-guest-session-v2';
 let screenRoot=null;
 let backgroundSyncRoot=null,backgroundSyncHost=null,accountScreenVersion=0;
@@ -74,7 +102,7 @@ function canLinkAccount(){return financeAccountsEnabled&&financeSyncEnabled&&fin
 function linkedAccountReady(){return Boolean(accountSyncLink&&canLinkAccount()&&accountSyncLink.actor===activeUserId&&
  accountSyncLink.profileId===accountResetStatus.profileId&&accountSyncLink.generation===accountResetStatus.generation);}
 async function refreshAccountLinkBoundary(){
- if(guestMode||!activeUserId)return true;
+ if(accountOnlyMode||guestMode||!activeUserId)return true;
  const marker=await readAccountSyncLink(activeUserId);
  if(Boolean(marker)!==Boolean(accountSyncLink)||marker&&accountSyncLink&&
    (marker.profileId!==accountSyncLink.profileId||marker.sourceRevision!==accountSyncLink.sourceRevision)){
@@ -83,7 +111,7 @@ async function refreshAccountLinkBoundary(){
  return true;
 }
 async function connectAccountSync(){
- if(!canLinkAccount()||accountSyncLink||accountLinkBusy||busy||cloudImportBusy)return;
+ if(accountOnlyMode||!canLinkAccount()||accountSyncLink||accountLinkBusy||busy||cloudImportBusy)return;
  const actor=activeUserId,scopeGuard=captureStateScope();
  const controller=new AbortController(),gateway=new ReservesFinanceGateway();
  accountLinkBusy=true;
@@ -115,6 +143,7 @@ async function connectAccountSync(){
  }finally{controller.abort();gateway.invalidate();accountLinkBusy=false;}
 }
 function revokeDisplayedLedger(){
+ accountOnlyAbort.abort();legacyTransition=null;
  accountSyncLink=null;
  revokeStateScope(); // invalidate pending IDB reads/writes before clearing the UI
  state=null;
@@ -173,17 +202,18 @@ function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false,a
   const actor=activeUserId;
   backgroundSyncRoot=createOfflineSyncRoot(backgroundSyncHost,actor,()=>navigation('overview'),false,()=>{
    forgetOfflineActor(actor);revokeDisplayedLedger();window.location.replace('./account.html');
-  });
+  },false,false,false,false,accountOnlyMode);
  }
  // Only the verified, unchanged archive of this profile can supply a draft.
- const archivedPreferences=linkedAccountReady()&&state?.revision===accountSyncLink.sourceRevision
+ const archivedPreferences=!accountOnlyMode&&linkedAccountReady()&&state?.revision===accountSyncLink.sourceRevision
   ?{actor:activeUserId,profileId:accountSyncLink.profileId,categories:[...state.categories],
     paymentReminders:state.settings?.paymentReminders,
     paymentSources:state.entries.filter(entry=>entry.paymentMethods?.length)
      .map(entry=>({id:entry.id,title:entry.title,date:entry.date,methods:structuredClone(entry.paymentMethods)}))}:undefined;
- backgroundSyncRoot.setBudgetMode(budgetMode===true,goalMode===true,cashflowMode===true,analyticsMode===true,plannerMode,Boolean(accountSyncLink),archivedPreferences);
+ backgroundSyncRoot.setBudgetMode(budgetMode===true,goalMode===true,cashflowMode===true,analyticsMode===true,plannerMode,usingAccountBudget(),archivedPreferences);
  $('#main').style.display='none';backgroundSyncHost.style.display='';
  offlineSyncView=true;syncStorageContext();syncAccountControls();
+ if(accountOnlyMode)window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
 }
 function hideBackgroundSync(){
  if(backgroundSyncHost)backgroundSyncHost.style.display='none';
@@ -205,7 +235,7 @@ function currentPaymentReminders(currentDate){
 function toast(message,kind='success'){$('#toast').textContent=message;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),3800);$('#save-indicator').textContent=kind==='error'?'Ошибка':'Сохранено на устройстве';}
 function fail(error){console.error(error);toast(error?.message||'Не удалось выполнить действие','error');}
 async function mutate(change,msg='Сохранено на устройстве',expectedRevision=state?.revision){
- if(accountSyncLink)throw Error('Прежние локальные записи сохранены в архиве. Изменяйте бюджет аккаунта.');
+ if(usingAccountBudget())throw Error('Изменения доступны только в бюджете аккаунта.');
  if(busy)return;busy=true;$('#save-indicator').textContent='Сохранение…';
  try{state=await updateState(s=>change(s),{expectedRevision});channel?.postMessage('updated');render();toast(msg);}catch(e){fail(e);throw e;}finally{busy=false;}
 }
@@ -213,6 +243,14 @@ function stampFormRevision(form){form.dataset.stateRevision=String(state.revisio
 function revisionForForm(form){const revision=Number(form.dataset.stateRevision);if(!Number.isSafeInteger(revision)||revision<0)throw Error('Не удалось определить версию записи. Откройте форму повторно.');return revision;}
 function themeSet(mode){document.documentElement.dataset.theme=mode;document.body.dataset.theme=mode;try{localStorage.setItem('fh-theme',mode);}catch{};$('#theme-color').content=mode==='dark'?'#172336':'#ffffff';if(!navRoots){const toggle=$('#theme-toggle');if(toggle){toggle.innerHTML=svg(mode==='dark'?'sun':'moon');toggle.setAttribute('aria-label',mode==='dark'?'Включить светлую тему':'Включить тёмную тему');}}}
 function syncStorageContext(){
+ if(accountOnlyMode){
+  const labels=[['storage-context-chip','В аккаунте'],['storage-context-title','Бюджет аккаунта'],['storage-context-detail','Единые данные'],['storage-context-footnote','Финансовые данные сохраняются на сервере. Для изменений требуется интернет.']];
+  for(const [id,value] of labels){const element=document.getElementById(id);if(element&&(!navRoots||id!=='storage-context-chip'))element.textContent=value;}
+  lastStorageContext=true;lastSyncContext=offlineSyncView;
+  if($('#save-indicator'))$('#save-indicator').textContent='Бюджет аккаунта';
+  if(!navRoots&&$('#top-add'))$('#top-add').hidden=true;
+  return;
+ }
  const eligible=financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId;
  const serverPayments=eligible&&ui.view==='obligations'&&ui.obligationsSection==='due'&&ui.paymentSource==='server';
  const serverCalendar=eligible&&ui.view==='calendar'&&ui.calendarSource==='server';
@@ -240,6 +278,7 @@ function syncStorageContext(){
  }
 }
 function navigation(view){
+ if(accountOnlyMode&&view!==ui.view&&backgroundSyncRoot?.hasPending?.()){toast('Сначала проверьте результат предыдущей операции','error');return;}
  if(view==='analytics'&&(!financeAnalyticsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='cashflow'&&(!financeCashflowEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='goals'&&(!financeGoalsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
@@ -255,6 +294,14 @@ function render(){
  if(!state)return;
  syncStorageContext();
  const main=$('#main');
+ if(accountOnlyMode&&!canLinkAccount()){
+  hideBackgroundSync();
+  if(backgroundSyncRoot){backgroundSyncRoot.unmount();backgroundSyncRoot=null;}
+  if(backgroundSyncHost){backgroundSyncHost.remove();backgroundSyncHost=null;}
+  if(screenRoot){screenRoot.unmount();screenRoot=null;}
+  const message=document.createElement('p');message.setAttribute('role','alert');message.textContent='Бюджет аккаунта недоступен. Проверьте соединение и права доступа.';
+  const retry=document.createElement('button');retry.className='button-secondary';retry.dataset.action='reload-account';retry.textContent='Повторить';main.replaceChildren(message,retry);syncAccountControls();return;
+ }
  if(accountSyncLink&&!linkedAccountReady()){
   hideBackgroundSync();
   if(backgroundSyncRoot){backgroundSyncRoot.unmount();backgroundSyncRoot=null;}
@@ -267,7 +314,7 @@ function render(){
   const link=document.createElement('button');link.className='button-secondary';link.dataset.view='settings';link.textContent='Настройки';
   main.replaceChildren(message,link);syncAccountControls();return;
  }
- if(accountSyncLink&&['obligations','loans','accounts-connected'].includes(ui.view)){
+ if(usingAccountBudget()&&['obligations','loans','accounts-connected'].includes(ui.view)){
   openBackgroundSync(false,false,false,false,ui.view==='accounts-connected'?null:ui.view);return;
  }
  if(ui.view==='analytics'){
@@ -334,7 +381,7 @@ function render(){
    }});
   }else if(ui.view==='calendar'){
    const events=monthEvents(),totals=monthTotals(events,state,ui.month);
-   screenRoot.render({view:'calendar',props:{events,month:ui.month,selectedDate:ui.selectedDate,currentDate:today(),monthTitle:monthLabel(ui.month),netPlanCents:totals.netPlanCents,netFactCents:totals.netFactCents,formatDate,rubles,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:Boolean(accountSyncLink),verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.calendarSource=source;syncStorageContext();syncAccountControls();}}});
+   screenRoot.render({view:'calendar',props:{events,month:ui.month,selectedDate:ui.selectedDate,currentDate:today(),monthTitle:monthLabel(ui.month),netPlanCents:totals.netPlanCents,netFactCents:totals.netFactCents,formatDate,rubles,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.calendarSource=source;syncStorageContext();syncAccountControls();}}});
   }else if(ui.view==='overview'){
    const currentDate=today(),events=monthEvents(),totals=monthTotals(events);
    const upcoming=events.filter(event=>event.date>=currentDate).slice(0,4);
@@ -342,7 +389,7 @@ function render(){
    const loan=state.loans.find(isActive)||null;
    const snapshot=loan?loanLedger(loan,state.loanPayments):null;
    const loanSummary=projectOverviewLoan(loan,snapshot);
-   screenRoot.render({view:'overview',props:{currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:Boolean(accountSyncLink),connectionAvailable:canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
+   screenRoot.render({view:'overview',props:{currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
   }else if(ui.view==='obligations'){
    const rows=projectObligationRows(state.entries,state.settlements,ui.month,ui.filter,dayInMonth);
    const totals=monthTotals(monthEvents()),currentDate=today();
@@ -411,7 +458,8 @@ function render(){
    screenRoot.render({view:'settings',props:{
     currentDate:today(),categories:state.categories,archived,audit,storageMessage:storageStatusMessage,
     formatDate,showFinanceAccounts:financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId,
-    showFinanceImport:canTransferLocalFinance(),showAccountLink:canLinkAccount(),accountLinked:Boolean(accountSyncLink),accountLinkReady:linkedAccountReady(),
+    showFinanceImport:canTransferLocalFinance(),showAccountLink:!accountOnlyMode&&canLinkAccount(),accountLinked:usingAccountBudget(),accountLinkReady:accountOnlyMode?canLinkAccount():linkedAccountReady(),
+    accountOnly:accountOnlyMode,legacyTransition:hasLegacyTransition()?legacyTransition:undefined,legacyInspectionFailed,
     showBankStatementImport:guestMode||(bankImportEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showLoansShortcut:financeBudgetsEnabled||financeCashflowEnabled,
     showAnalyticsShortcut:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
@@ -434,7 +482,7 @@ function syncAccountControls(){
   title:titles[ui.view],theme:document.body.dataset.theme==='dark'?'dark':'light',
   signedIn,busy:Boolean(emailSession.busy),
   serverAccounts:lastStorageContext===true,
-  localSnapshot:lastSyncContext,
+  localSnapshot:!accountOnlyMode&&lastSyncContext,
   budgetsEnabled:financeBudgetsEnabled&&(guestMode||Boolean(activeUserId)&&emailSession.userId===activeUserId),
   goalsEnabled:financeGoalsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
   analyticsEnabled:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
@@ -480,9 +528,9 @@ async function refreshAccountResetBoundary(actor){
  return true;
 }
 async function requestAccountReset(){
- if(busy||accountResetInProgress||guestMode||!state||!activeUserId||
+ if(busy||accountResetInProgress||guestMode||!state||!activeUserId||backgroundSyncRoot?.hasPending?.()||
     emailSession.userId!==activeUserId||!accountResetStatus?.canReset)return;
- const actor=activeUserId,scopeGuard=captureStateScope(),originalRevision=state.revision;
+ const actor=activeUserId,scopeGuard=accountOnlyMode?()=>{if(actor!==activeUserId||emailSession.userId!==actor)throw Error('Аккаунт изменился');}:captureStateScope(),originalRevision=state.revision;
  let serverConfirmed=false;
  accountResetInProgress=true;busy=true;
  const main=$('#main');main.inert=true;
@@ -500,12 +548,12 @@ async function requestAccountReset(){
    reloadAfterObservedReset(actor);return;
   }
   const confirmed=await requireConfirm('Сбросить данные аккаунта?',
-   'Будут удалены счета, операции, доходы и расходы, кредиты, обязательства, резервы, бюджеты, цели, архив, история и импорты текущего аккаунта. Локальные данные и очередь синхронизации тоже очистятся. Email, пароль и способы входа сохранятся. Скачайте нужную локальную копию заранее; она не содержит серверные записи. Старые серверные резервные копии хранятся по действующей политике: три последних независимо от возраста, остальные до 30 дней. Сброс нельзя отменить.',
+   accountOnlyMode?'Будут удалены все финансовые данные текущего аккаунта, в том числе счета, обязательства, операции, кредиты, бюджеты и цели. Прежние данные этого аккаунта на устройстве также будут удалены. Email, пароль и способы входа сохранятся. Сброс нельзя отменить.':'Будут удалены счета, операции, доходы и расходы, кредиты, обязательства, резервы, бюджеты, цели, архив, история и импорты текущего аккаунта. Локальные данные и очередь синхронизации тоже очистятся. Email, пароль и способы входа сохранятся. Скачайте нужную локальную копию заранее; она не содержит серверные записи. Старые серверные резервные копии хранятся по действующей политике: три последних независимо от возраста, остальные до 30 дней. Сброс нельзя отменить.',
    'СБРОСИТЬ');
   if(!confirmed)return;
   scopeGuard();
   if(!state||activeUserId!==actor||emailSession.userId!==actor||
-     (await readState()).revision!==originalRevision)
+     (!accountOnlyMode&&(await readState()).revision!==originalRevision))
    throw Error('Локальные данные изменились. Подготовьте новое подтверждение.');
   scopeGuard();
   const outcome=await executeAccountReset(actor,preview,uuid());
@@ -515,7 +563,11 @@ async function requestAccountReset(){
   try{authBroadcast?.postMessage({type:'account-reset',userId:actor});}catch{}
   forgetOfflineActor(actor);
   revokeDisplayedLedger();
-  await reconcileLocalAccountReset(actor,outcome.status);
+  if(accountOnlyMode){
+   const cleanup=new AbortController();
+   const prepared=await prepareAccountOnlyRetirement(actor,outcome.status,cleanup.signal);
+   await retireAccountOnlyData(actor,outcome.status,prepared,true,cleanup.signal);
+  }else await reconcileLocalAccountReset(actor,outcome.status);
   try{sessionStorage.setItem(resetNoticeKey(actor),outcome.emptyVerified?'verified':'snapshot-unverified');}catch{}
   window.location.reload();
  }catch(error){
@@ -574,6 +626,7 @@ async function logoutEmailAccount(){
   return;
  }
  if(busy||!emailSession.userId||emailSession.busy)return;
+ if(accountOnlyMode&&backgroundSyncRoot?.hasPending?.()&&!await requireConfirm('Выйти из аккаунта?','Результат операции не подтверждён. Перед новой попыткой проверьте бюджет аккаунта.'))return;
  const pending=emailSession.logout();
  syncAccountControls();
  try{
@@ -797,9 +850,14 @@ function requireConfirm(title,text,phrase){
 async function handleAction(button){
  const type=button.dataset.action,id=button.dataset.id;
  if(type==='account-logout'){await logoutEmailAccount();return;}
+ if(type==='reload-account'){window.location.reload();return;}
+ if(type==='retire-account-local'){await retireLegacyTransition();return;}
+ if(type==='inspect-account-local'){await inspectLegacyTransition();render();return;}
+ if(type==='direct-account-import'){await startDirectAccountImport();return;}
+ if(accountOnlyMode&&!['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans','open-server-payments','select-day','prev-month','next-month','filter','theme','install','cancel-cloud-import','prepare-cloud-merge','confirm-cloud-import'].includes(type))return;
  if(type==='connect-account-sync'){await connectAccountSync();return;}
  if(type==='link-after-cloud-import'){$('#cloud-import-dialog').close();await connectAccountSync();return;}
- if(accountSyncLink&&['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans'].includes(type)){
+ if(usingAccountBudget()&&['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans'].includes(type)){
   navigation(['new-loan','pay','edit-loan','open-server-loans'].includes(type)?'loans':'obligations');return;
  }
  if(type==='new-entry'){openEntry(null,button.dataset.kind||'expense');return;}
@@ -936,6 +994,7 @@ async function handleAction(button){
  }
 }
 async function renderStorageStatus(){
+ if(accountOnlyMode)return;
  if(ui.view!=='settings'||!state)return;
  const request=++storageStatusRequest;
  try{
@@ -1004,7 +1063,7 @@ async function previewExcelImport(file){
  $('#excel-import-confirm').disabled=!diff.entries.length&&!diff.loans.length;
  openDialog('#excel-import-dialog');
 }
-function onErrorNoStorage(error){if(screenRoot){screenRoot.unmount();screenRoot=null;}$('#main').innerHTML=`<section class="surface empty-panel"><h1>Хранилище недоступно</h1><p>${escapeHtml(error.message)}</p><p>Финансовые данные не будут незаметно записаны в ненадёжное временное хранилище. Откройте приложение в обычном окне Safari или другого браузера и разрешите сохранение данных.</p></section>`;}
+function onErrorNoStorage(error){if(accountOnlyMode){if(screenRoot){screenRoot.unmount();screenRoot=null;}if(backgroundSyncRoot){backgroundSyncRoot.unmount();backgroundSyncRoot=null;}if(backgroundSyncHost){backgroundSyncHost.remove();backgroundSyncHost=null;}const main=$('#main');main.style.display='';main.innerHTML=`<section class="surface empty-panel"><h1>Бюджет аккаунта недоступен</h1><p>${escapeHtml(error.message)}</p><button class="button-secondary" data-action="reload-account">Повторить</button> <a href="./account.html">Вход в аккаунт</a></section>`;return;}if(screenRoot){screenRoot.unmount();screenRoot=null;}$('#main').innerHTML=`<section class="surface empty-panel"><h1>Хранилище недоступно</h1><p>${escapeHtml(error.message)}</p><p>Финансовые данные не будут незаметно записаны в ненадёжное временное хранилище. Откройте приложение в обычном окне Safari или другого браузера и разрешите сохранение данных.</p></section>`;}
 async function saveEntry(form){
  const id=formValue(form,'id'),title=formValue(form,'title').trim(),amountCents=cents(formValue(form,'amount'));
  const kind=formValue(form,'kind'),date=formValue(form,'date'),recurrence=formValue(form,'recurrence'),category=formValue(form,'category');
@@ -1537,6 +1596,7 @@ async function confirmCloudImport(){
  }finally{cloudImportBusy=false;button.disabled=true;}
 }
 async function onFormSubmit(event){
+ if(accountOnlyMode)return;
  const form=event.target;
  // A dialog cancel button must use the browser's native method="dialog" close path.
  if(event.submitter?.value==='cancel'&&form.closest('dialog'))return;
@@ -1587,7 +1647,7 @@ function bindEvents(){
     event.preventDefault();themeSet(document.body.dataset.theme==='dark'?'light':'dark');render();return;
    }
    if(event.target.closest('#top-add')){
-    event.preventDefault();if(accountSyncLink)navigation('obligations');else if(lastStorageContext!==true)openEntry();return;
+    event.preventDefault();if(usingAccountBudget())navigation('obligations');else if(lastStorageContext!==true)openEntry();return;
    }
   const nav=event.target.closest('[data-view]');if(nav){event.preventDefault();navigation(nav.dataset.view);return;}
   const actionEl=event.target.closest('[data-action]');if(actionEl){
@@ -1638,7 +1698,7 @@ function bindEvents(){
  });
  window.addEventListener('keydown',e=>{
   if((e.metaKey||e.ctrlKey)&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){
-   if(e.key.toLowerCase()==='n'){e.preventDefault();if(accountSyncLink)navigation('obligations');else openEntry();}
+   if(e.key.toLowerCase()==='n'){e.preventDefault();if(usingAccountBudget())navigation('obligations');else openEntry();}
    const nums=['overview','calendar','obligations','loans','settings'];if(/^[1-5]$/.test(e.key)){e.preventDefault();navigation(nums[Number(e.key)-1]);}
   }
  });
@@ -1655,6 +1715,7 @@ function bindEvents(){
   const pending=(async()=>{
    if(!guestMode&&actor&&!await refreshEmailSession())return;
    if(!state||actor!==activeUserId)return;
+   if(accountOnlyMode){window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));return;}
    const updated=await readState(); // scopeEpoch protects logout and account switch
    if(!state||actor!==activeUserId)return;
    state=updated;render();
@@ -1672,7 +1733,7 @@ function bindEvents(){
       emailSession.busy||busy||accountResetInProgress||!lastStorageContext||
       navigator.onLine===false||document.visibilityState!=='visible')return null;
    const serverRead=!lastSyncContext&&['overview','calendar','accounts-connected'].includes(ui.view);
-   const encryptedRead=lastSyncContext&&(Boolean(accountSyncLink)||['cashflow','analytics'].includes(ui.view));
+   const encryptedRead=lastSyncContext&&(usingAccountBudget()||['cashflow','analytics'].includes(ui.view));
    return serverRead||encryptedRead?activeUserId+':'+ui.view:null;
   },
   verify:()=>refreshEmailSession(),
@@ -1686,6 +1747,7 @@ function bindEvents(){
  });
  window.addEventListener('pageshow',event=>{
   if(!event.persisted)return;
+  if(accountOnlyMode){revokeDisplayedLedger();window.location.reload();return;}
   if(guestMode){
    let stillGuest=false;
    try{stillGuest=sessionStorage.getItem(GUEST_MODE_KEY)==='1';}catch{}
@@ -1707,7 +1769,7 @@ function bindEvents(){
    render();
   })().catch(()=>window.location.replace('./account.html'));
  });
- try{channel=new BroadcastChannel('financial-horizon-updates');channel.onmessage=async()=>{if(!state)return;try{if(!guestMode&&activeUserId&&!await refreshAccountLinkBoundary())return;state=await readState();render();}catch(e){fail(e);}};}catch{}
+ try{channel=new BroadcastChannel('financial-horizon-updates');channel.onmessage=async()=>{if(!state)return;try{if(accountOnlyMode){if(await refreshEmailSession())window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));return;}if(!guestMode&&activeUserId&&!await refreshAccountLinkBoundary())return;state=await readState();render();}catch(e){fail(e);}};}catch{}
 }
 async function init(){
  try{themeSet(localStorage.getItem('fh-theme')||((window.matchMedia?.('(prefers-color-scheme: dark)').matches)?'dark':'light'));}catch{themeSet('light');}
@@ -1740,7 +1802,11 @@ async function init(){
    url.searchParams.delete('auth');
    history.replaceState(null,'',url.pathname+url.search+url.hash);
   }
-  if(url.searchParams.get('guest')==='1'){
+  if(accountOnlyMode){
+   guestMode=false;forgetOfflineActor();
+   try{sessionStorage.removeItem(GUEST_MODE_KEY);}catch{}
+   if(url.searchParams.has('guest')){url.searchParams.delete('guest');history.replaceState(null,'',url.pathname+url.search+url.hash);}
+  }else if(url.searchParams.get('guest')==='1'){
    guestMode=true;
    try{sessionStorage.setItem(GUEST_MODE_KEY,'1');}catch{}
    url.searchParams.delete('guest');
@@ -1754,19 +1820,18 @@ async function init(){
    // Validate the server session BEFORE reading any account ledger.
    const verified=await emailSession.refresh();
    if(!verified||!emailSession.userId){
-    const offlineActor=financeSyncEnabled&&['network','unavailable'].includes(emailSession.lastRefreshFailure)?readOfflineActor():null;
+    if(accountOnlyMode&&['network','unavailable'].includes(emailSession.lastRefreshFailure)){onErrorNoStorage(Error('Нет связи с сервером. Для работы с бюджетом нужен интернет.'));return;}
+    const offlineActor=!accountOnlyMode&&financeSyncEnabled&&['network','unavailable'].includes(emailSession.lastRefreshFailure)?readOfflineActor():null;
     if(offlineActor){startOfflineSync(offlineActor);return;}
     if(!['network','unavailable'].includes(emailSession.lastRefreshFailure))forgetOfflineActor();
     window.location.replace('./account.html');
     return;
    }
    activeUserId=emailSession.userId;
-   const previousOfflineActor=readOfflineActor();
-   if(previousOfflineActor&&previousOfflineActor!==activeUserId)forgetOfflineActor(previousOfflineActor);
+   if(!accountOnlyMode){const previousOfflineActor=readOfflineActor();if(previousOfflineActor&&previousOfflineActor!==activeUserId)forgetOfflineActor(previousOfflineActor);}
    accountResetStatus=emailSession.financeResetEnabled?await readAccountResetStatus(activeUserId):null;
-   await reconcileLocalAccountReset(activeUserId,accountResetStatus);
-   await selectStateScope(activeUserId);
-   accountSyncLink=await readAccountSyncLink(activeUserId);
+   if(accountOnlyMode){revokeStateScope();await inspectLegacyTransition();}
+   else{await reconcileLocalAccountReset(activeUserId,accountResetStatus);await selectStateScope(activeUserId);accountSyncLink=await readAccountSyncLink(activeUserId);}
    try{
     authBroadcast=new BroadcastChannel('fh-auth-session-v2');
     authBroadcast.onmessage=event=>{
@@ -1781,7 +1846,7 @@ async function init(){
     if(oauthSessionChanged)authBroadcast.postMessage({type:'session-changed'});
    }catch{}
   }
-  state=await readState();
+  state=accountOnlyMode?emptyState():await readState();
   ui.overviewSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
   render();
   if(!guestMode&&activeUserId){
@@ -1792,7 +1857,7 @@ async function init(){
     else if(notice==='snapshot-unverified')toast('Сервер подтвердил сброс, но новый снимок ещё не проверен','error');
    }catch{}
   }
-  $('#save-indicator').textContent=ui.overviewSource==='server'?'Серверный раздел':'Локальная база готова';
+  $('#save-indicator').textContent=accountOnlyMode?'Бюджет аккаунта':ui.overviewSource==='server'?'Серверный раздел':'Локальная база готова';
  }catch(e){onErrorNoStorage(e);return;}
  if(ui.view==='settings')renderStorageStatus();
 }

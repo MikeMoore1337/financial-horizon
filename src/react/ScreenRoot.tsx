@@ -43,6 +43,7 @@ export function createOfflineSyncRoot(
   allowOfflineGoals = false,
   allowOfflineCashflow = false,
   allowOfflineAnalytics = false,
+  accountOnly = false,
 ) {
   const root = createRoot(host);
   const render = (
@@ -66,6 +67,7 @@ export function createOfflineSyncRoot(
             analyticsMode={analyticsMode}
             plannerMode={plannerMode}
             linkedAccount={linkedAccount}
+            accountOnly={accountOnly}
             archivedPreferences={archivedPreferences}
             allowOfflineAnalytics={allowOfflineAnalytics}
             allowOfflineCashflow={allowOfflineCashflow}
