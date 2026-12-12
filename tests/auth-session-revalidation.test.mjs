@@ -19,7 +19,7 @@ const handler=source.slice(linkStart,linkEnd)+'\n'+source.slice(revokeStart,revo
 function setup(refresh){
  const events=[],user='a'.repeat(32);
  const session={busy:false,userId:user,email:'qa@example.invalid',refresh};
- const ctx={accountOnlyMode:false,accountOnlyAbort:new AbortController(),legacyTransition:null,guestMode:false,activeUserId:user,sessionValidation:null,emailSession:session,
+ const ctx={accountOnlyMode:false,accountOnlyAbort:new AbortController(),legacyTransition:null,transitionPreferences:null,guestMode:false,activeUserId:user,sessionValidation:null,emailSession:session,
   financeAccountsEnabled:true,accountResetInProgress:false,accountResetStatus:null,accountSyncLink:null,ui:{view:'overview'},
   readAccountSyncLink:async()=>null,
   readAccountResetStatus:async()=>{throw Error('Unexpected reset status request');},

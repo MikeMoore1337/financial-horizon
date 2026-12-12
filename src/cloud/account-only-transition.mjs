@@ -210,6 +210,7 @@ export async function retireAccountOnlyData(actor,status,prepared,explicitConsen
      if(rows.values[0]!==undefined||rows.values[1]!==undefined||rows.values[2]!==undefined||rows.values[4]===actor){
       store.delete(key);
       store.delete('online-payment-pending-v1:'+actor);
+      if(status.generation>0)store.put({generation:status.generation,profileId:status.profileId,complete:true},'account-reset-generation-v1:'+actor);
       store.put({format:RETIRED,actor,profileId:status.profileId,generation:status.generation},FENCE+key);
      }
      if(rows.values[4]===actor){

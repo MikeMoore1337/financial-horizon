@@ -271,6 +271,7 @@ export function PlannerRecords(props: Props) {
                     data={data}
                     writable={writable && !busy && !editor}
                     archivedSources={props.archivedPaymentSources}
+                    accountOnly={props.accountOnly}
                     onCommand={onCommand}
                   />
                 )}

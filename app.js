@@ -56,13 +56,25 @@ const emailSession=createEmailSession();
 let guestMode=false,activeUserId=null,authBroadcast=null,sessionValidation=null,lastDialogActivator=null;
 let accountResetStatus=null,accountResetInProgress=false,accountSyncLink=null,accountLinkBusy=false;
 let cloudImportSourceKind='account';
-let legacyTransition=null,legacyInspectionFailed=false,accountOnlyAbort=new AbortController(),directImportSource=false;
+let legacyTransition=null,legacyInspectionFailed=false,accountOnlyAbort=new AbortController(),directImportSource=false,transitionPreferences=null;
 const usingAccountBudget=()=>accountOnlyMode||Boolean(accountSyncLink);
 const hasLegacyTransition=()=>Boolean(legacyTransition&&(legacyTransition.legacy||legacyTransition.pendingPayment||legacyTransition.encrypted||legacyTransition.staging));
 async function inspectLegacyTransition(){
  if(!accountOnlyMode||!activeUserId||!accountResetStatus)return;
  try{legacyTransition=await inspectAccountOnlyLegacy(activeUserId,accountResetStatus,accountOnlyAbort.signal);legacyInspectionFailed=false;}
  catch{legacyInspectionFailed=true;}
+}
+async function reviewLegacyPreferences(){
+ if(!accountOnlyMode||!canTransferLocalFinance()||busy||cloudImportBusy||backgroundSyncRoot?.hasPending?.())return;
+ const actor=activeUserId,signal=accountOnlyAbort.signal;
+ if(!await refreshEmailSession()||actor!==activeUserId||signal.aborted)throw Error('Аккаунт изменился');
+ const status=accountResetStatus,source=await readAccountOnlySource(actor,status,signal);
+ if(actor!==activeUserId||signal.aborted||accountResetStatus?.profileId!==status.profileId||accountResetStatus?.generation!==status.generation)throw Error('Аккаунт изменился');
+ const local=source.snapshot;
+ transitionPreferences={actor,profileId:status.profileId,categories:[...local.categories],
+  paymentReminders:local.settings?.paymentReminders,paymentSources:local.entries.filter(entry=>entry.paymentMethods?.length)
+   .map(entry=>({id:entry.id,title:entry.title,date:entry.date,methods:structuredClone(entry.paymentMethods)}))};
+ navigation('obligations');
 }
 async function retireLegacyTransition(){
  if(!accountOnlyMode||!canLinkAccount()||busy||cloudImportBusy||!hasLegacyTransition())return;
@@ -76,6 +88,7 @@ async function retireLegacyTransition(){
    'Останется только бюджет аккаунта. Будут удалены прежние локальные записи этого аккаунта, старые зашифрованные данные и неотправленные операции на этом устройстве. Серверный бюджет не изменится. Перед удалением проверьте, что все нужные данные уже в аккаунте. Это действие необратимо.', 'УДАЛИТЬ'))return;
   if(!await refreshEmailSession()||actor!==activeUserId||signal.aborted||accountResetStatus.profileId!==status.profileId||accountResetStatus.generation!==status.generation||accountResetStatus.revision!==status.revision)throw Error('Данные аккаунта изменились. Проверьте их ещё раз.');
   legacyTransition=await retireAccountOnlyData(actor,status,prepared,true,signal);
+  transitionPreferences=null;
   forgetOfflineActor(actor);
   try{authBroadcast?.postMessage({type:'session-changed'});}catch{}
   render();toast('Прежние данные устройства удалены. Бюджет аккаунта сохранён.');
@@ -143,7 +156,7 @@ async function connectAccountSync(){
  }finally{controller.abort();gateway.invalidate();accountLinkBusy=false;}
 }
 function revokeDisplayedLedger(){
- accountOnlyAbort.abort();legacyTransition=null;
+ accountOnlyAbort.abort();legacyTransition=null;transitionPreferences=null;
  accountSyncLink=null;
  revokeStateScope(); // invalidate pending IDB reads/writes before clearing the UI
  state=null;
@@ -205,7 +218,7 @@ function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false,a
   },false,false,false,false,accountOnlyMode);
  }
  // Only the verified, unchanged archive of this profile can supply a draft.
- const archivedPreferences=!accountOnlyMode&&linkedAccountReady()&&state?.revision===accountSyncLink.sourceRevision
+ const archivedPreferences=accountOnlyMode?transitionPreferences:linkedAccountReady()&&state?.revision===accountSyncLink.sourceRevision
   ?{actor:activeUserId,profileId:accountSyncLink.profileId,categories:[...state.categories],
     paymentReminders:state.settings?.paymentReminders,
     paymentSources:state.entries.filter(entry=>entry.paymentMethods?.length)
@@ -854,6 +867,7 @@ async function handleAction(button){
  if(type==='retire-account-local'){await retireLegacyTransition();return;}
  if(type==='inspect-account-local'){await inspectLegacyTransition();render();return;}
  if(type==='direct-account-import'){await startDirectAccountImport();return;}
+ if(type==='review-account-local-preferences'){await reviewLegacyPreferences();return;}
  if(accountOnlyMode&&!['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans','open-server-payments','select-day','prev-month','next-month','filter','theme','install','cancel-cloud-import','prepare-cloud-merge','confirm-cloud-import'].includes(type))return;
  if(type==='connect-account-sync'){await connectAccountSync();return;}
  if(type==='link-after-cloud-import'){$('#cloud-import-dialog').close();await connectAccountSync();return;}
@@ -1599,6 +1613,12 @@ async function confirmCloudImport(){
     'Локальная бухгалтерия не удалена. Пока синхронизация не включена, не ведите параллельные изменения на разных устройствах.')+
    (changedDuringTransfer?' Локальные данные изменились во время переноса: требуется новое сравнение.':'');
   if(prepared.preview.directAccountSource){
+   if(!changedDuringTransfer){
+    const next=document.createElement('button');
+    next.type='button';next.className='button-primary';next.textContent='Проверить настройки и способы оплаты';
+    next.addEventListener('click',()=>{$('#cloud-import-dialog').close();void reviewLegacyPreferences().catch(fail);});
+    $('#cloud-import-comparison').append(next);
+   }
    window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
   }else if(canLinkAccount()&&!changedDuringTransfer&&!prepared.guestSource){
    const next=document.createElement('button');

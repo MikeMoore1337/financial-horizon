@@ -2868,7 +2868,7 @@ export function OfflineSyncAccounts({
               entities={state.cloud.entities}
               currentDate={localCalendarDate(new Date())}
               archivedPreferences={
-                !accountOnly && linkedAccount && !offlineOnly ? archivedPreferences : undefined
+                linkedAccount && !offlineOnly ? archivedPreferences : undefined
               }
               accountOnly={accountOnly}
               writable={
@@ -2889,7 +2889,6 @@ export function OfflineSyncAccounts({
               currentDate={localCalendarDate(new Date())}
               accountOnly={accountOnly}
               archivedPaymentSources={
-                !accountOnly &&
                 linkedAccount &&
                 !offlineOnly &&
                 archivedPreferences?.actor === actor &&
