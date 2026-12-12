@@ -189,7 +189,10 @@ export function Settings({
                     </button>
                   )}
                   {legacyTransition?.canTransfer && showFinanceImport && (
-                    <button className="button-secondary" data-action="review-account-local-preferences">
+                    <button
+                      className="button-secondary"
+                      data-action="review-account-local-preferences"
+                    >
                       Проверить прежние настройки и способы оплаты
                     </button>
                   )}

@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import {ORIGIN,observe,view,loginViaUi} from './helpers.mjs';
+import {ORIGIN,observe,view,loginViaUi,scopedState} from './helpers.mjs';
 
 const enabled=process.env.FH_E2E_REAL_FINANCE==='yes'&&process.env.FH_E2E_ACCOUNT_ONLY==='yes';
 const databases=['financial-horizon-browser-v1','financial-horizon-encrypted-atomic-candidate-v1','financial-horizon-protected-staging-v1'];
@@ -88,4 +88,69 @@ test('#240 account-only login, direct writes and reload across two devices',asyn
   secondWatch.assertClean();
  }finally{await other.close();}
  watch.assertClean();
+});
+
+test('#240 one-time owner transfer retains source until explicit removal',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(150000);
+ const session=await context.request.post('/__e2e__/personal-session');
+ expect(session.status()).toBe(200);
+ const actor=(await session.json()).user;
+ const otherKey='account-state-v2:'+'f'.repeat(32);
+ const key='account-state-v2:'+actor.id;
+ const title='Synthetic previous device '+randomUUID();
+ await page.goto('/');
+ await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
+ await expect(page.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30000});
+ const before=await ledger(context);
+ // Synthetic version-two local storage, exactly the previous application's
+ // scoped format. No browser route mocking or test-only backend import grant.
+ const original={version:2,revision:1,entries:[{id:randomUUID(),title,kind:'expense',
+  amountCents:4275,date:'2026-11-15',recurrence:'monthly',category:'Жильё'}],
+  loans:[],settlements:[],loanPayments:[],categories:['Жильё'],audit:[],settings:{currency:'RUB'}};
+ const unrelated={...original,entries:[],revision:3};
+ await page.evaluate(async({key,otherKey,original,unrelated})=>{
+  const db=await new Promise((resolve,reject)=>{
+   const request=indexedDB.open('financial-horizon-browser-v1',1);
+   request.onupgradeneeded=()=>request.result.createObjectStore('finance');
+   request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+  });
+  try{await new Promise((resolve,reject)=>{
+   const tx=db.transaction('finance','readwrite');
+   tx.objectStore('finance').put(original,key);
+   tx.objectStore('finance').put(unrelated,otherKey);
+   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+  });}finally{db.close();}
+ },{key,otherKey,original,unrelated});
+ await page.reload();
+ await view(page,'settings');
+ await expect(page.getByRole('heading',{name:'Прежние данные устройства'})).toBeVisible();
+ await page.locator('[data-action="direct-account-import"]').click();
+ await page.locator('#confirm-yes').click();
+ await expect(page.locator('#cloud-import-heading')).toHaveText('Проверка профилей');
+ await page.locator('#cloud-import-comparison summary').first().click();
+ await page.locator('#cloud-import-comparison select[data-source-id="'+original.entries[0].id+'"]').selectOption('add');
+ await page.locator('[data-action="prepare-cloud-merge"]').click();
+ await expect(page.locator('#cloud-import-heading')).toHaveText('Проверьте план переноса');
+ expect((await ledger(context)).revision).toBe(before.revision);
+ expect(await scopedState(page,key)).toEqual(original);
+ await page.locator('#cloud-import-final-consent').check();
+ await page.locator('[data-action="confirm-cloud-import"]').click();
+ await expect(page.locator('#cloud-import-summary')).toContainText('Добавлено 1, сопоставлено 0',{timeout:30000});
+ const after=await ledger(context);
+ expect(after.revision).toBe(before.revision+1);
+ expect(after.entities.filter(x=>x.kind==='obligation'&&x.data.title===title)).toHaveLength(1);
+ expect(await scopedState(page,key)).toEqual(original);
+ await page.locator('[data-action="cancel-cloud-import"]').click();
+ await page.locator('[data-action="retire-account-local"]').click();
+ await page.locator('#confirmation-phrase').fill('УДАЛИТЬ');
+ await page.locator('#confirm-yes').click();
+ await expect(page.getByRole('heading',{name:'Прежние данные устройства'})).toHaveCount(0,{timeout:30000});
+ expect(await scopedState(page,key)).toBeNull();
+ expect(await scopedState(page,otherKey)).toEqual(unrelated);
+ expect((await ledger(context)).revision).toBe(after.revision);
+ await page.reload();
+ await view(page,'obligations');
+ await expect((await records(page)).getByText(title,{exact:true})).toBeVisible();
+ expect(await scopedState(page,key)).toBeNull();
 });

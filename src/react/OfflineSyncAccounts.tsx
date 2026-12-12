@@ -2867,9 +2867,7 @@ export function OfflineSyncAccounts({
               revision={state.cloud.revision}
               entities={state.cloud.entities}
               currentDate={localCalendarDate(new Date())}
-              archivedPreferences={
-                linkedAccount && !offlineOnly ? archivedPreferences : undefined
-              }
+              archivedPreferences={linkedAccount && !offlineOnly ? archivedPreferences : undefined}
               accountOnly={accountOnly}
               writable={
                 !busy &&
