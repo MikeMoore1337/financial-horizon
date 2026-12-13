@@ -232,3 +232,48 @@ test('#240 reconcile one pre-existing encrypted queued operation explicitly',asy
  await expect((await records(onlinePage)).getByText(title,{exact:true})).toBeVisible();
  await onlinePage.close();
 });
+
+
+test('#242 a second authenticated account gets its own online budget without owner credential',async({page,context,browser})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(150000);
+ const ownerSession=await context.request.post('/__e2e__/personal-session');
+ expect(ownerSession.status()).toBe(200);
+ const owner=(await ownerSession.json()).user;
+ await page.goto('/');
+ await expect(page.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30000});
+ const ownerState=await ledger(context);
+ const other=await browser.newContext({baseURL:ORIGIN});
+ try{
+  const secondSession=await other.request.post('/__e2e__/personal-session?new_account=true');
+  expect(secondSession.status()).toBe(200);
+  const actor=(await secondSession.json()).user;
+  expect(actor.id).not.toBe(owner.id);
+  const me=await other.request.get('/api/auth/email/me');
+  expect((await me.json()).finance_planner_link_v1).toBe(true);
+  const second=await other.newPage();
+  await second.goto('/');
+  await expect(second.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30000});
+  const before=await ledger(other);
+  expect(before.profile_id).not.toBe(ownerState.profile_id);
+  expect(before.entities).toEqual([]);
+  expect((await other.request.get('/api/finance/v1/state',{headers:{'X-FH-Expected-Profile':ownerState.profile_id}})).status()).toBe(403);
+  expect((await other.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN,'X-FH-Expected-Actor':owner.id},data:{}})).status()).toBe(403);
+  await view(second,'obligations');
+  const planner=await records(second);
+  const title='Synthetic isolated account '+randomUUID();
+  await planner.getByRole('button',{name:'Новое обязательство'}).click();
+  const form=planner.getByRole('form',{name:'Редактор планировщика'});
+  await form.locator('[name=title]').fill(title);
+  await form.locator('[name=amount]').fill('100');
+  await form.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await expect(second.getByText('Операция подтверждена сервером.',{exact:true})).toBeVisible({timeout:30000});
+  const after=await ledger(other);
+  expect(after.entities.some(x=>x.kind==='obligation'&&x.data.title===title)).toBe(true);
+  expect((await ledger(context)).entities).toEqual(ownerState.entities);
+  await second.reload();
+  await view(second,'obligations');
+  await expect((await records(second)).getByText(title,{exact:true})).toBeVisible();
+  await assertNoFinancialDatabase(second);
+ }finally{await other.close();}
+});
