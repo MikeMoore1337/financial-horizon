@@ -501,11 +501,17 @@ def test_owner_import_requires_explicit_private_rollout_and_pinned_session(env, 
         own_manifest.update(schema_version=2, external_encrypted_backup_checked=False,
                             source_retained_until_verified=True)
         own_manifest["rows"][0]["decision"] = "add"
+        # Schema v2 is an atomic merge, never a separately staged manifest.
         assert write(second, "manifest", other_before, {"manifest": own_manifest},
-                     **other_headers).status_code == 202
+                     **other_headers).status_code == 422
+        foreign_manifest = {**own_manifest, "source_scope": "account:" + owner}
         assert write(second, "commit", other_before,
-                     {"manifest": own_manifest, "source_canonical_json": own_raw},
-                     **other_headers).status_code == 201
+                     {"manifest": foreign_manifest, "source_canonical_json": own_raw},
+                     **other_headers).status_code == 403
+        committed_other = write(second, "commit", other_before,
+                                {"manifest": own_manifest, "source_canonical_json": own_raw},
+                                **other_headers)
+        assert committed_other.status_code == 201, committed_other.text
         assert len(second.get("/api/finance/v1/state").json()["entities"]) == 1
         assert first.get("/api/finance/v1/state").json()["entities"] == []
     closed_app = create_app(**options)
