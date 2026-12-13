@@ -57,13 +57,16 @@ def validate_planner_payload(command):
         fields.add("imported_schedule")
     elif operation == "payment_methods":
         fields.add("payment_methods")
-    _shape(p, fields, fields)
+    _shape(p, fields | ({"note"} if operation in ("create", "update") else set()), fields)
     _uuid(p["id"])
     versions = command["expected_entity_revisions"]
     if set(versions) != (set() if operation == "create" else {p["id"]}):
         raise _reject("Не указана исходная ревизия записи")
     if operation in ("create", "update"):
         _title(p["title"])
+        note = p.get("note")
+        if note is not None and (not isinstance(note, str) or len(note) > 2000 or "\x00" in note):
+            raise _reject("Некорректное примечание")
         if kind == "obligation":
             if p["direction"] not in ("income", "expense") or p["recurrence_unit"] not in ("none", "month", "year"):
                 raise _reject()
@@ -116,13 +119,13 @@ def _entity(session, profile, ident, kind):
     if kind == "obligation":
         query = text("""
             SELECT title,direction,amount_minor,starts_on,timezone,recurrence_unit,
-                   recurrence_every,category,deleted_at,payment_methods,entity_revision
+                   recurrence_every,category,deleted_at,payment_methods,note,entity_revision
             FROM obligations WHERE profile_id=:p AND id=:id FOR UPDATE
         """)
     else:
         query = text("""
             SELECT title,opening_minor,payment_minor,apr_basis_points,term_months,due_day,
-                   as_of_date,calculation_version,imported_schedule,deleted_at,entity_revision
+                   as_of_date,calculation_version,imported_schedule,deleted_at,note,entity_revision
             FROM loans WHERE profile_id=:p AND id=:id FOR UPDATE
         """)
     row = session.execute(query, {"p": profile, "id": ident}).mappings().one_or_none()
@@ -131,7 +134,7 @@ def _entity(session, profile, ident, kind):
     # Use the same representation as /state, including database timestamps.
     from .snapshot import _as_json
     data = {key: _as_json(value) for key, value in row.items()
-            if key != "entity_revision" and (key != "payment_methods" or value is not None)}
+            if key != "entity_revision" and (key not in ("payment_methods", "note") or value is not None)}
     return {"id": str(ident), "kind": kind, "entity_revision": int(row["entity_revision"]),
             "data": data}
 
@@ -149,27 +152,30 @@ def apply_planner_candidate(session, scope, command, versions):
     if "title" in values:
         values["title"] = _title(values["title"])
     if operation == "create":
+        values["note"] = payload.get("note") or None
         # Reuse the global entity-ID uniqueness check under the profile lock.
         from .goal_service import _new_id
         _new_id(session, p, target)
         if kind == "obligation":
             session.execute(text("""
                 INSERT INTO obligations (profile_id,id,title,direction,amount_minor,starts_on,
-                    timezone,recurrence_unit,recurrence_every,category)
+                    timezone,recurrence_unit,recurrence_every,category,note)
                 VALUES (:p,:id,:title,:direction,:amount_minor,:starts_on,
-                    :timezone,:recurrence_unit,:recurrence_every,:category)
+                    :timezone,:recurrence_unit,:recurrence_every,:category,:note)
             """), values)
         else:
             session.execute(text("""
                 INSERT INTO loans (profile_id,id,title,opening_minor,payment_minor,apr_basis_points,
-                    term_months,due_day,as_of_date)
+                    term_months,due_day,as_of_date,note)
                 VALUES (:p,:id,:title,:opening_minor,:payment_minor,:apr_basis_points,
-                    :term_months,:due_day,:as_of_date)
+                    :term_months,:due_day,:as_of_date,:note)
             """), values)
     else:
         prior = _entity(session, p, target, kind)
         _require_revision(versions, target, prior["entity_revision"])
         old = prior["data"]
+        if operation == "update":
+            values["note"] = (payload.get("note") or None) if "note" in payload else old.get("note")
         if (old["deleted_at"] is not None) != (operation == "restore"):
             raise _conflict("Запись уже находится в другом состоянии")
         if kind == "obligation":
@@ -197,7 +203,7 @@ def apply_planner_candidate(session, scope, command, versions):
                 session.execute(text("""
                     UPDATE obligations SET title=:title,direction=:direction,amount_minor=:amount_minor,
                         starts_on=:starts_on,timezone=:timezone,recurrence_unit=:recurrence_unit,
-                        recurrence_every=:recurrence_every,category=:category,
+                        recurrence_every=:recurrence_every,category=:category,note=:note,
                         entity_revision=entity_revision+1,updated_at=now()
                     WHERE profile_id=:p AND id=:id
                 """), values)
@@ -223,7 +229,7 @@ def apply_planner_candidate(session, scope, command, versions):
                 session.execute(text("""
                     UPDATE loans SET title=:title,opening_minor=:opening_minor,payment_minor=:payment_minor,
                         apr_basis_points=:apr_basis_points,term_months=:term_months,due_day=:due_day,
-                        as_of_date=:as_of_date,entity_revision=entity_revision+1,updated_at=now()
+                        as_of_date=:as_of_date,note=:note,entity_revision=entity_revision+1,updated_at=now()
                     WHERE profile_id=:p AND id=:id
                 """), values)
             elif operation == "schedule":

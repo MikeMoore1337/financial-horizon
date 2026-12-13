@@ -26,12 +26,12 @@ _MAX_PER_ENTITY = 5_000
 _ENTITY_FIELDS = {
     "obligations": ("obligation", (
         "title", "direction", "amount_minor", "starts_on", "timezone",
-        "recurrence_unit", "recurrence_every", "category", "deleted_at", "payment_methods",
+        "recurrence_unit", "recurrence_every", "category", "deleted_at", "payment_methods", "note",
     )),
     "loans": ("loan", (
         "title", "opening_minor", "payment_minor", "apr_basis_points",
         "term_months", "due_day", "as_of_date", "calculation_version",
-        "imported_schedule", "deleted_at",
+        "imported_schedule", "deleted_at", "note",
     )),
     "reserves": ("reserve", (
         "title", "target_minor", "target_on", "archived_at", "allocated_minor",
@@ -63,12 +63,12 @@ _ENTITY_FIELDS = {
 _ENTITY_QUERIES = {
     "obligations": text(
         "SELECT id,entity_revision,title,direction,amount_minor,starts_on,timezone,"
-        "recurrence_unit,recurrence_every,category,deleted_at,payment_methods "
+        "recurrence_unit,recurrence_every,category,deleted_at,payment_methods,note "
         "FROM obligations WHERE profile_id=:p AND id>:after ORDER BY id LIMIT :n"
     ),
     "loans": text(
         "SELECT id,entity_revision,title,opening_minor,payment_minor,apr_basis_points,"
-        "term_months,due_day,as_of_date,calculation_version,imported_schedule,deleted_at "
+        "term_months,due_day,as_of_date,calculation_version,imported_schedule,deleted_at,note "
         "FROM loans WHERE profile_id=:p AND id>:after ORDER BY id LIMIT :n"
     ),
     "reserves": text(
@@ -258,7 +258,7 @@ def get_finance_snapshot(
                                 if k == "budget_rule" and isinstance(row[field], date)
                                 else _as_json(row[field]))
                         for field in cols
-                        if field != "payment_methods" or row[field] is not None
+                        if field not in ("payment_methods", "note") or row[field] is not None
                     },
                 })
                 if full_page:
