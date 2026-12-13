@@ -430,7 +430,8 @@ def test_http_import_keeps_preexisting_unused_zero_account_and_rejects_silent_me
         assert session.execute(text("SELECT count(*) FROM ledger_postings")).scalar_one() == 0
 
 
-def test_owner_import_requires_explicit_private_rollout_and_pinned_session(env):
+@pytest.mark.parametrize("online_accounts", [False, True])
+def test_owner_import_requires_explicit_private_rollout_and_pinned_session(env, online_accounts):
     owner, token = env["first"]
     other, other_token = env["new_user"]()
     config = Settings(True, ORIGIN, env["store"].path, "r" * 48,
@@ -438,7 +439,8 @@ def test_owner_import_requires_explicit_private_rollout_and_pinned_session(env):
                       "synthetic-user", "synthetic-password", "noreply@example.invalid", True)
     options = dict(config=config, store=env["store"], finance_engine=env["engine"],
                    finance_profile_namespace=NAMESPACE, enable_account_v2_candidate=True,
-                   enable_account_reset_candidate=True, finance_sync_allowed_actor=owner)
+                   enable_account_reset_candidate=True, finance_sync_allowed_actor=owner,
+                   finance_account_online_enabled=online_accounts)
     app = create_app(**options, enable_owner_import_candidate=True)
 
     def signed_in(actor, session_token):
@@ -453,7 +455,7 @@ def test_owner_import_requires_explicit_private_rollout_and_pinned_session(env):
     second, other_profile = signed_in(other, other_token)
     assert first.get("/api/auth/email/me").json()["finance_owner_import_v1"] is True
     assert "finance_legacy_import_v1" not in first.get("/api/auth/email/me").json()
-    assert "finance_owner_import_v1" not in second.get("/api/auth/email/me").json()
+    assert second.get("/api/auth/email/me").json().get("finance_owner_import_v1", False) is online_accounts
     path = "/api/finance/v1/import/bank/rows"
     headers = {"X-FH-Expected-Actor": owner, "X-FH-Expected-Profile": profile}
     assert TestClient(app, base_url=ORIGIN).get(path, headers=headers).status_code == 401
@@ -461,7 +463,7 @@ def test_owner_import_requires_explicit_private_rollout_and_pinned_session(env):
     assert first.get(path, headers={**headers, "X-FH-Expected-Profile": other_profile}).status_code == 403
     assert first.get(path, headers={**headers, "X-FH-Expected-Actor": other}).status_code == 403
     other_headers = {"X-FH-Expected-Actor": other, "X-FH-Expected-Profile": other_profile}
-    assert second.get(path, headers=other_headers).status_code == 403
+    assert second.get(path, headers=other_headers).status_code == (200 if online_accounts else 403)
     assert first.get(path, headers=headers).status_code == 200
     before = first.get("/api/finance/v1/state")
     other_before = second.get("/api/finance/v1/state")
@@ -494,6 +496,18 @@ def test_owner_import_requires_explicit_private_rollout_and_pinned_session(env):
                  **headers).status_code == 403
     empty = first.get("/api/finance/v1/state")
     assert empty.status_code == 200 and empty.json()["entities"] == []
+    if online_accounts:
+        own_manifest, own_raw = bundle(other)
+        own_manifest.update(schema_version=2, external_encrypted_backup_checked=False,
+                            source_retained_until_verified=True)
+        own_manifest["rows"][0]["decision"] = "add"
+        assert write(second, "manifest", other_before, {"manifest": own_manifest},
+                     **other_headers).status_code == 202
+        assert write(second, "commit", other_before,
+                     {"manifest": own_manifest, "source_canonical_json": own_raw},
+                     **other_headers).status_code == 201
+        assert len(second.get("/api/finance/v1/state").json()["entities"]) == 1
+        assert first.get("/api/finance/v1/state").json()["entities"] == []
     closed_app = create_app(**options)
     closed = TestClient(closed_app, base_url=ORIGIN, raise_server_exceptions=False)
     closed.cookies.set(COOKIE, token, domain="127.0.0.1", path="/api/auth")
