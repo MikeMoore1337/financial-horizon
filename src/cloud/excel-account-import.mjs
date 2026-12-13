@@ -52,7 +52,8 @@ export function previewAccountExcelChanges(parsed,entities){
         throw Error('Не удалось сверить существующее обязательство');
       if(d.recurrence_every!==1)continue;
       current.entries.push({id:entity.id,title:d.title,kind:d.direction,amountCents:d.amount_minor,
-        date:d.recurrence_unit==='month'?recurringDate(d.starts_on,parsed.asOfDate):d.starts_on,
+        date:d.recurrence_unit==='month'&&d.starts_on.slice(0,7)<=parsed.asOfDate.slice(0,7)
+          ?recurringDate(d.starts_on,parsed.asOfDate):d.starts_on,
         recurrence:RECURRENCE[d.recurrence_unit],category:d.category});
       if(typeof d.category==='string'&&!current.categories.includes(d.category))current.categories.push(d.category);
     }else if(entity.kind==='loan'){
