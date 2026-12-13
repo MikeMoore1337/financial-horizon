@@ -1,5 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {resolve} from 'node:path';
 import {ORIGIN,observe,view,loginViaUi,scopedState} from './helpers.mjs';
 
 const enabled=process.env.FH_E2E_REAL_FINANCE==='yes'&&process.env.FH_E2E_ACCOUNT_ONLY==='yes';
@@ -276,4 +278,80 @@ test('#242 a second authenticated account gets its own online budget without own
   await expect((await records(second)).getByText(title,{exact:true})).toBeVisible();
   await assertNoFinancialDatabase(second);
  }finally{await other.close();}
+});
+
+
+test('#244 XLSX import directly into the account, append and repeat without local storage',async({page,context,browser},testInfo)=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(150000);
+ const watch=await observe(context,page);
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ const actor=(await session.json()).user;
+ const py=process.env.FH_E2E_PYTHON||(process.platform==='win32'?'py':'python3');
+ const prefix=process.platform==='win32'&&!process.env.FH_E2E_PYTHON?['-3']:[];
+ const file=testInfo.outputPath('account-budget.xlsx'),extra=testInfo.outputPath('account-budget-extra.xlsx');
+ for(const [path,args] of [[file,[]],[extra,['--extra']]])
+  execFileSync(py,[...prefix,resolve('tests/e2e/make_xlsx.py'),path,'--with-loan',...args]);
+ await page.goto('/');
+ await expect(page.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30000});
+ const before=await ledger(context);
+ expect(before.entities).toEqual([]);
+ const preview=async filename=>{
+  await view(page,'settings');
+  await expect(page.locator('[data-settings-card="import"]')).toBeVisible();
+  await page.locator('[data-action="excel-import"]').click();
+  await page.locator('#excel-file').setInputFiles(filename);
+  await expect(page.locator('#excel-import-dialog')).toBeVisible({timeout:30000});
+  await expect(page.locator('#excel-import-dialog .eyebrow')).toHaveText('Бюджет аккаунта');
+ };
+ const cancel=()=>page.locator('#excel-import-dialog [data-action="cancel-excel-import"]').last().click();
+ await preview(file);
+ await expect(page.locator('#excel-import-summary')).toContainText('4 доходов и расходов, 1 кредитов');
+ expect((await ledger(context)).revision).toBe(before.revision);
+ await cancel();
+ expect((await ledger(context)).entities).toEqual([]);
+ await preview(file);
+ await page.locator('#excel-import-confirm').click();
+ await expect(page.locator('#excel-import-dialog')).not.toBeVisible({timeout:30000});
+ await expect(page.locator('#toast')).toHaveText('Данные из Excel сохранены в аккаунте');
+ const first=await ledger(context);
+ expect(first.revision).toBe(before.revision+1);
+ expect(first.entities.filter(e=>e.kind==='obligation').map(e=>e.data.title).sort())
+  .toEqual(['Аванс','Зарплата','Интернет E2E','Продукты E2E'].sort());
+ const loans=first.entities.filter(e=>e.kind==='loan');
+ expect(loans).toHaveLength(1);
+ expect(loans[0].data).toMatchObject({title:'Банк E2E - Кредит',opening_minor:10000000,
+  payment_minor:500000,apr_basis_points:1200});
+ expect(first.entities).toHaveLength(5);
+ await assertNoFinancialDatabase(page);
+ await preview(file);
+ await expect(page.locator('#excel-import-summary')).toContainText('Пропущено повторов: 5');
+ await expect(page.locator('#excel-import-confirm')).toBeDisabled();
+ await cancel();
+ expect((await ledger(context)).revision).toBe(first.revision);
+ await preview(extra);
+ await expect(page.locator('#excel-import-summary')).toContainText('1 доходов и расходов, 0 кредитов');
+ await page.locator('#excel-import-confirm').click();
+ await expect(page.locator('#excel-import-dialog')).not.toBeVisible({timeout:30000});
+ await expect(page.locator('#toast')).toHaveText('Данные из Excel сохранены в аккаунте');
+ const final=await ledger(context);
+ expect(final.revision).toBe(first.revision+1);
+ expect(final.entities).toHaveLength(6);
+ for(const entity of first.entities)expect(final.entities.find(e=>e.id===entity.id)).toEqual(entity);
+ expect(final.entities.find(e=>e.data.title==='Транспорт E2E')?.data.amount_minor).toBe(90000);
+ expect(final.entities.some(e=>['transaction','settlement','loan_payment'].includes(e.kind))).toBe(false);
+ const other=await browser.newContext({baseURL:ORIGIN});
+ try{
+  const second=await other.newPage();
+  const secondWatch=await observe(other,second);
+  await loginViaUi(second,actor.email);
+  await view(second,'obligations');
+  await expect((await records(second)).getByText('Транспорт E2E',{exact:true})).toBeVisible();
+  expect((await ledger(other)).entities).toEqual(final.entities);
+  await assertNoFinancialDatabase(second);
+  secondWatch.assertClean();
+ }finally{await other.close();}
+ await assertNoFinancialDatabase(page);
+ watch.assertClean();
 });

@@ -5,7 +5,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 from xml.sax.saxutils import escape
 
-def worksheet():
+def worksheet(with_loan=False, extra=False):
  cells={
   "A1":"Кредитная нагрузка",
   "I1":"Зарплата, 15 число","J2":82000,
@@ -13,6 +13,12 @@ def worksheet():
   "I15":"Аванс, 30 число","J16":83000,
   "I17":"Продукты E2E","J17":1500,"K17":"18 число",
  }
+ if with_loan:
+  cells.update({"A3":"Банк E2E","B3":"Кредит","D3":5000,"E3":12,
+                "F3":"2028-12-15","G3":100000,
+                "I4":"Платёж Банк E2E","J4":5000,"K4":"20 число"})
+ if extra:
+  cells.update({"I5":"Транспорт E2E","J5":900,"K5":"24 число"})
  rows=[]
  for n in sorted({int(''.join(c for c in k if c.isdigit())) for k in cells}):
   xs=[]
@@ -27,13 +33,13 @@ def worksheet():
   '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
   '<sheetData>'+"".join(rows)+'</sheetData></worksheet>')
 
-def build(path:Path):
+def build(path:Path, with_loan=False, extra=False):
  path.parent.mkdir(parents=True,exist_ok=True)
  with ZipFile(path,'w',ZIP_DEFLATED,compresslevel=6) as z:
   z.writestr("[Content_Types].xml",'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>')
   z.writestr("xl/workbook.xml",'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Расходы" sheetId="1" r:id="rId1"/></sheets></workbook>')
   z.writestr("xl/_rels/workbook.xml.rels",'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
-  z.writestr("xl/worksheets/sheet1.xml",worksheet())
+  z.writestr("xl/worksheets/sheet1.xml",worksheet(with_loan, extra))
 
 if __name__=="__main__":
- build(Path(sys.argv[1]))
+ build(Path(sys.argv[1]), "--with-loan" in sys.argv[2:], "--extra" in sys.argv[2:])
