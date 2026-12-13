@@ -1136,6 +1136,7 @@ async function previewExcelImport(file,review=null){
      accountResetStatus?.profileId!==status.profileId||accountResetStatus?.generation!==generation)
    throw Error('Аккаунт или раздел изменился. Выберите файл ещё раз.');
  }
+ if(review&&!$('#excel-import-dialog').open)throw Error('Предпросмотр Excel отменён');
  const diff=account?account.diff:previewImportChanges(parsed,state);
  let reservePreviews=[];
  let reserveHintWarning=null;
