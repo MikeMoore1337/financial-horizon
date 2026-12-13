@@ -18,7 +18,7 @@ def worksheet(with_loan=False, extra=False):
                 "F3":"2028-12-15","G3":100000,
                 "I4":"Платёж Банк E2E","J4":5000,"K4":"20 число"})
  if extra:
-  cells.update({"I5":"Транспорт E2E","J5":900,"K5":"24 число"})
+  cells.update({"I5":"Транспорт E2E","J5":900,"K5":"24 число","L5":"Раз в 3 мес"})
  rows=[]
  for n in sorted({int(''.join(c for c in k if c.isdigit())) for k in cells}):
   xs=[]

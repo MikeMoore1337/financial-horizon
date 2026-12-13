@@ -339,7 +339,7 @@ test('#244 XLSX import directly into the account, append and repeat without loca
  expect(final.revision).toBe(first.revision+1);
  expect(final.entities).toHaveLength(6);
  for(const entity of first.entities)expect(final.entities.find(e=>e.id===entity.id)).toEqual(entity);
- expect(final.entities.find(e=>e.data.title==='Транспорт E2E')?.data.amount_minor).toBe(90000);
+ expect(final.entities.find(e=>e.data.title==='Транспорт E2E')?.data).toMatchObject({amount_minor:90000,recurrence_unit:'month',recurrence_every:3});
  expect(final.entities.some(e=>['transaction','settlement','loan_payment'].includes(e.kind))).toBe(false);
  const other=await browser.newContext({baseURL:ORIGIN});
  try{

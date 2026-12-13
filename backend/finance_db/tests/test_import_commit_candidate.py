@@ -130,6 +130,7 @@ def test_bank_history_rejected_without_changing_existing_sql(context):
 def test_real_atomic_import_preserves_all_four_types_and_original_bytes(context):
     engine, scope = context
     source = original()
+    source['entries'][1]['recurrenceEvery'] = 3
     # A real user would first save and independently re-import the encrypted
     # browser backup. This test proves SQL storage/restore, NOT a physical inbox.
     raw = canonical(source)
@@ -162,6 +163,8 @@ def test_real_atomic_import_preserves_all_four_types_and_original_bytes(context)
     assert sorted(x["kind"] for x in page.body["entities"]) == [
         "loan","loan_payment","obligation","obligation","settlement",
     ]
+    imported = next(x['data'] for x in page.body['entities'] if x['kind'] == 'obligation' and x['data']['recurrence_unit'] == 'year')
+    assert imported['recurrence_every'] == 3
     with pytest.raises(FinanceCommandError) as ex:
         get_finance_delta(engine, scope=scope, since_revision=0)
     assert ex.value.code == "snapshot_required" and ex.value.status == 410

@@ -88,3 +88,14 @@ test('future monthly server obligation must not suppress a current-period Excel 
  assert.equal(current.entries.length,1);
  assert.equal(current.duplicates,1);
 });
+
+test('interval-aware matching detects active multi-month schedules, not other frequencies or phases',()=>{
+ const parsed=sample();
+ parsed.entries[0].recurrenceEvery=3;
+ const same=previewAccountExcelChanges(parsed,[obligation('Интернет','month','2026-09-22',85000,3)]);
+ assert.equal(same.entries.length,1);
+ for(const [date,every] of [['2026-10-22',3],['2026-09-22',1],['2027-03-22',3]]){
+  const diff=previewAccountExcelChanges(parsed,[obligation('Интернет','month',date,85000,every)]);
+  assert.equal(diff.entries.length,2);
+ }
+});

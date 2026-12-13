@@ -262,10 +262,10 @@ test('planner merge confirms actual readback, all projected fields and existing 
   const goal={id:'33333333-3333-4333-8333-333333333333',kind:'goal',entity_revision:1,
     data:{account_id:account.id,saved_minor:0,event_log:[]}};
   const row={id:'synthetic-one',title:'Safe imported expense',kind:'expense',
-    amountCents:12345,date:'2026-11-01',recurrence:'once'};
+    amountCents:12345,date:'2026-11-01',recurrence:'monthly',recurrenceEvery:3};
   const added={id:'22222222-2222-4222-8222-222222222222',kind:'obligation',entity_revision:1,
     data:{title:row.title,direction:'expense',amount_minor:12345,starts_on:row.date,
-      timezone:'UTC',recurrence_unit:'none',recurrence_every:1,category:null,deleted_at:null}};
+      timezone:'UTC',recurrence_unit:'month',recurrence_every:3,category:null,deleted_at:null}};
   const addCounts={entries:1,loans:0,settlements:0,loanPayments:0};
   const linkCounts={entries:0,loans:0,settlements:0,loanPayments:0};
   const original='{"synthetic":"source-original"}';
@@ -284,7 +284,8 @@ test('planner merge confirms actual readback, all projected fields and existing 
   const testResponse=async changed=>{
     const entities=[account,
       changed==='goal'?{...goal,data:{...goal.data,saved_minor:1}}:goal,
-      changed==='amount'?{...added,data:{...added.data,amount_minor:12346}}:added];
+      changed==='amount'?{...added,data:{...added.data,amount_minor:12346}}:
+      changed==='interval'?{...added,data:{...added.data,recurrence_every:1}}:added];
     const replies=[
       reply(commit,201),
       new Response(original,{status:200,headers:{'Content-Type':'application/json'}}),
@@ -307,5 +308,6 @@ test('planner merge confirms actual readback, all projected fields and existing 
   };
   await testResponse(null);
   await testResponse('amount');
+  await testResponse('interval');
   await testResponse('goal');
 });
