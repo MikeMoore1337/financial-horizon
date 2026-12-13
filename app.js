@@ -340,7 +340,7 @@ function render(){
   if(backgroundSyncHost){backgroundSyncHost.remove();backgroundSyncHost=null;}
   if(screenRoot){screenRoot.unmount();screenRoot=null;}
   const message=document.createElement('p');message.setAttribute('role','alert');message.textContent='Бюджет аккаунта недоступен. Проверьте соединение и права доступа.';
-  const retry=document.createElement('button');retry.className='button-secondary';retry.dataset.action='reload-account';retry.textContent='Повторить';main.replaceChildren(message,retry);syncAccountControls();return;
+  const retry=document.createElement('button');retry.className='button-secondary';retry.dataset.action='reload-account';retry.textContent='Повторить';const account=document.createElement('a');account.href='./account.html';account.textContent='Управление аккаунтом';main.replaceChildren(message,retry,document.createTextNode(' '),account);syncAccountControls();return;
  }
  if(accountSyncLink&&!linkedAccountReady()){
   hideBackgroundSync();

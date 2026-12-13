@@ -247,3 +247,35 @@ def test_owner_import_mode_never_inherits_legacy_window_or_sync_credential(monke
             patch.setenv(name, value)
             with pytest.raises(ValueError):
                 _personal_finance_runtime_options()
+
+
+def test_production_online_accounts_require_existing_v2_and_reset_fences(monkeypatch):
+    module = importlib.import_module("backend.fh_email_auth.app")
+    for key, value in {
+        "FH_FINANCE_RUNTIME_MODE": "personal",
+        "FH_FINANCE_V2_RUNTIME": "on",
+        "FH_FINANCE_SYNC_CREDENTIAL": "on",
+        "FH_FINANCE_ACCOUNT_RESET_RUNTIME": "on",
+        "FH_FINANCE_OWNER_IMPORT_RUNTIME": "on",
+        "FH_FINANCE_IMPORT_RUNTIME": "off",
+        "FH_FINANCE_BUDGET_RUNTIME": "on",
+        "FH_FINANCE_GOALS_RUNTIME": "on",
+        "FH_FINANCE_PROFILE_NAMESPACE": NAMESPACE,
+        "FH_FINANCE_DATABASE_URL": FAKE_POSTGRES,
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(module, "_read_sync_actor_credential", lambda: "a" * 32)
+    options = _personal_finance_runtime_options()
+    try:
+        assert options["finance_account_online_enabled"] is True
+        assert options["finance_sync_allowed_actor"] == "a" * 32
+        assert options.get("finance_sync_test_allow_all", False) is False
+    finally:
+        options["finance_engine"].dispose()
+    for key in ("FH_FINANCE_OWNER_IMPORT_RUNTIME", "FH_FINANCE_BUDGET_RUNTIME", "FH_FINANCE_GOALS_RUNTIME", "FH_FINANCE_ACCOUNT_RESET_RUNTIME"):
+        monkeypatch.setenv(key, "off")
+    options = _personal_finance_runtime_options()
+    try:
+        assert options["finance_account_online_enabled"] is False
+    finally:
+        options["finance_engine"].dispose()

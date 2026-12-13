@@ -108,6 +108,7 @@ def mount_finance_routes(
     enable_account_reset_write: bool = True,
     sync_allowed_actor: str | None = None,
     sync_test_allow_all: bool = False,
+    account_online_enabled: bool = False,
 ) -> None:
     """Explicit application wiring only; create_app() default does not call it.
 
@@ -121,8 +122,12 @@ def mount_finance_routes(
         type(enable_import_candidate) is not bool or type(enable_owner_import_candidate) is not bool or
         type(enable_bank_import_candidate) is not bool or type(enable_budget_candidate) is not bool
         or type(enable_goal_candidate) is not bool or type(enable_account_reset_candidate) is not bool
-        or type(enable_account_reset_write) is not bool or type(sync_test_allow_all) is not bool):
+        or type(enable_account_reset_write) is not bool or type(sync_test_allow_all) is not bool
+        or type(account_online_enabled) is not bool):
         raise ValueError("Candidate route opt-in must be explicit boolean")
+    if account_online_enabled and (not enable_account_v2_candidate or
+            not enable_account_reset_candidate or sync_test_allow_all):
+        raise ValueError("Online accounts require v2 and reset fencing without test override")
     if sync_allowed_actor is not None and (not isinstance(sync_allowed_actor, str) or
             not re.fullmatch(r"[a-f0-9]{32}", sync_allowed_actor)):
         raise ValueError("Invalid sync rollout actor")
@@ -223,7 +228,9 @@ def mount_finance_routes(
         return verified
 
     def sync_allowed(user_id: str) -> bool:
-        return sync_test_allow_all or (
+        # user_id comes exclusively from the revocable FH session. The scope
+        # remains derived server-side and every query/command uses that scope.
+        return account_online_enabled or sync_test_allow_all or (
             sync_allowed_actor is not None and hmac.compare_digest(user_id, sync_allowed_actor)
         )
 
@@ -509,8 +516,9 @@ def mount_finance_routes(
     # Inactive default: owner-confirmed, source-preserving personal import.
     # Actual authenticated FH session and idempotent SQL commit are mandatory.
     if enable_import_candidate or enable_owner_import_candidate:
-        # #238 is an independent, explicitly enabled owner-only mode. The
-        # historical #69 temporary window retains its existing contract.
+        # #238 retains its explicit import opt-in. In account-only online mode
+        # each verified actor may transfer only into their own current profile.
+        # The historical #69 temporary window retains its existing contract.
         # Neither an arbitrary actor header nor a finance profile UUID grants access.
         def import_scope(request: Request) -> VerifiedFinanceScope:
             verified = scope(request)

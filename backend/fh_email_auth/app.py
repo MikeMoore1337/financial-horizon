@@ -79,6 +79,7 @@ def create_app(
     enable_account_reset_write: bool=True,
     finance_sync_allowed_actor: str|None=None,
     finance_sync_test_allow_all: bool=False,
+    finance_account_online_enabled: bool=False,
     personal_login_allowed_actor: str|None=None,
 ) -> FastAPI:
     config=config or Settings.from_env()
@@ -87,6 +88,10 @@ def create_app(
         raise ValueError("Personal email login requires the existing approved owner identity")
     if type(finance_sync_test_allow_all) is not bool or (finance_sync_test_allow_all and not config.test_mode):
         raise ValueError("Sync test rollout requires an isolated test app")
+    if type(finance_account_online_enabled) is not bool or (finance_account_online_enabled and (
+            finance_engine is None or not enable_account_v2_candidate or
+            not enable_account_reset_candidate or finance_sync_test_allow_all)):
+        raise ValueError("Online accounts require scoped PostgreSQL, v2 and reset fencing")
     if type(enable_owner_import_candidate) is not bool or (enable_owner_import_candidate and (
             finance_engine is None or enable_import_candidate or not enable_account_v2_candidate or
             not enable_account_reset_candidate or finance_sync_test_allow_all or
@@ -367,10 +372,10 @@ def create_app(
                 **({"finance_legacy_import_v1":True} if user and finance_engine is not None
                    and enable_import_candidate else {}),
                 **({"finance_owner_import_v1":True} if user and enable_owner_import_candidate
-                   and hmac.compare_digest(user["id"], finance_sync_allowed_actor) else {}),
+                   and (finance_account_online_enabled or hmac.compare_digest(user["id"], finance_sync_allowed_actor)) else {}),
                 **({"finance_planner_link_v1":True} if user and finance_engine is not None
                    and enable_account_v2_candidate and enable_account_reset_candidate and (
-                       finance_sync_test_allow_all or (finance_sync_allowed_actor is not None
+                       finance_account_online_enabled or finance_sync_test_allow_all or (finance_sync_allowed_actor is not None
                            and hmac.compare_digest(user["id"], finance_sync_allowed_actor))) else {})}
 
     @app.post("/api/auth/email/logout-others")
@@ -430,6 +435,7 @@ def create_app(
             enable_account_reset_write=enable_account_reset_write,
             sync_allowed_actor=finance_sync_allowed_actor,
             sync_test_allow_all=finance_sync_test_allow_all,
+            account_online_enabled=finance_account_online_enabled,
         )
     return app
 
@@ -547,6 +553,10 @@ def _personal_finance_runtime_options() -> dict:
         **({"enable_goal_candidate": True} if goal_mode == "on" else {}),
         **({"enable_account_reset_candidate": True, "enable_account_reset_write": reset_mode == "on"}
            if reset_mode != "off" else {}),
+        # #242: the already-approved online account transport is no longer a
+        # one-actor rollout when v2 and reset/profile fencing are active. The
+        # existing credential is still validated; the test override stays off.
+        "finance_account_online_enabled": sync_mode == "on" and v2_mode == "on" and reset_mode != "off",
         "finance_sync_allowed_actor": _read_sync_actor_credential() if sync_mode == "on" else None,
     }
 

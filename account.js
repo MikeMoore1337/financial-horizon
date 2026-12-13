@@ -274,7 +274,7 @@ async function refreshSession(){
    config.enabled&&config.capabilities?.revoke_other_sessions!==true
   );
   $('#session-email').textContent=authenticated
-    ?(result.user.email?'Вы вошли как '+result.user.email+'. ':'Вы вошли через внешний сервис. ')+'Синхронизация финансовых данных ещё не включена.'
+    ?(result.user.email?'Вы вошли как '+result.user.email+'. ':'Вы вошли через внешний сервис. ')+(document.querySelector('meta[name="fh-finance-account-only"]')?.content==='enabled'?'Бюджет хранится в аккаунте.':'Синхронизация финансовых данных ещё не включена.')
     :'';
   return authenticated;
  }catch{

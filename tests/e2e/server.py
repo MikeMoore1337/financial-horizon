@@ -96,6 +96,7 @@ def local_app(directory):
             enable_account_reset_candidate=os.environ.get("FH_E2E_ACCOUNT_RESET") == "yes",
             # Synthetic disposable actors only; production cannot opt into this.
             finance_sync_test_allow_all=not account_only,
+            finance_account_online_enabled=account_only,
             finance_sync_allowed_actor=owner_actor,
         )
     app = create_app(
@@ -158,7 +159,8 @@ def local_app(directory):
                                    enable_finance_stub: bool = False,
                                    enable_reserves_stub: bool = False,
                                    enable_transaction_stub: bool = False,
-                                   enable_import_preview_stub: bool = False):
+                                   enable_import_preview_stub: bool = False,
+                                   new_account: bool = False):
         # This route exists only in the isolated localhost E2E ASGI app.
         # Create a genuine revocable FH session without consuming the shared
         # public registration rate quota or exposing a raw token in JSON.
@@ -181,7 +183,7 @@ def local_app(directory):
             )
             with store._db() as db:
                 db.executemany("DELETE FROM counters WHERE key = ?", ((key,) for key in keys))
-        if account_only:
+        if account_only and not new_account:
             session = store.login(owner_email, "Synthetic-test-passphrase-2026!")
         else:
             email = "personal-" + uuid4().hex + "@example.invalid"
