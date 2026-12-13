@@ -83,6 +83,7 @@ export async function prepareAccountExcelImportCandidate({
      !(fileBytes instanceof ArrayBuffer)||fileBytes.byteLength<1||fileBytes.byteLength>4_000_000||
      typeof fetchImpl!=='function')throw Error('Не подтверждён аккаунт или файл XLSX');
   const pinned=structuredClone(parsed);
+  if(pinned.reviewRows?.length)throw Error('Подтвердите строки Excel без суммы до подготовки импорта');
   const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',fileBytes))]
     .map(x=>x.toString(16).padStart(2,'0')).join('');
   active(signal);

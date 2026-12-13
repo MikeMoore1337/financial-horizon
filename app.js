@@ -2,7 +2,7 @@ import {cents,rubles,numberInput,monthKey,shiftMonth,monthLabel,dayInMonth,loanL
 import {readState,updateState,replaceState,withStableImportSnapshot,askPersistentStorage,storageStatus,selectStateScope,revokeStateScope,captureStateScope,readAccountSyncLink,confirmAccountSyncLink} from './storage.js?rev=auth-scopes-v18';
 import {encryptBackup,decryptBackup} from './backup.js';
 import {parseSchedule} from './schedule.js';
-import {readXlsxRows,parseBudgetRows,previewImportChanges} from './excel-import.js';
+import {readXlsxRows,parseBudgetRows,previewImportChanges,applyExcelRowReview} from './excel-import.js';
 import {prepareAccountExcelImportCandidate,executeAccountExcelImportCandidate} from './src/cloud/excel-account-import.mjs';
 import {previewXlsxReserves} from './src/domain/reserves/xlsx-preview.ts';
 import {createEmailSession} from './auth-session.js?rev=auth-scopes-v18';
@@ -985,7 +985,14 @@ async function handleAction(button){
  if(type==='confirm-excel-import'){
   if(!pendingExcelImport||busy)return;
   const data=pendingExcelImport;
-  if(accountOnlyMode){await confirmAccountExcelImport(data);return;}
+  if(accountOnlyMode){
+   if(data.review){
+    const review=data.review,decisions=readExcelRowReview(review.parsed);
+    applyExcelRowReview(review.parsed,decisions);
+    await previewExcelImport(review.file,{...review,decisions});return;
+   }
+   await confirmAccountExcelImport(data);return;
+  }
   await mutate(s=>{
    const diff=previewImportChanges(data.parsed,s);
    if(!diff.entries.length&&!diff.loans.length)throw Error('Все подходящие записи уже есть в бухгалтерии');
@@ -1060,7 +1067,45 @@ async function renderStorageStatus(){
   if(ui.view==='settings')toast('Не удалось проверить состояние хранилища','error');
  }
 }
-async function previewExcelImport(file){
+function showExcelRowReview(parsed){
+ const summary=$('#excel-import-summary'),items=$('#excel-import-items'),warnings=$('#excel-import-warnings');
+ summary.replaceChildren();items.replaceChildren();warnings.replaceChildren();
+ const message=document.createElement('p');
+ message.textContent='Некоторые строки не имеют суммы в J. Выберите, включить ли их в план, сохранить с нулевой суммой и примечанием или исключить. Ни одна запись пока не сохранена.';
+ summary.append(message);
+ for(const draft of parsed.reviewRows){
+  const fieldset=document.createElement('fieldset');fieldset.dataset.excelReviewSource=draft.source;
+  const legend=document.createElement('legend');legend.textContent=draft.source+' · '+draft.title;fieldset.append(legend);
+  if(draft.note){const details=document.createElement('p');details.className='small-hint';details.textContent=draft.note;fieldset.append(details);}
+  const field=(title,input,name)=>{const label=document.createElement('label');label.className='field';
+   const span=document.createElement('span');span.textContent=title;input.dataset.field=name;
+   label.append(span,input);fieldset.append(label);return input;};
+  const select=(options,value)=>{const control=document.createElement('select');
+   for(const [key,text] of options){const option=document.createElement('option');option.value=key;option.textContent=text;control.append(option);}
+   control.value=value;return control;};
+  field('Действие',select([['','Выберите'],['keep-note','Сохранить с нулевой суммой и примечанием'],['add','Включить сумму в план'],['skip','Не импортировать']],''),
+   'action');
+  const amount=document.createElement('input');amount.inputMode='decimal';amount.value=draft.suggestedAmountCents?numberInput(draft.suggestedAmountCents):'';
+  field('Сумма платежа, ₽',amount,'amount');
+  const date=document.createElement('input');date.type='date';date.value=draft.date;field('Дата начала',date,'date');
+  field('Повторение',select([['monthly','Ежемесячно'],['yearly','Ежегодно'],['once','Один раз']],draft.recurrence),'recurrence');
+  const every=document.createElement('input');every.type='number';every.min='1';every.max='120';every.value='1';field('Интервал',every,'every');
+  items.append(fieldset);
+ }
+ const button=$('#excel-import-confirm');button.textContent='Подготовить предпросмотр';button.disabled=false;
+ openDialog('#excel-import-dialog');
+}
+function readExcelRowReview(parsed){
+ return parsed.reviewRows.map(draft=>{
+  const fieldset=[...$('#excel-import-items').querySelectorAll('[data-excel-review-source]')].find(el=>el.dataset.excelReviewSource===draft.source);
+  if(!fieldset)throw Error('Строка предпросмотра недоступна');
+  const value=name=>fieldset.querySelector('[data-field="'+name+'"]').value;
+  const action=value('action');
+  return {source:draft.source,action,amountCents:action==='add'?cents(value('amount')):0,
+   date:value('date'),recurrence:value('recurrence'),recurrenceEvery:Number(value('every'))};
+ });
+}
+async function previewExcelImport(file,review=null){
  if(!file)return;
  if(!/\.xlsx$/i.test(file.name))throw Error('Выберите файл XLSX. Старый формат XLS не поддерживается.');
  if(file.size>4000000)throw Error('Размер XLSX не должен превышать 4 МБ');
@@ -1072,12 +1117,19 @@ async function previewExcelImport(file){
  try{
  const fileBytes=await file.arrayBuffer();
  const data=await readXlsxRows(fileBytes);
- const parsed=parseBudgetRows(data.rows,today());
+ let parsed=parseBudgetRows(data.rows,review?.parsed.asOfDate??today());
+ if(review)parsed=applyExcelRowReview(parsed,review.decisions);
  let account=null,generation=null;
  if(onlineImport){
   if(!await refreshEmailSession()||signal.aborted||actor!==activeUserId||!canImportExcelToAccount())throw Error('Сессия финансового аккаунта изменилась');
   const status=accountResetStatus;
   generation=status.generation;
+  if(review&&(review.actor!==actor||review.profileId!==status.profileId||review.generation!==generation))throw Error('Аккаунт изменился после проверки строк');
+  if(parsed.reviewRows.length){
+   if(signal.aborted||actor!==activeUserId||ui.view!=='settings')throw Error('Сеанс импорта изменился');
+   pendingExcelImport={review:{file,parsed,actor,profileId:status.profileId,generation}};
+   showExcelRowReview(parsed);return;
+  }
   account=await prepareAccountExcelImportCandidate({parsed,fileBytes,verifiedActorUserId:actor,
    profileId:status.profileId,origin:window.location.origin,fetchImpl:window.fetch.bind(window),signal});
   if(signal.aborted||actor!==activeUserId||emailSession.userId!==actor||ui.view!=='settings'||
@@ -1112,6 +1164,11 @@ async function previewExcelImport(file){
   line.textContent=period.source+' · Остаток в Excel: '+balance+' · по числовым строкам: '+calculated+' · строк без суммы: '+period.unresolvedRows+'. Это сверка исходного периода, не прогноз аккаунта.';
   summary.append(line);
  }
+ if(parsed.sourceTotalCents!==null){
+  const line=document.createElement('p');line.className='small-hint';
+  line.textContent='Общий остаток Excel: '+rubles(parsed.sourceTotalCents)+' · по числовым строкам: '+(parsed.calculatedTotalCents===null?'не рассчитан':rubles(parsed.calculatedTotalCents))+'.';
+  summary.append(line);
+ }
  if(reserveHintWarning){
   const warning=document.createElement('p');warning.className='small-hint';
   warning.textContent=reserveHintWarning;summary.append(warning);
@@ -1136,9 +1193,10 @@ async function previewExcelImport(file){
  if(!itemsList.childElementCount){const li=document.createElement('li');li.textContent='Новых записей нет.';itemsList.append(li);}
  items.append(itemsList);
  const list=document.createElement('ul');
- for(const warning of diff.warnings.slice(0,60)){const li=document.createElement('li');li.textContent=warning.source+': '+warning.message;list.append(li);}
+ for(const warning of diff.warnings){const li=document.createElement('li');li.textContent=warning.source+': '+warning.message;list.append(li);}
  if(!list.childElementCount){const li=document.createElement('li');li.textContent='Нет замечаний.';list.append(li);}
  warnings.append(list);
+ $('#excel-import-confirm').textContent='Добавить записи';
  $('#excel-import-confirm').disabled=onlineImport?!account?.prepared:!diff.entries.length&&!diff.loans.length;
  openDialog('#excel-import-dialog');
  }finally{if(onlineImport)busy=false;}

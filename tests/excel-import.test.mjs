@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseBudgetRows,previewImportChanges,readXlsxRows} from '../excel-import.js';
+import {parseBudgetRows,previewImportChanges,readXlsxRows,applyExcelRowReview} from '../excel-import.js';
 import {emptyState,getMonthEvents,monthTotals} from '../finance.js';
 
 function sampleRows(){
@@ -127,4 +127,29 @@ test('explicit calendar dates survive import, annual and multi-month schedules r
  assert.equal(getMonthEvents(state,'2027-01').some(x=>x.title==='Подписка'),false);
  assert.equal(getMonthEvents(state,'2027-02').some(x=>x.title==='Подписка'),true);
  assert.equal(getMonthEvents(state,'2027-04').some(x=>x.title==='Мобильная связь'),true);
+});
+
+test('blank annual allocation can be preserved with no cash effect or explicitly added to the plan',()=>{
+ const rows=sampleRows();
+ rows[5][8]='Годовой расход';rows[5][9]=null;rows[5][10]='7 апреля';
+ rows[5][11]='8400 в год / 700 в мес';rows[5][12]='уже есть';
+ rows[6][8]='Остаток';rows[6][9]=55650;
+ rows[20][8]='Остаток всего';rows[20][9]=65650;
+ const p=parseBudgetRows(rows,'2026-11-05');
+ const draft=p.reviewRows[0];
+ assert.equal(draft.source,'I6');
+ assert.equal(draft.suggestedAmountCents,70000);
+ assert.match(draft.note,/уже есть/);
+ assert.equal(p.entries.some(e=>e.source==='I6'),false);
+ assert.equal(p.sourceTotalCents,6565000);
+ assert.throws(()=>applyExcelRowReview(p,[]));
+ const choice={source:'I6',date:'2027-04-07',recurrence:'yearly',recurrenceEvery:1};
+ const kept=applyExcelRowReview(p,[{...choice,action:'keep-note'}]);
+ const added=applyExcelRowReview(p,[{...choice,action:'add',amountCents:840000}]);
+ assert.equal(kept.entries.find(e=>e.source==='I6').amountCents,0);
+ assert.equal(added.entries.find(e=>e.source==='I6').amountCents,840000);
+ assert.match(kept.entries.find(e=>e.source==='I6').note,/уже есть/);
+ assert.equal(kept.reviewRows.length,0);
+ assert.equal(p.reviewRows.length,1);
+ assert.throws(()=>applyExcelRowReview(p,[{...choice,action:'add',amountCents:-1}]));
 });

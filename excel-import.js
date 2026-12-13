@@ -223,8 +223,8 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
  const first=key(get(rows[0],0)),incomeHead=key(get(rows[0],8));
  const sectionHeads=rows.map((row,i)=>({i,text:key(get(row,8))})).filter(x=>/^(зарплата|аванс)[\s,]/.test(x.text)||/^(зарплата|аванс)$/.test(x.text));
  if(!first.includes('кредитная нагрузка')||!incomeHead.includes('зарплата')||!sectionHeads.length)bad('Формат таблицы не распознан: нужен поддерживаемый шаблон с кредитами и двумя блоками доходов');
- const warnings=[],entries=[],loans=[],reconciliation=[];
- const notice=(src,msg)=>{if(warnings.length<60)warnings.push({source:src,message:msg});};
+ const warnings=[],entries=[],loans=[],reconciliation=[],reviewRows=[];
+ const notice=(src,msg)=>warnings.push({source:src,message:msg});
  for(let i=2;i<Math.min(rows.length,40);i++){
   const bank=clean(get(rows[i],0)),type=clean(get(rows[i],1));
   if(/итого/i.test(bank))break;
@@ -274,6 +274,15 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
    const amount=sumCents(get(rows[row],9));
    if(!amount){
     unresolvedRows++;
+    const rawComment=clean(get(rows[row],11));
+    const suggestion=key(rawComment).match(/(?:^|\/)\s*(\d+(?:[ \u00a0]\d{3})*(?:[.,]\d{1,2})?)\s*(?:₽|руб\.?)?\s*в\s*мес(?:\.|яц)?(?:\s|$)/u);
+    const suggestedAmountCents=suggestion?sumCents(suggestion[1]):null;
+    const due=explicitDueDate(get(rows[row],10),asOfDate);
+    const fallback=dueInfo(get(rows[row],10),day);
+    const draftDate=suggestedAmountCents?makeDate(asOfDate,day):(due?.date??makeDate(asOfDate,fallback.day));
+    reviewRows.push({source:sourceLabel('I',row),title:title.slice(0,100),kind:'expense',
+     category:category(title),date:draftDate,recurrence:suggestedAmountCents?'monthly':(due&&/в\s*год|ежегод/i.test(rawComment)?'yearly':'monthly'),
+     suggestedAmountCents,...sourceNote([['Исходная сумма J',get(rows[row],9)],['Срок из Excel',get(rows[row],10)],['Комментарий',get(rows[row],11)],['Отметка',get(rows[row],12)]])});
     const details=[get(rows[row],10),get(rows[row],11),get(rows[row],12)].map(clean).filter(Boolean).join(' · ').slice(0,300);
     notice(sourceLabel('I',row),'Строка требует уточнения: '+title.slice(0,100)+'. Нет положительной суммы в J.'+(details?' Исходные данные: '+details:''));
     continue;
@@ -322,8 +331,41 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
   if(sourceBalance!==null&&calculatedBalance!==null&&sourceBalance!==calculatedBalance)
    notice(sourceLabel('I',i),'Остаток XLSX отличается от суммы числовых строк периода. Проверьте ссылки формул и пропущенные суммы.');
  }
- if(!entries.length&&!loans.length)bad('Подходящих записей для импорта не найдено');
- return {format:'two-paydays',asOfDate,entries,loans,warnings,reconciliation};
+ const totalRow=rows.find(row=>/^остаток\s+всего/i.test(key(get(row,8))));
+ const sourceTotalCents=totalRow?signedCents(get(totalRow,9)):null;
+ const calculatedTotalCents=reconciliation.every(row=>row.calculatedBalanceCents!==null)?reconciliation.reduce((sum,row)=>sum+row.calculatedBalanceCents,0):null;
+ if(sourceTotalCents!==null&&calculatedTotalCents!==null&&sourceTotalCents!==calculatedTotalCents)
+  notice('Итог','Общий остаток Excel отличается от суммы числовых строк расчётных периодов.');
+ if(!entries.length&&!loans.length&&!reviewRows.length)bad('Подходящих записей для импорта не найдено');
+ return {format:'two-paydays',asOfDate,entries,loans,warnings,reconciliation,reviewRows,sourceTotalCents,calculatedTotalCents};
+}
+// An unresolved amount is not a paid or planned amount.
+// A zero-value note is an explicit choice, not a financial transaction.
+export function applyExcelRowReview(parsed,decisions){
+ if(!Array.isArray(parsed?.reviewRows)||!Array.isArray(decisions)||decisions.length!==parsed.reviewRows.length)
+  bad('Подтвердите каждую строку Excel без суммы');
+ const entries=[...parsed.entries],warnings=[...parsed.warnings];
+ const choices=new Map(decisions.map(row=>[row.source,row]));
+ if(choices.size!==decisions.length)bad('Повторяющееся решение по строке Excel');
+ for(const draft of parsed.reviewRows){
+  const choice=choices.get(draft.source);
+  if(!choice||!['add','keep-note','skip'].includes(choice.action))bad('Выберите действие для '+draft.source);
+  if(choice.action==='skip'){warnings.push({source:draft.source,message:'Строка исключена по вашему решению.'});continue;}
+  const recurrence=choice.recurrence,date=choice.date,every=choice.recurrenceEvery;
+  if(!['once','monthly','yearly'].includes(recurrence)||typeof date!=='string'||
+     !/^\d{4}-\d{2}-\d{2}$/.test(date)||date.startsWith('0000')||!Number.isFinite(Date.parse(date+'T00:00:00Z'))||
+     new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date||
+     !Number.isSafeInteger(every)||every<1||every>120||(recurrence==='once'&&every!==1))
+   bad('Проверьте дату и периодичность '+draft.source);
+  const amountCents=choice.action==='keep-note'?0:choice.amountCents;
+  if(!Number.isSafeInteger(amountCents)||amountCents<0||amountCents>1_000_000_000_000||
+     (choice.action==='add'&&amountCents===0))bad('Проверьте сумму '+draft.source);
+  const {suggestedAmountCents,...original}=draft;
+  void suggestedAmountCents;
+  entries.push({...original,amountCents,date,recurrence,recurrenceEvery:every});
+  warnings.push({source:draft.source,message:choice.action==='keep-note'?'По вашему решению сохранена запись с нулевой плановой суммой и исходным примечанием.':'Сумма и период подтверждены в предпросмотре; фактическая оплата не создаётся.'});
+ }
+ return {...parsed,entries,warnings,reviewRows:[]};
 }
 function entryKey(item){
  return [key(item.title),item.kind,item.amountCents,item.date,item.recurrence,item.recurrenceEvery??1].join('|');
