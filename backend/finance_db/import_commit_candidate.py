@@ -223,6 +223,9 @@ def _build_sql_rows(source: dict[str, list[dict]], targets: dict[tuple[str, str]
         repeat = record.get("recurrence")
         if kind not in ("income", "expense") or repeat not in ("once", "monthly", "yearly"):
             _invalid()
+        every = _int(record.get("recurrenceEvery", 1), 1, 120)
+        if repeat == "once" and every != 1:
+            _invalid()
         category = record.get("category")
         if category is not None and (type(category) is not str or len(category) > 100):
             _invalid()
@@ -231,7 +234,7 @@ def _build_sql_rows(source: dict[str, list[dict]], targets: dict[tuple[str, str]
             "title": _name(record.get("title")), "direction": kind,
             "amount": _minor(record.get("amountCents")), "starts": _day(record.get("date")),
             "recurrence": {"once":"none", "monthly":"month", "yearly":"year"}[repeat],
-            "category": category, "deleted": _timestamp(record.get("deletedAt")),
+            "every": every, "category": category, "deleted": _timestamp(record.get("deletedAt")),
         })
 
     for record in source["loans"]:
@@ -302,9 +305,9 @@ _SQL = {
     "entries": text("""
         INSERT INTO obligations
           (profile_id,id,title,direction,amount_minor,starts_on,recurrence_unit,
-           category,deleted_at)
+           recurrence_every,category,deleted_at)
         VALUES (:p,:id,:title,:direction,:amount,:starts,:recurrence,
-                :category,:deleted)
+                :every,:category,:deleted)
     """),
     "loans": text("""
         INSERT INTO loans
@@ -330,7 +333,7 @@ _SAME_TARGET = {
         SELECT EXISTS(SELECT 1 FROM obligations WHERE profile_id=:p AND id=:id
           AND title=:title AND direction=:direction AND amount_minor=:amount
           AND starts_on=CAST(:starts AS date) AND recurrence_unit=:recurrence
-          AND recurrence_every=1 AND timezone='UTC'
+          AND recurrence_every=:every AND timezone='UTC'
           AND category IS NOT DISTINCT FROM :category
           AND deleted_at IS NOT DISTINCT FROM :deleted)
     """),

@@ -1129,7 +1129,7 @@ async function previewExcelImport(file){
  const itemsList=document.createElement('ul');
  for(const record of [...diff.entries,...diff.loans].slice(0,onlineImport?diff.entries.length+diff.loans.length:50)){
   const li=document.createElement('li');
-  li.textContent=(record.source||'')+' · '+record.title+' · '+rubles(record.amountCents??record.openingCents)+' · '+(record.kind?((record.kind==='income'?'доход':'расход')+' · '+record.date+' · '+(record.recurrence==='once'?'однократно':'ежемесячно')+' · '+record.category):('кредит · платёж '+record.dueDay+'-го числа · приблизительно '+record.termMonths+' мес.'));
+  li.textContent=(record.source||'')+' · '+record.title+' · '+rubles(record.amountCents??record.openingCents)+' · '+(record.kind?((record.kind==='income'?'доход':'расход')+' · '+record.date+' · '+(record.recurrence==='once'?'однократно':record.recurrence==='yearly'?(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' г.':'ежегодно'):(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' мес.':'ежемесячно'))+' · '+record.category):('кредит · платёж '+record.dueDay+'-го числа · приблизительно '+record.termMonths+' мес.'));
   itemsList.append(li);
  }
  if(!itemsList.childElementCount){const li=document.createElement('li');li.textContent='Новых записей нет.';itemsList.append(li);}

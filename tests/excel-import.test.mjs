@@ -31,7 +31,8 @@ test('two-period spreadsheet, loans, income and expenses without duplicate manda
  assert.equal(p.entries.filter(x=>x.kind==='expense').length,5);
  assert.equal(p.entries.find(x=>x.title==='Мобильная связь').date,'2026-11-22');
  assert.equal(p.entries.find(x=>x.title==='Досрочная ипотека').date,'2026-11-11');
- assert.equal(p.entries.find(x=>x.title==='Подписка').recurrence,'once');
+ assert.equal(p.entries.find(x=>x.title==='Подписка').recurrence,'monthly');
+ assert.equal(p.entries.find(x=>x.title==='Подписка').recurrenceEvery,3);
  assert.equal(p.entries.some(x=>x.title==='Ипотека'),false);
  assert.equal(p.entries.some(x=>x.title==='Остаток всего:'),false);
  assert.ok(p.warnings.some(x=>/лимит карты/i.test(x.message)));
@@ -111,4 +112,19 @@ test('source reconciliation exposes blank rows, loan allocations and inconsisten
  assert.equal(first.unresolvedRows,1);
  assert.ok(p.warnings.some(x=>x.source==='I6'&&/уже есть/.test(x.message)));
  assert.ok(p.warnings.some(x=>/Остаток XLSX отличается/.test(x.message)));
+});
+
+test('explicit calendar dates survive import, annual and multi-month schedules remain distinct',()=>{
+ const rows=sampleRows();
+ rows[2][10]='7 апреля';rows[2][11]='раз в год';
+ rows[17][10]='9 января 2028';
+ const p=parseBudgetRows(rows,'2026-11-05');
+ const annual=p.entries.find(x=>x.title==='Мобильная связь');
+ assert.equal(annual.date,'2027-04-07');
+ assert.equal(annual.recurrence,'yearly');
+ assert.equal(p.entries.find(x=>x.title==='Досрочная ипотека').date,'2028-01-09');
+ const state=emptyState();state.entries=p.entries.map((x,i)=>({...x,id:'p'+i}));
+ assert.equal(getMonthEvents(state,'2027-01').some(x=>x.title==='Подписка'),false);
+ assert.equal(getMonthEvents(state,'2027-02').some(x=>x.title==='Подписка'),true);
+ assert.equal(getMonthEvents(state,'2027-04').some(x=>x.title==='Мобильная связь'),true);
 });

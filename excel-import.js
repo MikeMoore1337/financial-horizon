@@ -156,6 +156,23 @@ function dueInfo(raw,fallback){
  if(match)return {day:Number(match[1]),ambiguous:/[-–]/.test(value),source:value};
  return {day:fallback,ambiguous:false,source:value,defaulted:true};
 }
+const MONTH_NAMES=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+// Resolve explicit calendar dates rather than silently discarding their month.
+// A missing year is the next occurrence on/after the import date.
+function explicitDueDate(raw,asOf){
+ const valid=date=>Number.isFinite(Date.parse(date+'T00:00:00Z'))&&new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date;
+ const serial=dateFromSerial(raw);
+ if(serial&&valid(serial))return {date:serial,assumedYear:false};
+ const match=key(raw).match(/^(\d{1,2})\s+([а-яё]+)(?:\s+(\d{4})(?:\s*г\.?)?)?$/u);
+ if(!match)return null;
+ const month=MONTH_NAMES.indexOf(match[2])+1,day=Number(match[1]);
+ if(!month||day<1||day>31)return null;
+ const format=year=>String(year).padStart(4,'0')+'-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0');
+ let year=match[3]?Number(match[3]):Number(asOf.slice(0,4)),date=format(year);
+ if(!match[3]&&date<asOf)date=format(++year);
+ if(year<1||year>9999||!valid(date))return null;
+ return {date,assumedYear:!match[3]};
+}
 function makeDate(asOf,day){
  const month=asOf.slice(0,7);
  const [y,m]=month.split('-').map(Number);
@@ -262,22 +279,35 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
    ));
    if(loan){loanExpenses+=amount;notice(sourceLabel('I',row),'Обязательный кредитный платёж учтён в карточке кредита; повторный расход не создан.');continue;}
    const info=dueInfo(get(rows[row],10),day),comment=key(get(rows[row],11));
-   let recurrence='monthly';
+   let recurrence='monthly',recurrenceEvery=1;
    if(monthlyProvision(amount,comment)){
     notice(sourceLabel('I',row),'Сохранена ежемесячная сумма из J, а не полный периодический платёж. Условия будущего платежа требуют подтверждения резерва: '+clean(get(rows[row],11)).slice(0,200));
+   }else if(/^(?:раз\s+в|каждые)\s+(\d{1,3})\s*мес(?:\.|яц(?:а|ев)?)?$/u.test(comment)){
+    const every=Number(comment.match(/\d+/)[0]);
+    if(every>=1&&every<=120){
+     recurrenceEvery=every;
+     notice(sourceLabel('I',row),'Сумма J принята за платёж каждые '+every+' мес., а не за ежемесячный взнос. Проверьте сумму и дату начала.');
+    }else{
+     recurrence='once';notice(sourceLabel('I',row),'Неподдерживаемый период; требуется уточнение.');
+    }
+   }else if(/^(?:раз\s+в\s+год|ежегодно|каждый\s+год)$/u.test(comment)){
+    recurrence='yearly';
    }else if(/раз\s*в|[23456]\s*мес|каждые\s*[23456]/.test(comment)){
-    recurrence='once';notice(sourceLabel('I',row),'Периодичность из комментария не перенесена автоматически; проверьте разовую запись.');
+    recurrence='once';notice(sourceLabel('I',row),'Периодичность из комментария неоднозначна; проверьте разовую запись.');
    }
    if(/уже\s+(?:оплат|есть)|оплачено/i.test([comment,clean(get(rows[row],12))].join(' ')))
     notice(sourceLabel('I',row),'Есть отметка об оплате или накоплении; фактическое движение денег не создано без подтверждения.');
-   if(/\d+\s*(?:апрел[ья]|мая|июня|июля|августа|сентября|октября|ноября|декабря|января|февраля|марта)/i.test(info.source))
-    notice(sourceLabel('K',row),'В исходной дате указан месяц: '+info.source.slice(0,100)+'. Проверьте период платежа; текущая запись использует день месяца.');
+   const explicit=explicitDueDate(get(rows[row],10),asOfDate);
+   const date=explicit?.date??makeDate(asOfDate,info.day);
+   if(explicit?.assumedYear)notice(sourceLabel('K',row),'Год в Excel не указан; выбрана ближайшая дата '+date+'. Проверьте дату начала.');
+   if(!explicit&&/\d+\s*(?:апрел[ья]|мая|июня|июля|августа|сентября|октября|ноября|декабря|января|февраля|марта)/i.test(info.source))
+    notice(sourceLabel('K',row),'Не удалось точно определить календарную дату: '+info.source.slice(0,100)+'. Проверьте дату начала.');
    if(info.ambiguous)notice(sourceLabel('K',row),'Указан диапазон дней: выбран первый. При необходимости исправьте.');
-   if(info.defaulted)notice(sourceLabel('K',row),'Нет точного дня: использована дата соответствующего поступления.');
+   if(info.defaulted&&!explicit)notice(sourceLabel('K',row),'Нет точного дня: использована дата соответствующего поступления.');
    if(/досрочн|ипотек/i.test(title)&&!loan)notice(sourceLabel('I',row),'Дополнительный платёж пока является только планом расходов и не уменьшает долг до подтверждения в карточке кредита.');
    if(/отпуск|накоплен/i.test(title))notice(sourceLabel('I',row),'Накопления учитываются в бюджете как плановая сумма, не как перевод между счетами.');
    plannedExpenses+=amount;
-   entries.push({title:title.slice(0,100),kind:'expense',amountCents:amount,date:makeDate(asOfDate,info.day),recurrence,category:category(title),source:sourceLabel('I',row)});
+   entries.push({title:title.slice(0,100),kind:'expense',amountCents:amount,date,recurrence,...(recurrenceEvery!==1?{recurrenceEvery}:{}),category:category(title),source:sourceLabel('I',row)});
   }
   const calculatedBalance=income==null?null:income-sourceExpenses;
   reconciliation.push({source:sourceLabel('I',i),incomeCents:income,sourceExpensesCents:sourceExpenses,plannedExpensesCents:plannedExpenses,loanExpensesCents:loanExpenses,sourceBalanceCents:sourceBalance,calculatedBalanceCents:calculatedBalance,unresolvedRows});
@@ -288,7 +318,7 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
  return {format:'two-paydays',asOfDate,entries,loans,warnings,reconciliation};
 }
 function entryKey(item){
- return [key(item.title),item.kind,item.amountCents,item.date,item.recurrence].join('|');
+ return [key(item.title),item.kind,item.amountCents,item.date,item.recurrence,item.recurrenceEvery??1].join('|');
 }
 export function previewImportChanges(parsed,state){
  const inEntries=new Set((state.entries||[]).filter(x=>!x.deletedAt).map(entryKey));

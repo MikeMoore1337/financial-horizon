@@ -2,7 +2,7 @@
  * Reuse the authenticated snapshot and atomic, independently verified import
  * protocol. The original workbook is unchanged and is not sent to the server.
  */
-import {emptyState} from '../../finance.js';
+import {emptyState,entryDueDate} from '../../finance.js';
 import {previewImportChanges} from '../../excel-import.js';
 import {AccountOnlineController} from './account-online-controller.mjs';
 import {planVerifiedLegacyImportCandidate} from './legacy-import-manifest-candidate.mjs';
@@ -26,11 +26,6 @@ function freeze(value){
   }
   return value;
 }
-function recurringDate(date,asOf){
-  const [year,month]=asOf.slice(0,7).split('-').map(Number);
-  const day=Math.min(Number(date.slice(8,10)),new Date(Date.UTC(year,month,0)).getUTCDate());
-  return asOf.slice(0,7)+'-'+String(day).padStart(2,'0');
-}
 
 /** Match the existing Excel duplicate rules against the *server*, not the
  * empty account-only UI model. Monthly obligations already recur in the
@@ -48,13 +43,17 @@ export function previewAccountExcelChanges(parsed,entities){
          !Number.isSafeInteger(d.amount_minor)||d.amount_minor<0||
          !/^\d{4}-\d{2}-\d{2}$/.test(d.starts_on||'')||
          !Object.hasOwn(RECURRENCE,d.recurrence_unit)||
-         !Number.isSafeInteger(d.recurrence_every)||d.recurrence_every<1)
+         !Number.isSafeInteger(d.recurrence_every)||d.recurrence_every<1||d.recurrence_every>120)
         throw Error('Не удалось сверить существующее обязательство');
-      if(d.recurrence_every!==1)continue;
-      current.entries.push({id:entity.id,title:d.title,kind:d.direction,amountCents:d.amount_minor,
-        date:d.recurrence_unit==='month'&&d.starts_on.slice(0,7)<=parsed.asOfDate.slice(0,7)
-          ?recurringDate(d.starts_on,parsed.asOfDate):d.starts_on,
-        recurrence:RECURRENCE[d.recurrence_unit],category:d.category});
+      const base={id:entity.id,title:d.title,kind:d.direction,amountCents:d.amount_minor,
+        date:d.starts_on,recurrence:RECURRENCE[d.recurrence_unit],recurrenceEvery:d.recurrence_every,category:d.category};
+      current.entries.push(base);
+      const candidateMonths=new Set(parsed.entries.filter(row=>row.recurrence===base.recurrence&&
+        (row.recurrenceEvery??1)===base.recurrenceEvery).map(row=>row.date.slice(0,7)));
+      if(base.recurrence!=='once')for(const month of candidateMonths){
+        const date=entryDueDate(base,month);
+        if(date&&date!==base.date)current.entries.push({...base,date});
+      }
       if(typeof d.category==='string'&&!current.categories.includes(d.category))current.categories.push(d.category);
     }else if(entity.kind==='loan'){
       if(typeof d.title!=='string'||!Number.isSafeInteger(d.opening_minor)||d.opening_minor<0||

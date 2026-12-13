@@ -179,6 +179,8 @@ function validateProjection(snapshot) {
     if (!title(row.title) || !['income','expense'].includes(row.kind) ||
         !['once','monthly','yearly'].includes(row.recurrence) || !money(row.amountCents) ||
         !day(row.date) || !timestamp(row.deletedAt) ||
+        !integer(row.recurrenceEvery===undefined?1:row.recurrenceEvery,1,120) ||
+        (row.recurrence==='once' && row.recurrenceEvery!==undefined && row.recurrenceEvery!==1) ||
         (row.category != null && (typeof row.category !== 'string' || row.category.length > 100))) invalid();
   }
   for (const row of snapshot.loans) {

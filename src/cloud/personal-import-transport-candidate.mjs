@@ -359,7 +359,7 @@ function plannerProjection(kind,row,targets) {
   if(kind==='entries')return {
     title:row.title,direction:row.kind,amount_minor:row.amountCents,starts_on:row.date,
     timezone:'UTC',recurrence_unit:{once:'none',monthly:'month',yearly:'year'}[row.recurrence],
-    recurrence_every:1,category:row.category??null,deleted_at:utc(row.deletedAt),
+    recurrence_every:row.recurrenceEvery??1,category:row.category??null,deleted_at:utc(row.deletedAt),
   };
   if(kind==='loans')return {
     title:row.title,opening_minor:row.openingCents,payment_minor:row.paymentCents,
