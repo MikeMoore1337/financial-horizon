@@ -283,15 +283,15 @@ test('#242 a second authenticated account gets its own online budget without own
 
 test('#244 XLSX import directly into the account, append and repeat without local storage',async({page,context,browser},testInfo)=>{
  test.skip(!enabled,'requires account-only real PostgreSQL fixture');
- test.setTimeout(150000);
+ test.setTimeout(180000);
  const watch=await observe(context,page);
  const session=await context.request.post('/__e2e__/personal-session?new_account=true');
  expect(session.status()).toBe(200);
  const actor=(await session.json()).user;
  const py=process.env.FH_E2E_PYTHON||(process.platform==='win32'?'py':'python3');
  const prefix=process.platform==='win32'&&!process.env.FH_E2E_PYTHON?['-3']:[];
- const file=testInfo.outputPath('account-budget.xlsx'),extra=testInfo.outputPath('account-budget-extra.xlsx');
- for(const [path,args] of [[file,[]],[extra,['--extra']]])
+ const file=testInfo.outputPath('account-budget.xlsx'),extra=testInfo.outputPath('account-budget-extra.xlsx'),reviewFile=testInfo.outputPath('account-budget-review.xlsx');
+ for(const [path,args] of [[file,[]],[extra,['--extra']],[reviewFile,['--extra','--review']]])
   execFileSync(py,[...prefix,resolve('tests/e2e/make_xlsx.py'),path,'--with-loan',...args]);
  await page.goto('/');
  await expect(page.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30000});
@@ -341,6 +341,18 @@ test('#244 XLSX import directly into the account, append and repeat without loca
  for(const entity of first.entities)expect(final.entities.find(e=>e.id===entity.id)).toEqual(entity);
  expect(final.entities.find(e=>e.data.title==='Транспорт E2E')?.data).toMatchObject({amount_minor:90000,recurrence_unit:'month',recurrence_every:3});
  expect(final.entities.some(e=>['transaction','settlement','loan_payment'].includes(e.kind))).toBe(false);
+ await preview(reviewFile);
+ await expect(page.locator('#excel-import-confirm')).toHaveText('Подготовить предпросмотр');
+ await page.locator('[data-excel-review-source="I6"] [data-field="action"]').selectOption('keep-note');
+ await page.locator('#excel-import-confirm').click();
+ await expect(page.locator('#excel-import-confirm')).toHaveText('Добавить записи');
+ expect((await ledger(context)).revision).toBe(final.revision);
+ await page.locator('#excel-import-confirm').click();
+ await expect(page.locator('#excel-import-dialog')).not.toBeVisible({timeout:30000});
+ const reviewed=await ledger(context);
+ expect(reviewed.entities.find(e=>e.data.title==='Годовой расход E2E')?.data).toMatchObject({amount_minor:0,note:expect.stringContaining('уже есть')});
+ expect(reviewed.entities).toHaveLength(7);
+ expect(reviewed.entities.some(e=>['transaction','settlement','loan_payment'].includes(e.kind))).toBe(false);
  const other=await browser.newContext({baseURL:ORIGIN});
  try{
   const second=await other.newPage();
@@ -348,7 +360,8 @@ test('#244 XLSX import directly into the account, append and repeat without loca
   await loginViaUi(second,actor.email);
   await view(second,'obligations');
   await expect((await records(second)).getByText('Транспорт E2E',{exact:true})).toBeVisible();
-  expect((await ledger(other)).entities).toEqual(final.entities);
+  await expect((await records(second)).getByText('Годовой расход E2E',{exact:true})).toBeVisible();
+  expect((await ledger(other)).entities).toEqual(reviewed.entities);
   await assertNoFinancialDatabase(second);
   secondWatch.assertClean();
  }finally{await other.close();}
