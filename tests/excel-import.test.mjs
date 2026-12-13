@@ -84,3 +84,31 @@ test('total forecast counts mandatory loan once and includes extra planned payme
  assert.equal(totals.expenseCents,2305000+2100000);
  assert.equal(totals.netPlanCents,12095000);
 });
+
+test('monthly provisions remain monthly when the explicit bill and period agree',()=>{
+ const rows=sampleRows();
+ rows[18][9]=4800;rows[18][11]='14400 раз в 3 мес';
+ rows[19][8]='Периодический расход';rows[19][9]=6100;rows[19][11]='12200 раз в 2-3 месяца';
+ rows[20]=[];rows[20][8]='Остаток';rows[20][9]=54900;
+ const p=parseBudgetRows(rows,'2026-11-05');
+ assert.equal(p.entries.find(x=>x.title==='Подписка').recurrence,'monthly');
+ assert.equal(p.entries.find(x=>x.title==='Периодический расход').recurrence,'monthly');
+ assert.equal(p.entries.find(x=>x.title==='Периодический расход').amountCents,610000);
+ assert.ok(p.warnings.some(x=>/подтверждения резерва/.test(x.message)));
+});
+test('source reconciliation exposes blank rows, loan allocations and inconsistent cached balances',()=>{
+ const rows=sampleRows();
+ rows[5][8]='Годовой расход';rows[5][10]='7 апреля';rows[5][11]='6000 в год';rows[5][12]='уже есть';rows[5][9]=null;
+ rows[6][8]='Остаток';rows[6][9]=55500;
+ const p=parseBudgetRows(rows,'2026-11-05');
+ const first=p.reconciliation[0];
+ assert.equal(first.incomeCents,8200000);
+ assert.equal(first.sourceExpensesCents,2635000);
+ assert.equal(first.loanExpensesCents,2100000);
+ assert.equal(first.plannedExpensesCents,535000);
+ assert.equal(first.calculatedBalanceCents,5565000);
+ assert.equal(first.sourceBalanceCents,5550000);
+ assert.equal(first.unresolvedRows,1);
+ assert.ok(p.warnings.some(x=>x.source==='I6'&&/уже есть/.test(x.message)));
+ assert.ok(p.warnings.some(x=>/Остаток XLSX отличается/.test(x.message)));
+});
