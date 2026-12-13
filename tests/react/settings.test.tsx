@@ -185,9 +185,10 @@ it('connected setup presents one account merge action, not two duplicate control
 });
 
 it('restores Excel in account-only mode without restoring local storage actions', () => {
-  const { rerender } = render(<Settings {...empty} accountOnly accountLinked accountLinkReady />);
+  const online = { ...empty, accountOnly: true, accountLinked: true, accountLinkReady: true };
+  const { rerender } = render(<Settings {...online} />);
   expect(screen.queryByRole('heading', { name: 'Импорт из Excel' })).toBeNull();
-  rerender(<Settings {...empty} accountOnly accountLinked accountLinkReady showAccountExcelImport />);
+  rerender(<Settings {...online} showAccountExcelImport />);
   expect(screen.getByRole('heading', { name: 'Импорт из Excel' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Выбрать файл' })).toBeTruthy();
   expect(document.querySelector('[data-action="backup"]')).toBeNull();
