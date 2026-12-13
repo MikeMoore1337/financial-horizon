@@ -1105,6 +1105,13 @@ async function previewExcelImport(file){
  const totals=document.createElement('p');
  totals.textContent='Плановые доходы: '+rubles(diff.incomeCents)+'. Плановые расходы: '+rubles(diff.expenseCents)+' (без обязательных платежей по кредитам).';
  summary.append(totals);
+ for(const period of parsed.reconciliation||[]){
+  const line=document.createElement('p');line.className='small-hint';
+  const balance=period.sourceBalanceCents===null?'не указан':rubles(period.sourceBalanceCents);
+  const calculated=period.calculatedBalanceCents===null?'не рассчитан':rubles(period.calculatedBalanceCents);
+  line.textContent=period.source+' · Остаток в Excel: '+balance+' · по числовым строкам: '+calculated+' · строк без суммы: '+period.unresolvedRows+'. Это сверка исходного периода, не прогноз аккаунта.';
+  summary.append(line);
+ }
  if(reserveHintWarning){
   const warning=document.createElement('p');warning.className='small-hint';
   warning.textContent=reserveHintWarning;summary.append(warning);
