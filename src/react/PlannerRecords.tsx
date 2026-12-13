@@ -109,6 +109,8 @@ export function PlannerRecords(props: Props) {
       const d = captured.data;
       if (captured.operation === 'create' || captured.operation === 'update') {
         payload.title = field('title');
+        const note = field('note');
+        if (note || Object.hasOwn(d, 'note')) payload.note = note || null;
         if (captured.kind === 'obligation') {
           Object.assign(payload, {
             direction: field('direction'),
@@ -133,7 +135,7 @@ export function PlannerRecords(props: Props) {
         // than converting legacy nulls or dates through form strings.
         if (captured.operation === 'update' && hasHistory(entities, captured.kind, captured.id)) {
           for (const key of Object.keys(payload)) {
-            if (!['id', 'title', 'category'].includes(key)) payload[key] = d[key];
+            if (!['id', 'title', 'category', 'note'].includes(key)) payload[key] = d[key];
           }
         }
       } else if (captured.operation === 'schedule') {
@@ -229,6 +231,7 @@ export function PlannerRecords(props: Props) {
                   : 'Сумма недоступна'}
                 {archived && ' · Архив'}
               </p>
+              {str(data.note) && <p className="small-hint">{str(data.note)}</p>}
               <div className="setting-actions">
                 {!archived && (
                   <button
@@ -285,6 +288,10 @@ export function PlannerRecords(props: Props) {
               <label className="field">
                 Название записи
                 <input name="title" maxLength={160} required defaultValue={str(d.title)} />
+              </label>
+              <label className="field">
+                Примечание
+                <textarea name="note" rows={3} maxLength={2000} defaultValue={str(d.note)} />
               </label>
               {editor.kind === 'obligation' ? (
                 <>

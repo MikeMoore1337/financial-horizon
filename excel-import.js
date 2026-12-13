@@ -152,6 +152,7 @@ function dateFromSerial(raw){
 }
 function dueInfo(raw,fallback){
  const value=clean(raw);
+ if(typeof raw==='number'&&Number.isInteger(raw)&&raw>=1&&raw<=31)return {day:raw,ambiguous:false,source:value};
  const match=value.match(/\b([1-9]|[12]\d|3[01])\s*(?:[-–]\s*(?:[1-9]|[12]\d|3[01]))?\s*(?:числ[оа]|апрел[ья]|мая|июня|июля|августа|сентября|октября|ноября|декабря|января|февраля|марта)/i);
  if(match)return {day:Number(match[1]),ambiguous:/[-–]/.test(value),source:value};
  return {day:fallback,ambiguous:false,source:value,defaulted:true};
@@ -161,7 +162,7 @@ const MONTH_NAMES=['января','февраля','марта','апреля','
 // A missing year is the next occurrence on/after the import date.
 function explicitDueDate(raw,asOf){
  const valid=date=>Number.isFinite(Date.parse(date+'T00:00:00Z'))&&new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date;
- const serial=dateFromSerial(raw);
+ const serial=typeof raw==='number'&&raw<=31?null:dateFromSerial(raw);
  if(serial&&valid(serial))return {date:serial,assumedYear:false};
  const match=key(raw).match(/^(\d{1,2})\s+([а-яё]+)(?:\s+(\d{4})(?:\s*г\.?)?)?$/u);
  if(!match)return null;
@@ -196,6 +197,11 @@ function monthsUntil(asOf,target){
  return diff>0&&diff<=1200?diff:null;
 }
 function sourceLabel(col,row){return col+String(row+1);}
+function sourceNote(parts){
+ const note=parts.map(([label,value])=>{const s=clean(value);return s?label+': '+s:'';}).filter(Boolean).join('\n');
+ if(Array.from(note).length>2000||note.includes('\0'))bad('Примечание Excel превышает допустимый размер или содержит недопустимые символы');
+ return note?{note}:{};
+}
 // Recognize only a leading explicit bill amount and period that agree with
 // the numeric monthly allocation; never invent a future payment.
 function monthlyProvision(amount,raw){
@@ -245,7 +251,8 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
     break;
    }
   }
-  loans.push({title:(bank+' - '+type).slice(0,100),openingCents:opening,paymentCents:payment,apr,termMonths,asOfDate,dueDay,schedule:[],source:src});
+  loans.push({title:(bank+' - '+type).slice(0,100),openingCents:opening,paymentCents:payment,apr,termMonths,asOfDate,dueDay,schedule:[],source:src,
+   ...sourceNote([['Исходная сумма/лимит',get(rows[i],2)],['Дата погашения',target]])});
   notice(src,'Дата актуальности остатка долга принята равной дате импорта. Проверьте условия кредита и день платежа.');
  }
  for(let h=0;h<sectionHeads.length;h++){
@@ -307,7 +314,8 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
    if(/досрочн|ипотек/i.test(title)&&!loan)notice(sourceLabel('I',row),'Дополнительный платёж пока является только планом расходов и не уменьшает долг до подтверждения в карточке кредита.');
    if(/отпуск|накоплен/i.test(title))notice(sourceLabel('I',row),'Накопления учитываются в бюджете как плановая сумма, не как перевод между счетами.');
    plannedExpenses+=amount;
-   entries.push({title:title.slice(0,100),kind:'expense',amountCents:amount,date,recurrence,...(recurrenceEvery!==1?{recurrenceEvery}:{}),category:category(title),source:sourceLabel('I',row)});
+   entries.push({title:title.slice(0,100),kind:'expense',amountCents:amount,date,recurrence,...(recurrenceEvery!==1?{recurrenceEvery}:{}),category:category(title),source:sourceLabel('I',row),
+    ...sourceNote([['Срок из Excel',get(rows[row],10)],['Комментарий',get(rows[row],11)],['Отметка',get(rows[row],12)]])});
   }
   const calculatedBalance=income==null?null:income-sourceExpenses;
   reconciliation.push({source:sourceLabel('I',i),incomeCents:income,sourceExpensesCents:sourceExpenses,plannedExpensesCents:plannedExpenses,loanExpensesCents:loanExpenses,sourceBalanceCents:sourceBalance,calculatedBalanceCents:calculatedBalance,unresolvedRows});

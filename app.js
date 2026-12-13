@@ -1130,6 +1130,7 @@ async function previewExcelImport(file){
  for(const record of [...diff.entries,...diff.loans].slice(0,onlineImport?diff.entries.length+diff.loans.length:50)){
   const li=document.createElement('li');
   li.textContent=(record.source||'')+' · '+record.title+' · '+rubles(record.amountCents??record.openingCents)+' · '+(record.kind?((record.kind==='income'?'доход':'расход')+' · '+record.date+' · '+(record.recurrence==='once'?'однократно':record.recurrence==='yearly'?(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' г.':'ежегодно'):(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' мес.':'ежемесячно'))+' · '+record.category):('кредит · платёж '+record.dueDay+'-го числа · приблизительно '+record.termMonths+' мес.'));
+  if(record.note){const details=document.createElement('p');details.className='small-hint';details.textContent=record.note;li.append(details);}
   itemsList.append(li);
  }
  if(!itemsList.childElementCount){const li=document.createElement('li');li.textContent='Новых записей нет.';itemsList.append(li);}
@@ -1512,7 +1513,7 @@ function renderCloudImportComparison(prepared){
    field('название',row.title,d.title);field('направление',row.kind,d.direction);
    field('сумма',row.amountCents,d.amount_minor);field('дата',row.date,d.starts_on);
    field('повторение',recurrence(row.recurrence),recurrence(d.recurrence_unit));
-   field('интервал',1,d.recurrence_every);field('часовой пояс','UTC',d.timezone);
+   field('интервал',row.recurrenceEvery??1,d.recurrence_every);field('часовой пояс','UTC',d.timezone);
    field('категория',row.category,d.category);field('удаление',row.deletedAt,d.deleted_at);
   }else if(kind==='loans'){
    field('название',row.title,d.title);field('долг',row.openingCents,d.opening_minor);
