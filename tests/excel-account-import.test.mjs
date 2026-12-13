@@ -78,3 +78,13 @@ test('Excel preparation pins file provenance, actor and profile without sending 
  await assert.rejects(prepareAccountExcelImportCandidate({...options,
   fetchImpl:mockFetch(calls,'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')}),/профиль изменился/);
 });
+
+test('future monthly server obligation must not suppress a current-period Excel expense',()=>{
+ const parsed=sample();
+ const result=previewAccountExcelChanges(parsed,[obligation('Интернет','month','2027-01-22',85000)]);
+ assert.equal(result.entries.length,2);
+ assert.equal(result.duplicates,0);
+ const current=previewAccountExcelChanges(parsed,[obligation('Интернет','month','2026-12-22',85000)]);
+ assert.equal(current.entries.length,1);
+ assert.equal(current.duplicates,1);
+});
