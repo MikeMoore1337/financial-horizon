@@ -36,7 +36,9 @@ export interface OccurrenceOverrideDto {
 interface BookedBaseDto {
   id: string; // stable identity; duplicates are rejected
   date: string;
-  amountCents: number; // absolute value of one confirmed cash movement
+  amountCents: number; // absolute value of a confirmed movement or historical settlement
+  /** Explicitly confirmed imported settlement without a tracked cash posting. */
+  historicalOnly?: true;
   /** Canonicalized logical void: adapter must NOT also send the reversing posting. */
   voided?: boolean;
   /** Actual compensation date for a posted logical void. Requires voided: true.

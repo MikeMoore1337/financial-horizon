@@ -26,11 +26,13 @@ export type CashflowWorkspaceProps = {asOfDate:string} & (
   {mode:'account'; profileId:string; actor:string; revision:number; entities:readonly Entity[];
     accounts:readonly Account[]; stale:boolean; blocked:boolean}
 );
+type Historical = {id:string;title:string;date:string;amount:number};
 type Model = {revision:number; accounts:readonly Account[]; matches:readonly Match[];
+  historical?:readonly Historical[];
   titles:Map<string,string>; reason?:string};
 type Confirmation = {revision:number; date:string;
   accounts:readonly {id:string;currency:'RUB';openingBalanceCents:number}[];
-  links:readonly GuestPaymentLink[]};
+  links:readonly GuestPaymentLink[];historicalSettlementIds?:readonly string[]};
 const money = formatRubMinor;
 const dateLabel = (date:string) => new Intl.DateTimeFormat('ru-RU',{
   day:'numeric',month:'short',year:'numeric',timeZone:'UTC',
@@ -58,7 +60,15 @@ function model(props:CashflowWorkspaceProps):Model {
       if((e.kind==='obligation'||e.kind==='loan')&&typeof d?.title==='string')
         titles.set(e.kind==='loan'?'loan:'+e.id:e.id,d.title);
     }
-    return {revision:props.revision,accounts:props.accounts,matches:[],titles};
+    const linked=new Set(props.entities.filter(e=>e.kind==='transaction').map(e=>
+      (e.data as {payment_link?:{settlement_id?:string}})?.payment_link?.settlement_id));
+    const historical=props.entities.flatMap(e=>{
+      if(e.kind!=='settlement'||linked.has(e.id))return [];
+      const d=e.data as {obligation_id:string;paid_on:string;amount_minor:number;voided_at:unknown};
+      if(d.voided_at!==null)return [];
+      return [{id:e.id,title:titles.get(d.obligation_id)||'Оплата',date:d.paid_on,amount:d.amount_minor}];
+    });
+    return {revision:props.revision,accounts:props.accounts,matches:[],titles,historical};
   }
   try {
     const s=validateState(props.guestState) as FinanceStateV2;
@@ -115,7 +125,7 @@ function calculate(props:CashflowWorkspaceProps,m:Model,c:Confirmation,horizon:H
   const raw={schema_version:1,profile_id:props.profileId,currency:'RUB',revision:props.revision,
     entities:props.entities,next_cursor:null};
   const p=projectAuthorizedCashflow(raw,props.profileId,props.actor,
-    {...common,profileId:props.profileId},props.asOfDate,horizon);
+    {...common,profileId:props.profileId,historicalSettlementIds:c.historicalSettlementIds},props.asOfDate,horizon);
   return {result:p.result,loanEstimated:p.loanProjection!=='none',scenarioBasis:p.scenarioBasis};
 }
 
@@ -245,6 +255,7 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
   const [draft,setDraft]=useState<Record<string,string>>({});
   const [links,setLinks]=useState<Record<string,string>>({});
   const [checked,setChecked]=useState(false);
+  const [historicalConfirmed,setHistoricalConfirmed]=useState(false);
   const [confirmed,setConfirmed]=useState<Confirmation|null>(null);
   const [editing,setEditing]=useState(true);
   const [error,setError]=useState(false);
@@ -258,11 +269,12 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
   const submit=(e:FormEvent<HTMLFormElement>)=>{
     e.preventDefault();setError(false);
     try {
-      if(!checked||blocked||!m.accounts.length) throw Error('confirmation required');
+      if(!checked||blocked||!m.accounts.length||(m.historical?.length&&!historicalConfirmed)) throw Error('confirmation required');
       dayNumber(date);
       const proof:Confirmation={revision:m.revision,date,accounts:m.accounts.map(a=>({
         id:a.id,currency:'RUB',openingBalanceCents:parseAmount(draft[a.id]??''),
-      })),links:m.matches.map(f=>({kind:f.kind,factId:f.factId,movementId:links[f.key]??''}))};
+      })),links:m.matches.map(f=>({kind:f.kind,factId:f.factId,movementId:links[f.key]??''})),
+        historicalSettlementIds:m.historical?.map(f=>f.id)};
       if(proof.links.some(l=>!l.movementId)) throw Error('link required');
       // Calculate before accepting. No guessed initial amount, no mutation.
       calculate(props,m,proof,horizon);
@@ -317,13 +329,21 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
               {f.candidates.map(c=><option key={c.id} value={c.id}>{m.accounts.find(a=>a.id===c.accountId)?.name||'Счёт'} · {c.description||'Операция'} · {money(c.amountCents)} · {c.id.slice(-8)}</option>)}
             </select>{!f.candidates.length&&<small className="neg">Нет подходящей проводки. Необходимо сверить исходные данные.</small>}</label>)}
         </div>}
+        {Boolean(m.historical?.length)&&<div className="fh-cf-links">
+          <h3>Исторические оплаты без проводки</h3>
+          {m.historical?.map(f=><p key={f.id}>{f.title} · {dateLabel(f.date)} · {money(f.amount)}</p>)}
+          <label className="fh-cf-confirm"><input type="checkbox" checked={historicalConfirmed}
+            onChange={e=>{setHistoricalConfirmed(e.target.checked);setChecked(false);}}/>
+            Подтверждаю, что эти оплаты не нужно повторно списывать со счетов.
+            Они уменьшают оставшиеся обязательства, но не изменяют банковские остатки.</label>
+        </div>}
         <label className="fh-cf-confirm"><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/>
           Я подтверждаю указанные остатки на начало дня и выбранные связи оплат.</label>
         {error&&<p role="alert" className="neg">Не удалось сверить данные. Проверьте суммы, даты, связи и полноту журнала. Прогноз не рассчитан.</p>}
-        <button type="submit" className="button-primary" disabled={!checked}>Сверить и рассчитать</button>
+        <button type="submit" className="button-primary" disabled={!checked||Boolean(m.historical?.length&&!historicalConfirmed)}>Сверить и рассчитать</button>
       </form>:scenarioMode?null:<>
       <div className="fh-cf-confirmed"><span className="small-hint">Начальные остатки подтверждены на {dateLabel(r.openingDate)}</span>
-        <button type="button" className="button-secondary" onClick={()=>{setEditing(true);setChecked(false);setError(false);}}>Изменить остатки</button></div>
+        <button type="button" className="button-secondary" onClick={()=>{setEditing(true);setChecked(false);setHistoricalConfirmed(false);setError(false);}}>Изменить остатки</button></div>
       <div className="fh-cf-summary">
         <Metric label="Подтверждённый остаток" value={money(r.confirmedAsOfBalanceCents)} note={props.mode==='account'&&props.stale?'Последняя подтверждённая ревизия; дата снимка неизвестна':'По журналу на '+dateLabel(r.asOfDate)}/>
         <Metric label="Ожидаемый остаток" value={money(r.expectedClosingBalanceCents)} note={'На '+dateLabel(r.endDate)} negative={r.expectedClosingBalanceCents<0}/>
