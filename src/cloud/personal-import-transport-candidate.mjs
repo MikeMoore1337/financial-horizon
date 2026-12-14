@@ -359,13 +359,15 @@ function plannerProjection(kind,row,targets) {
   if(kind==='entries')return {
     title:row.title,direction:row.kind,amount_minor:row.amountCents,starts_on:row.date,
     timezone:'UTC',recurrence_unit:{once:'none',monthly:'month',yearly:'year'}[row.recurrence],
-    recurrence_every:1,category:row.category??null,deleted_at:utc(row.deletedAt),
+    recurrence_every:row.recurrenceEvery??1,category:row.category??null,deleted_at:utc(row.deletedAt),
+    ...(row.note?{note:row.note}:{}),
   };
   if(kind==='loans')return {
     title:row.title,opening_minor:row.openingCents,payment_minor:row.paymentCents,
     apr_basis_points:Math.round(row.apr*100),term_months:row.termMonths,
     due_day:row.dueDay,as_of_date:row.asOfDate,calculation_version:1,
     imported_schedule:row.schedule??null,deleted_at:utc(row.deletedAt),
+    ...(row.note?{note:row.note}:{}),
   };
   if(kind==='settlements')return {
     obligation_id:targets.get(JSON.stringify(['entries',row.entryId])),
@@ -429,6 +431,7 @@ async function verifyCommittedPlannerMerge(prepared,committed,fetchImpl,origin,s
         // financial merge or a title-based match. The full before/after
         // comparison above still proves the existing record was unchanged.
         if(kind==='entries'&&choice.decision==='link')delete actual.payment_methods;
+        if(['entries','loans'].includes(kind)&&choice.decision==='link'&&!row.note)delete actual.note;
         if(Object.hasOwn(actual,'deleted_at')&&actual.deleted_at!=null){
           const date=Date.parse(actual.deleted_at);
           if(!Number.isFinite(date))return false;

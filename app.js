@@ -2,7 +2,8 @@ import {cents,rubles,numberInput,monthKey,shiftMonth,monthLabel,dayInMonth,loanL
 import {readState,updateState,replaceState,withStableImportSnapshot,askPersistentStorage,storageStatus,selectStateScope,revokeStateScope,captureStateScope,readAccountSyncLink,confirmAccountSyncLink} from './storage.js?rev=auth-scopes-v18';
 import {encryptBackup,decryptBackup} from './backup.js';
 import {parseSchedule} from './schedule.js';
-import {readXlsxRows,parseBudgetRows,previewImportChanges} from './excel-import.js';
+import {readXlsxRows,parseBudgetRows,previewImportChanges,applyExcelRowReview,applyExcelPaymentReview} from './excel-import.js';
+import {prepareAccountExcelImportCandidate,executeAccountExcelImportCandidate} from './src/cloud/excel-account-import.mjs';
 import {previewXlsxReserves} from './src/domain/reserves/xlsx-preview.ts';
 import {createEmailSession} from './auth-session.js?rev=auth-scopes-v18';
 import {audit,applyEntry,applyLoan,applyLoanPayment,applySettlement} from './ledger-operations.js';
@@ -58,6 +59,9 @@ let accountResetStatus=null,accountResetInProgress=false,accountSyncLink=null,ac
 let cloudImportSourceKind='account';
 let legacyTransition=null,legacyInspectionFailed=false,accountOnlyAbort=new AbortController(),directImportSource=false,transitionPreferences=null,legacyReviewBusy=false;
 const usingAccountBudget=()=>accountOnlyMode||Boolean(accountSyncLink);
+let excelImportSubmitting=false;
+const guardExcelUnload=event=>{event.preventDefault();event.returnValue='';};
+function canImportExcelToAccount(){return accountOnlyMode&&canLinkAccount()&&emailSession.financeOwnerImportEnabled===true;}
 const hasLegacyTransition=()=>Boolean(legacyTransition&&(legacyTransition.legacy||legacyTransition.pendingPayment||legacyTransition.encrypted||legacyTransition.staging));
 async function inspectLegacyTransition(){
  if(!accountOnlyMode||!activeUserId||!accountResetStatus)return;
@@ -318,7 +322,7 @@ function syncStorageContext(){
  }
 }
 function navigation(view){
- if(accountOnlyMode&&view!==ui.view&&(legacyReviewBusy||backgroundSyncRoot?.hasPending?.())){toast('Сначала проверьте результат предыдущей операции','error');return;}
+ if(accountOnlyMode&&view!==ui.view&&(excelImportSubmitting||legacyReviewBusy||backgroundSyncRoot?.hasPending?.())){toast('Сначала проверьте результат предыдущей операции','error');return;}
  if(view==='analytics'&&(!financeAnalyticsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='cashflow'&&(!financeCashflowEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='goals'&&(!financeGoalsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
@@ -499,7 +503,7 @@ function render(){
     currentDate:today(),categories:state.categories,archived,audit,storageMessage:storageStatusMessage,
     formatDate,showFinanceAccounts:financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId,
     showFinanceImport:canTransferLocalFinance(),showAccountLink:!accountOnlyMode&&canLinkAccount(),accountLinked:usingAccountBudget(),accountLinkReady:accountOnlyMode?canLinkAccount():linkedAccountReady(),
-    accountOnly:accountOnlyMode,legacyTransition:hasLegacyTransition()?legacyTransition:undefined,legacyInspectionFailed,
+    accountOnly:accountOnlyMode,showAccountExcelImport:canImportExcelToAccount(),legacyTransition:hasLegacyTransition()?legacyTransition:undefined,legacyInspectionFailed,
     legacyQueueIdentity:accountOnlyMode&&canLinkAccount()?{actor:activeUserId,profileId:accountResetStatus.profileId,onBusyChange:value=>{if(value&&(busy||cloudImportBusy||legacyReviewBusy||backgroundSyncRoot?.hasPending?.()))return false;legacyReviewBusy=value;return true;}}:undefined,
     showBankStatementImport:guestMode||(bankImportEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
     showLoansShortcut:financeBudgetsEnabled||financeCashflowEnabled,
@@ -897,7 +901,7 @@ async function handleAction(button){
  if(type==='direct-account-import'){await startDirectAccountImport();return;}
  if(type==='review-account-local-preferences'){await reviewLegacyPreferences();return;}
  if(type==='review-account-local-payment'){await reviewLegacyPayment();return;}
- if(accountOnlyMode&&!['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans','open-server-payments','select-day','prev-month','next-month','filter','theme','install','cancel-cloud-import','prepare-cloud-merge','confirm-cloud-import'].includes(type))return;
+ if(accountOnlyMode&&!['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans','open-server-payments','select-day','prev-month','next-month','filter','theme','install','cancel-cloud-import','prepare-cloud-merge','confirm-cloud-import','excel-import','cancel-excel-import','confirm-excel-import'].includes(type))return;
  if(type==='connect-account-sync'){await connectAccountSync();return;}
  if(type==='link-after-cloud-import'){$('#cloud-import-dialog').close();await connectAccountSync();return;}
  if(usingAccountBudget()&&['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans'].includes(type)){
@@ -972,11 +976,23 @@ async function handleAction(button){
  }
  if(type==='prepare-cloud-merge'){await prepareCloudMergeReview();return;}
  if(type==='confirm-cloud-import'){await confirmCloudImport();return;}
- if(type==='excel-import'){$('#excel-file').value='';$('#excel-file').click();return;}
- if(type==='cancel-excel-import'){pendingExcelImport=null;$('#excel-import-dialog').close();return;}
+ if(type==='excel-import'){
+  if(busy||cloudImportBusy||legacyReviewBusy||backgroundSyncRoot?.hasPending?.()||
+     (usingAccountBudget()&&!canImportExcelToAccount()))throw Error('Импорт Excel сейчас недоступен. Проверьте бюджет аккаунта.');
+  $('#excel-file').value='';$('#excel-file').click();return;
+ }
+ if(type==='cancel-excel-import'){if(excelImportSubmitting)return;pendingExcelImport=null;$('#excel-import-dialog').close();return;}
  if(type==='confirm-excel-import'){
   if(!pendingExcelImport||busy)return;
   const data=pendingExcelImport;
+  if(accountOnlyMode){
+   if(data.review){
+    const review=data.review,decisions=readExcelRowReview(review.parsed);
+    applyExcelPaymentReview(applyExcelRowReview(review.parsed,decisions.rows),decisions.payments);
+    await previewExcelImport(review.file,{...review,decisions});return;
+   }
+   await confirmAccountExcelImport(data);return;
+  }
   await mutate(s=>{
    const diff=previewImportChanges(data.parsed,s);
    if(!diff.entries.length&&!diff.loans.length)throw Error('Все подходящие записи уже есть в бухгалтерии');
@@ -1051,17 +1067,106 @@ async function renderStorageStatus(){
   if(ui.view==='settings')toast('Не удалось проверить состояние хранилища','error');
  }
 }
-async function previewExcelImport(file){
+function showExcelRowReview(parsed){
+ const summary=$('#excel-import-summary'),items=$('#excel-import-items'),warnings=$('#excel-import-warnings');
+ summary.replaceChildren();items.replaceChildren();warnings.replaceChildren();
+ const message=document.createElement('p');
+ message.textContent='Проверьте строки без суммы и отметки об оплате. Для фактической оплаты требуется точная дата и сумма. Ни одна запись пока не сохранена.';
+ summary.append(message);
+ for(const draft of parsed.reviewRows){
+  const fieldset=document.createElement('fieldset');fieldset.dataset.excelReviewSource=draft.source;
+  const legend=document.createElement('legend');legend.textContent=draft.source+' · '+draft.title;fieldset.append(legend);
+  if(draft.note){const details=document.createElement('p');details.className='small-hint';details.textContent=draft.note;fieldset.append(details);}
+  const field=(title,input,name)=>{const label=document.createElement('label');label.className='field';
+   const span=document.createElement('span');span.textContent=title;input.dataset.field=name;
+   label.append(span,input);fieldset.append(label);return input;};
+  const select=(options,value)=>{const control=document.createElement('select');
+   for(const [key,text] of options){const option=document.createElement('option');option.value=key;option.textContent=text;control.append(option);}
+   control.value=value;return control;};
+  field('Действие',select([['','Выберите'],['keep-note','Сохранить с нулевой суммой и примечанием'],['add','Включить сумму в план'],['skip','Не импортировать']],''),
+   'action');
+  const amount=document.createElement('input');amount.inputMode='decimal';amount.value=draft.suggestedAmountCents?numberInput(draft.suggestedAmountCents):'';
+  field('Сумма платежа, ₽',amount,'amount');
+  const date=document.createElement('input');date.type='date';date.value=draft.date;field('Дата начала',date,'date');
+  field('Повторение',select([['monthly','Ежемесячно'],['yearly','Ежегодно'],['once','Один раз']],draft.recurrence),'recurrence');
+  const every=document.createElement('input');every.type='number';every.min='1';every.max='120';every.value='1';field('Интервал',every,'every');
+  items.append(fieldset);
+ }
+ for(const row of parsed.paymentReviewRows??[]){
+  const fieldset=document.createElement('fieldset');fieldset.dataset.excelPaymentSource=row.source;
+  const legend=document.createElement('legend');legend.textContent=row.source+' · '+row.title+' · ранее оплачено?';fieldset.append(legend);
+  const details=document.createElement('p');details.className='small-hint';
+  details.textContent=row.note+' · Период '+row.occurrence+'. Оплата будет сохранена без банковской проводки.';fieldset.append(details);
+  const field=(title,input,name)=>{const label=document.createElement('label');label.className='field';
+   const span=document.createElement('span');span.textContent=title;input.dataset.field=name;
+   label.append(span,input);fieldset.append(label);};
+  const action=document.createElement('select');
+  for(const [key,text] of [['note','Оставить только примечание'],['paid','Подтвердить историческую оплату']]){
+   const option=document.createElement('option');option.value=key;option.textContent=text;action.append(option);}
+  field('Отметка об оплате',action,'action');
+  const amount=document.createElement('input');amount.inputMode='decimal';amount.value=row.suggestedAmountCents?numberInput(row.suggestedAmountCents):'';
+  field('Оплачено, ₽',amount,'amount');
+  const date=document.createElement('input');date.type='date';date.max=parsed.asOfDate;field('Фактическая дата оплаты',date,'date');
+  items.append(fieldset);
+ }
+ const button=$('#excel-import-confirm');button.textContent='Подготовить предпросмотр';button.disabled=false;
+ openDialog('#excel-import-dialog');
+}
+function readExcelRowReview(parsed){
+ const rows=parsed.reviewRows.map(draft=>{
+  const fieldset=[...$('#excel-import-items').querySelectorAll('[data-excel-review-source]')].find(el=>el.dataset.excelReviewSource===draft.source);
+  if(!fieldset)throw Error('Строка предпросмотра недоступна');
+  const value=name=>fieldset.querySelector('[data-field="'+name+'"]').value;
+  const action=value('action');
+  return {source:draft.source,action,amountCents:action==='add'?cents(value('amount')):0,
+   date:value('date'),recurrence:value('recurrence'),recurrenceEvery:Number(value('every'))};
+ });
+ const payments=(parsed.paymentReviewRows??[]).map(row=>{
+  const fieldset=[...$('#excel-import-items').querySelectorAll('[data-excel-payment-source]')].find(el=>el.dataset.excelPaymentSource===row.source);
+  if(!fieldset)throw Error('Строка оплаты недоступна');
+  const value=name=>fieldset.querySelector('[data-field="'+name+'"]').value;
+  const action=value('action');
+  return {source:row.source,action,date:value('date'),amountCents:action==='paid'?cents(value('amount')):0};
+ });
+ return {rows,payments};
+}
+async function previewExcelImport(file,review=null){
  if(!file)return;
  if(!/\.xlsx$/i.test(file.name))throw Error('Выберите файл XLSX. Старый формат XLS не поддерживается.');
  if(file.size>4000000)throw Error('Размер XLSX не должен превышать 4 МБ');
- const data=await readXlsxRows(await file.arrayBuffer());
- const parsed=parseBudgetRows(data.rows,today());
- const diff=previewImportChanges(parsed,state);
+ const onlineImport=accountOnlyMode,actor=activeUserId,signal=accountOnlyAbort.signal;
+ if(busy||cloudImportBusy||legacyReviewBusy||backgroundSyncRoot?.hasPending?.()||
+    (usingAccountBudget()&&!canImportExcelToAccount()))throw Error('Импорт Excel сейчас недоступен');
+ if(onlineImport)busy=true;
+ pendingExcelImport=null;
+ try{
+ const fileBytes=await file.arrayBuffer();
+ const data=await readXlsxRows(fileBytes);
+ let parsed=parseBudgetRows(data.rows,review?.parsed.asOfDate??today());
+ if(review)parsed=applyExcelPaymentReview(applyExcelRowReview(parsed,review.decisions.rows),review.decisions.payments);
+ let account=null,generation=null;
+ if(onlineImport){
+  if(!await refreshEmailSession()||signal.aborted||actor!==activeUserId||!canImportExcelToAccount())throw Error('Сессия финансового аккаунта изменилась');
+  const status=accountResetStatus;
+  generation=status.generation;
+  if(review&&(review.actor!==actor||review.profileId!==status.profileId||review.generation!==generation))throw Error('Аккаунт изменился после проверки строк');
+  if(parsed.reviewRows.length||parsed.paymentReviewRows.length){
+   if(signal.aborted||actor!==activeUserId||ui.view!=='settings')throw Error('Сеанс импорта изменился');
+   pendingExcelImport={review:{file,parsed,actor,profileId:status.profileId,generation}};
+   showExcelRowReview(parsed);return;
+  }
+  account=await prepareAccountExcelImportCandidate({parsed,fileBytes,verifiedActorUserId:actor,
+   profileId:status.profileId,origin:window.location.origin,fetchImpl:window.fetch.bind(window),signal});
+  if(signal.aborted||actor!==activeUserId||emailSession.userId!==actor||ui.view!=='settings'||
+     accountResetStatus?.profileId!==status.profileId||accountResetStatus?.generation!==generation)
+   throw Error('Аккаунт или раздел изменился. Выберите файл ещё раз.');
+ }
+ if(review&&!$('#excel-import-dialog').open)throw Error('Предпросмотр Excel отменён');
+ const diff=account?account.diff:previewImportChanges(parsed,state);
  let reservePreviews=[];
  let reserveHintWarning=null;
  try{
-  reservePreviews=previewXlsxReserves(data.rows,diff.entries.map(entry=>({
+  reservePreviews=previewXlsxReserves(data.rows,diff.entries.filter(entry=>/^I\d+$/.test(entry.source)&&entry.amountCents>0).map(entry=>({
    source:entry.source,title:entry.title,kind:entry.kind,amountCents:entry.amountCents
   })));
  }catch{
@@ -1069,7 +1174,7 @@ async function previewExcelImport(file){
   // the existing expense import or silently reinterpret its recurrence.
   reserveHintWarning='Не удалось однозначно распознать накопления. Стандартный импорт сохранён без изменений.';
  }
- pendingExcelImport={parsed,name:file.name.slice(0,120),reservePreviews};
+ pendingExcelImport={parsed,name:file.name.slice(0,120),reservePreviews,account,generation};
  const summary=$('#excel-import-summary'),items=$('#excel-import-items'),warnings=$('#excel-import-warnings');
  summary.replaceChildren();items.replaceChildren();warnings.replaceChildren();
  const paragraph=document.createElement('p');
@@ -1078,6 +1183,21 @@ async function previewExcelImport(file){
  const totals=document.createElement('p');
  totals.textContent='Плановые доходы: '+rubles(diff.incomeCents)+'. Плановые расходы: '+rubles(diff.expenseCents)+' (без обязательных платежей по кредитам).';
  summary.append(totals);
+ if(diff.settlements?.length){const line=document.createElement('p');
+  line.textContent='Подтверждённых исторических оплат: '+diff.settlements.length+' на '+rubles(diff.settlements.reduce((n,x)=>n+x.amountCents,0))+'. Без движения денег по счетам.';
+  summary.append(line);}
+ for(const period of parsed.reconciliation||[]){
+  const line=document.createElement('p');line.className='small-hint';
+  const balance=period.sourceBalanceCents===null?'не указан':rubles(period.sourceBalanceCents);
+  const calculated=period.calculatedBalanceCents===null?'не рассчитан':rubles(period.calculatedBalanceCents);
+  line.textContent=period.source+' · Остаток в Excel: '+balance+' · по числовым строкам: '+calculated+' · строк без суммы: '+period.unresolvedRows+'. Это сверка исходного периода, не прогноз аккаунта.';
+  summary.append(line);
+ }
+ if(parsed.sourceTotalCents!==null){
+  const line=document.createElement('p');line.className='small-hint';
+  line.textContent='Общий остаток Excel: '+rubles(parsed.sourceTotalCents)+' · по числовым строкам: '+(parsed.calculatedTotalCents===null?'не рассчитан':rubles(parsed.calculatedTotalCents))+'.';
+  summary.append(line);
+ }
  if(reserveHintWarning){
   const warning=document.createElement('p');warning.className='small-hint';
   warning.textContent=reserveHintWarning;summary.append(warning);
@@ -1088,23 +1208,66 @@ async function previewExcelImport(file){
   const invalid=reservePreviews.length-suggested;
   notice.textContent='Периодические расходы в XLSX: '+suggested+' возможных накоплений'+
    (invalid?' · '+invalid+' неоднозначных подсказок требуют проверки':'')+
-   '. Предложения не создаются автоматически. После локального импорта нужно отдельно подтвердить резерв, счёт и обработку прежнего расхода.';
+   (onlineImport?'. Исходный план сохранится. После импорта откройте «Обязательства» → «Создать резерв», выберите предложение из Excel и подтвердите счёт, период и накопленную сумму.':
+   '. Предложения не создаются автоматически. После локального импорта нужно отдельно подтвердить резерв, счёт и обработку прежнего расхода.');
   summary.append(notice);
  }
  const itemsList=document.createElement('ul');
- for(const record of [...diff.entries,...diff.loans].slice(0,50)){
+ for(const record of [...diff.entries,...diff.loans].slice(0,onlineImport?diff.entries.length+diff.loans.length:50)){
   const li=document.createElement('li');
-  li.textContent=(record.source||'')+' · '+record.title+' · '+rubles(record.amountCents??record.openingCents)+' · '+(record.kind?((record.kind==='income'?'доход':'расход')+' · '+record.date+' · '+(record.recurrence==='once'?'однократно':'ежемесячно')+' · '+record.category):('кредит · платёж '+record.dueDay+'-го числа · приблизительно '+record.termMonths+' мес.'));
+  li.textContent=(record.source||'')+' · '+record.title+' · '+rubles(record.amountCents??record.openingCents)+' · '+(record.kind?((record.kind==='income'?'доход':'расход')+' · '+record.date+' · '+(record.recurrence==='once'?'однократно':record.recurrence==='yearly'?(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' г.':'ежегодно'):(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' мес.':'ежемесячно'))+' · '+record.category):('кредит · платёж '+record.dueDay+'-го числа · приблизительно '+record.termMonths+' мес.'));
+  if(record.category==='Кредитные лимиты'&&record.amountCents===0)li.textContent=record.source+' · '+record.title+' · справочная запись (не долг и не расход)';
+  if(record.note){const details=document.createElement('p');details.className='small-hint';details.textContent=record.note;li.append(details);}
   itemsList.append(li);
  }
  if(!itemsList.childElementCount){const li=document.createElement('li');li.textContent='Новых записей нет.';itemsList.append(li);}
  items.append(itemsList);
  const list=document.createElement('ul');
- for(const warning of diff.warnings.slice(0,60)){const li=document.createElement('li');li.textContent=warning.source+': '+warning.message;list.append(li);}
+ for(const warning of diff.warnings){const li=document.createElement('li');li.textContent=warning.source+': '+warning.message;list.append(li);}
  if(!list.childElementCount){const li=document.createElement('li');li.textContent='Нет замечаний.';list.append(li);}
  warnings.append(list);
- $('#excel-import-confirm').disabled=!diff.entries.length&&!diff.loans.length;
+ $('#excel-import-confirm').textContent='Добавить записи';
+ $('#excel-import-confirm').disabled=onlineImport?!account?.prepared:!diff.entries.length&&!diff.loans.length;
  openDialog('#excel-import-dialog');
+ }finally{if(onlineImport)busy=false;}
+}
+async function confirmAccountExcelImport(data){
+ const prepared=data.account?.prepared,actor=activeUserId,signal=accountOnlyAbort.signal;
+ if(!prepared||busy||cloudImportBusy||legacyReviewBusy||backgroundSyncRoot?.hasPending?.()||!canImportExcelToAccount())
+  throw Error('Сначала подготовьте новый предпросмотр Excel');
+ const dialog=$('#excel-import-dialog'),button=$('#excel-import-confirm');
+ const cancelButtons=[...dialog.querySelectorAll('[data-action="cancel-excel-import"]')];
+ let requested=false,completed=false;
+ busy=true;excelImportSubmitting=true;button.disabled=true;
+ for(const cancel of cancelButtons)cancel.disabled=true;
+ window.addEventListener('beforeunload',guardExcelUnload);
+ try{
+  if(!await refreshEmailSession()||signal.aborted||actor!==activeUserId||!canImportExcelToAccount()||
+     accountResetStatus?.profileId!==prepared.profileId||accountResetStatus?.generation!==data.generation||
+     accountResetStatus?.revision!==prepared.revision)
+   throw Error('Бюджет изменился после просмотра. Выберите файл ещё раз.');
+  requested=true;
+  const result=await executeAccountExcelImportCandidate({prepared,verifiedActorUserId:actor,
+   profileId:accountResetStatus.profileId,explicitConsent:true,fetchImpl:window.fetch.bind(window),signal});
+  if(signal.aborted||actor!==activeUserId||emailSession.userId!==actor)throw Error('Сеанс аккаунта изменился');
+  if(result.status!=='COMMITTED_AND_SOURCE_RESTORED')throw Error('Сервер не подтвердил импорт');
+  pendingExcelImport=null;completed=true;dialog.close();
+  ui.view='overview';render();
+  window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
+  toast('Данные из Excel сохранены в аккаунте');
+ }catch(error){
+  pendingExcelImport=null;
+  if(dialog.isConnected&&dialog.open&&!signal.aborted){
+   $('#excel-import-summary').textContent=requested?
+    'Результат импорта не подтверждён. Проверьте бюджет и выберите этот файл заново для сверки. Автоматического повтора не будет.':
+    'Импорт не отправлен. Подготовьте новый предпросмотр.';
+  }
+  throw error;
+ }finally{
+  busy=false;excelImportSubmitting=false;window.removeEventListener('beforeunload',guardExcelUnload);
+  for(const cancel of cancelButtons)cancel.disabled=false;
+  if(!completed)button.disabled=true;
+ }
 }
 function onErrorNoStorage(error){if(accountOnlyMode){if(screenRoot){screenRoot.unmount();screenRoot=null;}if(backgroundSyncRoot){backgroundSyncRoot.unmount();backgroundSyncRoot=null;}if(backgroundSyncHost){backgroundSyncHost.remove();backgroundSyncHost=null;}const main=$('#main');main.style.display='';main.innerHTML=`<section class="surface empty-panel"><h1>Бюджет аккаунта недоступен</h1><p>${escapeHtml(error.message)}</p><button class="button-secondary" data-action="reload-account">Повторить</button> <a href="./account.html">Вход в аккаунт</a></section>`;return;}if(screenRoot){screenRoot.unmount();screenRoot=null;}$('#main').innerHTML=`<section class="surface empty-panel"><h1>Хранилище недоступно</h1><p>${escapeHtml(error.message)}</p><p>Финансовые данные не будут незаметно записаны в ненадёжное временное хранилище. Откройте приложение в обычном окне Safari или другого браузера и разрешите сохранение данных.</p></section>`;}
 async function saveEntry(form){
@@ -1438,7 +1601,7 @@ function renderCloudImportComparison(prepared){
    field('название',row.title,d.title);field('направление',row.kind,d.direction);
    field('сумма',row.amountCents,d.amount_minor);field('дата',row.date,d.starts_on);
    field('повторение',recurrence(row.recurrence),recurrence(d.recurrence_unit));
-   field('интервал',1,d.recurrence_every);field('часовой пояс','UTC',d.timezone);
+   field('интервал',row.recurrenceEvery??1,d.recurrence_every);field('часовой пояс','UTC',d.timezone);
    field('категория',row.category,d.category);field('удаление',row.deletedAt,d.deleted_at);
   }else if(kind==='loans'){
    field('название',row.title,d.title);field('долг',row.openingCents,d.opening_minor);
@@ -1765,6 +1928,11 @@ function bindEvents(){
   $('#cloud-import-preserve-zero-account').checked=false;
   $('#cloud-import-preserve-row').hidden=true;
  });
+ $('#excel-import-dialog').addEventListener('cancel',event=>{if(excelImportSubmitting)event.preventDefault();});
+ $('#excel-import-dialog').addEventListener('close',()=>{
+  pendingExcelImport=null;
+  for(const id of ['#excel-import-summary','#excel-import-items','#excel-import-warnings'])$(id)?.replaceChildren();
+ });
  $('#excel-file').addEventListener('change',async event=>{const file=event.target.files[0];if(!file)return;try{await previewExcelImport(file);}catch(e){pendingExcelImport=null;fail(e);}finally{event.target.value='';}});
  $('#schedule-file').addEventListener('change',async event=>{const file=event.target.files[0];if(!file)return;
   try{if(file.size>1_000_000)throw Error('График CSV превышает 1 МБ');const rows=parseSchedule(await file.text());const id=scheduleLoanId;
@@ -1860,7 +2028,7 @@ async function init(){
   auxiliaryDialogRoots=createAuxiliaryDialogRoots({
    paymentMethods:$('#payment-methods-dialog'),
    excelImport:$('#excel-import-dialog'),
-   cloudImport:$('#cloud-import-dialog'),
+   cloudImport:$('#cloud-import-dialog'),accountOnly:accountOnlyMode,
   });
   auxiliaryDialogRoots.mount();
  }

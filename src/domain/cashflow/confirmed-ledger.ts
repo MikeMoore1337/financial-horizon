@@ -5,7 +5,7 @@
  * confirmed start-of-day balances for its exact profile/revision.
  */
 import { decodeCompleteFinanceState } from '../accounts/server-snapshot.ts';
-import { dayNumber } from './calendar.ts';
+import { dayNumber, addMonthsAnchored } from './calendar.ts';
 import { addCents } from './adapters.ts';
 import type { BookedFlowDto, CashflowSourcesDto } from './types.ts';
 
@@ -15,6 +15,8 @@ export interface ConfirmedCashflowCheckpoint {
   /** Explicit confirmed balance at START of this day, not today's balance. */
   readonly openingDate: string;
   readonly accounts: CashflowSourcesDto['accounts'];
+  /** Owner-confirmed imported settlements, not cash postings on these accounts. */
+  readonly historicalSettlementIds?: readonly string[];
 }
 
 export interface ConfirmedCashflowLedger {
@@ -98,15 +100,44 @@ export function readConfirmedCashflowLedger(
   const links = new Map(ledger.paymentLinks.map(link => [link.transactionId, link]));
   const linkedFacts = new Set(ledger.paymentLinks.map(link =>
     'settlementId' in link ? 'settlement:' + link.settlementId : 'loan_payment:' + link.loanPaymentId));
+  const historical = checkpoint.historicalSettlementIds ?? [];
+  if (!Array.isArray(historical) || new Set(historical).size !== historical.length)
+    fail('Некорректное подтверждение исторических оплат');
+  const pendingHistorical = new Set(historical);
+  const historicalActuals: BookedFlowDto[] = [];
   for (const entity of entities) {
-    if ((entity.kind === 'settlement' || entity.kind === 'loan_payment') &&
-        entity.data.voided_at === null && !linkedFacts.has(entity.kind + ':' + entity.id)) {
+    if ((entity.kind !== 'settlement' && entity.kind !== 'loan_payment') ||
+        entity.data.voided_at !== null || linkedFacts.has(entity.kind + ':' + entity.id)) continue;
+    if (entity.kind !== 'settlement' || !pendingHistorical.delete(entity.id))
       fail('Активная оплата не имеет подтверждённой проводки');
-    }
+    const fact = entity.data;
+    const plan = byKind.get('obligation:' + String(fact.obligation_id));
+    if (!plan || (plan.direction !== 'income' && plan.direction !== 'expense') ||
+        typeof plan.starts_on !== 'string' || typeof fact.occurrence_on !== 'string' ||
+        typeof fact.paid_on !== 'string' || dayNumber(fact.paid_on) > asOf ||
+        typeof fact.amount_minor !== 'number' || !Number.isSafeInteger(fact.amount_minor) ||
+        fact.amount_minor <= 0 || typeof plan.recurrence_every !== 'number' ||
+        !Number.isSafeInteger(plan.recurrence_every) || plan.recurrence_every < 1 ||
+        !['none','month','year'].includes(String(plan.recurrence_unit)))
+      fail('Некорректная историческая оплата');
+    dayNumber(fact.occurrence_on);
+    const months = (Number(fact.occurrence_on.slice(0,4))-Number(plan.starts_on.slice(0,4)))*12 +
+      Number(fact.occurrence_on.slice(5,7))-Number(plan.starts_on.slice(5,7));
+    const interval = plan.recurrence_unit === 'none' ? 0 :
+      plan.recurrence_every * (plan.recurrence_unit === 'year' ? 12 : 1);
+    if (months < 0 || (interval === 0 ? months !== 0 : months % interval !== 0))
+      fail('Историческая оплата не относится к графику обязательства');
+    const occurrenceDate = addMonthsAnchored(plan.starts_on, months);
+    if (fact.occurrence_on !== occurrenceDate && fact.occurrence_on.slice(8) !== '01')
+      fail('Историческая оплата относится к другой дате');
+    historicalActuals.push({id:'history:'+entity.id,kind:plan.direction,
+      planId:String(fact.obligation_id),occurrenceDate,date:fact.paid_on,
+      amountCents:fact.amount_minor,historicalOnly:true});
   }
+  if (pendingHistorical.size) fail('Подтверждена отсутствующая или уже связанная оплата');
   const reversalByOriginal = new Map(ledger.transactions
     .filter(tx => tx.kind === 'reversal').map(tx => [tx.reversedTransactionId!, tx]));
-  const actuals: BookedFlowDto[] = [];
+  const actuals: BookedFlowDto[] = [...historicalActuals];
   for (const tx of ledger.transactions) {
     if (tx.kind === 'reversal') continue; // consumed by its original below
     const reversal = reversalByOriginal.get(tx.id);

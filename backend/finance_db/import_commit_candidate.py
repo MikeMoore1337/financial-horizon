@@ -213,6 +213,14 @@ def _snapshot_rows(snapshot: dict, source_revision: int, *, allow_bank: bool = F
     return rows
 
 
+def _note(value: object) -> str | None:
+    if value is None:
+        return None
+    if type(value) is not str or len(value) > 2000 or "\x00" in value:
+        _invalid()
+    return value or None
+
+
 def _build_sql_rows(source: dict[str, list[dict]], targets: dict[tuple[str, str], UUID],
                     scope: VerifiedFinanceScope) -> dict[str, list[dict]]:
     p = scope.profile_id
@@ -223,6 +231,9 @@ def _build_sql_rows(source: dict[str, list[dict]], targets: dict[tuple[str, str]
         repeat = record.get("recurrence")
         if kind not in ("income", "expense") or repeat not in ("once", "monthly", "yearly"):
             _invalid()
+        every = _int(record.get("recurrenceEvery", 1), 1, 120)
+        if repeat == "once" and every != 1:
+            _invalid()
         category = record.get("category")
         if category is not None and (type(category) is not str or len(category) > 100):
             _invalid()
@@ -231,7 +242,8 @@ def _build_sql_rows(source: dict[str, list[dict]], targets: dict[tuple[str, str]
             "title": _name(record.get("title")), "direction": kind,
             "amount": _minor(record.get("amountCents")), "starts": _day(record.get("date")),
             "recurrence": {"once":"none", "monthly":"month", "yearly":"year"}[repeat],
-            "category": category, "deleted": _timestamp(record.get("deletedAt")),
+            "every": every, "category": category, "note": _note(record.get("note")),
+            "deleted": _timestamp(record.get("deletedAt")),
         })
 
     for record in source["loans"]:
@@ -263,7 +275,7 @@ def _build_sql_rows(source: dict[str, list[dict]], targets: dict[tuple[str, str]
             "term": _int(record.get("termMonths"), 1, 1200),
             "due": _int(record.get("dueDay"), 1, 31),
             "asof": _day(record.get("asOfDate")),
-            "schedule": schedule,
+            "schedule": schedule, "note": _note(record.get("note")),
             "deleted": _timestamp(record.get("deletedAt")),
         })
 
@@ -302,16 +314,16 @@ _SQL = {
     "entries": text("""
         INSERT INTO obligations
           (profile_id,id,title,direction,amount_minor,starts_on,recurrence_unit,
-           category,deleted_at)
+           recurrence_every,category,note,deleted_at)
         VALUES (:p,:id,:title,:direction,:amount,:starts,:recurrence,
-                :category,:deleted)
+                :every,:category,:note,:deleted)
     """),
     "loans": text("""
         INSERT INTO loans
           (profile_id,id,title,opening_minor,payment_minor,apr_basis_points,
-           term_months,due_day,as_of_date,imported_schedule,deleted_at)
+           term_months,due_day,as_of_date,imported_schedule,note,deleted_at)
         VALUES (:p,:id,:title,:opening,:payment,:apr,:term,:due,:asof,
-                CAST(:schedule AS jsonb),:deleted)
+                CAST(:schedule AS jsonb),:note,:deleted)
     """),
     "settlements": text("""
         INSERT INTO settlements
@@ -330,8 +342,9 @@ _SAME_TARGET = {
         SELECT EXISTS(SELECT 1 FROM obligations WHERE profile_id=:p AND id=:id
           AND title=:title AND direction=:direction AND amount_minor=:amount
           AND starts_on=CAST(:starts AS date) AND recurrence_unit=:recurrence
-          AND recurrence_every=1 AND timezone='UTC'
+          AND recurrence_every=:every AND timezone='UTC'
           AND category IS NOT DISTINCT FROM :category
+          AND (CAST(:note AS varchar) IS NULL OR note IS NOT DISTINCT FROM :note)
           AND deleted_at IS NOT DISTINCT FROM :deleted)
     """),
     "loans": text("""
@@ -340,6 +353,7 @@ _SAME_TARGET = {
           AND apr_basis_points=:apr AND term_months=:term AND due_day=:due
           AND as_of_date=CAST(:asof AS date) AND calculation_version=1
           AND imported_schedule IS NOT DISTINCT FROM CAST(:schedule AS jsonb)
+          AND (CAST(:note AS varchar) IS NULL OR note IS NOT DISTINCT FROM :note)
           AND deleted_at IS NOT DISTINCT FROM :deleted)
     """),
     "settlements": text("""
@@ -360,7 +374,8 @@ _SAME_TARGET = {
 if any(query.text.count(" AND id=:id") != 1 for query in _SAME_TARGET.values()):
     raise RuntimeError("Merge duplicate queries must contain exactly one target ID predicate")
 _ANY_SAME_TARGET = {
-    kind: text(query.text.replace(" AND id=:id", "", 1))
+    kind: text(query.text.replace(" AND id=:id", "", 1).replace(
+        " AND (CAST(:note AS varchar) IS NULL OR note IS NOT DISTINCT FROM :note)", "", 1))
     for kind, query in _SAME_TARGET.items()
 }
 
@@ -487,7 +502,7 @@ def commit_verified_legacy_import_candidate(
                 for value in values[kind]:
                     is_link = (kind, value["id"]) in linked
                     if not is_link:
-                        comparable = {k: v for k, v in value.items() if k not in ("p", "id")}
+                        comparable = {k: v for k, v in value.items() if k not in ("p", "id", "note")}
                         if kind == "loans" and comparable["schedule"] is not None:
                             comparable["schedule"] = json.loads(comparable["schedule"])
                         fingerprint = json.dumps(comparable, ensure_ascii=False, sort_keys=True,

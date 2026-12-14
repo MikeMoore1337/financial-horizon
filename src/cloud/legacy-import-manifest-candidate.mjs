@@ -170,6 +170,7 @@ function validateProjection(snapshot) {
   const timestamp = value => value == null || (typeof value === 'string' && value.length <= 40 &&
     /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value) &&
     day(value.slice(0,10)) && Number.isFinite(Date.parse(value)));
+  const note = value => value == null || (typeof value === 'string' && Array.from(value).length <= 2000 && !value.includes('\u0000'));
   const title = value => typeof value === 'string' && value.length <= 160 && value.trim().length > 0;
   const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
   if (snapshot.settings?.currency !== 'RUB') invalid();
@@ -178,11 +179,13 @@ function validateProjection(snapshot) {
   for (const row of snapshot.entries) {
     if (!title(row.title) || !['income','expense'].includes(row.kind) ||
         !['once','monthly','yearly'].includes(row.recurrence) || !money(row.amountCents) ||
-        !day(row.date) || !timestamp(row.deletedAt) ||
+        !day(row.date) || !timestamp(row.deletedAt) || !note(row.note) ||
+        !integer(row.recurrenceEvery===undefined?1:row.recurrenceEvery,1,120) ||
+        (row.recurrence==='once' && row.recurrenceEvery!==undefined && row.recurrenceEvery!==1) ||
         (row.category != null && (typeof row.category !== 'string' || row.category.length > 100))) invalid();
   }
   for (const row of snapshot.loans) {
-    if (!title(row.title) || !money(row.openingCents) || !money(row.paymentCents) ||
+    if (!title(row.title) || !note(row.note) || !money(row.openingCents) || !money(row.paymentCents) ||
         typeof row.apr !== 'number' || !Number.isFinite(row.apr) || row.apr < 0 || row.apr > 1000 ||
         !/^\d+(?:\.\d{1,2})?$/.test(String(row.apr)) || !integer(row.termMonths,1,1200) ||
         !integer(row.dueDay,1,31) || !day(row.asOfDate) || !timestamp(row.deletedAt)) invalid();

@@ -29,7 +29,8 @@ export function readServerBudgetLoanInputs(entities){
    skipped.add(row.id);continue;
   }
   loans.push({id:row.id,title:d.title,openingCents:d.opening_minor,paymentCents:d.payment_minor,
-   apr:d.apr_basis_points/100,termMonths:d.term_months,dueDay:d.due_day,asOfDate:d.as_of_date});
+   apr:d.apr_basis_points/100,termMonths:d.term_months,dueDay:d.due_day,asOfDate:d.as_of_date,
+   ...(typeof d.note==='string'?{note:d.note}:{})});
  }
  const facts=new Set(),days=new Map();
  for(const row of entities){

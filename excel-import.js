@@ -152,9 +152,27 @@ function dateFromSerial(raw){
 }
 function dueInfo(raw,fallback){
  const value=clean(raw);
+ if(typeof raw==='number'&&Number.isInteger(raw)&&raw>=1&&raw<=31)return {day:raw,ambiguous:false,source:value};
  const match=value.match(/\b([1-9]|[12]\d|3[01])\s*(?:[-–]\s*(?:[1-9]|[12]\d|3[01]))?\s*(?:числ[оа]|апрел[ья]|мая|июня|июля|августа|сентября|октября|ноября|декабря|января|февраля|марта)/i);
  if(match)return {day:Number(match[1]),ambiguous:/[-–]/.test(value),source:value};
  return {day:fallback,ambiguous:false,source:value,defaulted:true};
+}
+const MONTH_NAMES=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+// Resolve explicit calendar dates rather than silently discarding their month.
+// A missing year is the next occurrence on/after the import date.
+function explicitDueDate(raw,asOf){
+ const valid=date=>Number.isFinite(Date.parse(date+'T00:00:00Z'))&&new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date;
+ const serial=typeof raw==='number'&&raw<=31?null:dateFromSerial(raw);
+ if(serial&&valid(serial))return {date:serial,assumedYear:false};
+ const match=key(raw).match(/^(\d{1,2})\s+([а-яё]+)(?:\s+(\d{4})(?:\s*г\.?)?)?$/u);
+ if(!match)return null;
+ const month=MONTH_NAMES.indexOf(match[2])+1,day=Number(match[1]);
+ if(!month||day<1||day>31)return null;
+ const format=year=>String(year).padStart(4,'0')+'-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0');
+ let year=match[3]?Number(match[3]):Number(asOf.slice(0,4)),date=format(year);
+ if(!match[3]&&date<asOf)date=format(++year);
+ if(year<1||year>9999||!valid(date))return null;
+ return {date,assumedYear:!match[3]};
 }
 function makeDate(asOf,day){
  const month=asOf.slice(0,7);
@@ -179,14 +197,34 @@ function monthsUntil(asOf,target){
  return diff>0&&diff<=1200?diff:null;
 }
 function sourceLabel(col,row){return col+String(row+1);}
+function sourceNote(parts){
+ const note=parts.map(([label,value])=>{const s=clean(value);return s?label+': '+s:'';}).filter(Boolean).join('\n');
+ if(Array.from(note).length>2000||note.includes('\0'))bad('Примечание Excel превышает допустимый размер или содержит недопустимые символы');
+ return note?{note}:{};
+}
+// Recognize only a leading explicit bill amount and period that agree with
+// the numeric monthly allocation; never invent a future payment.
+function monthlyProvision(amount,raw){
+ const match=key(raw).match(/^(\d+(?:[ \u00a0]\d{3})*(?:[.,]\d{1,2})?)\s*(?:₽|руб\.?)?\s*(?:раз\s+)?в\s+(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s*мес/i);
+ if(!match)return false;
+ const bill=sumCents(match[1]),min=Number(match[2]),max=Number(match[3]||match[2]);
+ if(!bill||min<2||max<min||max>12)return false;
+ return Array.from({length:max-min+1},(_,i)=>min+i).some(n=>Math.abs(amount*n-bill)<=Math.max(100,Math.round(bill/100)));
+}
+function signedCents(raw){
+ if(raw==null||raw==='')return null;
+ const value=typeof raw==='number'?raw:Number(clean(raw).replace(/\s/g,'').replace(',','.'));
+ const cents=Math.round(value*100);
+ return Number.isFinite(value)&&Number.isSafeInteger(cents)&&Math.abs(value)<=1e12?cents:null;
+}
 export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,10)){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(asOfDate))bad('Некорректная дата импорта');
  if(!Array.isArray(rows)||!rows.length)bad('Пустая таблица');
  const first=key(get(rows[0],0)),incomeHead=key(get(rows[0],8));
  const sectionHeads=rows.map((row,i)=>({i,text:key(get(row,8))})).filter(x=>/^(зарплата|аванс)[\s,]/.test(x.text)||/^(зарплата|аванс)$/.test(x.text));
  if(!first.includes('кредитная нагрузка')||!incomeHead.includes('зарплата')||!sectionHeads.length)bad('Формат таблицы не распознан: нужен поддерживаемый шаблон с кредитами и двумя блоками доходов');
- const warnings=[],entries=[],loans=[];
- const notice=(src,msg)=>{if(warnings.length<60)warnings.push({source:src,message:msg});};
+ const warnings=[],entries=[],loans=[],reconciliation=[],reviewRows=[],creditReferences=[],paymentReviewRows=[];
+ const notice=(src,msg)=>warnings.push({source:src,message:msg});
  for(let i=2;i<Math.min(rows.length,40);i++){
   const bank=clean(get(rows[i],0)),type=clean(get(rows[i],1));
   if(/итого/i.test(bank))break;
@@ -194,7 +232,14 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
   const opening=sumCents(get(rows[i],6)),payment=sumCents(get(rows[i],3));
   const src=sourceLabel('A',i);
   if(!opening||!payment){
-   notice(src,'Обязательство пропущено: нет остатка долга или ежемесячного платежа. Лимит карты не считается задолженностью.');
+   if(/кредитн.*карт/i.test(type)&&sumCents(get(rows[i],2))){
+    creditReferences.push({title:(bank+' - кредитный лимит').slice(0,100),kind:'expense',
+     category:'Кредитные лимиты',amountCents:0,date:asOfDate,recurrence:'once',source:src,
+     ...sourceNote([['Тип','Справочная запись: не денежное обязательство'],['Лимит, ₽',get(rows[i],2)],
+      ['Остаток долга, ₽',get(rows[i],6)??'не указан'],['Платёж, ₽',get(rows[i],3)??'не указан'],
+      ['Ставка, %',get(rows[i],4)],['Срок',dateFromSerial(get(rows[i],5))]])});
+    notice(src,'Лимит карты сохранится как справочная запись в аккаунте без суммы расхода. Лимит карты не считается задолженностью.');
+   }else notice(src,'Обязательство пропущено: нет остатка долга или ежемесячного платежа. Лимит карты не считается задолженностью.');
    continue;
   }
   const apr=Number(get(rows[i],4)??0);
@@ -202,7 +247,7 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
   const target=dateFromSerial(get(rows[i],5));
   const termMonths=monthsUntil(asOfDate,target)||payoffMonths(opening,payment,apr);
   if(!termMonths||termMonths>1200){notice(src,'Не удалось надёжно рассчитать срок; кредит пропущен.');continue;}
-  let dueDay=15;
+  let dueDay=15,payPeriod='';
   const paidName=key(type).includes('ипотек')?'ипотек':key(bank).slice(0,3);
   for(const [rowIndex,row] of rows.entries()){
    const label=key(get(row,8));
@@ -210,50 +255,162 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
     const section=[...sectionHeads].reverse().find(x=>x.i<rowIndex);
     const fallback=section?.text.startsWith('аванс')?30:15;
     dueDay=dueInfo(get(row,10),fallback).day;
+    payPeriod=section?(section.text.startsWith('аванс')?'Аванс':'Зарплата'):'';
     break;
    }
   }
-  loans.push({title:(bank+' - '+type).slice(0,100),openingCents:opening,paymentCents:payment,apr,termMonths,asOfDate,dueDay,schedule:[],source:src});
+  loans.push({title:(bank+' - '+type).slice(0,100),openingCents:opening,paymentCents:payment,apr,termMonths,asOfDate,dueDay,schedule:[],source:src,
+   ...sourceNote([['Расчётный период',payPeriod],['Исходная сумма/лимит',get(rows[i],2)],['Дата погашения',target]])});
   notice(src,'Дата актуальности остатка долга принята равной дате импорта. Проверьте условия кредита и день платежа.');
  }
  for(let h=0;h<sectionHeads.length;h++){
   const {i,text:heading}=sectionHeads[h];
   const income=sumCents(get(rows[i+1],9));
-  const day=/зарплата/.test(heading)?15:30;
+  const day=/зарплата/.test(heading)?15:30,payPeriod=day===15?'Зарплата':'Аванс';
   if(income){
-   entries.push({title:/зарплата/.test(heading)?'Зарплата':'Аванс',kind:'income',amountCents:income,date:makeDate(asOfDate,day),recurrence:'monthly',category:'Работа',source:sourceLabel('I',i+1)});
+   entries.push({title:/зарплата/.test(heading)?'Зарплата':'Аванс',kind:'income',amountCents:income,date:makeDate(asOfDate,day),recurrence:'monthly',category:'Работа',source:sourceLabel('I',i+1),
+    ...sourceNote([['Расчётный период',payPeriod]])});
   }else notice(sourceLabel('J',i+1),'Не найден размер поступления.');
   const end=h+1<sectionHeads.length?sectionHeads[h+1].i:Math.min(rows.length,200);
+  let sourceExpenses=0,plannedExpenses=0,loanExpenses=0,sourceBalance=null,unresolvedRows=0;
   for(let row=i+2;row<end;row++){
    const title=clean(get(rows[row],8));
-   if(/^(остаток|итого)/i.test(title))break;
+   if(/^(остаток|итого)/i.test(title)){
+    if(!/всего/i.test(title))sourceBalance=signedCents(get(rows[row],9));
+    break;
+   }
    if(!title||title==='+')continue;
    const amount=sumCents(get(rows[row],9));
    if(!amount){
-    if(get(rows[row],11))notice(sourceLabel('I',row),'Строка пропущена: сумма отсутствует, данные в комментарии не засчитываются.');
+    unresolvedRows++;
+    const rawComment=clean(get(rows[row],11));
+    const suggestion=key(rawComment).match(/(?:^|\/)\s*(\d+(?:[ \u00a0]\d{3})*(?:[.,]\d{1,2})?)\s*(?:₽|руб\.?)?\s*в\s*мес(?:\.|яц)?(?:\s|$)/u);
+    const suggestedAmountCents=suggestion?sumCents(suggestion[1]):null;
+    const due=explicitDueDate(get(rows[row],10),asOfDate);
+    const fallback=dueInfo(get(rows[row],10),day);
+    const draftDate=suggestedAmountCents?makeDate(asOfDate,day):(due?.date??makeDate(asOfDate,fallback.day));
+    reviewRows.push({source:sourceLabel('I',row),title:title.slice(0,100),kind:'expense',
+     category:category(title),date:draftDate,recurrence:suggestedAmountCents?'monthly':(due&&/в\s*год|ежегод/i.test(rawComment)?'yearly':'monthly'),
+     suggestedAmountCents,...sourceNote([['Расчётный период',payPeriod],['Исходная сумма J',get(rows[row],9)],['Срок из Excel',get(rows[row],10)],['Комментарий',get(rows[row],11)],['Отметка',get(rows[row],12)]])});
+    const details=[get(rows[row],10),get(rows[row],11),get(rows[row],12)].map(clean).filter(Boolean).join(' · ').slice(0,300);
+    notice(sourceLabel('I',row),'Строка требует уточнения: '+title.slice(0,100)+'. Нет положительной суммы в J.'+(details?' Исходные данные: '+details:''));
     continue;
    }
+   sourceExpenses+=amount;
    const loan=loans.find(l=>l.paymentCents===amount&&(
     (/ипотек/i.test(title)&&/ипотек/i.test(l.title))||
     (key(l.title.split(' - ')[0]).slice(0,3).length>=3&&key(title).includes(key(l.title.split(' - ')[0]).slice(0,3)))||
     key(l.title).includes(key(title))
    ));
-   if(loan){notice(sourceLabel('I',row),'Обязательный кредитный платёж учтён в карточке кредита; повторный расход не создан.');continue;}
+   if(loan){loanExpenses+=amount;notice(sourceLabel('I',row),'Обязательный кредитный платёж учтён в карточке кредита; повторный расход не создан.');continue;}
    const info=dueInfo(get(rows[row],10),day),comment=key(get(rows[row],11));
-   let recurrence='monthly';
-   if(/раз\s*в|[23456]\s*мес|каждые\s*[23456]/.test(comment)){recurrence='once';notice(sourceLabel('I',row),'Периодичность из комментария не перенесена автоматически; проверьте разовую запись.');}
+   let recurrence='monthly',recurrenceEvery=1;
+   const provision=monthlyProvision(amount,comment);
+   if(provision){
+    notice(sourceLabel('I',row),'Сохранена ежемесячная сумма из J, а не полный периодический платёж. Условия будущего платежа требуют подтверждения резерва: '+clean(get(rows[row],11)).slice(0,200));
+   }else if(/^(?:раз\s+в|каждые)\s+(\d{1,3})\s*мес(?:\.|яц(?:а|ев)?)?$/u.test(comment)){
+    const every=Number(comment.match(/\d+/)[0]);
+    if(every>=1&&every<=120){
+     recurrenceEvery=every;
+     notice(sourceLabel('I',row),'Сумма J принята за платёж каждые '+every+' мес., а не за ежемесячный взнос. Проверьте сумму и дату начала.');
+    }else{
+     recurrence='once';notice(sourceLabel('I',row),'Неподдерживаемый период; требуется уточнение.');
+    }
+   }else if(/^(?:раз\s+в\s+год|ежегодно|каждый\s+год)$/u.test(comment)){
+    recurrence='yearly';
+   }else if(/раз\s*в|[23456]\s*мес|каждые\s*[23456]/.test(comment)){
+    recurrence='once';notice(sourceLabel('I',row),'Периодичность из комментария неоднозначна; проверьте разовую запись.');
+   }
+   if(/уже\s+(?:оплат|есть)|оплачено/i.test([comment,clean(get(rows[row],12))].join(' ')))
+    notice(sourceLabel('I',row),'Есть отметка об оплате или накоплении; фактическое движение денег не создано без подтверждения.');
+   const explicit=explicitDueDate(get(rows[row],10),asOfDate);
+   const date=provision&&explicit?makeDate(asOfDate,day):(explicit?.date??makeDate(asOfDate,info.day));
+   if(provision&&explicit)notice(sourceLabel('K',row),'Ежемесячное отчисление начинается в текущем расчётном периоде. Срок полного платежа '+explicit.date+' сохранён в примечании для резерва.');
+   if(explicit?.assumedYear)notice(sourceLabel('K',row),'Год в Excel не указан; выбрана ближайшая дата '+explicit.date+'. Проверьте срок.');
+   if(!explicit&&/\d+\s*(?:апрел[ья]|мая|июня|июля|августа|сентября|октября|ноября|декабря|января|февраля|марта)/i.test(info.source))
+    notice(sourceLabel('K',row),'Не удалось точно определить календарную дату: '+info.source.slice(0,100)+'. Проверьте дату начала.');
    if(info.ambiguous)notice(sourceLabel('K',row),'Указан диапазон дней: выбран первый. При необходимости исправьте.');
-   if(info.defaulted)notice(sourceLabel('K',row),'Нет точного дня: использована дата соответствующего поступления.');
+   if(info.defaulted&&!explicit)notice(sourceLabel('K',row),'Нет точного дня: использована дата соответствующего поступления.');
    if(/досрочн|ипотек/i.test(title)&&!loan)notice(sourceLabel('I',row),'Дополнительный платёж пока является только планом расходов и не уменьшает долг до подтверждения в карточке кредита.');
    if(/отпуск|накоплен/i.test(title))notice(sourceLabel('I',row),'Накопления учитываются в бюджете как плановая сумма, не как перевод между счетами.');
-   entries.push({title:title.slice(0,100),kind:'expense',amountCents:amount,date:makeDate(asOfDate,info.day),recurrence,category:category(title),source:sourceLabel('I',row)});
+   plannedExpenses+=amount;
+   entries.push({title:title.slice(0,100),kind:'expense',amountCents:amount,date,recurrence,...(recurrenceEvery!==1?{recurrenceEvery}:{}),category:category(title),source:sourceLabel('I',row),
+    ...sourceNote([['Расчётный период',payPeriod],['Срок из Excel',get(rows[row],10)],['Комментарий',get(rows[row],11)],['Отметка',get(rows[row],12)]])});
+   const paidText=[clean(get(rows[row],11)),clean(get(rows[row],12))].join(' · ');
+   if(/уже\s+оплат|оплачено|оплачена|оплачен\b/iu.test(paidText)){
+    const hints=[...paidText.matchAll(/(?:^|[,;])\s*(\d+(?:[ \u00a0]\d{3})*(?:[.,]\d{1,2})?)\s*(?:₽|руб\.?)?\s*[^,;()\d]{0,80}\(\s*уже\s+оплат[^)]*\)/giu)];
+    const suggested=hints.length===1?sumCents(hints[0][1]):null;
+    paymentReviewRows.push({source:sourceLabel('I',row),title:title.slice(0,100),
+     amountCents:amount,occurrence:date.slice(0,7),
+     suggestedAmountCents:suggested&&suggested<=amount?suggested:null,note:paidText});
+   }
   }
+  const calculatedBalance=income==null?null:income-sourceExpenses;
+  reconciliation.push({source:sourceLabel('I',i),incomeCents:income,sourceExpensesCents:sourceExpenses,plannedExpensesCents:plannedExpenses,loanExpensesCents:loanExpenses,sourceBalanceCents:sourceBalance,calculatedBalanceCents:calculatedBalance,unresolvedRows});
+  if(sourceBalance!==null&&calculatedBalance!==null&&sourceBalance!==calculatedBalance)
+   notice(sourceLabel('I',i),'Остаток XLSX отличается от суммы числовых строк периода. Проверьте ссылки формул и пропущенные суммы.');
  }
- if(!entries.length&&!loans.length)bad('Подходящих записей для импорта не найдено');
- return {format:'two-paydays',asOfDate,entries,loans,warnings};
+ const totalRow=rows.find(row=>/^остаток\s+всего/i.test(key(get(row,8))));
+ const sourceTotalCents=totalRow?signedCents(get(totalRow,9)):null;
+ const calculatedTotalCents=reconciliation.every(row=>row.calculatedBalanceCents!==null)?reconciliation.reduce((sum,row)=>sum+row.calculatedBalanceCents,0):null;
+ if(sourceTotalCents!==null&&calculatedTotalCents!==null&&sourceTotalCents!==calculatedTotalCents)
+  notice('Итог','Общий остаток Excel отличается от суммы числовых строк расчётных периодов.');
+ if(!entries.length&&!loans.length&&!reviewRows.length&&!creditReferences.length)bad('Подходящих записей для импорта не найдено');
+ return {format:'two-paydays',asOfDate,entries,loans,warnings,reconciliation,reviewRows,creditReferences,paymentReviewRows,sourceTotalCents,calculatedTotalCents};
+}
+// An unresolved amount is not a paid or planned amount.
+// A zero-value note is an explicit choice, not a financial transaction.
+export function applyExcelRowReview(parsed,decisions){
+ if(!Array.isArray(parsed?.reviewRows)||!Array.isArray(decisions)||decisions.length!==parsed.reviewRows.length)
+  bad('Подтвердите каждую строку Excel без суммы');
+ const entries=[...parsed.entries],warnings=[...parsed.warnings];
+ const choices=new Map(decisions.map(row=>[row.source,row]));
+ if(choices.size!==decisions.length)bad('Повторяющееся решение по строке Excel');
+ for(const draft of parsed.reviewRows){
+  const choice=choices.get(draft.source);
+  if(!choice||!['add','keep-note','skip'].includes(choice.action))bad('Выберите действие для '+draft.source);
+  if(choice.action==='skip'){warnings.push({source:draft.source,message:'Строка исключена по вашему решению.'});continue;}
+  const recurrence=choice.recurrence,date=choice.date,every=choice.recurrenceEvery;
+  if(!['once','monthly','yearly'].includes(recurrence)||typeof date!=='string'||
+     !/^\d{4}-\d{2}-\d{2}$/.test(date)||date.startsWith('0000')||!Number.isFinite(Date.parse(date+'T00:00:00Z'))||
+     new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date||
+     !Number.isSafeInteger(every)||every<1||every>120||(recurrence==='once'&&every!==1))
+   bad('Проверьте дату и периодичность '+draft.source);
+  const amountCents=choice.action==='keep-note'?0:choice.amountCents;
+  if(!Number.isSafeInteger(amountCents)||amountCents<0||amountCents>1_000_000_000_000||
+     (choice.action==='add'&&amountCents===0))bad('Проверьте сумму '+draft.source);
+  const {suggestedAmountCents,...original}=draft;
+  void suggestedAmountCents;
+  entries.push({...original,amountCents,date,recurrence,recurrenceEvery:every});
+  warnings.push({source:draft.source,message:choice.action==='keep-note'?'По вашему решению сохранена запись с нулевой плановой суммой и исходным примечанием.':'Сумма и период подтверждены в предпросмотре; фактическая оплата не создаётся.'});
+ }
+ return {...parsed,entries,warnings,reviewRows:[]};
+}
+// An explicit historical payment fact has no account posting. Excel does
+// not establish the funding account or its opening balance.
+export function applyExcelPaymentReview(parsed,decisions){
+ const rows=parsed.paymentReviewRows??[];
+ if(!Array.isArray(decisions)||decisions.length!==rows.length)bad('Проверьте отметки об оплате Excel');
+ const choices=new Map(decisions.map(row=>[row.source,row]));
+ if(choices.size!==decisions.length)bad('Повторяющееся решение по оплате');
+ const settlements=[],warnings=[...parsed.warnings];
+ for(const row of rows){
+  const choice=choices.get(row.source);
+  if(!choice||!['note','paid'].includes(choice.action))bad('Выберите действие по оплате '+row.source);
+  if(choice.action==='note')continue;
+  const entry=parsed.entries.find(x=>x.source===row.source);
+  const date=choice.date,amountCents=choice.amountCents;
+  if(!entry||!Number.isSafeInteger(amountCents)||amountCents<=0||amountCents>entry.amountCents||
+     typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date.startsWith('0000')||
+     !Number.isFinite(Date.parse(date+'T00:00:00Z'))||new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date||
+     date>parsed.asOfDate)bad('Подтвердите действительную сумму и дату оплаты '+row.source);
+  settlements.push({source:row.source,entrySource:row.source,occurrence:entry.date.slice(0,7),date,amountCents});
+  warnings.push({source:row.source,message:'Подтверждённая историческая оплата будет сохранена без движения денег по счёту.'});
+ }
+ return {...parsed,paymentReviewRows:[],settlements,warnings};
 }
 function entryKey(item){
- return [key(item.title),item.kind,item.amountCents,item.date,item.recurrence].join('|');
+ return [key(item.title),item.kind,item.amountCents,item.date,item.recurrence,item.recurrenceEvery??1].join('|');
 }
 export function previewImportChanges(parsed,state){
  const inEntries=new Set((state.entries||[]).filter(x=>!x.deletedAt).map(entryKey));

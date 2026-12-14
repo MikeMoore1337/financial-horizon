@@ -90,6 +90,10 @@ test('financial fields rejected by the server cannot become an approved preview'
   for (const mutate of [
     source=>{source.entries[0].date='2026-02-30'},
     source=>{source.entries[0].amountCents=1_000_000_000_001},
+    source=>{source.entries[0].recurrenceEvery=0},
+    source=>{source.entries[0].recurrenceEvery=null},
+    source=>{source.entries[0].recurrenceEvery=121},
+    source=>{source.entries[0].recurrence='once';source.entries[0].recurrenceEvery=3},
     source=>{source.loans[0].apr=12.345},
     source=>{source.loans[0].schedule=[{date:'2026-12-01',amountCents:1,internalId:'hidden'}]},
     source=>{source.settings.currency='USD'},

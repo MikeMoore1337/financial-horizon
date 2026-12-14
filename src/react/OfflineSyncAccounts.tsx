@@ -22,6 +22,7 @@ import { AnalyticsWorkspace } from './analytics/AnalyticsWorkspace';
 import { localCalendarDate } from '../domain/cashflow/in-app-reminders.ts';
 import { ServerLoanComparison } from './ServerLoanComparison';
 import { PlannerRecords } from './PlannerRecords';
+import { importedReserveHints } from '../domain/reserves/xlsx-account-hints.mjs';
 import { PlannerPreferences, type ArchivedPlannerPreferences } from './PlannerPreferences';
 
 type Command = {
@@ -1347,6 +1348,24 @@ export function OfflineSyncAccounts({
     }
   };
 
+  const excelReserveHints = importedReserveHints(
+    state?.cloud.entities ?? [],
+    localCalendarDate(new Date()),
+  );
+  function prepareImportedReserve(hint: ReturnType<typeof importedReserveHints>[number]) {
+    setReserveTitle(hint.title);
+    setReserveObligation(hint.obligationId);
+    setReserveAccount('');
+    setReserveTarget(hint.targetCents ? String(hint.targetCents / 100) : '');
+    setReserveOpened(localCalendarDate(new Date()));
+    setReserveDue(hint.firstDueOn ?? '');
+    setReserveDay(hint.firstDueOn ? String(Number(hint.firstDueOn.slice(-2))) : '');
+    setReservePeriod(hint.periodMonths ? String(hint.periodMonths) : '');
+    setReserveMode(hint.monthlyCents ? 'fixed' : 'auto');
+    setReserveFixed(hint.monthlyCents ? String(hint.monthlyCents / 100) : '');
+    setReserveOpening('0');
+  }
+
   const createReserve = async (event: FormEvent) => {
     event.preventDefault();
     if (
@@ -2236,6 +2255,27 @@ export function OfflineSyncAccounts({
           </details>
           <details hidden={plannerMode === 'loans'}>
             <summary>Создать резерв</summary>
+            {accountOnly && (
+              <div aria-label="Резервы из Excel">
+                {excelReserveHints.map((hint) => (
+                  <div key={hint.obligationId}>
+                    <p className="small-hint">{hint.note}</p>
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      disabled={busy || accountWriteBlocked}
+                      onClick={() => prepareImportedReserve(hint)}
+                    >
+                      Подготовить резерв: {hint.title}
+                    </button>
+                  </div>
+                ))}
+                <p className="small-hint">
+                  Проверьте сумму платежа, период и дату. Выберите реальный счёт и укажите уже
+                  накопленные средства. Резерв не создаёт новый доход или банковский остаток.
+                </p>
+              </div>
+            )}
             <form onSubmit={(event) => void createReserve(event)}>
               <label className="field">
                 <span>Название резерва</span>

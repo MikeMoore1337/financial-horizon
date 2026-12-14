@@ -220,3 +220,22 @@ test('FH42 authorized scenario uses full verified snapshot and protects linked r
  assert.equal(c.scenario.expectedClosingBalanceCents,base.expectedClosingBalanceCents);
  assert.equal(c.scenario.confirmedAsOfReservedCents,600_000);assert.deepEqual(raw,original);
 });
+
+test('confirmed historical XLSX payment reduces the remaining obligation but never books cash',()=>{
+  const raw=wire([obligation(BILL,'expense','2026-11-12',100_000,'month'),
+    settlement('2026-11-01','2026-11-09',25_000)]);
+  assert.throws(()=>project(raw),/проводки/);
+  const cp={...checkpoint(),historicalSettlementIds:[F]};
+  const p=project(raw,1,cp);
+  assert.equal(p.result.confirmedAsOfBalanceCents,2_000_000);
+  assert.equal(p.result.planVsActual.actualExpenseCents,0);
+  assert.equal(on(p,'2026-11-12').projectedExpenseCents,75_000);
+  assert.equal(p.result.occurrences.find(o=>o.date==='2026-11-12').settledCents,25_000);
+  assert.throws(()=>project(raw,1,{...checkpoint(),historicalSettlementIds:[F,F]}));
+  assert.throws(()=>project(raw,1,{...checkpoint(),historicalSettlementIds:[F,id(88)]}));
+  const linked=wire([obligation(BILL,'expense','2026-11-12',100_000,'month'),
+    settlement('2026-11-12','2026-11-09',25_000),
+    txn(T,'payment','2026-11-09',-25_000,{payment_link:{settlement_id:F,loan_payment_id:null}})]);
+  assert.throws(()=>project(linked,1,cp),/уже связанная/);
+  assert.equal(project(linked).result.confirmedAsOfBalanceCents,1_975_000);
+});

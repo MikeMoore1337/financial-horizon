@@ -21,6 +21,7 @@ export interface SettingsProps {
   formatDate: CalendarProps['formatDate'];
   showFinanceAccounts?: boolean;
   showFinanceImport?: boolean;
+  showAccountExcelImport?: boolean;
   showAccountLink?: boolean;
   accountLinked?: boolean;
   accountLinkReady?: boolean;
@@ -80,6 +81,7 @@ export function Settings({
   formatDate,
   showFinanceAccounts = false,
   showFinanceImport = false,
+  showAccountExcelImport = false,
   showAccountLink = false,
   accountLinked = false,
   accountLinkReady = false,
@@ -333,13 +335,14 @@ export function Settings({
             />
           </SettingsCard>
         )}
-        {!accountLinked && (
+        {(!accountLinked || (accountOnly && showAccountExcelImport)) && (
           <>
             <SettingsCard id="import" icon="sheet">
               <h2>Импорт из Excel</h2>
               <p>
-                Выберите XLSX для предварительного просмотра. Файл обрабатывается в браузере,
-                текущие записи не заменяются.
+                {accountOnly
+                  ? 'Выберите XLSX. После проверки записи будут добавлены в бюджет аккаунта. Существующие данные не заменяются.'
+                  : 'Выберите XLSX для предварительного просмотра. Файл обрабатывается в браузере, текущие записи не заменяются.'}
               </p>
               <div className="setting-actions">
                 <button className="button-secondary" data-action="excel-import">

@@ -28,6 +28,12 @@ export interface OverviewProps {
   monthTitle: string;
   hasData: boolean;
   totals: OverviewTotals;
+  payPeriods?: readonly {
+    name: string;
+    incomeCents: number;
+    expenseCents: number;
+    netCents: number;
+  }[];
   categories: readonly OverviewCategory[];
   upcoming: readonly CalendarEvent[];
   loan: OverviewLoan | null;
@@ -73,6 +79,7 @@ export function Overview({
   monthTitle,
   hasData,
   totals,
+  payPeriods = [],
   categories,
   upcoming,
   loan,
@@ -174,6 +181,25 @@ export function Overview({
               <div className="small-hint">Оплачено: {rubles(totals.expensePaidCents)}</div>
             </div>
           </div>
+          {payPeriods.length > 0 && (
+            <section className="surface" aria-label="Бюджет по поступлениям">
+              <h2>Бюджет по поступлениям</h2>
+              {payPeriods.map((period) => (
+                <div className="allocation-row" key={period.name}>
+                  <div className="allocation-label">
+                    <span>{period.name}</span>
+                    <strong>{rubles(period.netCents)}</strong>
+                  </div>
+                  <p className="small-hint">
+                    Доходы: {rubles(period.incomeCents)} · План: {rubles(period.expenseCents)}
+                  </p>
+                </div>
+              ))}
+              <p className="small-hint">
+                Распределение исходных обязательств, не остаток счёта. Резервы показаны отдельно.
+              </p>
+            </section>
+          )}
           <div className="section-title">
             <h2>Распределение платежей</h2>
             <button

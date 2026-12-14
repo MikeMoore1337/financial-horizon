@@ -68,6 +68,10 @@ const ACTION_FIELDS = Object.freeze({
   'loan.payment.void': ['transaction_id', 'fact_id', 'account_id', 'reason'],
 });
 const OPTIONAL_FIELDS = Object.freeze({
+  'planner.obligation.create': ['note'],
+  'planner.obligation.update': ['note'],
+  'planner.loan.create': ['note'],
+  'planner.loan.update': ['note'],
   'goal.append': ['counterparty_account_id'],
   'budget.create': ['ends_before_month'],
   'reserve.allocate': ['occurred_on'],
@@ -945,6 +949,8 @@ function validatePlannerSchedule(schedule) {
   }
 }
 function validatePlannerFields(kind, p) {
+  if(p.note!=null&&(typeof p.note!=='string'||Array.from(p.note).length>2000||p.note.includes('\0')))
+    hold('Некорректное примечание');
   if (typeof p.title !== 'string' || !p.title.trim() || p.title.length > 160 || p.title.includes('\0'))
     hold('Некорректное название записи');
   if (kind === 'obligation') {
@@ -1045,7 +1051,7 @@ function verifyPlannerReceipt(command, changes, entities, previouslyApplied) {
   const data=e.data;
   keysExactly(data,[...(kind==='obligation'?PLANNER_OBLIGATION_FIELDS:PLANNER_LOAN_FIELDS),
     ...(kind==='loan'?['calculation_version','imported_schedule']:[]),'deleted_at'],
-    kind==='obligation'?['payment_methods']:[]);
+    kind==='obligation'?['payment_methods','note']:['note']);
   if(kind==='obligation'){
     validateObligationPaymentMethods(data);
     if(creating&&Object.hasOwn(data,'payment_methods'))hold('Непредусмотренные способы оплаты');
@@ -1061,6 +1067,8 @@ function verifyPlannerReceipt(command, changes, entities, previouslyApplied) {
     for (const key of kind==='obligation'?PLANNER_OBLIGATION_FIELDS:PLANNER_LOAN_FIELDS) {
       if (data[key] !== (key==='title'?p[key].trim():p[key])) hold('Поля подтверждённой записи не совпадают');
     }
+    if ((creating||Object.hasOwn(p,'note')) && (data.note??null)!==(p.note||null))
+      hold('Примечание не подтверждено');
     if (kind==='loan' && (data.calculation_version!==1 || (creating&&data.imported_schedule!==null)))
       hold('Неподтверждённые условия кредита');
   }
@@ -1075,7 +1083,7 @@ function verifyPlannerReceipt(command, changes, entities, previouslyApplied) {
   }
   verifyPlannerDependencies(command,entities);
   if (!creating) {
-    const changed=new Set(operation==='update'?(kind==='obligation'?PLANNER_OBLIGATION_FIELDS:PLANNER_LOAN_FIELDS):
+    const changed=new Set(operation==='update'?[...(kind==='obligation'?PLANNER_OBLIGATION_FIELDS:PLANNER_LOAN_FIELDS),...(Object.hasOwn(p,'note')?['note']:[])]:
       operation==='schedule'?['imported_schedule']:operation==='payment_methods'?['payment_methods']:['deleted_at']);
     if ([...new Set([...Object.keys(data),...Object.keys(prior.data)])]
         .some(key=>!changed.has(key)&&canonical(data[key])!==canonical(prior.data[key])))

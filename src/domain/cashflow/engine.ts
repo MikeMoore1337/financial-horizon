@@ -173,6 +173,16 @@ export function forecastCashflow(input: CashflowInputDto): CashflowResult {
         settlementTotals.set(key, addCents(settlementTotals.get(key) ?? 0, actual.amountCents));
       }
     }
+    if (actual.historicalOnly !== undefined) {
+      if (actual.historicalOnly !== true || actual.voided || reversal !== undefined ||
+          actual.planId === undefined || actual.occurrenceDate === undefined ||
+          !['income','expense'].includes(actual.kind)) {
+        throw new RangeError('Historical-only payment requires an active linked settlement');
+      }
+      // Its settlement already reduces the unpaid obligation above. It is
+      // not a movement of tracked account cash, including on the payment date.
+      continue;
+    }
     if (actual.kind === 'transfer' || actual.voided && reversal === undefined) continue;
     // A dated void is one logical fact. Preserve posting-date history and
     // compensate the same classification on the reversal date; never count

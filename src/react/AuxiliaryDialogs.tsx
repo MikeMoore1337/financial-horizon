@@ -89,12 +89,12 @@ export function PaymentMethodsDialog() {
   );
 }
 
-export function ExcelImportDialog() {
+export function ExcelImportDialog({ accountOnly = false }: { accountOnly?: boolean } = {}) {
   return (
     <div className="dialog-body">
       <div className="dialog-head">
         <div>
-          <span className="eyebrow">Только локально</span>
+          <span className="eyebrow">{accountOnly ? 'Бюджет аккаунта' : 'Только локально'}</span>
           <h2 id="excel-import-heading">Предпросмотр импорта Excel</h2>
         </div>
         <button
@@ -107,9 +107,9 @@ export function ExcelImportDialog() {
         </button>
       </div>
       <p className="form-note">
-        Ничего ещё не сохранено. Проверьте суммы, график кредитов и предупреждения. При
-        подтверждении данные будут добавлены в текущую бухгалтерию, без удаления существующих
-        записей.
+        {accountOnly
+          ? 'Ничего ещё не сохранено. Проверьте суммы, даты, кредиты и предупреждения. После подтверждения записи будут добавлены в аккаунт без удаления существующих данных.'
+          : 'Ничего ещё не сохранено. Проверьте суммы, график кредитов и предупреждения. При подтверждении данные будут добавлены в текущую бухгалтерию, без удаления существующих записей.'}
       </p>
       <section id="excel-import-summary" className="excel-import-summary" aria-live="polite" />
       <div className="excel-import-list">
@@ -216,12 +216,13 @@ export interface AuxiliaryDialogHosts {
   paymentMethods: HTMLDialogElement;
   excelImport: HTMLDialogElement;
   cloudImport: HTMLDialogElement;
+  accountOnly?: boolean;
 }
 
 export function createAuxiliaryDialogRoots(hosts: AuxiliaryDialogHosts) {
   const configs = [
     { host: hosts.paymentMethods, element: <PaymentMethodsDialog /> },
-    { host: hosts.excelImport, element: <ExcelImportDialog /> },
+    { host: hosts.excelImport, element: <ExcelImportDialog accountOnly={hosts.accountOnly} /> },
     { host: hosts.cloudImport, element: <CloudImportDialog /> },
   ];
   if (new Set(configs.map(({ host }) => host)).size !== configs.length) {

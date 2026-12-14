@@ -183,3 +183,14 @@ it('connected setup presents one account merge action, not two duplicate control
   expect(screen.getByRole('button', { name: 'Объединить данные' })).toBeTruthy();
   expect(document.querySelectorAll('[data-action="cloud-import-guest"]')).toHaveLength(1);
 });
+
+it('restores Excel in account-only mode without restoring local storage actions', () => {
+  const online = { ...empty, accountOnly: true, accountLinked: true, accountLinkReady: true };
+  const { rerender } = render(<Settings {...online} />);
+  expect(screen.queryByRole('heading', { name: 'Импорт из Excel' })).toBeNull();
+  rerender(<Settings {...online} showAccountExcelImport />);
+  expect(screen.getByRole('heading', { name: 'Импорт из Excel' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Выбрать файл' })).toBeTruthy();
+  expect(document.querySelector('[data-action="backup"]')).toBeNull();
+  expect(document.querySelector('[data-action="connect-account-sync"]')).toBeNull();
+});

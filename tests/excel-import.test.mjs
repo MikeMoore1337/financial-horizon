@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseBudgetRows,previewImportChanges,readXlsxRows} from '../excel-import.js';
+import {parseBudgetRows,previewImportChanges,readXlsxRows,applyExcelRowReview,applyExcelPaymentReview} from '../excel-import.js';
 import {emptyState,getMonthEvents,monthTotals} from '../finance.js';
 
 function sampleRows(){
@@ -31,10 +31,15 @@ test('two-period spreadsheet, loans, income and expenses without duplicate manda
  assert.equal(p.entries.filter(x=>x.kind==='expense').length,5);
  assert.equal(p.entries.find(x=>x.title==='Мобильная связь').date,'2026-11-22');
  assert.equal(p.entries.find(x=>x.title==='Досрочная ипотека').date,'2026-11-11');
- assert.equal(p.entries.find(x=>x.title==='Подписка').recurrence,'once');
+ assert.equal(p.entries.find(x=>x.title==='Подписка').recurrence,'monthly');
+ assert.equal(p.entries.find(x=>x.title==='Подписка').recurrenceEvery,3);
  assert.equal(p.entries.some(x=>x.title==='Ипотека'),false);
  assert.equal(p.entries.some(x=>x.title==='Остаток всего:'),false);
  assert.ok(p.warnings.some(x=>/лимит карты/i.test(x.message)));
+ assert.equal(p.creditReferences.length,1);
+ assert.equal(p.creditReferences[0].amountCents,0);
+ assert.match(p.creditReferences[0].note,/Лимит, ₽: 250000/);
+ assert.match(p.creditReferences[0].note,/Остаток долга, ₽: не указан/);
  assert.ok(p.warnings.some(x=>/двойной/i.test(x.message))===false);
 });
 test('append-only merge and duplicate detection are idempotent',()=>{
@@ -83,4 +88,106 @@ test('total forecast counts mandatory loan once and includes extra planned payme
  assert.equal(totals.incomeCents,16500000);
  assert.equal(totals.expenseCents,2305000+2100000);
  assert.equal(totals.netPlanCents,12095000);
+});
+
+test('monthly provisions remain monthly when the explicit bill and period agree',()=>{
+ const rows=sampleRows();
+ rows[18][9]=4800;rows[18][11]='14400 раз в 3 мес';
+ rows[19][8]='Периодический расход';rows[19][9]=6100;rows[19][11]='12200 раз в 2-3 месяца';
+ rows[20]=[];rows[20][8]='Остаток';rows[20][9]=54900;
+ const p=parseBudgetRows(rows,'2026-11-05');
+ assert.equal(p.entries.find(x=>x.title==='Подписка').recurrence,'monthly');
+ assert.equal(p.entries.find(x=>x.title==='Периодический расход').recurrence,'monthly');
+ assert.equal(p.entries.find(x=>x.title==='Периодический расход').amountCents,610000);
+ assert.ok(p.warnings.some(x=>/подтверждения резерва/.test(x.message)));
+});
+test('source reconciliation exposes blank rows, loan allocations and inconsistent cached balances',()=>{
+ const rows=sampleRows();
+ rows[5][8]='Годовой расход';rows[5][10]='7 апреля';rows[5][11]='6000 в год';rows[5][12]='уже есть';rows[5][9]=null;
+ rows[6][8]='Остаток';rows[6][9]=55500;
+ const p=parseBudgetRows(rows,'2026-11-05');
+ const first=p.reconciliation[0];
+ assert.equal(first.incomeCents,8200000);
+ assert.equal(first.sourceExpensesCents,2635000);
+ assert.equal(first.loanExpensesCents,2100000);
+ assert.equal(first.plannedExpensesCents,535000);
+ assert.equal(first.calculatedBalanceCents,5565000);
+ assert.equal(first.sourceBalanceCents,5550000);
+ assert.equal(first.unresolvedRows,1);
+ assert.ok(p.warnings.some(x=>x.source==='I6'&&/уже есть/.test(x.message)));
+ assert.ok(p.warnings.some(x=>/Остаток XLSX отличается/.test(x.message)));
+});
+
+test('explicit calendar dates survive import, annual and multi-month schedules remain distinct',()=>{
+ const rows=sampleRows();
+ rows[2][10]='7 апреля';rows[2][11]='раз в год';
+ rows[17][10]='9 января 2028';
+ const p=parseBudgetRows(rows,'2026-11-05');
+ const annual=p.entries.find(x=>x.title==='Мобильная связь');
+ assert.equal(annual.date,'2027-04-07');
+ assert.equal(annual.recurrence,'yearly');
+ assert.equal(p.entries.find(x=>x.title==='Досрочная ипотека').date,'2028-01-09');
+ const state=emptyState();state.entries=p.entries.map((x,i)=>({...x,id:'p'+i}));
+ assert.equal(getMonthEvents(state,'2027-01').some(x=>x.title==='Подписка'),false);
+ assert.equal(getMonthEvents(state,'2027-02').some(x=>x.title==='Подписка'),true);
+ assert.equal(getMonthEvents(state,'2027-04').some(x=>x.title==='Мобильная связь'),true);
+});
+
+test('blank annual allocation can be preserved with no cash effect or explicitly added to the plan',()=>{
+ const rows=sampleRows();
+ rows[5][8]='Годовой расход';rows[5][9]=null;rows[5][10]='7 апреля';
+ rows[5][11]='8400 в год / 700 в мес';rows[5][12]='уже есть';
+ rows[6][8]='Остаток';rows[6][9]=55650;
+ rows[19][8]='Остаток';rows[19][9]=65300;
+ rows[20][8]='Остаток всего';rows[20][9]=120950;
+ const p=parseBudgetRows(rows,'2026-11-05');
+ const draft=p.reviewRows[0];
+ assert.equal(draft.source,'I6');
+ assert.equal(draft.suggestedAmountCents,70000);
+ assert.match(draft.note,/уже есть/);
+ assert.equal(p.entries.some(e=>e.source==='I6'),false);
+ assert.equal(p.sourceTotalCents,12095000);
+ assert.equal(p.calculatedTotalCents,12095000);
+ assert.throws(()=>applyExcelRowReview(p,[]));
+ const choice={source:'I6',date:'2027-04-07',recurrence:'yearly',recurrenceEvery:1};
+ const kept=applyExcelRowReview(p,[{...choice,action:'keep-note'}]);
+ const added=applyExcelRowReview(p,[{...choice,action:'add',amountCents:840000}]);
+ assert.equal(kept.entries.find(e=>e.source==='I6').amountCents,0);
+ assert.equal(added.entries.find(e=>e.source==='I6').amountCents,840000);
+ assert.match(kept.entries.find(e=>e.source==='I6').note,/уже есть/);
+ assert.equal(kept.reviewRows.length,0);
+ assert.equal(p.reviewRows.length,1);
+ assert.throws(()=>applyExcelRowReview(p,[{...choice,action:'add',amountCents:-1}]));
+});
+
+test('partial payment from Excel remains a note until exact amount and date are confirmed',()=>{
+ const rows=sampleRows();
+ rows[2][11]='150 оператор А (уже оплатил), 700 оператор Б';
+ const parsed=parseBudgetRows(rows,'2026-11-05');
+ assert.equal(parsed.paymentReviewRows.length,1);
+ assert.equal(parsed.paymentReviewRows[0].suggestedAmountCents,15000);
+ assert.equal(parsed.entries.find(x=>x.source==='I3').amountCents,85000);
+ assert.throws(()=>applyExcelPaymentReview(parsed,[{source:'I3',action:'paid',amountCents:15000,date:''}]));
+ assert.throws(()=>applyExcelPaymentReview(parsed,[{source:'I3',action:'paid',amountCents:15000,date:'2026-11-06'}]));
+ const note=applyExcelPaymentReview(parsed,[{source:'I3',action:'note'}]);
+ assert.deepEqual(note.settlements,[]);
+ const paid=applyExcelPaymentReview(parsed,[{source:'I3',action:'paid',amountCents:15000,date:'2026-11-04'}]);
+ assert.deepEqual(paid.settlements,[{source:'I3',entrySource:'I3',occurrence:'2026-11',date:'2026-11-04',amountCents:15000}]);
+});
+
+test('monthly allocation starts in import month even when the full bill is due later',()=>{
+ const rows=sampleRows();
+ rows[18][9]=4800;rows[18][10]='7 апреля';rows[18][11]='14400 раз в 3 мес';
+ const parsed=parseBudgetRows(rows,'2026-12-14');
+ const entry=parsed.entries.find(x=>x.title==='Подписка');
+ assert.equal(entry.date,'2026-12-30');
+ assert.equal(entry.recurrence,'monthly');
+ assert.equal(entry.amountCents,480000);
+ assert.match(entry.note,/Срок из Excel: 7 апреля/);
+ const state=emptyState();state.entries=parsed.entries.map((x,i)=>({...x,id:'p'+i}));
+ for(const month of ['2026-12','2027-01','2027-02','2027-03','2027-04']){
+  const events=getMonthEvents(state,month).filter(x=>x.title==='Подписка');
+  assert.equal(events.length,1);
+  assert.equal(events[0].plannedCents,480000);
+ }
 });
