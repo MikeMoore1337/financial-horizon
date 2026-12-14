@@ -220,18 +220,18 @@ export function PlannerRecords(props: Props) {
           const archived = data.deleted_at !== null;
           const minor = kind === 'loan' ? data.opening_minor : data.amount_minor;
           const direction = data.direction === 'income' ? 'Доход' : 'Расход';
-          const reference = kind === 'obligation' && data.category === 'Кредитные лимиты' && minor === 0;
-          const label = reference ? 'Кредитный лимит (справочно)' : kind === 'loan' ? 'Кредит' : direction;
+          const reference =
+            kind === 'obligation' && data.category === 'Кредитные лимиты' && minor === 0;
+          const label = kind === 'loan' ? 'Кредит' : direction;
+          const formatted =
+            typeof minor === 'number' && Number.isSafeInteger(minor)
+              ? formatRubMinor(minor)
+              : 'Сумма недоступна';
           return (
             <article key={entity.id} className="surface fh-account-card">
               <h3>{str(data.title)}</h3>
               <p>
-                {label}
-                {!reference && (
-                  <> · {typeof minor === 'number' && Number.isSafeInteger(minor)
-                    ? formatRubMinor(minor)
-                    : 'Сумма недоступна'}</>
-                )}
+                {reference ? 'Кредитный лимит (справочно)' : label + ' · ' + formatted}
                 {archived && ' · Архив'}
               </p>
               {str(data.note) && <p className="small-hint">{str(data.note)}</p>}
