@@ -20,7 +20,9 @@ def worksheet(with_loan=False, extra=False, review=False):
  if extra:
   cells.update({"I5":"Транспорт E2E","J5":900,"K5":"24 число","L5":"Раз в 3 мес"})
  if review:
-  cells.update({"I6":"Годовой расход E2E","K6":"7 апреля","L6":"8400 в год / 700 в мес","M6":"уже есть"})
+  cells.update({"I6":"Годовой расход E2E","K6":"7 апреля","L6":"8400 в год / 700 в мес","M6":"уже есть",
+                "I7":"Частичная оплата E2E","J7":1200,"K7":"22 число","L7":"300 сервис А (уже оплатил), 900 сервис Б",
+                "A4":"Карта E2E","B4":"Кредитная карта","C4":75000,"E4":18})
  rows=[]
  for n in sorted({int(''.join(c for c in k if c.isdigit())) for k in cells}):
   xs=[]

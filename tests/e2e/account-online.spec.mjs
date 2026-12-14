@@ -344,6 +344,10 @@ test('#244 XLSX import directly into the account, append and repeat without loca
  await preview(reviewFile);
  await expect(page.locator('#excel-import-confirm')).toHaveText('Подготовить предпросмотр');
  await page.locator('[data-excel-review-source="I6"] [data-field="action"]').selectOption('keep-note');
+ const payment=page.locator('[data-excel-payment-source="I7"]');
+ await payment.locator('[data-field="action"]').selectOption('paid');
+ await expect(payment.locator('[data-field="amount"]')).toHaveValue('300.00');
+ await payment.locator('[data-field="date"]').fill(await payment.locator('[data-field="date"]').getAttribute('max'));
  await page.locator('#excel-import-confirm').click();
  await expect(page.locator('#excel-import-confirm')).toHaveText('Добавить записи');
  expect((await ledger(context)).revision).toBe(final.revision);
@@ -351,8 +355,12 @@ test('#244 XLSX import directly into the account, append and repeat without loca
  await expect(page.locator('#excel-import-dialog')).not.toBeVisible({timeout:30000});
  const reviewed=await ledger(context);
  expect(reviewed.entities.find(e=>e.data.title==='Годовой расход E2E')?.data).toMatchObject({amount_minor:0,note:expect.stringContaining('уже есть')});
- expect(reviewed.entities).toHaveLength(7);
- expect(reviewed.entities.some(e=>['transaction','settlement','loan_payment'].includes(e.kind))).toBe(false);
+ expect(reviewed.entities).toHaveLength(10);
+ const partial=reviewed.entities.find(e=>e.data.title==='Частичная оплата E2E');
+ expect(partial.data.amount_minor).toBe(120000);
+ expect(reviewed.entities.find(e=>e.kind==='settlement')?.data).toMatchObject({obligation_id:partial.id,amount_minor:30000});
+ expect(reviewed.entities.find(e=>e.data.title==='Карта E2E - кредитный лимит')?.data).toMatchObject({amount_minor:0,category:'Кредитные лимиты',note:expect.stringContaining('75000')});
+ expect(reviewed.entities.some(e=>['transaction','loan_payment'].includes(e.kind))).toBe(false);
  const other=await browser.newContext({baseURL:ORIGIN});
  try{
   const second=await other.newPage();
@@ -362,6 +370,15 @@ test('#244 XLSX import directly into the account, append and repeat without loca
   await expect((await records(second)).getByText('Транспорт E2E',{exact:true})).toBeVisible();
   await expect((await records(second)).getByText('Годовой расход E2E',{exact:true})).toBeVisible();
   expect((await ledger(other)).entities).toEqual(reviewed.entities);
+  await second.getByText('Создать резерв',{exact:true}).click();
+  const reserve=second.locator('details').filter({has:second.getByText('Создать резерв',{exact:true})});
+  await reserve.getByRole('button',{name:'Подготовить резерв: Годовой расход E2E'}).click();
+  await expect(reserve.getByLabel('Цель резерва, ₽')).toHaveValue('8400');
+  await expect(reserve.getByLabel('Период резерва, месяцев')).toHaveValue('12');
+  await expect(reserve.getByLabel('Фиксированный взнос, ₽')).toHaveValue('700');
+  expect((await ledger(other)).revision).toBe(reviewed.revision);
+  await view(second,'overview');
+  await expect(second.getByRole('region',{name:'Бюджет по поступлениям'})).toBeVisible();
   await assertNoFinancialDatabase(second);
   secondWatch.assertClean();
  }finally{await other.close();}
