@@ -174,3 +174,20 @@ test('partial payment from Excel remains a note until exact amount and date are 
  const paid=applyExcelPaymentReview(parsed,[{source:'I3',action:'paid',amountCents:15000,date:'2026-11-04'}]);
  assert.deepEqual(paid.settlements,[{source:'I3',entrySource:'I3',occurrence:'2026-11',date:'2026-11-04',amountCents:15000}]);
 });
+
+test('monthly allocation starts in import month even when the full bill is due later',()=>{
+ const rows=sampleRows();
+ rows[18][9]=4800;rows[18][10]='7 апреля';rows[18][11]='14400 раз в 3 мес';
+ const parsed=parseBudgetRows(rows,'2026-12-14');
+ const entry=parsed.entries.find(x=>x.title==='Подписка');
+ assert.equal(entry.date,'2026-12-30');
+ assert.equal(entry.recurrence,'monthly');
+ assert.equal(entry.amountCents,480000);
+ assert.match(entry.note,/Срок из Excel: 7 апреля/);
+ const state=emptyState();state.entries=parsed.entries.map((x,i)=>({...x,id:'p'+i}));
+ for(const month of ['2026-12','2027-01','2027-02','2027-03','2027-04']){
+  const events=getMonthEvents(state,month).filter(x=>x.title==='Подписка');
+  assert.equal(events.length,1);
+  assert.equal(events[0].plannedCents,480000);
+ }
+});

@@ -305,7 +305,8 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
    if(loan){loanExpenses+=amount;notice(sourceLabel('I',row),'Обязательный кредитный платёж учтён в карточке кредита; повторный расход не создан.');continue;}
    const info=dueInfo(get(rows[row],10),day),comment=key(get(rows[row],11));
    let recurrence='monthly',recurrenceEvery=1;
-   if(monthlyProvision(amount,comment)){
+   const provision=monthlyProvision(amount,comment);
+   if(provision){
     notice(sourceLabel('I',row),'Сохранена ежемесячная сумма из J, а не полный периодический платёж. Условия будущего платежа требуют подтверждения резерва: '+clean(get(rows[row],11)).slice(0,200));
    }else if(/^(?:раз\s+в|каждые)\s+(\d{1,3})\s*мес(?:\.|яц(?:а|ев)?)?$/u.test(comment)){
     const every=Number(comment.match(/\d+/)[0]);
@@ -323,8 +324,9 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
    if(/уже\s+(?:оплат|есть)|оплачено/i.test([comment,clean(get(rows[row],12))].join(' ')))
     notice(sourceLabel('I',row),'Есть отметка об оплате или накоплении; фактическое движение денег не создано без подтверждения.');
    const explicit=explicitDueDate(get(rows[row],10),asOfDate);
-   const date=explicit?.date??makeDate(asOfDate,info.day);
-   if(explicit?.assumedYear)notice(sourceLabel('K',row),'Год в Excel не указан; выбрана ближайшая дата '+date+'. Проверьте дату начала.');
+   const date=provision&&explicit?makeDate(asOfDate,day):(explicit?.date??makeDate(asOfDate,info.day));
+   if(provision&&explicit)notice(sourceLabel('K',row),'Ежемесячное отчисление начинается в текущем расчётном периоде. Срок полного платежа '+explicit.date+' сохранён в примечании для резерва.');
+   if(explicit?.assumedYear)notice(sourceLabel('K',row),'Год в Excel не указан; выбрана ближайшая дата '+explicit.date+'. Проверьте срок.');
    if(!explicit&&/\d+\s*(?:апрел[ья]|мая|июня|июля|августа|сентября|октября|ноября|декабря|января|февраля|марта)/i.test(info.source))
     notice(sourceLabel('K',row),'Не удалось точно определить календарную дату: '+info.source.slice(0,100)+'. Проверьте дату начала.');
    if(info.ambiguous)notice(sourceLabel('K',row),'Указан диапазон дней: выбран первый. При необходимости исправьте.');
