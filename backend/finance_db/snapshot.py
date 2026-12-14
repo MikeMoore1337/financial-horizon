@@ -258,7 +258,8 @@ def get_finance_snapshot(
                                 if k == "budget_rule" and isinstance(row[field], date)
                                 else _as_json(row[field]))
                         for field in cols
-                        if field not in ("payment_methods", "note") or row[field] is not None
+                        if (k not in ("obligation", "loan") or
+                            field not in ("payment_methods", "note") or row[field] is not None)
                     },
                 })
                 if full_page:

@@ -134,14 +134,16 @@ test('blank annual allocation can be preserved with no cash effect or explicitly
  rows[5][8]='Годовой расход';rows[5][9]=null;rows[5][10]='7 апреля';
  rows[5][11]='8400 в год / 700 в мес';rows[5][12]='уже есть';
  rows[6][8]='Остаток';rows[6][9]=55650;
- rows[20][8]='Остаток всего';rows[20][9]=65650;
+ rows[19][8]='Остаток';rows[19][9]=65300;
+ rows[20][8]='Остаток всего';rows[20][9]=120950;
  const p=parseBudgetRows(rows,'2026-11-05');
  const draft=p.reviewRows[0];
  assert.equal(draft.source,'I6');
  assert.equal(draft.suggestedAmountCents,70000);
  assert.match(draft.note,/уже есть/);
  assert.equal(p.entries.some(e=>e.source==='I6'),false);
- assert.equal(p.sourceTotalCents,6565000);
+ assert.equal(p.sourceTotalCents,12095000);
+ assert.equal(p.calculatedTotalCents,12095000);
  assert.throws(()=>applyExcelRowReview(p,[]));
  const choice={source:'I6',date:'2027-04-07',recurrence:'yearly',recurrenceEvery:1};
  const kept=applyExcelRowReview(p,[{...choice,action:'keep-note'}]);
