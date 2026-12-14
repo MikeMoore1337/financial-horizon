@@ -99,3 +99,32 @@ test('interval-aware matching detects active multi-month schedules, not other fr
   assert.equal(diff.entries.length,2);
  }
 });
+
+test('credit reference stays noncash and is not duplicated on another date',()=>{
+ const parsed=sample();
+ const reference={title:'Synthetic credit limit',kind:'expense',amountCents:0,date:'2026-12-13',
+  recurrence:'once',category:'Кредитные лимиты',note:'Synthetic limit',source:'A4'};
+ parsed.creditReferences=[reference];
+ const result=previewAccountExcelChanges(parsed,[]);
+ assert.equal(result.entries.length,3);
+ assert.equal(result.expenseCents,100000);
+ const prior=obligation(reference.title,'none','2026-11-13',0);
+ prior.data.category=reference.category;prior.data.note=reference.note;
+ const repeat=previewAccountExcelChanges(parsed,[prior]);
+ assert.equal(repeat.entries.length,2);
+ assert.equal(repeat.duplicates,1);
+});
+test('confirmed historical payment is linked to the imported entry and never staged alone',async()=>{
+ const parsed=sample();
+ parsed.settlements=[{source:'I3',entrySource:'I3',occurrence:'2026-12',date:'2026-12-12',amountCents:15000}];
+ const signal=new AbortController().signal,calls=[];
+ const {prepared,diff}=await prepareAccountExcelImportCandidate({parsed,fileBytes:new Uint8Array([1,2,3]).buffer,
+  verifiedActorUserId:actor,profileId:profile,origin,fetchImpl:mockFetch(calls),signal});
+ assert.equal(diff.settlements.length,1);
+ assert.equal(prepared.snapshot.settlements[0].entryId,prepared.snapshot.entries[0].id);
+ assert.equal(prepared.snapshot.settlements[0].amountCents,15000);
+ assert.equal(prepared.payload.manifest.rows.filter(x=>x.record_type==='settlements').length,1);
+ const repeat=previewAccountExcelChanges(parsed,[obligation('Интернет','month','2026-12-22',85000)]);
+ assert.equal(repeat.settlements.length,0);
+ assert.ok(repeat.warnings.some(x=>/историю оплаты/.test(x.message)));
+});

@@ -85,7 +85,13 @@ export function previewAccountExcelChanges(parsed,entities){
       {...current,loans:[...current.loans,...loans]});
     if(result.loans.length)loans.push(loan);else diff.duplicates++;
   }
-  return {...diff,loans};
+  const sourceSet=new Set(diff.entries.map(row=>row.source));
+  const settlements=(parsed.settlements??[]).filter(row=>{
+    if(sourceSet.has(row.entrySource))return true;
+    diff.warnings.push({source:row.source,message:'Расход уже существует. Новая оплата не добавлена; проверьте историю оплаты этой записи в аккаунте.'});
+    return false;
+  });
+  return {...diff,loans,settlements};
 }
 
 export async function prepareAccountExcelImportCandidate({
@@ -96,7 +102,7 @@ export async function prepareAccountExcelImportCandidate({
      !(fileBytes instanceof ArrayBuffer)||fileBytes.byteLength<1||fileBytes.byteLength>4_000_000||
      typeof fetchImpl!=='function')throw Error('Не подтверждён аккаунт или файл XLSX');
   const pinned=structuredClone(parsed);
-  if(pinned.reviewRows?.length)throw Error('Подтвердите строки Excel без суммы до подготовки импорта');
+  if(pinned.reviewRows?.length||pinned.paymentReviewRows?.length)throw Error('Подтвердите неоднозначные строки и оплаты Excel до подготовки импорта');
   const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',fileBytes))]
     .map(x=>x.toString(16).padStart(2,'0')).join('');
   active(signal);
@@ -114,7 +120,7 @@ export async function prepareAccountExcelImportCandidate({
   active(signal);
   if(cloud.profileId!==profileId)throw Error('Финансовый профиль изменился');
   const diff=previewAccountExcelChanges(pinned,cloud.entities);
-  const count=diff.entries.length+diff.loans.length;
+  const count=diff.entries.length+diff.loans.length+diff.settlements.length;
   if(count===0)return freeze({diff,prepared:null});
   // The existing post-commit verification requires a complete single page.
   if(cloud.entities.length+count>5000)
@@ -129,6 +135,12 @@ export async function prepareAccountExcelImportCandidate({
   };
   snapshot.entries=diff.entries.map(record);
   snapshot.loans=diff.loans.map(record);
+  const entryIds=new Map(diff.entries.map((row,i)=>[row.source,snapshot.entries[i].id]));
+  snapshot.settlements=diff.settlements.map(({source,entrySource,...data})=>{
+    const entryId=entryIds.get(entrySource);
+    if(!/^I\d{1,4}$/.test(source)||!entryId)throw Error('Не найдена исходная запись оплаты');
+    return {...data,entryId,id:'xlsx:'+digest+':'+source+':paid'};
+  });
   snapshot.categories=[...new Set([...snapshot.categories,...diff.entries.map(x=>x.category)])];
   const scope='account:'+verifiedActorUserId;
   // Direct-source means the selected file stays unchanged until verification;
@@ -142,7 +154,7 @@ export async function prepareAccountExcelImportCandidate({
       confirmedTargetAccount:true,previewRequested:true},signal,
   });
   const comparison=compareLegacyWithServer(snapshot,cloud.entities);
-  const decisions=['entries','loans'].flatMap(kind=>snapshot[kind]
+  const decisions=['entries','loans','settlements'].flatMap(kind=>snapshot[kind]
     .map(row=>({kind,sourceId:row.id,action:'add'})));
   const prepared=await preparePersonalMergeReviewCandidate({
     prepared:{actor:verifiedActorUserId,profileId,revision:cloud.revision,etag:cloud.serverEtag,

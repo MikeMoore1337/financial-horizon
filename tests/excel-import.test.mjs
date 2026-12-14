@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseBudgetRows,previewImportChanges,readXlsxRows,applyExcelRowReview} from '../excel-import.js';
+import {parseBudgetRows,previewImportChanges,readXlsxRows,applyExcelRowReview,applyExcelPaymentReview} from '../excel-import.js';
 import {emptyState,getMonthEvents,monthTotals} from '../finance.js';
 
 function sampleRows(){
@@ -158,4 +158,19 @@ test('blank annual allocation can be preserved with no cash effect or explicitly
  assert.equal(kept.reviewRows.length,0);
  assert.equal(p.reviewRows.length,1);
  assert.throws(()=>applyExcelRowReview(p,[{...choice,action:'add',amountCents:-1}]));
+});
+
+test('partial payment from Excel remains a note until exact amount and date are confirmed',()=>{
+ const rows=sampleRows();
+ rows[2][11]='150 оператор А (уже оплатил), 700 оператор Б';
+ const parsed=parseBudgetRows(rows,'2026-11-05');
+ assert.equal(parsed.paymentReviewRows.length,1);
+ assert.equal(parsed.paymentReviewRows[0].suggestedAmountCents,15000);
+ assert.equal(parsed.entries.find(x=>x.source==='I3').amountCents,85000);
+ assert.throws(()=>applyExcelPaymentReview(parsed,[{source:'I3',action:'paid',amountCents:15000,date:''}]));
+ assert.throws(()=>applyExcelPaymentReview(parsed,[{source:'I3',action:'paid',amountCents:15000,date:'2026-11-06'}]));
+ const note=applyExcelPaymentReview(parsed,[{source:'I3',action:'note'}]);
+ assert.deepEqual(note.settlements,[]);
+ const paid=applyExcelPaymentReview(parsed,[{source:'I3',action:'paid',amountCents:15000,date:'2026-11-04'}]);
+ assert.deepEqual(paid.settlements,[{source:'I3',entrySource:'I3',occurrence:'2026-11',date:'2026-11-04',amountCents:15000}]);
 });

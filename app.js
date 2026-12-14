@@ -2,7 +2,7 @@ import {cents,rubles,numberInput,monthKey,shiftMonth,monthLabel,dayInMonth,loanL
 import {readState,updateState,replaceState,withStableImportSnapshot,askPersistentStorage,storageStatus,selectStateScope,revokeStateScope,captureStateScope,readAccountSyncLink,confirmAccountSyncLink} from './storage.js?rev=auth-scopes-v18';
 import {encryptBackup,decryptBackup} from './backup.js';
 import {parseSchedule} from './schedule.js';
-import {readXlsxRows,parseBudgetRows,previewImportChanges,applyExcelRowReview} from './excel-import.js';
+import {readXlsxRows,parseBudgetRows,previewImportChanges,applyExcelRowReview,applyExcelPaymentReview} from './excel-import.js';
 import {prepareAccountExcelImportCandidate,executeAccountExcelImportCandidate} from './src/cloud/excel-account-import.mjs';
 import {previewXlsxReserves} from './src/domain/reserves/xlsx-preview.ts';
 import {createEmailSession} from './auth-session.js?rev=auth-scopes-v18';
@@ -988,7 +988,7 @@ async function handleAction(button){
   if(accountOnlyMode){
    if(data.review){
     const review=data.review,decisions=readExcelRowReview(review.parsed);
-    applyExcelRowReview(review.parsed,decisions);
+    applyExcelPaymentReview(applyExcelRowReview(review.parsed,decisions.rows),decisions.payments);
     await previewExcelImport(review.file,{...review,decisions});return;
    }
    await confirmAccountExcelImport(data);return;
@@ -1071,7 +1071,7 @@ function showExcelRowReview(parsed){
  const summary=$('#excel-import-summary'),items=$('#excel-import-items'),warnings=$('#excel-import-warnings');
  summary.replaceChildren();items.replaceChildren();warnings.replaceChildren();
  const message=document.createElement('p');
- message.textContent='Некоторые строки не имеют суммы в J. Выберите, включить ли их в план, сохранить с нулевой суммой и примечанием или исключить. Ни одна запись пока не сохранена.';
+ message.textContent='Проверьте строки без суммы и отметки об оплате. Для фактической оплаты требуется точная дата и сумма. Ни одна запись пока не сохранена.';
  summary.append(message);
  for(const draft of parsed.reviewRows){
   const fieldset=document.createElement('fieldset');fieldset.dataset.excelReviewSource=draft.source;
@@ -1092,11 +1092,28 @@ function showExcelRowReview(parsed){
   const every=document.createElement('input');every.type='number';every.min='1';every.max='120';every.value='1';field('Интервал',every,'every');
   items.append(fieldset);
  }
+ for(const row of parsed.paymentReviewRows??[]){
+  const fieldset=document.createElement('fieldset');fieldset.dataset.excelPaymentSource=row.source;
+  const legend=document.createElement('legend');legend.textContent=row.source+' · '+row.title+' · ранее оплачено?';fieldset.append(legend);
+  const details=document.createElement('p');details.className='small-hint';
+  details.textContent=row.note+' · Период '+row.occurrence+'. Оплата будет сохранена без банковской проводки.';fieldset.append(details);
+  const field=(title,input,name)=>{const label=document.createElement('label');label.className='field';
+   const span=document.createElement('span');span.textContent=title;input.dataset.field=name;
+   label.append(span,input);fieldset.append(label);};
+  const action=document.createElement('select');
+  for(const [key,text] of [['note','Оставить только примечание'],['paid','Подтвердить историческую оплату']]){
+   const option=document.createElement('option');option.value=key;option.textContent=text;action.append(option);}
+  field('Отметка об оплате',action,'action');
+  const amount=document.createElement('input');amount.inputMode='decimal';amount.value=row.suggestedAmountCents?numberInput(row.suggestedAmountCents):'';
+  field('Оплачено, ₽',amount,'amount');
+  const date=document.createElement('input');date.type='date';date.max=parsed.asOfDate;field('Фактическая дата оплаты',date,'date');
+  items.append(fieldset);
+ }
  const button=$('#excel-import-confirm');button.textContent='Подготовить предпросмотр';button.disabled=false;
  openDialog('#excel-import-dialog');
 }
 function readExcelRowReview(parsed){
- return parsed.reviewRows.map(draft=>{
+ const rows=parsed.reviewRows.map(draft=>{
   const fieldset=[...$('#excel-import-items').querySelectorAll('[data-excel-review-source]')].find(el=>el.dataset.excelReviewSource===draft.source);
   if(!fieldset)throw Error('Строка предпросмотра недоступна');
   const value=name=>fieldset.querySelector('[data-field="'+name+'"]').value;
@@ -1104,6 +1121,14 @@ function readExcelRowReview(parsed){
   return {source:draft.source,action,amountCents:action==='add'?cents(value('amount')):0,
    date:value('date'),recurrence:value('recurrence'),recurrenceEvery:Number(value('every'))};
  });
+ const payments=(parsed.paymentReviewRows??[]).map(row=>{
+  const fieldset=[...$('#excel-import-items').querySelectorAll('[data-excel-payment-source]')].find(el=>el.dataset.excelPaymentSource===row.source);
+  if(!fieldset)throw Error('Строка оплаты недоступна');
+  const value=name=>fieldset.querySelector('[data-field="'+name+'"]').value;
+  const action=value('action');
+  return {source:row.source,action,date:value('date'),amountCents:action==='paid'?cents(value('amount')):0};
+ });
+ return {rows,payments};
 }
 async function previewExcelImport(file,review=null){
  if(!file)return;
@@ -1118,14 +1143,14 @@ async function previewExcelImport(file,review=null){
  const fileBytes=await file.arrayBuffer();
  const data=await readXlsxRows(fileBytes);
  let parsed=parseBudgetRows(data.rows,review?.parsed.asOfDate??today());
- if(review)parsed=applyExcelRowReview(parsed,review.decisions);
+ if(review)parsed=applyExcelPaymentReview(applyExcelRowReview(parsed,review.decisions.rows),review.decisions.payments);
  let account=null,generation=null;
  if(onlineImport){
   if(!await refreshEmailSession()||signal.aborted||actor!==activeUserId||!canImportExcelToAccount())throw Error('Сессия финансового аккаунта изменилась');
   const status=accountResetStatus;
   generation=status.generation;
   if(review&&(review.actor!==actor||review.profileId!==status.profileId||review.generation!==generation))throw Error('Аккаунт изменился после проверки строк');
-  if(parsed.reviewRows.length){
+  if(parsed.reviewRows.length||parsed.paymentReviewRows.length){
    if(signal.aborted||actor!==activeUserId||ui.view!=='settings')throw Error('Сеанс импорта изменился');
    pendingExcelImport={review:{file,parsed,actor,profileId:status.profileId,generation}};
    showExcelRowReview(parsed);return;
@@ -1158,6 +1183,9 @@ async function previewExcelImport(file,review=null){
  const totals=document.createElement('p');
  totals.textContent='Плановые доходы: '+rubles(diff.incomeCents)+'. Плановые расходы: '+rubles(diff.expenseCents)+' (без обязательных платежей по кредитам).';
  summary.append(totals);
+ if(diff.settlements?.length){const line=document.createElement('p');
+  line.textContent='Подтверждённых исторических оплат: '+diff.settlements.length+' на '+rubles(diff.settlements.reduce((n,x)=>n+x.amountCents,0))+'. Без движения денег по счетам.';
+  summary.append(line);}
  for(const period of parsed.reconciliation||[]){
   const line=document.createElement('p');line.className='small-hint';
   const balance=period.sourceBalanceCents===null?'не указан':rubles(period.sourceBalanceCents);

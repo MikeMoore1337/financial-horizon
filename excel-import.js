@@ -223,7 +223,7 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
  const first=key(get(rows[0],0)),incomeHead=key(get(rows[0],8));
  const sectionHeads=rows.map((row,i)=>({i,text:key(get(row,8))})).filter(x=>/^(зарплата|аванс)[\s,]/.test(x.text)||/^(зарплата|аванс)$/.test(x.text));
  if(!first.includes('кредитная нагрузка')||!incomeHead.includes('зарплата')||!sectionHeads.length)bad('Формат таблицы не распознан: нужен поддерживаемый шаблон с кредитами и двумя блоками доходов');
- const warnings=[],entries=[],loans=[],reconciliation=[],reviewRows=[],creditReferences=[];
+ const warnings=[],entries=[],loans=[],reconciliation=[],reviewRows=[],creditReferences=[],paymentReviewRows=[];
  const notice=(src,msg)=>warnings.push({source:src,message:msg});
  for(let i=2;i<Math.min(rows.length,40);i++){
   const bank=clean(get(rows[i],0)),type=clean(get(rows[i],1));
@@ -332,6 +332,14 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
    plannedExpenses+=amount;
    entries.push({title:title.slice(0,100),kind:'expense',amountCents:amount,date,recurrence,...(recurrenceEvery!==1?{recurrenceEvery}:{}),category:category(title),source:sourceLabel('I',row),
     ...sourceNote([['Срок из Excel',get(rows[row],10)],['Комментарий',get(rows[row],11)],['Отметка',get(rows[row],12)]])});
+   const paidText=[clean(get(rows[row],11)),clean(get(rows[row],12))].join(' · ');
+   if(/уже\s+оплат|оплачено|оплачена|оплачен\b/iu.test(paidText)){
+    const hints=[...paidText.matchAll(/(?:^|[,;])\s*(\d+(?:[ \u00a0]\d{3})*(?:[.,]\d{1,2})?)\s*(?:₽|руб\.?)?\s*[^,;()\d]{0,80}\(\s*уже\s+оплат[^)]*\)/giu)];
+    const suggested=hints.length===1?sumCents(hints[0][1]):null;
+    paymentReviewRows.push({source:sourceLabel('I',row),title:title.slice(0,100),
+     amountCents:amount,occurrence:date.slice(0,7),
+     suggestedAmountCents:suggested&&suggested<=amount?suggested:null,note:paidText});
+   }
   }
   const calculatedBalance=income==null?null:income-sourceExpenses;
   reconciliation.push({source:sourceLabel('I',i),incomeCents:income,sourceExpensesCents:sourceExpenses,plannedExpensesCents:plannedExpenses,loanExpensesCents:loanExpenses,sourceBalanceCents:sourceBalance,calculatedBalanceCents:calculatedBalance,unresolvedRows});
@@ -344,7 +352,7 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
  if(sourceTotalCents!==null&&calculatedTotalCents!==null&&sourceTotalCents!==calculatedTotalCents)
   notice('Итог','Общий остаток Excel отличается от суммы числовых строк расчётных периодов.');
  if(!entries.length&&!loans.length&&!reviewRows.length&&!creditReferences.length)bad('Подходящих записей для импорта не найдено');
- return {format:'two-paydays',asOfDate,entries,loans,warnings,reconciliation,reviewRows,creditReferences,sourceTotalCents,calculatedTotalCents};
+ return {format:'two-paydays',asOfDate,entries,loans,warnings,reconciliation,reviewRows,creditReferences,paymentReviewRows,sourceTotalCents,calculatedTotalCents};
 }
 // An unresolved amount is not a paid or planned amount.
 // A zero-value note is an explicit choice, not a financial transaction.
@@ -373,6 +381,29 @@ export function applyExcelRowReview(parsed,decisions){
   warnings.push({source:draft.source,message:choice.action==='keep-note'?'По вашему решению сохранена запись с нулевой плановой суммой и исходным примечанием.':'Сумма и период подтверждены в предпросмотре; фактическая оплата не создаётся.'});
  }
  return {...parsed,entries,warnings,reviewRows:[]};
+}
+// An explicit historical payment fact has no account posting. Excel does
+// not establish the funding account or its opening balance.
+export function applyExcelPaymentReview(parsed,decisions){
+ const rows=parsed.paymentReviewRows??[];
+ if(!Array.isArray(decisions)||decisions.length!==rows.length)bad('Проверьте отметки об оплате Excel');
+ const choices=new Map(decisions.map(row=>[row.source,row]));
+ if(choices.size!==decisions.length)bad('Повторяющееся решение по оплате');
+ const settlements=[],warnings=[...parsed.warnings];
+ for(const row of rows){
+  const choice=choices.get(row.source);
+  if(!choice||!['note','paid'].includes(choice.action))bad('Выберите действие по оплате '+row.source);
+  if(choice.action==='note')continue;
+  const entry=parsed.entries.find(x=>x.source===row.source);
+  const date=choice.date,amountCents=choice.amountCents;
+  if(!entry||!Number.isSafeInteger(amountCents)||amountCents<=0||amountCents>entry.amountCents||
+     typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date.startsWith('0000')||
+     !Number.isFinite(Date.parse(date+'T00:00:00Z'))||new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date||
+     date>parsed.asOfDate)bad('Подтвердите действительную сумму и дату оплаты '+row.source);
+  settlements.push({source:row.source,entrySource:row.source,occurrence:entry.date.slice(0,7),date,amountCents});
+  warnings.push({source:row.source,message:'Подтверждённая историческая оплата будет сохранена без движения денег по счёту.'});
+ }
+ return {...parsed,paymentReviewRows:[],settlements,warnings};
 }
 function entryKey(item){
  return [key(item.title),item.kind,item.amountCents,item.date,item.recurrence,item.recurrenceEvery??1].join('|');
