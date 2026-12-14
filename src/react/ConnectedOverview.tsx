@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getMonthEvents, monthTotals, loanLedger } from '../../finance.js';
 import { Overview, type OverviewProps } from './Overview';
+import { projectPayPeriods } from '../domain/planner/pay-periods.mjs';
 import { projectOverviewCategories, projectOverviewLoan } from './OverviewModels';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
@@ -77,6 +78,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           {...props}
           hasData={planner.entries.some((item) => !item.deletedAt) || planner.loans.length > 0}
           totals={totals}
+          payPeriods={projectPayPeriods(events, planner.entries, planner.loans)}
           categories={projectOverviewCategories(events)}
           upcoming={events.filter((item) => item.date >= props.currentDate).slice(0, 4)}
           loan={summary}

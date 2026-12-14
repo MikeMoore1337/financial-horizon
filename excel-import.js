@@ -247,7 +247,7 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
   const target=dateFromSerial(get(rows[i],5));
   const termMonths=monthsUntil(asOfDate,target)||payoffMonths(opening,payment,apr);
   if(!termMonths||termMonths>1200){notice(src,'Не удалось надёжно рассчитать срок; кредит пропущен.');continue;}
-  let dueDay=15;
+  let dueDay=15,payPeriod='';
   const paidName=key(type).includes('ипотек')?'ипотек':key(bank).slice(0,3);
   for(const [rowIndex,row] of rows.entries()){
    const label=key(get(row,8));
@@ -255,19 +255,21 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
     const section=[...sectionHeads].reverse().find(x=>x.i<rowIndex);
     const fallback=section?.text.startsWith('аванс')?30:15;
     dueDay=dueInfo(get(row,10),fallback).day;
+    payPeriod=section?(section.text.startsWith('аванс')?'Аванс':'Зарплата'):'';
     break;
    }
   }
   loans.push({title:(bank+' - '+type).slice(0,100),openingCents:opening,paymentCents:payment,apr,termMonths,asOfDate,dueDay,schedule:[],source:src,
-   ...sourceNote([['Исходная сумма/лимит',get(rows[i],2)],['Дата погашения',target]])});
+   ...sourceNote([['Расчётный период',payPeriod],['Исходная сумма/лимит',get(rows[i],2)],['Дата погашения',target]])});
   notice(src,'Дата актуальности остатка долга принята равной дате импорта. Проверьте условия кредита и день платежа.');
  }
  for(let h=0;h<sectionHeads.length;h++){
   const {i,text:heading}=sectionHeads[h];
   const income=sumCents(get(rows[i+1],9));
-  const day=/зарплата/.test(heading)?15:30;
+  const day=/зарплата/.test(heading)?15:30,payPeriod=day===15?'Зарплата':'Аванс';
   if(income){
-   entries.push({title:/зарплата/.test(heading)?'Зарплата':'Аванс',kind:'income',amountCents:income,date:makeDate(asOfDate,day),recurrence:'monthly',category:'Работа',source:sourceLabel('I',i+1)});
+   entries.push({title:/зарплата/.test(heading)?'Зарплата':'Аванс',kind:'income',amountCents:income,date:makeDate(asOfDate,day),recurrence:'monthly',category:'Работа',source:sourceLabel('I',i+1),
+    ...sourceNote([['Расчётный период',payPeriod]])});
   }else notice(sourceLabel('J',i+1),'Не найден размер поступления.');
   const end=h+1<sectionHeads.length?sectionHeads[h+1].i:Math.min(rows.length,200);
   let sourceExpenses=0,plannedExpenses=0,loanExpenses=0,sourceBalance=null,unresolvedRows=0;
@@ -289,7 +291,7 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
     const draftDate=suggestedAmountCents?makeDate(asOfDate,day):(due?.date??makeDate(asOfDate,fallback.day));
     reviewRows.push({source:sourceLabel('I',row),title:title.slice(0,100),kind:'expense',
      category:category(title),date:draftDate,recurrence:suggestedAmountCents?'monthly':(due&&/в\s*год|ежегод/i.test(rawComment)?'yearly':'monthly'),
-     suggestedAmountCents,...sourceNote([['Исходная сумма J',get(rows[row],9)],['Срок из Excel',get(rows[row],10)],['Комментарий',get(rows[row],11)],['Отметка',get(rows[row],12)]])});
+     suggestedAmountCents,...sourceNote([['Расчётный период',payPeriod],['Исходная сумма J',get(rows[row],9)],['Срок из Excel',get(rows[row],10)],['Комментарий',get(rows[row],11)],['Отметка',get(rows[row],12)]])});
     const details=[get(rows[row],10),get(rows[row],11),get(rows[row],12)].map(clean).filter(Boolean).join(' · ').slice(0,300);
     notice(sourceLabel('I',row),'Строка требует уточнения: '+title.slice(0,100)+'. Нет положительной суммы в J.'+(details?' Исходные данные: '+details:''));
     continue;
@@ -331,7 +333,7 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
    if(/отпуск|накоплен/i.test(title))notice(sourceLabel('I',row),'Накопления учитываются в бюджете как плановая сумма, не как перевод между счетами.');
    plannedExpenses+=amount;
    entries.push({title:title.slice(0,100),kind:'expense',amountCents:amount,date,recurrence,...(recurrenceEvery!==1?{recurrenceEvery}:{}),category:category(title),source:sourceLabel('I',row),
-    ...sourceNote([['Срок из Excel',get(rows[row],10)],['Комментарий',get(rows[row],11)],['Отметка',get(rows[row],12)]])});
+    ...sourceNote([['Расчётный период',payPeriod],['Срок из Excel',get(rows[row],10)],['Комментарий',get(rows[row],11)],['Отметка',get(rows[row],12)]])});
    const paidText=[clean(get(rows[row],11)),clean(get(rows[row],12))].join(' · ');
    if(/уже\s+оплат|оплачено|оплачена|оплачен\b/iu.test(paidText)){
     const hints=[...paidText.matchAll(/(?:^|[,;])\s*(\d+(?:[ \u00a0]\d{3})*(?:[.,]\d{1,2})?)\s*(?:₽|руб\.?)?\s*[^,;()\d]{0,80}\(\s*уже\s+оплат[^)]*\)/giu)];

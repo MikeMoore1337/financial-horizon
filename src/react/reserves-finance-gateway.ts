@@ -137,7 +137,7 @@ function asEntity(raw: unknown): { id: string; kind: string; revision: number; d
 export function projectServerPaymentPlanner(raw: unknown): {
   entries: Array<{id: string; title: string; kind: 'income' | 'expense'; amountCents: number;
     date: string; recurrence: 'once' | 'monthly' | 'yearly'; recurrenceEvery: number;
-    category: string; deletedAt: string | null}>;
+    category: string; deletedAt: string | null; note?: string}>;
   settlements: Array<{id: string; entryId: string; occurrence: string; date: string;
     amountCents: number; voidedAt: string | null}>;
   loans: never[]; loanPayments: never[]; serverLoanCount: number;
@@ -165,7 +165,7 @@ export function projectServerPaymentPlanner(raw: unknown): {
       amountCents: integer(d.amount_minor, 0, 1_000_000_000_000), date: d.starts_on,
       recurrence: d.recurrence_unit === 'none' ? 'once' : d.recurrence_unit === 'month' ? 'monthly' : 'yearly',
       recurrenceEvery: integer(d.recurrence_every, 1, 120), category: d.category ?? '',
-      deletedAt: d.deleted_at ?? null});
+      deletedAt: d.deleted_at ?? null,...(typeof d.note==='string'?{note:d.note}:{})});
   }
   const facts = new Set<string>();
   for (const item of items) {

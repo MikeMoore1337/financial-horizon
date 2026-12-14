@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { formatRubMinor, parseRubMinor } from './accounts-view-model';
 import { parseSchedule } from '../../schedule.js';
 import { readPlannerPreferences } from '../domain/planner/preferences.mjs';
+import { readPayPeriod, withoutPayPeriod, withPayPeriod } from '../domain/planner/pay-periods.mjs';
 import { PlannerPaymentMethods, type ArchivedPaymentSource } from './PlannerPaymentMethods';
 
 type Entity = { id: string; kind: string; entity_revision: number; data: unknown };
@@ -109,7 +110,7 @@ export function PlannerRecords(props: Props) {
       const d = captured.data;
       if (captured.operation === 'create' || captured.operation === 'update') {
         payload.title = field('title');
-        const note = field('note');
+        const note = withPayPeriod(field('note'), field('payPeriod'));
         if (note || Object.hasOwn(d, 'note')) payload.note = note || null;
         if (captured.kind === 'obligation') {
           Object.assign(payload, {
@@ -293,8 +294,16 @@ export function PlannerRecords(props: Props) {
                 <input name="title" maxLength={160} required defaultValue={str(d.title)} />
               </label>
               <label className="field">
+                Расчётный период
+                <select name="payPeriod" defaultValue={readPayPeriod(d.note)}>
+                  <option value="">Без распределения</option>
+                  <option value="Зарплата">Зарплата</option>
+                  <option value="Аванс">Аванс</option>
+                </select>
+              </label>
+              <label className="field">
                 Примечание
-                <textarea name="note" rows={3} maxLength={2000} defaultValue={str(d.note)} />
+                <textarea name="note" rows={3} maxLength={2000} defaultValue={withoutPayPeriod(d.note)} />
               </label>
               {editor.kind === 'obligation' ? (
                 <>
