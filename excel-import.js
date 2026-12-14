@@ -223,7 +223,7 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
  const first=key(get(rows[0],0)),incomeHead=key(get(rows[0],8));
  const sectionHeads=rows.map((row,i)=>({i,text:key(get(row,8))})).filter(x=>/^(зарплата|аванс)[\s,]/.test(x.text)||/^(зарплата|аванс)$/.test(x.text));
  if(!first.includes('кредитная нагрузка')||!incomeHead.includes('зарплата')||!sectionHeads.length)bad('Формат таблицы не распознан: нужен поддерживаемый шаблон с кредитами и двумя блоками доходов');
- const warnings=[],entries=[],loans=[],reconciliation=[],reviewRows=[];
+ const warnings=[],entries=[],loans=[],reconciliation=[],reviewRows=[],creditReferences=[];
  const notice=(src,msg)=>warnings.push({source:src,message:msg});
  for(let i=2;i<Math.min(rows.length,40);i++){
   const bank=clean(get(rows[i],0)),type=clean(get(rows[i],1));
@@ -232,7 +232,14 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
   const opening=sumCents(get(rows[i],6)),payment=sumCents(get(rows[i],3));
   const src=sourceLabel('A',i);
   if(!opening||!payment){
-   notice(src,'Обязательство пропущено: нет остатка долга или ежемесячного платежа. Лимит карты не считается задолженностью.');
+   if(/кредитн.*карт/i.test(type)&&sumCents(get(rows[i],2))){
+    creditReferences.push({title:(bank+' - кредитный лимит').slice(0,100),kind:'expense',
+     category:'Кредитные лимиты',amountCents:0,date:asOfDate,recurrence:'once',source:src,
+     ...sourceNote([['Тип','Справочная запись: не денежное обязательство'],['Лимит, ₽',get(rows[i],2)],
+      ['Остаток долга, ₽',get(rows[i],6)??'не указан'],['Платёж, ₽',get(rows[i],3)??'не указан'],
+      ['Ставка, %',get(rows[i],4)],['Срок',dateFromSerial(get(rows[i],5))]])});
+    notice(src,'Лимит карты сохранится как справочная запись в аккаунте без суммы расхода. Лимит карты не считается задолженностью.');
+   }else notice(src,'Обязательство пропущено: нет остатка долга или ежемесячного платежа. Лимит карты не считается задолженностью.');
    continue;
   }
   const apr=Number(get(rows[i],4)??0);
@@ -336,8 +343,8 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
  const calculatedTotalCents=reconciliation.every(row=>row.calculatedBalanceCents!==null)?reconciliation.reduce((sum,row)=>sum+row.calculatedBalanceCents,0):null;
  if(sourceTotalCents!==null&&calculatedTotalCents!==null&&sourceTotalCents!==calculatedTotalCents)
   notice('Итог','Общий остаток Excel отличается от суммы числовых строк расчётных периодов.');
- if(!entries.length&&!loans.length&&!reviewRows.length)bad('Подходящих записей для импорта не найдено');
- return {format:'two-paydays',asOfDate,entries,loans,warnings,reconciliation,reviewRows,sourceTotalCents,calculatedTotalCents};
+ if(!entries.length&&!loans.length&&!reviewRows.length&&!creditReferences.length)bad('Подходящих записей для импорта не найдено');
+ return {format:'two-paydays',asOfDate,entries,loans,warnings,reconciliation,reviewRows,creditReferences,sourceTotalCents,calculatedTotalCents};
 }
 // An unresolved amount is not a paid or planned amount.
 // A zero-value note is an explicit choice, not a financial transaction.

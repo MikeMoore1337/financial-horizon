@@ -46,7 +46,7 @@ export function previewAccountExcelChanges(parsed,entities){
          !Number.isSafeInteger(d.recurrence_every)||d.recurrence_every<1||d.recurrence_every>120)
         throw Error('Не удалось сверить существующее обязательство');
       const base={id:entity.id,title:d.title,kind:d.direction,amountCents:d.amount_minor,
-        date:d.starts_on,recurrence:RECURRENCE[d.recurrence_unit],recurrenceEvery:d.recurrence_every,category:d.category};
+        date:d.starts_on,recurrence:RECURRENCE[d.recurrence_unit],recurrenceEvery:d.recurrence_every,category:d.category,note:d.note};
       current.entries.push(base);
       const candidateMonths=new Set(parsed.entries.filter(row=>row.recurrence===base.recurrence&&
         (row.recurrenceEvery??1)===base.recurrenceEvery).map(row=>row.date.slice(0,7)));
@@ -65,7 +65,20 @@ export function previewAccountExcelChanges(parsed,entities){
     }
   }
   // Also compare loans added earlier in this workbook, as for obligations.
-  const diff=previewImportChanges(parsed,current);
+  const references=[],referenceWarnings=[];
+  let referenceDuplicates=0;
+  for(const reference of parsed.creditReferences??[]){
+    const match=[...current.entries,...references].find(row=>row.category==='Кредитные лимиты'&&
+      row.title===reference.title&&row.amountCents===0);
+    if(match){
+      referenceDuplicates++;
+      if(match.note!==reference.note)referenceWarnings.push({source:reference.source,
+        message:'Кредитный лимит уже сохранён с другими сведениями. Проверьте и измените справочную запись в аккаунте.'});
+    }else references.push(reference);
+  }
+  const diff=previewImportChanges({...parsed,entries:[...parsed.entries,...references]},current);
+  diff.duplicates+=referenceDuplicates;
+  diff.warnings=[...diff.warnings,...referenceWarnings];
   const loans=[];
   for(const loan of diff.loans){
     const result=previewImportChanges({...parsed,entries:[],loans:[loan]},

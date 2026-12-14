@@ -1141,7 +1141,7 @@ async function previewExcelImport(file,review=null){
  let reservePreviews=[];
  let reserveHintWarning=null;
  try{
-  reservePreviews=previewXlsxReserves(data.rows,diff.entries.map(entry=>({
+  reservePreviews=previewXlsxReserves(data.rows,diff.entries.filter(entry=>/^I\d+$/.test(entry.source)&&entry.amountCents>0).map(entry=>({
    source:entry.source,title:entry.title,kind:entry.kind,amountCents:entry.amountCents
   })));
  }catch{
@@ -1188,6 +1188,7 @@ async function previewExcelImport(file,review=null){
  for(const record of [...diff.entries,...diff.loans].slice(0,onlineImport?diff.entries.length+diff.loans.length:50)){
   const li=document.createElement('li');
   li.textContent=(record.source||'')+' · '+record.title+' · '+rubles(record.amountCents??record.openingCents)+' · '+(record.kind?((record.kind==='income'?'доход':'расход')+' · '+record.date+' · '+(record.recurrence==='once'?'однократно':record.recurrence==='yearly'?(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' г.':'ежегодно'):(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' мес.':'ежемесячно'))+' · '+record.category):('кредит · платёж '+record.dueDay+'-го числа · приблизительно '+record.termMonths+' мес.'));
+  if(record.category==='Кредитные лимиты'&&record.amountCents===0)li.textContent=record.source+' · '+record.title+' · справочная запись (не долг и не расход)';
   if(record.note){const details=document.createElement('p');details.className='small-hint';details.textContent=record.note;li.append(details);}
   itemsList.append(li);
  }

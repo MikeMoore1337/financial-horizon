@@ -36,6 +36,10 @@ test('two-period spreadsheet, loans, income and expenses without duplicate manda
  assert.equal(p.entries.some(x=>x.title==='Ипотека'),false);
  assert.equal(p.entries.some(x=>x.title==='Остаток всего:'),false);
  assert.ok(p.warnings.some(x=>/лимит карты/i.test(x.message)));
+ assert.equal(p.creditReferences.length,1);
+ assert.equal(p.creditReferences[0].amountCents,0);
+ assert.match(p.creditReferences[0].note,/Лимит, ₽: 250000/);
+ assert.match(p.creditReferences[0].note,/Остаток долга, ₽: не указан/);
  assert.ok(p.warnings.some(x=>/двойной/i.test(x.message))===false);
 });
 test('append-only merge and duplicate detection are idempotent',()=>{
