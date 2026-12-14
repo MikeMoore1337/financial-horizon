@@ -303,7 +303,12 @@ export function PlannerRecords(props: Props) {
               </label>
               <label className="field">
                 Примечание
-                <textarea name="note" rows={3} maxLength={2000} defaultValue={withoutPayPeriod(d.note)} />
+                <textarea
+                  name="note"
+                  rows={3}
+                  maxLength={2000}
+                  defaultValue={withoutPayPeriod(d.note)}
+                />
               </label>
               {editor.kind === 'obligation' ? (
                 <>

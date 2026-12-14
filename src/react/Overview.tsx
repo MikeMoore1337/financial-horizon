@@ -28,7 +28,12 @@ export interface OverviewProps {
   monthTitle: string;
   hasData: boolean;
   totals: OverviewTotals;
-  payPeriods?: readonly { name: string; incomeCents: number; expenseCents: number; netCents: number }[];
+  payPeriods?: readonly {
+    name: string;
+    incomeCents: number;
+    expenseCents: number;
+    netCents: number;
+  }[];
   categories: readonly OverviewCategory[];
   upcoming: readonly CalendarEvent[];
   loan: OverviewLoan | null;
