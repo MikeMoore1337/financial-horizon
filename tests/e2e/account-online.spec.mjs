@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
-import {ORIGIN,observe,view,loginViaUi,scopedState} from './helpers.mjs';
+import {ORIGIN,observe,view,loginViaUi,scopedState,mailToken,TEST_PASSWORD,logoutViaUi} from './helpers.mjs';
 
 const enabled=process.env.FH_E2E_REAL_FINANCE==='yes'&&process.env.FH_E2E_ACCOUNT_ONLY==='yes';
 const databases=['financial-horizon-browser-v1','financial-horizon-encrypted-atomic-candidate-v1','financial-horizon-protected-staging-v1'];
@@ -384,4 +384,74 @@ test('#244 XLSX import directly into the account, append and repeat without loca
  }finally{await other.close();}
  await assertNoFinancialDatabase(page);
  watch.assertClean();
+});
+
+
+test('#51 fresh email registration provisions only its own server budget and supports repeat login',async({page,context,browser})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(150000);
+ // Existing owner is a synthetic fixture; the new user must use the actual
+ // registration and verification form, not the E2E session bootstrap route.
+ const ownerSession=await context.request.post('/__e2e__/personal-session');
+ expect(ownerSession.status()).toBe(200);
+ const owner=(await ownerSession.json()).user;
+ await page.goto('/');
+ await expect(page.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30000});
+ const ownerState=await ledger(context);
+ const other=await browser.newContext({baseURL:ORIGIN});
+ try{
+  const fresh=await other.newPage();
+  const watch=await observe(other,fresh);
+  const email='public-onboarding-'+randomUUID()+'@example.invalid';
+  await fresh.goto('/account.html');
+  await fresh.locator('[data-mode="register"]').click();
+  await expect(fresh.locator('#auth-submit')).toBeEnabled();
+  await fresh.locator('#email').fill(email);
+  await fresh.locator('#auth-submit').click();
+  await expect(fresh.locator('#auth-feedback')).toContainText('письмо');
+  const unverified=await other.request.get('/api/auth/email/me');
+  expect((await unverified.json()).authenticated).toBe(false);
+  expect((await other.request.get('/api/finance/v1/state')).status()).toBe(401);
+  // Only the external mail transport and CAPTCHA are synthetic in this fixture.
+  const token=await mailToken(other.request,email,'verify');
+  await fresh.goto('/account.html?e2e=verify#verify-email='+encodeURIComponent(token));
+  await expect(fresh.locator('#auth-submit')).toBeEnabled();
+  await fresh.locator('#password').fill(TEST_PASSWORD);
+  await fresh.locator('#auth-submit').click();
+  await expect(fresh).toHaveURL(ORIGIN+'/');
+  await expect(fresh.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
+  await expect(fresh.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30000});
+  const me=(await (await other.request.get('/api/auth/email/me')).json());
+  expect(me.authenticated).toBe(true);
+  expect(me.user.email).toBe(email);
+  expect(me.user.id).not.toBe(owner.id);
+  const before=await ledger(other);
+  expect(before.profile_id).not.toBe(ownerState.profile_id);
+  expect(before.entities).toEqual([]);
+  expect((await other.request.get('/api/finance/v1/state',{headers:{'X-FH-Expected-Profile':ownerState.profile_id}})).status()).toBe(403);
+  expect((await other.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN,'X-FH-Expected-Actor':owner.id},data:{}})).status()).toBe(403);
+  await view(fresh,'obligations');
+  const planner=await records(fresh);
+  const title='Synthetic public onboarding '+randomUUID();
+  await planner.getByRole('button',{name:'Новое обязательство'}).click();
+  const form=planner.getByRole('form',{name:'Редактор планировщика'});
+  await form.locator('[name=title]').fill(title);
+  await form.locator('[name=amount]').fill('100');
+  await form.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await expect(fresh.getByText('Операция подтверждена сервером.',{exact:true})).toBeVisible({timeout:30000});
+  const saved=await ledger(other);
+  expect(saved.entities.filter(x=>x.kind==='obligation'&&x.data.title===title)).toHaveLength(1);
+  await assertNoFinancialDatabase(fresh);
+  await logoutViaUi(fresh);
+  expect((await (await other.request.get('/api/auth/email/me')).json()).authenticated).toBe(false);
+  expect((await other.request.get('/api/finance/v1/state')).status()).toBe(401);
+  await loginViaUi(fresh,email);
+  await view(fresh,'obligations');
+  await expect((await records(fresh)).getByText(title,{exact:true})).toBeVisible();
+  expect((await ledger(other)).profile_id).toBe(before.profile_id);
+  expect((await ledger(other)).entities).toEqual(saved.entities);
+  expect((await ledger(context)).entities).toEqual(ownerState.entities);
+  await assertNoFinancialDatabase(fresh);
+  watch.assertClean();
+ }finally{await other.close();}
 });
