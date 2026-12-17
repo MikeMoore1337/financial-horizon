@@ -25,7 +25,13 @@ class Base(DeclarativeBase):
 class FinanceProfile(Base):
     __tablename__ = "finance_profiles"
     id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), primary_key=True)
-    owner_user_id: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+    __table_args__ = (
+        Index("finance_profiles_personal_owner_key", "owner_user_id", unique=True,
+              postgresql_where=text("profile_type = 'personal'")),
+        CheckConstraint("profile_type IN ('personal','family')"),
+    )
+    owner_user_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    profile_type: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'personal'"))
     currency: Mapped[str] = mapped_column(CHAR(3), server_default=text("'RUB'"))
     revision: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     min_available_revision: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
