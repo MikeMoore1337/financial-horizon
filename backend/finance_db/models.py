@@ -29,9 +29,16 @@ class FinanceProfile(Base):
         Index("finance_profiles_personal_owner_key", "owner_user_id", unique=True,
               postgresql_where=text("profile_type = 'personal'")),
         CheckConstraint("profile_type IN ('personal','family')"),
+        UniqueConstraint("id", "profile_type", name="finance_profiles_id_type_key"),
+        CheckConstraint("(profile_type = 'personal' AND family_name IS NULL AND family_archived_at IS NULL) OR "
+                        "(profile_type = 'family' AND family_name IS NOT NULL AND "
+                        "length(btrim(family_name)) BETWEEN 1 AND 120)",
+                        name="finance_profile_family_metadata"),
     )
     owner_user_id: Mapped[str] = mapped_column(String(32), nullable=False)
     profile_type: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'personal'"))
+    family_name: Mapped[str | None] = mapped_column(String(120))
+    family_archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     currency: Mapped[str] = mapped_column(CHAR(3), server_default=text("'RUB'"))
     revision: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     min_available_revision: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
@@ -63,6 +70,80 @@ class Revisable:
 
 def profile_fk():
     return ForeignKeyConstraint(["profile_id"], ["finance.finance_profiles.id"], ondelete="RESTRICT")
+
+
+def family_profile_fk():
+    return ForeignKeyConstraint(["profile_id", "profile_type"],
+                                ["finance.finance_profiles.id", "finance.finance_profiles.profile_type"],
+                                ondelete="RESTRICT")
+
+
+class FamilyMembership(Base):
+    __tablename__ = "family_memberships"
+    __table_args__ = (
+        family_profile_fk(),
+        CheckConstraint("profile_type = 'family'"),
+        CheckConstraint("user_id ~ '^[0-9a-f]{32}$'"),
+        CheckConstraint("role IN ('owner','editor','viewer')"),
+        Index("family_memberships_one_owner", "profile_id", unique=True,
+              postgresql_where=text("role = 'owner'")),
+        Index("family_memberships_by_user", "user_id", "profile_id"),
+    )
+    profile_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    profile_type: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'family'"))
+    user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    role: Mapped[str] = mapped_column(String(8), nullable=False)
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
+class FamilyInvitation(Base):
+    __tablename__ = "family_invitations"
+    __table_args__ = (
+        family_profile_fk(),
+        CheckConstraint("profile_type = 'family'"),
+        CheckConstraint("recipient_user_id ~ '^[0-9a-f]{32}$'"),
+        CheckConstraint("invited_by_user_id ~ '^[0-9a-f]{32}$'"),
+        CheckConstraint("role IN ('editor','viewer')"),
+        CheckConstraint("octet_length(secret_digest) = 32"),
+        CheckConstraint("status IN ('pending','accepted','declined','cancelled','expired')"),
+        CheckConstraint("expires_at = created_at + interval '168 hours'"),
+        CheckConstraint("(status = 'pending') = (resolved_at IS NULL)"),
+        Index("family_invitations_one_pending", "profile_id", "recipient_user_id", unique=True,
+              postgresql_where=text("status = 'pending'")),
+        Index("family_invitations_recipient", "recipient_user_id", "status"),
+    )
+    id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    profile_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), nullable=False)
+    profile_type: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'family'"))
+    recipient_user_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    invited_by_user_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    role: Mapped[str] = mapped_column(String(8), nullable=False)
+    secret_digest: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, server_default=text("'pending'"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now() + interval '168 hours'"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class FamilyAdminEvent(Base):
+    __tablename__ = "family_admin_events"
+    __table_args__ = (
+        family_profile_fk(),
+        CheckConstraint("profile_type = 'family'"),
+        CheckConstraint("actor_user_id ~ '^[0-9a-f]{32}$'"),
+        CheckConstraint("subject_user_id ~ '^[0-9a-f]{32}$'"),
+        CheckConstraint("event_type IN ('family_created','invitation_created','invitation_accepted',"
+                        "'invitation_declined','invitation_cancelled','invitation_expired','role_changed',"
+                        "'member_removed','member_left','ownership_transferred','family_archived')"),
+        Index("family_admin_events_profile", "profile_id", "occurred_at", "id"),
+    )
+    id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    profile_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), nullable=False)
+    profile_type: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'family'"))
+    actor_user_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    subject_user_id: Mapped[str | None] = mapped_column(String(32))
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
 
 class PlannerPreferences(ProfileEntity, Revisable, Base):

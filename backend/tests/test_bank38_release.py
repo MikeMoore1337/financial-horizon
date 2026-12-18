@@ -124,7 +124,7 @@ def test_double_patch_and_missing_original_marker_rejected():
     ("0007_bank_statements", "18"), ("0008_budget_rules", "21"),
     ("0009_financial_goals", "23"), ("0010_account_reset", "24"),
     ("0011_planner_preferences", "25"), ("0012_planner_notes", "25"),
-    ("0013_profile_type", "25"),
+    ("0013_profile_type", "25"), ("0014_family_schema", "28"),
 ])
 def test_postgres_schema_checks_exact_head_rls_and_runtime_grants(monkeypatch, version, table_count):
     m = load()
