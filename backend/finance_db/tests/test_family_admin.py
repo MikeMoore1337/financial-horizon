@@ -59,3 +59,30 @@ def test_family_http_auth_origin_and_selector():
             assert client.post(detail + "/actions", headers={"Origin": origin}, json={"action": "archive"}).status_code == 403
     finally:
         engine.dispose()
+
+
+def test_invite_decline_cancel_accept_replay_and_transfer():
+    from backend.finance_db.family_service import issue_invitation, resolve_invitation
+    engine = create_finance_engine()
+    owner, recipient, outsider = uuid4().hex, uuid4().hex, uuid4().hex
+    try:
+        profile = manage_family(engine, actor=owner, action="create", name="Synthetic")
+        invite, secret = issue_invitation(engine, actor=owner, profile_id=profile, recipient=recipient, role="editor")
+        with pytest.raises(FinanceCommandError):
+            resolve_invitation(engine, actor=outsider, profile_id=profile, invitation_id=invite, action="accept", secret=secret)
+        with pytest.raises(FinanceCommandError):
+            resolve_invitation(engine, actor=recipient, profile_id=profile, invitation_id=invite, action="accept", secret="wrong")
+        assert resolve_invitation(engine, actor=recipient, profile_id=profile, invitation_id=invite, action="decline") == "declined"
+        invite, secret = issue_invitation(engine, actor=owner, profile_id=profile, recipient=recipient, role="editor")
+        assert resolve_invitation(engine, actor=owner, profile_id=profile, invitation_id=invite, action="cancel") == "cancelled"
+        invite, secret = issue_invitation(engine, actor=owner, profile_id=profile, recipient=recipient, role="editor")
+        assert resolve_invitation(engine, actor=recipient, profile_id=profile, invitation_id=invite, action="accept", secret=secret) == "accepted"
+        with pytest.raises(FinanceCommandError):
+            resolve_invitation(engine, actor=recipient, profile_id=profile, invitation_id=invite, action="accept", secret=secret)
+        assert family_metadata(engine, actor=recipient, profile_id=profile)["role"] == "editor"
+        with pytest.raises(FinanceCommandError):
+            manage_family(engine, actor=recipient, profile_id=profile, action="archive")
+        manage_family(engine, actor=owner, profile_id=profile, action="transfer", target_user=recipient)
+        assert family_metadata(engine, actor=recipient, profile_id=profile)["role"] == "owner"
+    finally:
+        engine.dispose()
