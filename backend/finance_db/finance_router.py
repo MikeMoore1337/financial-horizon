@@ -15,6 +15,7 @@ from typing import Callable
 from uuid import UUID
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 from fastapi.responses import JSONResponse
 from fastapi.exception_handlers import http_exception_handler
 from starlette.concurrency import run_in_threadpool
@@ -37,6 +38,16 @@ FINANCE_COOKIE_PATH = "/api/finance/v1"
 # Distinct cookie paths allow opt-in v2 testing without broadening the v1 cookie.
 FINANCE_V2_COOKIE_PATH = "/api/finance/v2"
 
+
+class FamilyCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+
+class FamilyAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: str
+    target_user: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    role: str | None = None
 
 def _guard_origin(request: Request, origin: str) -> None:
     if request.headers.get("origin") != origin:
@@ -109,6 +120,7 @@ def mount_finance_routes(
     sync_allowed_actor: str | None = None,
     sync_test_allow_all: bool = False,
     account_online_enabled: bool = False,
+    enable_family_candidate: bool = False,
 ) -> None:
     """Explicit application wiring only; create_app() default does not call it.
 
@@ -259,6 +271,48 @@ def mount_finance_routes(
             log.error("finance_rate_store_failed category=%s", type(exc).__name__)
             raise HTTPException(status_code=503, detail="Финансовый сервис недоступен") from None
 
+    if enable_family_candidate:
+        from .family_service import family_metadata, manage_family
+
+        @app.post("/api/finance/v2/families", include_in_schema=False)
+        def create_family(request: Request, body: FamilyCreate):
+            _guard_origin(request, public_origin)
+            rate(request, "finance-write")
+            actor = require_user(request, finance_cookie=True)
+            try:
+                profile = manage_family(engine, actor=actor, action="create", name=body.name)
+                return JSONResponse({"profile_id": str(profile)}, status_code=201,
+                                    headers={"Cache-Control": "private, no-store"})
+            except FinanceCommandError as error:
+                return _finance_error(error)
+            except SQLAlchemyError:
+                raise HTTPException(status_code=503, detail="Финансовый сервис недоступен") from None
+
+        @app.get("/api/finance/v2/families/{profile_id}", include_in_schema=False)
+        def get_family(request: Request, profile_id: UUID):
+            rate(request, "finance-read")
+            actor = require_user(request, finance_cookie=True)
+            try:
+                return JSONResponse(family_metadata(engine, actor=actor, profile_id=profile_id),
+                                    headers={"Cache-Control": "private, no-store"})
+            except FinanceCommandError as error:
+                return _finance_error(error)
+            except SQLAlchemyError:
+                raise HTTPException(status_code=503, detail="Финансовый сервис недоступен") from None
+
+        @app.post("/api/finance/v2/families/{profile_id}/actions", include_in_schema=False)
+        def change_family(request: Request, profile_id: UUID, body: FamilyAction):
+            _guard_origin(request, public_origin)
+            rate(request, "finance-write")
+            actor = require_user(request, finance_cookie=True)
+            try:
+                manage_family(engine, actor=actor, profile_id=profile_id, action=body.action,
+                              target_user=body.target_user, role=body.role)
+                return JSONResponse({"ok": True}, headers={"Cache-Control": "private, no-store"})
+            except FinanceCommandError as error:
+                return _finance_error(error)
+            except SQLAlchemyError:
+                raise HTTPException(status_code=503, detail="Финансовый сервис недоступен") from None
     @app.post("/api/auth/email/finance/session", include_in_schema=False)
     def begin_finance_session(request: Request, response: Response):
         _guard_origin(request, public_origin)

@@ -35,3 +35,23 @@ untrusted SQL able to set session GUCs. There are no HTTP endpoints here.
 после добавления ссылки и проводки в одной транзакции. После первой отметки
 settlement нельзя изменить направление обязательства, иначе исторические
 проводки потеряли бы экономический смысл.
+
+### Family schema preparation (revision 0014)
+
+Revision `0014_family_schema` adds family metadata, memberships, invitations and
+append-only administrative events. Existing profiles remain personal and retain
+their identifiers, balances and revisions. The new tables use FORCE RLS and do
+not grant access to the finance runtime. They do not expose family functionality
+until the separate authenticated API and operation-specific policies are added.
+An active family and its matching owner membership must be created or transferred
+in one transaction with the transaction-local profile context set. Invitations
+store a digest, not a plaintext secret; permitted transitions and expiry checks
+are enforced by database triggers. These schema checks do not replace recipient
+verification, authentication, rate limiting or application authorization.
+
+The encrypted restore drill recognizes revision 0014 and checks all 28 finance
+tables and FORCE RLS. Downgrade is intentionally unsupported: after family data
+exists, reverting the schema could discard membership and audit history. Use a
+compatible forward repair or a verified, isolated backup restore, and assess data
+written after the backup before any recovery action. Permanent family deletion
+and its retention policy are not implemented.
