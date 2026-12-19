@@ -497,7 +497,7 @@ def _personal_email_runtime_options() -> dict:
 
 
 def _personal_finance_runtime_options() -> dict:
-    """Explicit personal-only finance route opt-in; default startup unchanged.
+    """Explicit account finance route opt-in; default startup unchanged.
 
     This does not run migrations, unlock production secrets, enable public
     registration or claim recovery checks. The production operator must
@@ -517,15 +517,17 @@ def _personal_finance_runtime_options() -> dict:
     budget_mode = os.environ.get("FH_FINANCE_BUDGET_RUNTIME", "off")
     goal_mode = os.environ.get("FH_FINANCE_GOALS_RUNTIME", "off")
     reset_mode = os.environ.get("FH_FINANCE_ACCOUNT_RESET_RUNTIME", "off")
+    family_mode = os.environ.get("FH_FINANCE_FAMILY_RUNTIME", "off")
     if sync_mode not in ("off", "on"):
         raise ValueError("Invalid sync rollout configuration")
     if (mode not in ("off", "personal") or v2_mode not in ("off", "on")
             or import_mode not in ("off", "on") or owner_import_mode not in ("off", "on")
             or bank_import_mode not in ("off", "on") or budget_mode not in ("off", "on")
-            or goal_mode not in ("off", "on") or reset_mode not in ("off", "readonly", "on")):
+            or goal_mode not in ("off", "on") or reset_mode not in ("off", "readonly", "on")
+            or family_mode not in ("off", "on")):
         raise ValueError("Invalid finance feature configuration")
     if mode == "off":
-        if v2_mode != "off" or import_mode != "off" or owner_import_mode != "off" or bank_import_mode != "off" or sync_mode != "off" or budget_mode != "off" or goal_mode != "off" or reset_mode != "off":
+        if v2_mode != "off" or import_mode != "off" or owner_import_mode != "off" or bank_import_mode != "off" or sync_mode != "off" or budget_mode != "off" or goal_mode != "off" or reset_mode != "off" or family_mode != "off":
             raise ValueError("Finance v2/import requires enabled private finance runtime")
         return {}
 
@@ -540,6 +542,10 @@ def _personal_finance_runtime_options() -> dict:
         raise ValueError("Owner import requires private v2, owner credential, reset fencing and legacy import OFF")
     if bank_import_mode == "on" and v2_mode != "on":
         raise ValueError("Bank import requires explicitly enabled private finance v2")
+    if family_mode == "on" and (v2_mode != "on" or sync_mode != "on"
+            or reset_mode == "off" or import_mode != "off" or bank_import_mode != "on"
+            or budget_mode != "on" or goal_mode != "on"):
+        raise ValueError("Family requires online accounts, reset fencing, bank import, budgets, goals and legacy import OFF")
     raw_namespace = os.environ.get("FH_FINANCE_PROFILE_NAMESPACE", "")
     try:
         namespace = UUID(raw_namespace)
@@ -562,6 +568,7 @@ def _personal_finance_runtime_options() -> dict:
         "enable_import_candidate": import_mode == "on",
         **({"enable_owner_import_candidate": True} if owner_import_mode == "on" else {}),
         "enable_bank_import_candidate": bank_import_mode == "on",
+        "enable_family_candidate": family_mode == "on",
         "enable_budget_candidate": budget_mode == "on",
         **({"enable_goal_candidate": True} if goal_mode == "on" else {}),
         **({"enable_account_reset_candidate": True, "enable_account_reset_write": reset_mode == "on"}

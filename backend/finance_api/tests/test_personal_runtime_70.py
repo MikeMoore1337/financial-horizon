@@ -5,6 +5,7 @@ Only synthetic/CI settings; no real production URLs, accounts or secrets.
 from __future__ import annotations
 
 from uuid import UUID
+from fastapi.testclient import TestClient
 import importlib
 import os
 import stat
@@ -14,6 +15,8 @@ import pytest
 
 from backend.fh_email_auth.app import _personal_finance_runtime_options, create_app
 from backend.fh_email_auth.config import Settings
+from backend.fh_email_auth import SESSION_COOKIE
+from backend.fh_email_auth.store import AuthStore
 
 
 NAMESPACE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -279,3 +282,69 @@ def test_production_online_accounts_require_existing_v2_and_reset_fences(monkeyp
         assert options["finance_account_online_enabled"] is False
     finally:
         options["finance_engine"].dispose()
+
+
+def test_family_runtime_is_explicit_and_requires_complete_online_configuration(monkeypatch, tmp_path):
+    module = importlib.import_module("backend.fh_email_auth.app")
+    settings = {
+        "FH_FINANCE_RUNTIME_MODE": "personal",
+        "FH_FINANCE_V2_RUNTIME": "on",
+        "FH_FINANCE_SYNC_CREDENTIAL": "on",
+        "FH_FINANCE_ACCOUNT_RESET_RUNTIME": "readonly",
+        "FH_FINANCE_IMPORT_RUNTIME": "off",
+        "FH_FINANCE_OWNER_IMPORT_RUNTIME": "off",
+        "FH_FINANCE_BANK_IMPORT_RUNTIME": "on",
+        "FH_FINANCE_BUDGET_RUNTIME": "on",
+        "FH_FINANCE_GOALS_RUNTIME": "on",
+        "FH_FINANCE_PROFILE_NAMESPACE": NAMESPACE,
+        "FH_FINANCE_DATABASE_URL": FAKE_POSTGRES,
+    }
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(module, "_read_sync_actor_credential", lambda: "a" * 32)
+    monkeypatch.delenv("FH_FINANCE_FAMILY_RUNTIME", raising=False)
+    config = Settings(True, "https://example.invalid", tmp_path / "auth.sqlite",
+                      "s" * 64, "test", "test", "smtp.invalid", 465, "test", "test",
+                      "test@example.invalid", True)
+    store = AuthStore(config.database_path)
+    token = store.create_account("family-release@example.invalid")
+    session = store.confirm_email(token, "Synthetic-family-release-password!")
+    for flag in (None, "off", "on"):
+        if flag is not None:
+            monkeypatch.setenv("FH_FINANCE_FAMILY_RUNTIME", flag)
+        options = _personal_finance_runtime_options()
+        try:
+            assert options["enable_family_candidate"] is (flag == "on")
+            app = create_app(config=config, store=store, **options)
+            routes = {getattr(route, "path", None) for route in app.routes}
+            assert ("/api/finance/v2/spaces" in routes) is (flag == "on")
+            assert ("/api/finance/v2/families" in routes) is (flag == "on")
+            assert "/api/auth/email/finance/session" in routes
+            with TestClient(app) as client:
+                response = client.get("/api/finance/v2/spaces")
+                assert response.status_code == (401 if flag == "on" else 404)
+                assert "finance_family_spaces_v1" not in client.get("/api/auth/email/me").json()
+                client.cookies.set(SESSION_COOKIE, session)
+                me = client.get("/api/auth/email/me").json()
+                assert me["authenticated"] is True
+                assert me.get("finance_family_spaces_v1", False) is (flag == "on")
+        finally:
+            options["finance_engine"].dispose()
+    for key, invalid in {
+        "FH_FINANCE_RUNTIME_MODE": "off",
+        "FH_FINANCE_V2_RUNTIME": "off",
+        "FH_FINANCE_SYNC_CREDENTIAL": "off",
+        "FH_FINANCE_ACCOUNT_RESET_RUNTIME": "off",
+        "FH_FINANCE_IMPORT_RUNTIME": "on",
+        "FH_FINANCE_BANK_IMPORT_RUNTIME": "off",
+        "FH_FINANCE_BUDGET_RUNTIME": "off",
+        "FH_FINANCE_GOALS_RUNTIME": "off",
+    }.items():
+        with monkeypatch.context() as patch:
+            patch.setenv(key, invalid)
+            with pytest.raises(ValueError):
+                _personal_finance_runtime_options()
+    for invalid in ("", "true", "ON", "invalid"):
+        monkeypatch.setenv("FH_FINANCE_FAMILY_RUNTIME", invalid)
+        with pytest.raises(ValueError, match="Invalid finance feature configuration"):
+            _personal_finance_runtime_options()

@@ -2,7 +2,7 @@
 
 ## Activation and compatibility
 
-The FastAPI application accepts `enable_family_candidate=True` in explicit application wiring. Existing production startup retains its personal configuration. Test or future frontend integration should enable the flag together with the existing account-v2 session support. Bootstrap through `POST /api/auth/email/finance/session` and keep using the existing revocable HttpOnly FH cookies. All family API results are private/no-store. POST requests require the existing trusted Origin. The existing per-IP and global throttles apply, and sending invitations and generating recipient codes additionally consume actor quotas (20 and 10 attempts per hour respectively).
+The FastAPI application accepts `enable_family_candidate=True` in explicit application wiring. The deployed startup defaults to family OFF. Package 4 provides the explicit `FH_FINANCE_FAMILY_RUNTIME=on` configuration, requiring account-online v2, reset fencing, bank import, budgets, goals and legacy import OFF. See the [release checklist](../../docs/operations/FAMILY_BUDGET_RELEASE_43.md) before any activation. Bootstrap through `POST /api/auth/email/finance/session` and keep using the existing revocable HttpOnly FH cookies. All family API results are private/no-store. POST requests require the existing trusted Origin. The existing per-IP and global throttles apply, and sending invitations and generating recipient codes additionally consume actor quotas (20 and 10 attempts per hour respectively).
 
 Personal APIs retain the existing default personal profile. When requesting an existing finance route for a family, supply **all** of these headers:
 
@@ -60,7 +60,7 @@ The implementation review specifically checks IDOR, actor-bound replay, default-
 
 ## Package 2 browser integration
 
-The authenticated `/api/auth/email/me` response advertises `finance_family_spaces_v1` only with the explicit family API opt-in. The Account-only app then loads accessible spaces, starting with personal, and renders the toolbar selector and family administration dialog. Production startup remains unchanged. Family administration accepts the optional expected-actor fence and rejects mismatches against the real session.
+The authenticated `/api/auth/email/me` response advertises `finance_family_spaces_v1` only with the explicit family API opt-in. The Account-only app then loads accessible spaces, starting with personal, and renders the toolbar selector and family administration dialog. The startup flag is OFF by default. Family administration accepts the optional expected-actor fence and rejects mismatches against the real session.
 
 The current space is held solely in JavaScript memory. Each financial transport captures its actor, profile, role and abort signal once. On switch, loss of membership or an offline transition, old controllers and pending previews are invalidated; previous responses cannot enter the new screen. An unavailable family requires explicit selection of another authorized space. Session loss clears all financial views. The backend remains authoritative for permission changes and uncertain financial writes. The shared online payment planner uses memory-only commands; old personal payment-recovery storage is never used for family payment commands.
 
@@ -75,3 +75,7 @@ Revision 0024 revokes runtime table-wide SELECT on import_batches and grants onl
 Family page cursors bind the selected profile as well as revision and the last entity. The account-only family selector reuses the already-issued actor-scoped HttpOnly finance cookie's public bootstrap capability metadata in RAM across space switches. Every state or write request still sends its expected actor/profile and uses the server-authorized session and RLS. Reusing these flags prevents repetitive session issuance from exhausting the existing quota; it does not cache credentials or authorize requests when a session has expired.
 
 Acceptance now includes real AuthStore/FastAPI/PostgreSQL financial command matrices, same UUIDs in separate profiles, actual personal reset while families persist, actor-bound import restore and replay, bank compensation, competing HTTP writers, revocation after input parsing, OAuth-only recipient identity, and real Chromium/WebKit financial projections in four browser contexts. Source and financial fixtures remain synthetic.
+
+## Package 4 release preparation
+
+The production release checklist links migration and restore prerequisites, current runtime flags, explicit proxy route exposure, exact-SHA CI and post-release verification. The setting is independent of existing feature flags and rejects an incomplete online account configuration at startup. The release itself requires separate owner authorization and evidence from the deployed revision.

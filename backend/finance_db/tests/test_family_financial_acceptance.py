@@ -4,6 +4,7 @@ Every identity, amount and profile is synthetic. The runtime database role
 must be the same constrained role used by the application.
 """
 from contextlib import ExitStack
+from importlib import import_module
 from uuid import UUID, uuid4
 import os
 
@@ -11,10 +12,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from backend.fh_email_auth.app import create_app
+from backend.fh_email_auth.app import create_app, _personal_finance_runtime_options
 from backend.fh_email_auth.config import Settings
 from backend.fh_email_auth.store import AuthStore
-from backend.finance_db.db import create_finance_engine, finance_transaction
+from backend.finance_db.db import finance_transaction
 from backend.finance_db.tests.test_finance_router import SyntheticMailer, authenticate, bootstrap, ORIGIN
 
 pytestmark = pytest.mark.skipif(
@@ -79,23 +80,36 @@ def invite(owner, recipient, profile, email, role):
 
 
 @pytest.fixture
-def family_world(tmp_path):
+def family_world(tmp_path, monkeypatch):
     config = Settings(True, ORIGIN, tmp_path / "synthetic-auth.sqlite", "h" * 48,
         "synthetic-turnstile-secret", "synthetic-site", "smtp.test.invalid", 465,
         "synthetic-user", "synthetic-password", "noreply@test.invalid", True)
-    engine = create_finance_engine()
+    # Exercise the actual startup configuration with the disposable runtime
+    # connection. Only the systemd credential reader is replaced in this lab.
+    for key, value in {
+        "FH_FINANCE_RUNTIME_MODE": "personal",
+        "FH_FINANCE_V2_RUNTIME": "on",
+        "FH_FINANCE_SYNC_CREDENTIAL": "on",
+        "FH_FINANCE_ACCOUNT_RESET_RUNTIME": "on",
+        "FH_FINANCE_IMPORT_RUNTIME": "off",
+        "FH_FINANCE_OWNER_IMPORT_RUNTIME": "on",
+        "FH_FINANCE_BANK_IMPORT_RUNTIME": "on",
+        "FH_FINANCE_BUDGET_RUNTIME": "on",
+        "FH_FINANCE_GOALS_RUNTIME": "on",
+        "FH_FINANCE_FAMILY_RUNTIME": "on",
+        "FH_FINANCE_PROFILE_NAMESPACE": str(uuid4()),
+    }.items():
+        monkeypatch.setenv(key, value)
+    module = import_module("backend.fh_email_auth.app")
+    monkeypatch.setattr(module, "_read_sync_actor_credential", lambda: uuid4().hex)
+    options = _personal_finance_runtime_options()
+    engine = options["finance_engine"]
     mail = SyntheticMailer()
     store = AuthStore(config.database_path)
-    namespace = uuid4()
     app = create_app(
         config=config, store=store, mailer=mail,
         captcha=lambda secret, token, origin, action: token == "valid-" + action,
-        finance_engine=engine, finance_profile_namespace=namespace,
-        enable_account_v2_candidate=True, enable_budget_candidate=True,
-        enable_goal_candidate=True, enable_bank_import_candidate=True,
-        enable_account_reset_candidate=True, enable_family_candidate=True,
-        finance_account_online_enabled=True, enable_owner_import_candidate=True,
-        finance_sync_allowed_actor=uuid4().hex,
+        **options,
     )
     try:
         with ExitStack() as stack:
@@ -603,3 +617,35 @@ def test_family_cannot_commit_colliding_snapshot_entity_ids(family_world):
     other_headers = scope_headers(actors["owner"], other)
     assert send(owner, command(snapshot(owner, other_headers), other_headers,
                                "account.create", account_payload(account, "Independent account", 500))).status_code == 201
+
+
+def test_family_runtime_off_and_reenable_preserve_finances(family_world, tmp_path, monkeypatch):
+    _, clients, actors, family, _ = family_world
+    owner = clients["owner"]
+    shared_headers = scope_headers(actors["owner"], family)
+    account = ident()
+    assert send(owner, command(snapshot(owner, shared_headers), shared_headers, "account.create",
+                               account_payload(account, "Retained shared account", 2300))).status_code == 201
+    shared_before = snapshot(owner, shared_headers)
+    personal_before = snapshot(owner)
+    config = Settings(True, ORIGIN, tmp_path / "synthetic-auth.sqlite", "h" * 48,
+        "synthetic-turnstile-secret", "synthetic-site", "smtp.test.invalid", 465,
+        "synthetic-user", "synthetic-password", "noreply@test.invalid", True)
+    for flag in ("off", "on"):
+        monkeypatch.setenv("FH_FINANCE_FAMILY_RUNTIME", flag)
+        options = _personal_finance_runtime_options()
+        try:
+            app = create_app(config=config, **options)
+            with TestClient(app, cookies=owner.cookies) as client:
+                me = client.get("/api/auth/email/me").json()
+                assert me["authenticated"] is True
+                assert me.get("finance_family_spaces_v1", False) is (flag == "on")
+                unchanged(personal_before, snapshot(client))
+                if flag == "off":
+                    assert client.get(PREFIX + "/spaces").status_code == 404
+                    assert client.get(STATE, headers=shared_headers).status_code == 403
+                else:
+                    assert client.get(PREFIX + "/spaces").status_code == 200
+                    unchanged(shared_before, snapshot(client, shared_headers))
+        finally:
+            options["finance_engine"].dispose()
