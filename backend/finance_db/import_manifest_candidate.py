@@ -325,7 +325,7 @@ def stage_import_manifest_candidate(
             )
 
         existing = session.execute(text("""
-            SELECT id,status,source_sha256,base_revision FROM import_batches
+            SELECT id,status,source_sha256,base_revision,actor_user_id FROM import_batches
             WHERE profile_id=:p AND id=:id
         """), {"p": scope.profile_id, "id": batch_id}).mappings().one_or_none()
         if existing is not None:
@@ -338,7 +338,8 @@ def stage_import_manifest_candidate(
                 (kind, old_id, mapped_target(scope, request, by_key[kind, old_id]))
                 for kind, old_id in canonical_rows
             ]
-            if (bytes(existing["source_sha256"]) != digest_bytes
+            if (existing["actor_user_id"] not in (None, scope.user_id)
+                or bytes(existing["source_sha256"]) != digest_bytes
                 or int(existing["base_revision"]) != request.expected_server_revision
                 or [(x["record_type"], x["source_record_id"], x["target_id"])
                     for x in stored] != expected

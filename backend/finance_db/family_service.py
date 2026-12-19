@@ -70,3 +70,53 @@ def _invitation_action(engine: Engine, *, actor: str, profile_id: UUID, invitati
         if getattr(error.orig, "sqlstate", None) in ("42501", "23514", "23505"):
             raise FinanceCommandError("forbidden", "Приглашение недоступно", 403) from None
         raise
+
+
+def list_families(engine: Engine, *, actor: str) -> list[dict]:
+    with finance_transaction(engine, verified_user_id=actor, profile_id=uuid4()) as session:
+        return session.execute(text("SELECT finance.family_directory()")).scalar_one()
+
+
+def list_invitations(engine: Engine, *, actor: str, profile_id: UUID | None = None) -> list[dict]:
+    with finance_transaction(engine, verified_user_id=actor, profile_id=profile_id or uuid4()) as session:
+        if profile_id is not None:
+            return session.execute(text("SELECT finance.family_outbox()")).scalar_one()
+        return session.execute(text("SELECT finance.family_invitation_list(:incoming)"),
+                               {"incoming": profile_id is None}).scalar_one()
+
+
+def accept_inbox_invitation(engine: Engine, *, actor: str, profile_id: UUID, invitation_id: UUID) -> str:
+    try:
+        with finance_transaction(engine, verified_user_id=actor, profile_id=profile_id) as session:
+            return session.execute(text("SELECT finance.family_accept_inbox(:id)"), {"id": invitation_id}).scalar_one()
+    except DBAPIError as error:
+        if getattr(error.orig, "sqlstate", None) in ("42501", "23514", "23505"):
+            raise FinanceCommandError("forbidden", "Приглашение недоступно", 403) from None
+        raise
+
+
+def request_invitation(engine: Engine, *, actor: str, profile_id: UUID,
+                       recipient: str | None, role: str) -> UUID:
+    from hashlib import sha256
+    from secrets import token_urlsafe
+    request_id = uuid4()
+    digest = sha256(token_urlsafe(32).encode()).digest()
+    try:
+        with finance_transaction(engine, verified_user_id=actor, profile_id=profile_id) as session:
+            session.execute(text("SELECT finance.family_request_invitation(:id,:recipient,:role,:digest)"),
+                            {"id": request_id, "recipient": recipient, "role": role, "digest": digest})
+    except DBAPIError as error:
+        if getattr(error.orig, "sqlstate", None) in ("42501", "23514", "23505"):
+            raise FinanceCommandError("forbidden", "Приглашение недоступно", 403) from None
+        raise
+    return request_id
+
+
+def cancel_invitation_request(engine: Engine, *, actor: str, profile_id: UUID, invitation_id: UUID) -> str:
+    try:
+        with finance_transaction(engine, verified_user_id=actor, profile_id=profile_id) as session:
+            return session.execute(text("SELECT finance.family_cancel_request(:id)"), {"id": invitation_id}).scalar_one()
+    except DBAPIError as error:
+        if getattr(error.orig, "sqlstate", None) in ("42501", "23514", "23505"):
+            raise FinanceCommandError("forbidden", "Приглашение недоступно", 403) from None
+        raise

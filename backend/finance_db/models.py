@@ -146,6 +146,19 @@ class FamilyAdminEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
 
+class FamilyInvitationRequest(Base):
+    __tablename__ = "family_invitation_requests"
+    __table_args__ = (family_profile_fk(), CheckConstraint("profile_type='family'"),
+                      CheckConstraint("role IN ('editor','viewer')"),
+                      Index("family_invitation_requests_profile", "profile_id", "created_at"))
+    id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    profile_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), nullable=False)
+    profile_type: Mapped[str] = mapped_column(String(8), server_default=text("'family'"))
+    role: Mapped[str] = mapped_column(String(8), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()+interval '168 hours'"))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
 class PlannerPreferences(ProfileEntity, Revisable, Base):
     __tablename__ = "planner_preferences"
     __table_args__ = (
@@ -425,6 +438,7 @@ class ChangeLog(Base):
 
 class ImportBatch(ProfileEntity, Base):
     __tablename__ = "import_batches"
+    actor_user_id: Mapped[str | None] = mapped_column(String(32), server_default=text("NULLIF(current_setting('fh.user_id',true),'')"))
     __table_args__ = (profile_fk(),)
     source_sha256: Mapped[bytes] = mapped_column(LargeBinary(32))
     status: Mapped[str] = mapped_column(String(16))
@@ -446,6 +460,7 @@ class ImportRecordMap(Base):
 class BankImportBatch(ProfileEntity, Base):
     """Separate from #69 legacy-history import; bank ledger audit only."""
     __tablename__ = "bank_import_batches"
+    actor_user_id: Mapped[str | None] = mapped_column(String(32), server_default=text("NULLIF(current_setting('fh.user_id',true),'')"))
     __table_args__ = (profile_fk(),)
     batch_key: Mapped[str] = mapped_column(CHAR(64))
     file_digest: Mapped[str] = mapped_column(CHAR(64))

@@ -8,7 +8,7 @@ import secrets
 import sqlite3
 import time
 
-from .security import make_password_hash, verify_password, random_token, token_hash
+from .security import make_password_hash, verify_password, random_token, token_hash, normalize_email
 
 
 class Throttled(Exception):
@@ -95,6 +95,11 @@ class AuthStore:
                     created_at INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS email_changes_user_idx ON email_changes(user_id);
+                CREATE TABLE IF NOT EXISTS family_recipient_codes (
+                    digest TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL UNIQUE REFERENCES users(id),
+                    expires_at INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS counters (
                     key TEXT NOT NULL,
                     bucket INTEGER NOT NULL,
@@ -483,6 +488,38 @@ class AuthStore:
                 (token_hash(session),int(self.now()))
             ).fetchone()
         return {"id":row[0],"email":row[1]} if row else None
+
+    def verified_family_recipient(self, email: str) -> str | None:
+        """Provider-supplied email alone never proves ownership."""
+        try:
+            normalized = normalize_email(email)
+        except ValueError:
+            return None
+        with self._db() as db:
+            row = db.execute("SELECT id FROM users WHERE email=? AND disabled=0 AND verified_at IS NOT NULL",
+                             (normalized,)).fetchone()
+        return row[0] if row else None
+
+    def issue_family_recipient_code(self, actor: str) -> str:
+        """Rotate the authenticated user's opaque, seven-day recipient code."""
+        code = random_token()
+        with self._db() as db:
+            db.execute("""INSERT INTO family_recipient_codes(digest,user_id,expires_at)
+                          VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET
+                          digest=excluded.digest,expires_at=excluded.expires_at""",
+                       (token_hash(code), actor, int(self.now()) + 7 * 86400))
+        return code
+
+    def consume_family_recipient_code(self, code: str) -> str | None:
+        """Resolve once, without returning provider email or mutable identities."""
+        if not isinstance(code,str) or not code.isascii() or not 32 <= len(code) <= 128:
+            return None
+        with self._db() as db:
+            row = db.execute("""DELETE FROM family_recipient_codes WHERE digest=? AND expires_at>?
+                AND user_id IN (SELECT u.id FROM users u WHERE disabled=0 AND
+                  (verified_at IS NOT NULL OR EXISTS (SELECT 1 FROM oauth_identities o WHERE o.user_id=u.id)))
+                RETURNING user_id""", (token_hash(code), int(self.now()))).fetchone()
+        return row[0] if row else None
 
     def revoke_other_sessions(self,session: str|None) -> bool:
         """Revoke only the current principal's other sessions; keep this cookie valid."""

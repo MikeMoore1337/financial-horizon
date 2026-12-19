@@ -438,10 +438,10 @@ def commit_verified_legacy_import_candidate(
         if profile is None:
             raise FinanceCommandError("forbidden", "Финансовый профиль недоступен", 403)
         batch = session.execute(text("""
-            SELECT status,source_sha256,base_revision,source_canonical_json
+            SELECT status,source_sha256,base_revision,source_canonical_json,actor_user_id
               FROM import_batches WHERE profile_id=:p AND id=:id FOR UPDATE
         """), {"p": scope.profile_id, "id": batch_id}).mappings().one_or_none()
-        if batch is None or bytes(batch["source_sha256"]) != digest or (
+        if batch is None or batch["actor_user_id"] not in (None, scope.user_id) or bytes(batch["source_sha256"]) != digest or (
             int(batch["base_revision"]) != request.expected_server_revision
         ):
             _conflict()
@@ -619,6 +619,8 @@ def restore_original_legacy_source_candidate(
             SELECT source_canonical_json FROM import_batches
             WHERE profile_id=:p AND id=:id AND status='committed'
               AND source_sha256=:sha
+              AND (actor_user_id IS NULL OR actor_user_id=NULLIF(current_setting('fh.user_id',true),''))
+              AND finance.lock_financial_read()
         """), {"p": scope.profile_id, "id": ident,
                "sha": bytes.fromhex(source_sha256)}).scalar_one_or_none()
         if archived is None:

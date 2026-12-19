@@ -57,8 +57,10 @@ case "$version" in
     expected_tables=24 ;;
   0011_planner_preferences|0012_planner_notes|0013_profile_type)
     expected_tables=25 ;;
-  0014_family_schema|0015_family_admin|0016_family_invites|0017_family_rls|0018_family_receipts)
+  0014_family_schema|0015_family_admin|0016_family_invites|0017_family_rls|0018_family_receipts|0019_family_directory)
     expected_tables=28 ;;
+  0020_family_outbox|0021_family_import_actor|0022_family_expiry_audit|0023_family_inbox_metadata)
+    expected_tables=29 ;;
   *)
     echo "Unsupported finance migration version in backup" >&2
     exit 1 ;;

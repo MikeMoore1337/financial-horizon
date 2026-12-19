@@ -1987,7 +1987,7 @@ def get_account_snapshot(engine: Engine, *, scope: VerifiedFinanceScope) -> Fina
     with finance_transaction(engine, verified_user_id=scope.user_id,
                              profile_id=scope.profile_id) as session:
         row = session.execute(text("""
-            SELECT revision,currency FROM finance_profiles WHERE id=:p
+            SELECT revision,currency FROM finance_profiles WHERE id=:p AND finance.lock_financial_read()
         """), {"p": scope.profile_id}).mappings().one_or_none()
         if row is None:
             raise FinanceCommandError("forbidden", "Нет доступа к финансовому профилю", 403)

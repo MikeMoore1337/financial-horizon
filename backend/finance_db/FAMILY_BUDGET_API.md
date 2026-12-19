@@ -1,0 +1,58 @@
+# Family Budget backend contract (#43, Package 1)
+
+## Activation and compatibility
+
+The FastAPI application accepts `enable_family_candidate=True` in explicit application wiring. Existing production startup retains its personal configuration. Test or future frontend integration should enable the flag together with the existing account-v2 session support. Bootstrap through `POST /api/auth/email/finance/session` and keep using the existing revocable HttpOnly FH cookies. All family API results are private/no-store. POST requests require the existing trusted Origin. The existing per-IP and global throttles apply, and sending invitations and generating recipient codes additionally consume actor quotas (20 and 10 attempts per hour respectively).
+
+Personal APIs retain the existing default personal profile. When requesting an existing finance route for a family, supply **all** of these headers:
+
+```
+X-FH-Family-Profile: <selected family UUID>
+X-FH-Expected-Profile: <same UUID>
+X-FH-Expected-Actor: <current immutable FH user ID>
+```
+
+Missing, duplicate, noncanonical or inconsistent selectors are rejected. The actor comes from session validation; selectors establish no authority. Never retry a rejected family request against a personal profile. Existing command contracts, strong ETags, If-Match, entity revisions and idempotency keys apply per selected profile. The same routes handle state, changes, accounts, planner, goals, budgets and available import operations under the existing route opt-ins. A client must clear stale state when its selection changes. Account reset stays on `/api/auth/email/finance/reset` and always resolves the personal profile.
+
+## Routes
+
+Family administration routes use the `/api/finance/v2` prefix. UUID path values identify the resource; JSON has no actor-identity field.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| GET `/spaces` | none | `{spaces: [{profile_id,type,role,name?,archived_at?}]}`; personal first |
+| POST `/families` | `{name: string}` (1–120 chars) | 201 `{profile_id}` |
+| GET `/families/{profile_id}` | none | `{profile_id,name,archived_at,role,members:[{user_id,role}]}` |
+| POST `/families/{profile_id}/actions` | `{action, target_user?, role?}` | 200 `{ok:true}` |
+| POST `/family-recipient-code` | none | `{code}` (opaque, seven days, replaced upon regeneration) |
+| POST `/families/{profile_id}/invitations` | `{kind:"email"\|"code",recipient:string,role:"editor"\|"viewer"}` | 202 `{accepted:true,request_id}` |
+| GET `/family-invitations` | none | `{invitations:[{id,profile_id,family_name,archived_at,recipient_user_id,invited_by_user_id,role,created_at,expires_at,status}]}` |
+| GET `/families/{profile_id}/invitations` | none | owner outbox `{invitations:[{id,profile_id,role,created_at,expires_at,status}]}` |
+| POST `/families/{profile_id}/invitations/{invitation_id}/actions` | `{action:"accept"\|"decline"\|"cancel"}` | `{status}` |
+
+`actions` accepts `role` (target_user and editor/viewer role), `remove` (target_user), `transfer` (target_user), `leave` and `archive`. Active ownership is unique; the current owner becomes editor on transfer. Owner cannot leave an active family. Archiving freezes financial writes while members may retain read access and leave. Irreversible family deletion is deferred pending an approved retention policy.
+
+Email lookup requires FH verification (`users.verified_at`), not an OAuth-provided address. An OAuth-only account can generate a recipient code authenticated to its FH ID. The code is consumed once and stored only as a digest in the private SQLite auth store. A valid recipient receives an authenticated inbox entry. Delivery is in-app; no outbound email delivery is assumed. The recipient's authenticated session proves entitlement to accept/decline that invitation. The underlying SQL secret is a random digest-bound credential and is not included in lists or audit. Expired requests and invitations are displayed as expired, and transitions persist expiration when an operation resolves them. A request to an unknown/disabled recipient is indistinguishable by response shape and pending outbox status from a real request; no recipient address or existence indicator is returned. The owner can cancel by request ID. Actual recipient acceptance/decline is visible to the owner. Recipient codes should be shared only with the intended inviter. Rate limiting bounds account-probing attempts; identical processing latency is not guaranteed.
+
+Responses use the existing finance error conventions (401 unauthenticated, 403 forbidden, 409 conflict, 412 stale revision, 422 invalid command, 429 rate limited, 503 unavailable). Resource denial is intentionally generic. The existing FastAPI validation response applies to malformed JSON. Some conflicting receipt keys may result in a generic database error with a full transaction rollback; no receipt or data is replayed across actors.
+
+## PostgreSQL authorization and transaction boundary
+
+| capability | owner | editor | viewer |
+| --- | --- | --- | --- |
+| read permitted shared finance | yes | yes | yes |
+| write or import shared finance (active space) | yes | yes | no |
+| create/cancel invites, change roles, remove, transfer, archive | yes | no | no |
+| leave | after transfer or archive | yes | yes |
+
+Runtime still has the original column/table grants and never gains BYPASSRLS, schema ownership, DELETE for immutable financial journals, or direct grants on family administration tables. All finance tables retain FORCE RLS. Personal policies remain restricted to the personal owner. Family SELECT requires membership, INSERT and UPDATE require an active space and a fresh owner/editor check. Administrative procedures have fixed search paths and use scoped migrator policies; they derive principal/target from transaction-local context and do not accept role claims. The runtime can set context because the existing trusted backend validates the session; database credentials are not end-user credentials. No E2EE is supplied.
+
+The shared profile row lock linearizes writes, membership changes and invitation actions. Following lock acquisition, family write permission reads membership again. Readers of multi-statement snapshots acquire a shared lock with membership validation. Direct SQL writes under the runtime role are subject to the same RLS permission function. Command receipt visibility and inserts are actor-bound, while legacy personal receipts remain compatible. Staged file imports and bank-import batch replay are associated with their original actor, target and revision. No cross-space transfers or aggregations are introduced.
+
+## Migration and rollback
+
+0013–0023 add the profile discriminator, family administration tables, RLS, receipts, directory/outbox, import actors and expiry audit. Existing personal profile IDs and revisions remain intact; no families are made automatically. All new data tables join the existing encrypted backup and isolated restore process, now expecting 29 finance tables. The migration does not change existing financial values. The previous schema head was 0012; apply versioned Alembic upgrades only. Destructive downgrade is unsupported: use a compatible forward repair or reviewed isolated backup restore, including assessment of records committed after the backup. SQLite recipient codes use the existing AuthStore initialization and backup boundaries.
+
+## Security review and validation
+
+The implementation review specifically checks IDOR, actor-bound replay, default-deny policies, role escalation, cross-space writes, archived spaces, personal reset, concurrent revoke/write, invitation token exposure, enumeration by outbox, fixed SQL/search paths and runtime grants. Synthetic PostgreSQL and HTTP tests are in `backend/finance_db/tests/test_family_*.py`, with supporting existing regressions. Real-device and production evidence is outside Package 1. Independent security approval is still required by Issue #43; automated CodeQL/Bandit and same-agent review are separate evidence.

@@ -154,6 +154,8 @@ def create_app(
             "finance-session":((20,3600),None),
             "finance-read":((300,3600),None),
             "finance-write":((100,3600),None),
+            "family-invite":((20,3600),None),
+            "family-code":((10,3600),None),
         }
         ip_policy,email_policy=policy[action]
         # Global quota must be consumed first, so distributed abusive IPs cannot
@@ -166,6 +168,10 @@ def create_app(
             raise RuntimeError("Email quota policy not configured")
         if email and email_policy:
             parts.append((limit_key(config.rate_secret,action+"-email",email),*email_policy))
+        if action in ("family-invite", "family-code"):
+            principal = store.current(request.cookies.get("fh_finance_session"))
+            if principal is not None:
+                parts.append((limit_key(config.rate_secret,action+"-actor",principal["id"]),*ip_policy))
         try:
             for key,limit,seconds in parts:store.limit(key,limit,seconds)
         except Throttled:
@@ -438,6 +444,9 @@ def create_app(
             sync_test_allow_all=finance_sync_test_allow_all,
             account_online_enabled=finance_account_online_enabled,
             enable_family_candidate=enable_family_candidate,
+            family_email_resolver=store.verified_family_recipient,
+            family_code_resolver=store.consume_family_recipient_code,
+            family_code_issuer=store.issue_family_recipient_code,
         )
     return app
 

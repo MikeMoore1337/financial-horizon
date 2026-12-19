@@ -303,11 +303,12 @@ def commit_bank_import_candidate(
         if replay is not None:
             return replay
         batch = session.execute(text("""
-            SELECT status,payload_sha256,committed_revision,file_digest FROM bank_import_batches
+            SELECT status,payload_sha256,committed_revision,file_digest,actor_user_id FROM bank_import_batches
             WHERE profile_id=:p AND id=:id FOR UPDATE
         """), {"p":scope.profile_id,"id":batch_id}).mappings().one_or_none()
         if batch is not None:
-            if (bytes(batch["payload_sha256"]) != payload_hash or
+            if (batch["actor_user_id"] not in (None, scope.user_id) or
+                bytes(batch["payload_sha256"]) != payload_hash or
                 batch["file_digest"] != body["file_digest"] or
                 batch["status"] != "committed"):
                 _conflict()
