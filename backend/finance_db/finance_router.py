@@ -135,7 +135,7 @@ def mount_finance_routes(
         type(enable_bank_import_candidate) is not bool or type(enable_budget_candidate) is not bool
         or type(enable_goal_candidate) is not bool or type(enable_account_reset_candidate) is not bool
         or type(enable_account_reset_write) is not bool or type(sync_test_allow_all) is not bool
-        or type(account_online_enabled) is not bool):
+        or type(account_online_enabled) is not bool or type(enable_family_candidate) is not bool):
         raise ValueError("Candidate route opt-in must be explicit boolean")
     if account_online_enabled and (not enable_account_v2_candidate or
             not enable_account_reset_candidate or sync_test_allow_all):
@@ -230,7 +230,24 @@ def mount_finance_routes(
             raise HTTPException(status_code=503, detail="Финансовый профиль недоступен") from None
 
     def scope(request: Request) -> VerifiedFinanceScope:
-        verified = current_scope(require_user(request, finance_cookie=True))
+        actor = require_user(request, finance_cookie=True)
+        family = request.headers.getlist("x-fh-family-profile")
+        if family:
+            if not enable_family_candidate or len(family) != 1:
+                raise HTTPException(status_code=403, detail="Семейный профиль недоступен")
+            try:
+                selected = UUID(family[0])
+                if str(selected) != family[0]:
+                    raise ValueError("Invalid profile selector")
+                from .family_service import family_metadata
+                family_metadata(engine, actor=actor, profile_id=selected)
+            except (ValueError, FinanceCommandError):
+                raise HTTPException(status_code=403, detail="Семейный профиль недоступен") from None
+            except SQLAlchemyError:
+                raise HTTPException(status_code=503, detail="Финансовый сервис недоступен") from None
+            verified = VerifiedFinanceScope(actor, selected)
+        else:
+            verified = current_scope(actor)
         # A stale browser tab can share cookies with a newly signed-in user.
         # This optional precondition never grants access: it only rejects a
         # mismatch against the profile derived from the verified FH cookie.

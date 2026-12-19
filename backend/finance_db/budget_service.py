@@ -324,7 +324,7 @@ def get_budget_candidate_snapshot(engine: Engine, *, scope: VerifiedFinanceScope
     with finance_transaction(engine, verified_user_id=scope.user_id,
                              profile_id=scope.profile_id) as session:
         revision = session.execute(text("""
-            SELECT revision FROM finance_profiles WHERE id=:p FOR SHARE
+            SELECT revision FROM finance_profiles WHERE id=:p AND finance.lock_financial_read()
         """), {"p": scope.profile_id}).scalar_one_or_none()
         if revision is None:
             raise FinanceCommandError("forbidden", "Нет доступа к финансовому профилю", 403)

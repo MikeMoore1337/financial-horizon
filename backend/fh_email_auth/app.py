@@ -80,6 +80,7 @@ def create_app(
     finance_sync_allowed_actor: str|None=None,
     finance_sync_test_allow_all: bool=False,
     finance_account_online_enabled: bool=False,
+    enable_family_candidate: bool=False,
     personal_login_allowed_actor: str|None=None,
 ) -> FastAPI:
     config=config or Settings.from_env()
@@ -436,6 +437,7 @@ def create_app(
             sync_allowed_actor=finance_sync_allowed_actor,
             sync_test_allow_all=finance_sync_test_allow_all,
             account_online_enabled=finance_account_online_enabled,
+            enable_family_candidate=enable_family_candidate,
         )
     return app
 

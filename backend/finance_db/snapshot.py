@@ -135,9 +135,11 @@ def _as_json(value: Any) -> Any:
 
 
 def _locked_profile(session: Session, scope: VerifiedFinanceScope):
+    if not session.execute(text("SELECT finance.lock_financial_read()")).scalar_one():
+        raise FinanceCommandError("forbidden", "Нет доступа к финансовому профилю", 403)
     profile = session.execute(text("""
         SELECT id,revision,currency,min_available_revision FROM finance_profiles
-        WHERE id=:p FOR SHARE
+        WHERE id=:p
     """), {"p": scope.profile_id}).mappings().one_or_none()
     if not profile:
         raise FinanceCommandError("forbidden", "Нет доступа к финансовому профилю", 403)

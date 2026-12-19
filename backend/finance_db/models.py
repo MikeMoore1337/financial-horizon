@@ -402,6 +402,7 @@ class CommandReceipt(Base):
     __table_args__ = (profile_fk(),)
     profile_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), primary_key=True)
     client_mutation_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    actor_user_id: Mapped[str | None] = mapped_column(String(32), server_default=text("NULLIF(current_setting('fh.user_id',true),'')"))
     request_sha256: Mapped[bytes] = mapped_column(LargeBinary(32))
     status_code: Mapped[int] = mapped_column(SmallInteger)
     committed_revision: Mapped[int | None] = mapped_column(BigInteger)
