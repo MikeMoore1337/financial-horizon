@@ -438,7 +438,7 @@ def commit_verified_legacy_import_candidate(
         if profile is None:
             raise FinanceCommandError("forbidden", "Финансовый профиль недоступен", 403)
         batch = session.execute(text("""
-            SELECT status,source_sha256,base_revision,source_canonical_json,actor_user_id
+            SELECT status,source_sha256,base_revision,actor_user_id
               FROM import_batches WHERE profile_id=:p AND id=:id FOR UPDATE
         """), {"p": scope.profile_id, "id": batch_id}).mappings().one_or_none()
         if batch is None or batch["actor_user_id"] not in (None, scope.user_id) or bytes(batch["source_sha256"]) != digest or (
@@ -446,7 +446,8 @@ def commit_verified_legacy_import_candidate(
         ):
             _conflict()
         if batch["status"] == "committed":
-            archived = batch["source_canonical_json"]
+            archived = session.execute(text("SELECT finance.read_import_source(:id,:sha)"),
+                                       {"id": batch_id, "sha": digest}).scalar_one()
             if archived is None or bytes(archived) != encoded:
                 _conflict()
             receipt = session.execute(text("""
@@ -615,14 +616,8 @@ def restore_original_legacy_source_candidate(
         _invalid()
     with finance_transaction(engine, verified_user_id=scope.user_id,
                              profile_id=scope.profile_id) as session:
-        archived = session.execute(text("""
-            SELECT source_canonical_json FROM import_batches
-            WHERE profile_id=:p AND id=:id AND status='committed'
-              AND source_sha256=:sha
-              AND (actor_user_id IS NULL OR actor_user_id=NULLIF(current_setting('fh.user_id',true),''))
-              AND finance.lock_financial_read()
-        """), {"p": scope.profile_id, "id": ident,
-               "sha": bytes.fromhex(source_sha256)}).scalar_one_or_none()
+        archived = session.execute(text("SELECT finance.read_import_source(:id,:sha)"),
+                                   {"id": ident, "sha": bytes.fromhex(source_sha256)}).scalar_one()
         if archived is None:
             raise FinanceCommandError("not_found", "Копия импорта не найдена", 404)
         encoded = bytes(archived)

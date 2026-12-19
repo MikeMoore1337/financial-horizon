@@ -172,7 +172,7 @@ export class AccountsFinanceGateway {
     if (!ACTOR.test(verifiedActorId)) throw new FinanceBridgeError('locked');
     if (this.space && this.space.actor !== verifiedActorId) throw new FinanceBridgeError('locked');
     this.actorId = verifiedActorId;
-    const response = await this.json('/api/auth/email/finance/session', {
+    const response = this.space?.session ? {status:200, body:this.space.session} : await this.json('/api/auth/email/finance/session', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
     }, signal);
     if (epoch !== this.generation) throw new FinanceBridgeError('locked');

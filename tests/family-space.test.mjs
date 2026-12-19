@@ -83,3 +83,16 @@ test('Request objects preserve their method and reject conflicting family header
     headers:{'X-FH-Family-Profile':personal.profile_id}
   })),/пространство/);
 });
+
+test('verified bootstrap capability is pinned without cookies or financial state',()=>{
+  const bootstrap={ok:true,profile_id:personal.profile_id,planner_commands_v1:true,
+    payment_guard_v1:true,unknownCredential:'not copied'};
+  const scope=selectFinanceSpace(actor,family,bootstrap);
+  assert.equal(scope.session.planner_commands_v1,true);
+  assert.equal(scope.session.unknownCredential,undefined);
+  bootstrap.planner_commands_v1=false;
+  assert.equal(scope.session.planner_commands_v1,true);
+  assert.equal(Object.isFrozen(scope.session),true);
+  assert.throws(()=>selectFinanceSpace(actor,personal,{...bootstrap,profile_id:family.profile_id}),/сессия/);
+  assert.equal(scope.signal.aborted,false);
+});

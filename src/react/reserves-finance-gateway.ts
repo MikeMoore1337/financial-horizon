@@ -453,6 +453,8 @@ export class ReservesFinanceGateway {
   }
 
   private async bootstrap(actor: string, force = false): Promise<FinanceSession> {
+    if (!force && this.space?.session && this.space.actor === actor)
+      return {profile: this.space.profileId, paymentGuard: this.space.session.payment_guard_v1};
     if (this.sharedSession && !force && sharedFinanceSession?.actor === actor) return sharedFinanceSession;
     if (this.sharedSession && !force && pendingFinanceSession?.actor === actor) return pendingFinanceSession.promise;
     const promise = (async () => {

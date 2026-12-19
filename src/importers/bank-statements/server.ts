@@ -246,7 +246,7 @@ export async function loadSignedBankSnapshot(
   }
   const scope = captureFinanceSpace();
   if (scope && scope.actor !== verifiedActorUserId) throw new BankCommitError('Аккаунт изменился','locked',401);
-  const session = await requestJson('/api/auth/email/finance/session', {
+  const session = scope?.session ? {status:200,payload:scope.session} : await requestJson('/api/auth/email/finance/session', {
     method: 'POST', headers: { Origin: globalThis.location?.origin || '' },
     body: '{}', signal,
   }, transport);

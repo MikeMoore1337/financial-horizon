@@ -56,4 +56,4 @@ compatible forward repair or a verified, isolated backup restore, and assess dat
 written after the backup before any recovery action. Permanent family deletion
 and its retention policy are not implemented.
 
-Later revisions 0015–0023 extend this groundwork with scoped administration, family financial RLS, invitation inbox/outbox, and import actor bindings. See [the Family Budget backend contract](FAMILY_BUDGET_API.md) for the current API and migration behavior.
+Later revisions 0015–0024 extend this groundwork with scoped administration, family financial RLS, invitation inbox/outbox, and import actor bindings. See [the Family Budget backend contract](FAMILY_BUDGET_API.md) for the current API and migration behavior.

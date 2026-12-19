@@ -5,18 +5,33 @@ const ACTOR = /^[a-f0-9]{32}$/;
 export const FAMILY_ACCESS_REJECTED = 'fh-family-access-rejected';
 let current = null;
 
-export function selectFinanceSpace(actor, space) {
+export function selectFinanceSpace(actor, space, session = null) {
   if (!ACTOR.test(actor) || !UUID.test(space?.profile_id) ||
       !['personal', 'family'].includes(space.type) ||
       !['owner', 'editor', 'viewer'].includes(space.role) ||
       (space.type === 'personal' && space.role !== 'owner')) {
     throw Error('Некорректное финансовое пространство');
   }
+  // The already issued HttpOnly finance cookie is actor-bound, not
+  // profile-bound. Reuse only its public capability metadata in RAM.
+  if (session !== null && (session?.ok !== true || !UUID.test(session.profile_id) ||
+      (space.type === 'personal' && session.profile_id !== space.profile_id)))
+    throw Error('Финансовая сессия изменилась');
+  const capabilities = session === null ? null : Object.freeze({
+    ok:true, profile_id:session.profile_id,
+    payment_guard_v1:session.payment_guard_v1 === true,
+    sync_profile_fence_v1:session.sync_profile_fence_v1 === true,
+    sync_cancel_fence_v1:session.sync_cancel_fence_v1 === true,
+    sync_allowed_v1:session.sync_allowed_v1 === true,
+    budget_commands_v1:session.budget_commands_v1 === true,
+    goal_commands_v1:session.goal_commands_v1 === true,
+    planner_commands_v1:session.planner_commands_v1 === true,
+  });
   clearFinanceSpace();
   const controller = new AbortController();
   let pendingWrites = 0;
   current = Object.freeze({actor, profileId:space.profile_id, type:space.type,
-    role:space.role, name:space.name || 'Личный бюджет',
+    role:space.role, name:space.name || 'Личный бюджет', session:capabilities,
     writable:space.role !== 'viewer' && !space.archived_at,
     signal:controller.signal, abort:()=>controller.abort(),
     hasPendingWrite:()=>pendingWrites>0,

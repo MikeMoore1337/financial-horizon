@@ -236,10 +236,10 @@ function clearSpaceViews(){
  if(backgroundSyncHost){backgroundSyncHost.remove();backgroundSyncHost=null;}
  $('#main').replaceChildren();$('#main').style.display='';offlineSyncView=false;
 }
-function changeFinancialSpace(space,forced=false){
+function changeFinancialSpace(space,forced=false,financeSession=null){
  if(!state||!activeUserId||emailSession.userId!==activeUserId||!accountOnlyMode)return false;
  if(!forced&&(busy||cloudImportBusy||legacyReviewBusy||excelImportSubmitting||backgroundSyncRoot?.hasPending?.()||captureFinanceSpace()?.hasPendingWrite())){toast('Сначала проверьте результат предыдущей операции','error');return false;}
- selectFinanceSpace(activeUserId,space);familyUnavailable=false;clearSpaceViews();
+ selectFinanceSpace(activeUserId,space,financeSession);familyUnavailable=false;clearSpaceViews();
  if(ui.view==='settings'||ui.view==='bank-import')ui.view='overview';
  render();return true;
 }

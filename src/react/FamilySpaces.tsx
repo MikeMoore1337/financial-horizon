@@ -9,6 +9,17 @@ export type Space = {
   name?: string;
   archived_at?: string | null;
 };
+export type FinanceBootstrap = {
+  ok: boolean;
+  profile_id: string;
+  payment_guard_v1?: boolean;
+  sync_profile_fence_v1?: boolean;
+  sync_cancel_fence_v1?: boolean;
+  sync_allowed_v1?: boolean;
+  budget_commands_v1?: boolean;
+  goal_commands_v1?: boolean;
+  planner_commands_v1?: boolean;
+};
 type Member = { user_id: string; role: Space['role'] };
 type Invitation = {
   id: string;
@@ -56,7 +67,9 @@ async function request(actor: string, path: string, signal: AbortSignal, body?: 
       ),
       { status: response.status },
     );
-  return response.json();
+  const data = await response.json();
+  if (signal.aborted) throw Error('Запрос отменён');
+  return data;
 }
 
 export function FamilySpaces({
@@ -65,7 +78,7 @@ export function FamilySpaces({
   onUnavailable,
 }: {
   actor: string;
-  onSelect: (space: Space, forced?: boolean) => boolean;
+  onSelect: (space: Space, forced?: boolean, session?: FinanceBootstrap | null) => boolean;
   onUnavailable: () => void;
 }) {
   const [spaces, setSpaces] = useState<Space[] | null>(null);
@@ -82,6 +95,7 @@ export function FamilySpaces({
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const lifetime = useRef<AbortController | null>(null);
+  const session = useRef<FinanceBootstrap | null>(null);
   const callbacks = useRef({ onSelect, onUnavailable });
   callbacks.current = { onSelect, onUnavailable };
   const working = useRef(false);
@@ -95,19 +109,25 @@ export function FamilySpaces({
         throw Error('Список пространств недоступен');
       if (signal.aborted) return;
       const list = data.spaces as Space[];
+      const personal = list.find((space) => space.type === 'personal')!;
+      if (session.current?.profile_id !== personal.profile_id) {
+        session.current = await request(actor, '/api/auth/email/finance/session', signal, {});
+        if (session.current?.profile_id !== personal.profile_id)
+          throw Error('Личный профиль изменился');
+      }
       setSpaces(list);
       const current = captureFinanceSpace();
       const active = list.find((space) => space.profile_id === current?.profileId);
       if (!current && initial) {
-        const personal = list.find((space) => space.type === 'personal')!;
-        if (callbacks.current.onSelect(personal)) setSelected(personal.profile_id);
+        if (callbacks.current.onSelect(personal, false, session.current))
+          setSelected(personal.profile_id);
       } else if (
         active &&
         current &&
         (current.role !== active.role ||
           current.writable !== (active.role !== 'viewer' && !active.archived_at))
       ) {
-        callbacks.current.onSelect(active, true);
+        callbacks.current.onSelect(active, true, session.current);
         setSelected(active.profile_id);
       } else if (current && !active) {
         callbacks.current.onUnavailable();
@@ -146,7 +166,13 @@ export function FamilySpaces({
       if (working.current || controller.signal.aborted || !navigator.onLine) return;
       working.current = true;
       try {
-        if (initial) await request(actor, '/api/auth/email/finance/session', controller.signal, {});
+        if (initial)
+          session.current = await request(
+            actor,
+            '/api/auth/email/finance/session',
+            controller.signal,
+            {},
+          );
         await refresh(controller.signal, initial);
       } catch {
         if (!controller.signal.aborted && captureFinanceSpace()?.type === 'family') {
@@ -198,12 +224,13 @@ export function FamilySpaces({
       window.removeEventListener('online', focus);
       window.removeEventListener('offline', offline);
       lifetime.current = null;
+      session.current = null;
       working.current = false;
     };
   }, [actor, refresh]);
   if (!spaces) return null;
   const choose = (space: Space) => {
-    if (!navigator.onLine || busy || !onSelect(space)) return;
+    if (!navigator.onLine || busy || !onSelect(space, false, session.current)) return;
     setSelected(space.profile_id);
     setMetadata(null);
     setOutgoing([]);

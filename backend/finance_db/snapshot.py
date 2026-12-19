@@ -138,7 +138,7 @@ def _locked_profile(session: Session, scope: VerifiedFinanceScope):
     if not session.execute(text("SELECT finance.lock_financial_read()")).scalar_one():
         raise FinanceCommandError("forbidden", "Нет доступа к финансовому профилю", 403)
     profile = session.execute(text("""
-        SELECT id,revision,currency,min_available_revision FROM finance_profiles
+        SELECT id,revision,currency,min_available_revision,profile_type FROM finance_profiles
         WHERE id=:p
     """), {"p": scope.profile_id}).mappings().one_or_none()
     if not profile:
@@ -154,10 +154,18 @@ _CURSOR_RE = re.compile(
 _KIND_ORDER = ("account",) + tuple(value[0] for value in _ENTITY_FIELDS.values())
 
 
-def _page_cursor(cursor: str | None, current_revision: int) -> tuple[str | None, UUID]:
+def _page_cursor(cursor: str | None, current_revision: int,
+                 family_profile: UUID | None = None) -> tuple[str | None, UUID]:
     if cursor is None:
         return None, UUID(int=0)
-    match = _CURSOR_RE.fullmatch(cursor) if isinstance(cursor, str) and len(cursor) <= 150 else None
+    if not isinstance(cursor, str) or len(cursor) > 150:
+        raise FinanceCommandError("invalid_command", "Неверный курсор финансового снимка", 422)
+    if family_profile is not None:
+        prefix = str(family_profile) + ":"
+        if not cursor.startswith(prefix):
+            raise FinanceCommandError("invalid_command", "Курсор другого финансового пространства", 422)
+        cursor = cursor[len(prefix):]
+    match = _CURSOR_RE.fullmatch(cursor)
     if not match:
         raise FinanceCommandError("invalid_command", "Неверный курсор финансового снимка", 422)
     revision = int(match[1])
@@ -183,7 +191,8 @@ def get_finance_snapshot(
                              profile_id=scope.profile_id) as session:
         profile = _locked_profile(session, scope)
         revision = int(profile["revision"])
-        after_kind, after_id = _page_cursor(cursor, revision)
+        family_profile = scope.profile_id if profile['profile_type'] == 'family' else None
+        after_kind, after_id = _page_cursor(cursor, revision, family_profile)
         first_kind = _KIND_ORDER.index(after_kind) if after_kind else 0
         entities: list[dict[str, Any]] = []
         last_kind: str | None = None
@@ -342,7 +351,8 @@ def get_finance_snapshot(
             "entities": entities, "server_at": datetime.now(timezone.utc).isoformat(),
         }
         if full_page and last_kind is not None and last_id is not None:
-            body["next_cursor"] = f"{revision}:{last_kind}:{last_id}"
+            prefix = f"{family_profile}:" if family_profile is not None else ""
+            body["next_cursor"] = f"{prefix}{revision}:{last_kind}:{last_id}"
         return FinanceResult(206 if "next_cursor" in body else 200,
                              body, _opaque_etag(scope.profile_id, revision))
 

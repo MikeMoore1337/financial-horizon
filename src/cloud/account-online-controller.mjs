@@ -195,14 +195,15 @@ export class AccountOnlineController {
     return this.#exclusive(async connectivity => {
       if (this.#identity) hold('Аккаунт уже открыт');
       await this.#assertActor();
-      const {body} = await this.#request('/api/auth/email/finance/session', {
+      const body = this.#space?.session ?? (await this.#request('/api/auth/email/finance/session', {
         method:'POST', headers:{'Content-Type':'application/json','X-FH-Expected-Actor':this.#actor},body:'{}',
-      });
+      })).body;
       if (body?.ok !== true || !UUID.test(body.profile_id || '') ||
           body.sync_allowed_v1 !== true || body.payment_guard_v1 !== true ||
           body.sync_profile_fence_v1 !== true || body.sync_cancel_fence_v1 !== true ||
           body.planner_commands_v1 !== true) hold('Сервер не подтвердил доступ к бюджету аккаунта');
       this.#identity = {scope:this.#scope, profileId:this.#space?.profileId ?? body.profile_id, generation:1,
+        familyProfile:this.#space?.type === 'family',
         epoch:crypto.randomUUID().replaceAll('-',''),signal:this.#abort.signal};
       this.#capabilities = {canBudget:body.budget_commands_v1 === true,
         canGoal:body.goal_commands_v1 === true, canPlanner:true, canCancel:true,

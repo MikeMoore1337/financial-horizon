@@ -67,6 +67,21 @@ test "$(docker exec "$pg" psql -U postgres -d fh_finance_ci_restore -Atc \
    WHERE n.nspname='finance' AND c.relkind='r' AND c.relname<>'alembic_version'
      AND c.relrowsecurity AND c.relforcerowsecurity")" = 29
 echo "CI_FAMILY_HISTORY_RESTORE_PASS"
+# Raw import sources must survive encrypted backup while retaining the
+# actor-private read boundary introduced in 0024.
+query="SELECT count(*) || ':' || md5(COALESCE(string_agg(to_jsonb(t)::text, E'\n' ORDER BY profile_id,id),'')) FROM finance.import_batches t"
+original="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci -Atc "$query")"
+restored="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci_restore -Atc "$query")"
+test "${original%%:*}" -gt 0
+test "$original" = "$restored"
+test "$(docker exec "$pg" psql -U fh_finance_runtime -d fh_finance_ci_restore -Atc \
+  "SELECT has_column_privilege(current_user,'finance.import_batches','source_canonical_json','SELECT')")" = f
+test "$(docker exec "$pg" psql -U fh_finance_runtime -d fh_finance_ci_restore -Atc \
+  "SELECT has_column_privilege(current_user,'finance.import_batches','status','SELECT') AND has_function_privilege(current_user,'finance.read_import_source(uuid,bytea)','EXECUTE')")" = t
+test "$(docker exec "$pg" psql -U fh_finance_runtime -d fh_finance_ci_restore -Atc \
+  "SELECT finance.read_import_source(NULL,NULL) IS NULL")" = t
+echo "CI_PRIVATE_IMPORT_SOURCE_RESTORE_PASS"
+
 # pg_amcheck requires amcheck in the target DB. Install in disposable restore DB,
 # never in source or production data.
 docker exec "$pg" psql -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci_restore \

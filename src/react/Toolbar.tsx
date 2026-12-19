@@ -1,5 +1,5 @@
 import { Icon } from './Calendar';
-import { FamilySpaces, type Space } from './FamilySpaces';
+import { FamilySpaces, type Space, type FinanceBootstrap } from './FamilySpaces';
 
 export interface ToolbarProps {
   title: string;
@@ -15,7 +15,7 @@ export interface ToolbarProps {
   busy: boolean;
   familyActor?: string;
   spaceName?: string;
-  onSpaceSelect?: (space: Space, forced?: boolean) => boolean;
+  onSpaceSelect?: (space: Space, forced?: boolean, session?: FinanceBootstrap | null) => boolean;
   onSpaceUnavailable?: () => void;
 }
 
