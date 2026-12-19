@@ -234,6 +234,8 @@ export async function loadOlderSignedBankHistory(
 }
 
 /** Bootstrap same FH authenticated finance cookie; read all 3 revisions consistently. */
+import {captureFinanceSpace} from '../../cloud/family-space.mjs';
+
 export async function loadSignedBankSnapshot(
   verifiedActorUserId: string,
   transport: typeof fetch = fetch,
@@ -242,6 +244,8 @@ export async function loadSignedBankSnapshot(
   if (!/^[0-9a-f]{32}$/.test(verifiedActorUserId)) {
     throw new BankCommitError('Требуется подтверждённый аккаунт', 'locked', 401);
   }
+  const scope = captureFinanceSpace();
+  if (scope && scope.actor !== verifiedActorUserId) throw new BankCommitError('Аккаунт изменился','locked',401);
   const session = await requestJson('/api/auth/email/finance/session', {
     method: 'POST', headers: { Origin: globalThis.location?.origin || '' },
     body: '{}', signal,
@@ -257,7 +261,7 @@ export async function loadSignedBankSnapshot(
       'incomplete_snapshot', 412);
   }
   const server = decodeCompleteFinanceState(
-    snapshot.payload, session.payload.profile_id, verifiedActorUserId,
+    snapshot.payload, scope?.profileId ?? session.payload.profile_id, verifiedActorUserId,
   );
   const rows = await requestJson('/api/finance/v2/bank-import/rows',
     { method: 'GET', signal }, transport);

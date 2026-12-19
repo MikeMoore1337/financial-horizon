@@ -374,6 +374,8 @@ def create_app(
         if store is None:raise RuntimeError("Email AuthStore was not initialized")
         user=store.current(request.cookies.get(SESSION_COOKIE))
         return {"authenticated":bool(user),"user":user if user else None,
+                **({"finance_family_spaces_v1":True} if user and finance_engine is not None
+                   and enable_family_candidate else {}),
                 **({"finance_reset_v1":True} if user and finance_engine is not None
                    and enable_account_reset_candidate else {}),
                 **({"finance_legacy_import_v1":True} if user and finance_engine is not None

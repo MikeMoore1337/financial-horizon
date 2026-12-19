@@ -1,0 +1,61 @@
+.fh-family-toolbar {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-width: 0;
+}
+.fh-family-toolbar select {
+  max-width: 14rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: .5rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+}
+.fh-family-role { font-size: .75rem; color: var(--sub); }
+.fh-family-dialog {
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: 85dvh;
+  overflow: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.fh-family-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.fh-family-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.fh-family-dialog section { border-top: 1px solid var(--line); padding-block: 1rem; }
+.fh-family-dialog form { display: grid; gap: .75rem; margin-block: 1rem; }
+.fh-family-dialog label { display: grid; gap: .25rem; }
+.fh-family-dialog input, .fh-family-dialog select { width: 100%; min-width: 0; }
+.fh-family-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding-block: .5rem; overflow-wrap: anywhere; }
+.fh-family-row div { display: flex; flex-wrap: wrap; gap: .25rem; }
+.fh-family-row button { min-height: 44px; padding: 0 .65rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); }
+.fh-family-dialog code { overflow-wrap: anywhere; }
+@media (max-width: 1000px) {
+  .toolbar:has(.fh-family-toolbar) { flex-wrap: wrap; height: auto; padding-block: .5rem; }
+  .toolbar-actions:has(.fh-family-toolbar) { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+  .fh-family-toolbar { flex: 1 1 100%; }
+  .fh-family-toolbar select { flex: 1; max-width: none; }
+  .fh-family-dialog { padding: .75rem; }
+}
+
+@media (max-width: 760px) {
+  .toolbar:has(.fh-family-toolbar) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(3, 44px);
+    gap: .5rem;
+  }
+  .toolbar:has(.fh-family-toolbar) .toolbar-leading { grid-column: 1; grid-row: 1; }
+  .toolbar-actions:has(.fh-family-toolbar) { display: contents; }
+  .fh-family-toolbar { grid-column: 1 / -1; grid-row: 2; }
+  .toolbar:has(.fh-family-toolbar) #theme-toggle { grid-column: 2; grid-row: 1; }
+  .toolbar:has(.fh-family-toolbar) #account-entry-toolbar { grid-column: 3; grid-row: 1; }
+  .toolbar:has(.fh-family-toolbar) #account-logout-toolbar { grid-column: 4; grid-row: 1; }
+}
+
+.toolbar:has(.fh-family-toolbar) .crumb { max-width: 16rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {clearFinanceSpace} from '../src/cloud/family-space.mjs';
 const source=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 const start=source.indexOf('async function refreshEmailSession(){');
 const end=source.indexOf('\nasync function logoutEmailAccount(){',start);
@@ -19,7 +20,8 @@ const handler=source.slice(linkStart,linkEnd)+'\n'+source.slice(revokeStart,revo
 function setup(refresh){
  const events=[],user='a'.repeat(32);
  const session={busy:false,userId:user,email:'qa@example.invalid',refresh};
- const ctx={accountOnlyMode:false,accountOnlyAbort:new AbortController(),legacyTransition:null,transitionPreferences:null,guestMode:false,activeUserId:user,sessionValidation:null,emailSession:session,
+ const ctx={
+  clearFinanceSpace,accountOnlyMode:false,accountOnlyAbort:new AbortController(),legacyTransition:null,transitionPreferences:null,guestMode:false,activeUserId:user,sessionValidation:null,emailSession:session,
   financeAccountsEnabled:true,accountResetInProgress:false,accountResetStatus:null,accountSyncLink:null,ui:{view:'overview'},
   readAccountSyncLink:async()=>null,
   readAccountResetStatus:async()=>{throw Error('Unexpected reset status request');},

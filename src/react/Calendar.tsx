@@ -26,6 +26,8 @@ export interface CalendarProps {
   serverView?: boolean;
   serverReserveView?: ReservesServerView;
   accountLinked?: boolean;
+  spaceName?: string;
+  spaceReadOnly?: boolean;
   onSourceChange?: (source: 'server' | 'local') => void;
 }
 
@@ -113,6 +115,8 @@ export function Calendar({
   verifiedActorUserId = null,
   serverView = false,
   serverReserveView,
+  spaceName,
+  spaceReadOnly,
 }: CalendarProps) {
   const [year, monthNumber] = month.split('-').map(Number);
   const blanks = (new Date(year!, monthNumber! - 1, 1, 12).getDay() + 6) % 7;
@@ -125,7 +129,9 @@ export function Calendar({
     <>
       <header className="page-header">
         <div>
-          <div className="eyebrow">{formatDate(currentDate)} · Личные финансы</div>
+          <div className="eyebrow">
+            {formatDate(currentDate)} · {spaceName ?? 'Личные финансы'}
+          </div>
           <h1>Календарь платежей</h1>
           <p className="subtitle">
             Поступления, регулярные обязательства и даты оплаты в едином календаре
@@ -136,7 +142,8 @@ export function Calendar({
             className="button-primary"
             data-action={serverView ? 'open-server-payments' : 'new-entry'}
           >
-            <Icon name={serverView ? 'check' : 'plus'} /> {serverView ? 'К оплате' : 'Запись'}
+            <Icon name={serverView ? 'check' : 'plus'} />{' '}
+            {serverView ? (spaceReadOnly ? 'Платежи' : 'К оплате') : 'Запись'}
           </button>
         </div>
       </header>

@@ -45,6 +45,8 @@ export interface OverviewProps {
   serverView?: boolean;
   serverReserveView?: ReservesServerView;
   accountLinked?: boolean;
+  spaceName?: string;
+  spaceReadOnly?: boolean;
   connectionAvailable?: boolean;
   onSourceChange?: (source: 'server' | 'local') => void;
 }
@@ -55,17 +57,21 @@ function PageHeader({
   currentDate,
   formatDate,
   children,
+  spaceName,
 }: {
   title: string;
   subtitle: string;
   currentDate: string;
   formatDate: OverviewProps['formatDate'];
   children?: ReactNode;
+  spaceName?: string;
 }) {
   return (
     <header className="page-header">
       <div>
-        <div className="eyebrow">{formatDate(currentDate)} · Личные финансы</div>
+        <div className="eyebrow">
+          {formatDate(currentDate)} · {spaceName ?? 'Личные финансы'}
+        </div>
         <h1>{title}</h1>
         <p className="subtitle">{subtitle}</p>
       </div>
@@ -90,26 +96,41 @@ export function Overview({
   serverView = false,
   serverReserveView,
   accountLinked = false,
+  spaceName,
+  spaceReadOnly = false,
 }: OverviewProps) {
   if (!hasData) {
     return (
       <>
         <PageHeader
           title="Обзор месяца"
+          spaceName={spaceName}
           currentDate={currentDate}
           formatDate={formatDate}
           subtitle={
             serverView
-              ? 'Обязательства и оплаты в аккаунте.'
+              ? spaceName
+                ? 'Обязательства и оплаты в выбранном бюджете.'
+                : 'Обязательства и оплаты в аккаунте.'
               : 'Начните без регистрации. Все записи сохранятся только в этом браузере.'
           }
         />
         <div className="surface empty-panel">
           <Icon name="lock" />
-          <h3>{serverView ? 'В аккаунте пока нет обязательств' : 'Ваша бухгалтерия пока пуста'}</h3>
+          <h3>
+            {serverView
+              ? spaceName
+                ? 'В семейном бюджете пока нет обязательств'
+                : 'В аккаунте пока нет обязательств'
+              : 'Ваша бухгалтерия пока пуста'}
+          </h3>
           {serverView ? (
             <p>
-              Создайте обязательство или перенесите проверенную локальную копию через настройки.
+              {spaceName
+                ? spaceReadOnly
+                  ? 'Записи могут добавлять владелец и редакторы.'
+                  : 'Создайте обязательство в этом бюджете.'
+                : 'Создайте обязательство или перенесите проверенную локальную копию через настройки.'}
             </p>
           ) : (
             <p>
@@ -149,6 +170,7 @@ export function Overview({
     <>
       <PageHeader
         title="Обзор месяца"
+        spaceName={spaceName}
         currentDate={currentDate}
         formatDate={formatDate}
         subtitle={monthTitle + ' · план и фактически внесённые суммы'}

@@ -11,6 +11,7 @@ import type {BankStatementTable,BankImportPreview,ColumnMapping,MappableField,
   ReconciliationResult,ImportBatchPlan} from './types.ts';
 import type {GuestBankLedger} from '../../types/finance.ts';
 import './bank-import.css';
+import {captureFinanceSpace,scopeFinanceTransport} from '../../cloud/family-space.mjs';
 
 export interface BankImportProps {
   mode:'guest'|'account';
@@ -37,6 +38,8 @@ function formatAmount(value:number,kind:string){
 }
 export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
   onBack,onOpenAccounts,onGuestAddAccount,onGuestCommit,onGuestUndo}:BankImportProps){
+  const scope=useMemo(captureFinanceSpace,[]);
+  const transport=useMemo(()=>scopeFinanceTransport(fetch,scope),[scope]);
   const bytes=useRef<Uint8Array|null>(null);
   const locked=useRef(false);
   const [filename,setFilename]=useState('');
@@ -68,7 +71,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     const controller=new AbortController();
     if(!verifiedActorUserId){setError('Не подтверждена авторизация');return;}
     setServerBusy(true);
-    void loadSignedBankSnapshot(verifiedActorUserId,fetch,controller.signal).then(view=>{
+    void loadSignedBankSnapshot(verifiedActorUserId,transport,controller.signal).then(view=>{
       if(!controller.signal.aborted){setServer(view);setError('');setServerBusy(false);}
     }).catch(()=>{
       if(!controller.signal.aborted){setServer(null);setServerBusy(false);
@@ -76,7 +79,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
       }
     });
     return ()=>controller.abort();
-  },[mode,verifiedActorUserId,refresh]);
+  },[mode,verifiedActorUserId,refresh,transport]);
 
   // Paging the audit must not recreate financial selectors or clear the
   // user's exclusion/review decisions for already-visible statement rows.
@@ -117,7 +120,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     else acc.transfer+=op.amountCents;
     return acc;
   },{income:0,expense:0,transfer:0});
-  const canSave=!!table&&!!compared&&selected.length>0&&selected.length<=1000&&
+  const canSave=scope?.writable!==false&&!!table&&!!compared&&selected.length>0&&selected.length<=1000&&
     !busy&&!serverBusy&&(mode==='guest'||!!server);
 
   async function parse(options:{sheet?:string;header?:number;codec?:string;separator?:string;name?:string}={}){
@@ -161,7 +164,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
           revision:server.revision,etag:server.etag,clientMutationId:crypto.randomUUID(),
           accountEntityRevisions:Object.fromEntries(server.accounts.map(a=>[a.id,a.entityRevision])),
         });
-        await commitConfirmedBankBatch(request,server.etag);
+        await commitConfirmedBankBatch(request,server.etag,transport);
         setRefresh(v=>v+1);
       }
       setNotice('Импорт подтверждён: '+plan.operations.length+' операций');
@@ -172,7 +175,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     }finally{locked.current=false;setBusy(false);}
   }
   async function undo(batchKey:string){
-    if(locked.current||busy||!window.confirm(
+    if(scope?.writable===false||locked.current||busy||!window.confirm(
       'Отменить всю партию? Операции останутся в истории с отметкой об отмене.'))return;
     locked.current=true;setBusy(true);setError('');setNotice('');
     try{
@@ -183,7 +186,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
           revision:server.revision,etag:server.etag,clientMutationId:crypto.randomUUID(),
           accountEntityRevisions:{},
         });
-        await undoConfirmedBankBatch(request,server.etag);
+        await undoConfirmedBankBatch(request,server.etag,transport);
         setRefresh(x=>x+1);
       }
       setNotice('Отмена партии подтверждена');
@@ -198,7 +201,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     setHistoryBusy(true);setError('');
     try{
       const current=server;
-      const page=await loadOlderSignedBankHistory(current);
+      const page=await loadOlderSignedBankHistory(current,transport);
       // Validation must be pure: never set React error state from inside a
       // state updater, which StrictMode can replay during concurrent rendering.
       if(page.batches.some(batch=>
@@ -262,7 +265,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
             'CSV или XLSX, до 6 МБ'}</small>
         </span><label className="button-secondary">Выбрать файл
           <input type="file" accept=".csv,.xlsx" aria-label="Банковская выписка"
-            onChange={e=>void chooseFile(e)} disabled={busy}/>
+            onChange={e=>void chooseFile(e)} disabled={busy||scope?.writable===false}/>
         </label></div>
         {table&&<div className="fh-bank-format">
           {table.format==='xlsx'&&(table.availableSheets?.length||0)>1&&
@@ -310,7 +313,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
       {mode==='account'&&serverBusy&&<p role="status">Получаем финансовый снимок…</p>}
       {mode==='account'&&server&&!accounts.length&&<section className="surface fh-bank-panel">
         <p>Нет доступных счетов.</p><button type="button" className="button-primary"
-          onClick={onOpenAccounts}>Создать счёт</button></section>}
+          disabled={scope?.writable===false} onClick={onOpenAccounts}>Создать счёт</button></section>}
       {table&&!!accounts.length&&<section className="surface fh-bank-panel">
         <h2>Сопоставление колонок</h2>
         <p className="small-hint">Автоматические предложения можно изменить вручную.</p>
@@ -416,7 +419,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
         {history.map(batch=><div className="fh-bank-history" key={batch.id}>
           <div><b>{batch.label}</b><small>{batch.count} операций · {
             batch.status==='cancelled'?'Отменено':'Сохранено'}</small></div>
-          {batch.canUndo&&<button type="button" className="button-secondary"
+          {batch.canUndo&&scope?.writable!==false&&<button type="button" className="button-secondary"
             onClick={()=>void undo(batch.key)} disabled={busy}>Отменить</button>}
         </div>)}
         {mode==='account'&&server?.historyNextCursor!==null&&server&&

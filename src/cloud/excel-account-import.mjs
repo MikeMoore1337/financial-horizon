@@ -4,6 +4,7 @@
  */
 import {emptyState,entryDueDate} from '../../finance.js';
 import {previewImportChanges} from '../../excel-import.js';
+import {captureFinanceSpace,scopeFinanceTransport} from './family-space.mjs';
 import {AccountOnlineController} from './account-online-controller.mjs';
 import {planVerifiedLegacyImportCandidate} from './legacy-import-manifest-candidate.mjs';
 import {compareLegacyWithServer} from './legacy-merge-comparison.mjs';
@@ -175,6 +176,6 @@ export async function executeAccountExcelImportCandidate({
     throw Error('Подтвердите неизменённый предпросмотр Excel в текущем аккаунте');
   return executeConfirmedPersonalImportCandidate({
     prepared,verifiedActorUserId,currentLocalSnapshotMatches:true,
-    explicitFinalConsent:true,fetchImpl,signal,
+    explicitFinalConsent:true,fetchImpl:scopeFinanceTransport(fetchImpl,captureFinanceSpace()),signal,
   });
 }

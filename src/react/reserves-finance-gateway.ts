@@ -331,7 +331,10 @@ interface ResponseEnvelope {
   readonly etag: string | null;
 }
 
+import {captureFinanceSpace,scopeFinanceTransport} from '../cloud/family-space.mjs';
+
 export class ReservesFinanceGateway {
+  private readonly space = captureFinanceSpace();
   private actor: string | null = null;
   private profile: string | null = null;
   private paymentGuard = false;
@@ -351,10 +354,10 @@ export class ReservesFinanceGateway {
     origin: string = window.location.origin,
     makeId: () => string = () => crypto.randomUUID(),
   ) {
-    this.transport = transport.bind(window);
+    this.transport = scopeFinanceTransport(transport.bind(window),this.space);
     this.origin = origin;
     this.makeId = makeId;
-    this.sharedSession = transport === window.fetch && origin === window.location.origin;
+    this.sharedSession = !this.space && transport === window.fetch && origin === window.location.origin;
     const url = new URL(origin);
     if (url.origin !== origin || (url.protocol !== 'https:' &&
         !['localhost', '127.0.0.1'].includes(url.hostname))) {
@@ -362,10 +365,10 @@ export class ReservesFinanceGateway {
     }
   }
 
-  get supportsPaymentGuard(): boolean { return this.paymentGuard; }
+  get supportsPaymentGuard(): boolean { return this.space?.type !== 'family' && this.paymentGuard; }
 
   get writeBlocked(): boolean {
-    return this.uncertain || this.writing || !this.view;
+    return this.space?.writable === false || this.uncertain || this.writing || !this.view;
   }
 
   invalidate(): void {
@@ -460,7 +463,7 @@ export class ReservesFinanceGateway {
       });
       if (response.status !== 200 || !object(response.body) || response.body.ok !== true ||
           !UUID.test(String(response.body.profile_id))) throw new ReservesFinanceError('error');
-      return {profile: String(response.body.profile_id), paymentGuard: response.body.payment_guard_v1 === true};
+      return {profile: this.space?.profileId ?? String(response.body.profile_id), paymentGuard: response.body.payment_guard_v1 === true};
     })();
     if (this.sharedSession) pendingFinanceSession = {actor, promise};
     try {
@@ -478,6 +481,7 @@ export class ReservesFinanceGateway {
     this.invalidate();
     const epoch = this.generation;
     if (!ACTOR.test(actor) || signal?.aborted) throw new ReservesFinanceError('locked');
+    if (this.space && this.space.actor !== actor) throw new ReservesFinanceError('locked');
     this.actor = actor;
     const cached = this.sharedSession && sharedFinanceSession?.actor === actor;
     const session = await this.bootstrap(actor);
@@ -540,13 +544,14 @@ export class ReservesFinanceGateway {
 
   /** Check only the currently selected local account's unresolved online request. */
   async hasPendingOnlinePayment(): Promise<boolean> {
+    if (this.space?.type === 'family') return false;
     if (!this.actor || !this.profile) throw new ReservesFinanceError('locked');
     return (await pendingOnlinePayment(this.actor, 'read')) !== null;
   }
 
   private async withPaymentLock<T>(operation: () => Promise<T>): Promise<T> {
     const actor = this.actor;
-    if (!actor || !navigator.locks) throw new ReservesFinanceError('locked');
+    if (this.space?.type === 'family' || !actor || !navigator.locks) throw new ReservesFinanceError('locked');
     return navigator.locks.request('fh-online-payment:' + actor, {mode: 'exclusive'}, operation);
   }
 

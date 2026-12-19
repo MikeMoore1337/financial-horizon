@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {clearFinanceSpace} from '../src/cloud/family-space.mjs';
 
 const get=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 const app=get('app.js');
@@ -23,6 +24,7 @@ function invoke({email='test@example.com',userId=email?'a'.repeat(32):null,logou
   }
  };
  const ctx={
+  clearFinanceSpace,
   Error, // Match the browser realm for instanceof Error in the handler.
   accountOnlyMode:false,accountOnlyAbort:new AbortController(),legacyTransition:null,transitionPreferences:null,
   busy:false,guestMode,state:{entries:[{id:'synthetic-guest'}]},

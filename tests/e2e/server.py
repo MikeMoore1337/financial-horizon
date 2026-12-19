@@ -86,6 +86,7 @@ def local_app(directory):
             finance_engine=create_finance_engine(),
             finance_profile_namespace=UUID("e15ea001-d512-4fb7-a0ee-e05b4df1d45e"),
             enable_account_v2_candidate=True,
+            enable_family_candidate=account_only and os.environ.get('FH_E2E_FAMILY') == 'yes',
             enable_import_candidate=not account_only,
             enable_owner_import_candidate=account_only,
             # Only the disposable SQL E2E server opts into the #38 candidate.

@@ -37,6 +37,12 @@ def test_verified_email_inbox_and_family_directory(tmp_path):
             assert created.status_code == 201
             profile = created.json()["profile_id"]
             invitations = prefix + "/families/" + profile + "/invitations"
+            # A stale authenticated tab must not administer the newly signed-in account.
+            assert owner.get(prefix + "/spaces", headers={"X-FH-Expected-Actor": viewer_id}).status_code == 403
+            assert owner.post(prefix + "/families/" + profile + "/actions",
+                              headers={**headers, "X-FH-Expected-Actor": viewer_id},
+                              json={"action": "archive"}).status_code == 403
+
             known = owner.post(invitations, headers=headers, json={"kind":"email", "recipient":"viewer@example.invalid", "role":"viewer"})
             unknown = owner.post(invitations, headers=headers, json={"kind":"email", "recipient":"absent@example.invalid", "role":"viewer"})
             assert known.status_code == unknown.status_code == 202
