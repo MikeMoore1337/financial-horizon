@@ -134,7 +134,7 @@ function ForecastAvailability({
   formatDate: OverviewProps['formatDate'];
 }) {
   return (
-    <section className="surface" aria-label="Прогноз">
+    <section className="surface p1-forecast-summary" aria-label="Прогноз">
       <div className="section-title" style={{ marginTop: 0 }}>
         <h2>Прогноз</h2>
         <button type="button" className="button-text" data-view="cashflow">

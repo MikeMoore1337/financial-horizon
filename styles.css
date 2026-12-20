@@ -189,3 +189,4 @@ body[data-theme=light] .bottom-nav button:not(.active){color:#41536c}
 .p1-plan-summary .hero-foot{color:var(--sub)}
 .p1-urgent{display:none}
 @media(max-width:640px){.p1-urgent{display:flex;align-items:center;justify-content:space-between;font-size:13px;gap:8px}.p1-urgent span{min-width:0;overflow-wrap:anywhere}.p1-confirmed-balances .p1-balance-available{padding:10px 12px}.p1-confirmed-balances .section-title button{white-space:normal;text-align:right}.p1-confirmed-balances .section-title h2{flex:1;min-width:0}}
+@media(max-width:640px){:is(.fh-reserve-highlights,.p1-confirmed-balances,.p1-forecast-summary) .section-title{flex-wrap:wrap;gap:4px 12px}:is(.fh-reserve-highlights,.p1-confirmed-balances,.p1-forecast-summary) .section-title h2{flex:1 1 145px;min-width:0;overflow-wrap:anywhere}:is(.fh-reserve-highlights,.p1-confirmed-balances,.p1-forecast-summary) .section-title button{white-space:normal;flex:0 1 auto;max-width:100%;min-width:0;text-align:right}}

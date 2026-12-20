@@ -505,7 +505,7 @@ test('#248 P1 account add is read-only until submit and remains accessible in bo
    const dialog=page.locator('.p1-add-dialog');
    await expect(dialog).toBeVisible();
    await expect(dialog.locator('.p1-add-row')).toHaveCount(6);
-   const overflow=await page.evaluate(()=>({scrollWidth:document.documentElement.scrollWidth,innerWidth,elements:[...document.querySelectorAll('body *')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.right>innerWidth+1;}).slice(0,10).map(el=>el.tagName+'.'+String(el.className).slice(0,80))}));
+   const overflow=await page.evaluate(()=>({scrollWidth:document.documentElement.scrollWidth,innerWidth,elements:[...document.querySelectorAll('body *')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.right>innerWidth+1;}).slice(0,10).map(el=>el.tagName+'.'+String(el.className).slice(0,80)+' [text='+String(el.textContent).trim().slice(0,40)+']')}));
    expect(overflow.scrollWidth,JSON.stringify({theme,width,...overflow})).toBeLessThanOrEqual(overflow.innerWidth+1);
    if(width===393||width===1440){
     const report=await new AxeBuilder({page}).include('.p1-add-dialog').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
