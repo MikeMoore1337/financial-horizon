@@ -47,7 +47,7 @@
 @media (max-width: 760px) {
   .toolbar:has(.fh-family-toolbar) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) repeat(3, 44px);
+    grid-template-columns: minmax(0, 1fr) repeat(4, 44px);
     gap: .5rem;
   }
   .toolbar:has(.fh-family-toolbar) .toolbar-leading { grid-column: 1; grid-row: 1; }
@@ -56,6 +56,7 @@
   .toolbar:has(.fh-family-toolbar) #theme-toggle { grid-column: 2; grid-row: 1; }
   .toolbar:has(.fh-family-toolbar) #account-entry-toolbar { grid-column: 3; grid-row: 1; }
   .toolbar:has(.fh-family-toolbar) #account-logout-toolbar { grid-column: 4; grid-row: 1; }
+  .toolbar:has(.fh-family-toolbar) #top-add { grid-column: 5; grid-row: 1; }
 }
 
 .toolbar:has(.fh-family-toolbar) .crumb { max-width: 16rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

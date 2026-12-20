@@ -2227,6 +2227,16 @@ export function OfflineSyncAccounts({
         <>
           <details ref={cashDetails} hidden={Boolean(plannerMode)}>
             <summary>Записать доход или расход</summary>
+            {accountOnly &&
+              !state.cloud.entities.some(
+                (entity) =>
+                  entity.kind === 'account' &&
+                  (entity.data as { archived_at?: unknown })?.archived_at === null,
+              ) && (
+                <p className="small-hint">
+                  Для фактической операции сначала добавьте действующий счёт.
+                </p>
+              )}
             <form onSubmit={(event) => void recordCashMovement(event)}>
               <label className="field">
                 <span>Счёт операции</span>

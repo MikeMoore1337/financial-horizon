@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { EventRow, Icon, type CalendarEvent, type CalendarProps } from './Calendar';
 import { ReserveHighlights } from './ReserveHighlights';
 import type { ReservesServerView } from './reserves-finance-gateway';
+import type { ForecastPreview } from './cashflow/forecast-preview';
 
 export interface OverviewTotals {
   netPlanCents: number;
@@ -41,6 +42,7 @@ export interface OverviewProps {
   formatDate: CalendarProps['formatDate'];
   financeEnabled?: boolean;
   cashflowEnabled?: boolean;
+  forecastPreview?: ForecastPreview | null;
   verifiedActorUserId?: string | null;
   month?: string;
   serverView?: boolean;
@@ -120,7 +122,15 @@ export function ConfirmedBalances({
   );
 }
 
-function ForecastAvailability() {
+function ForecastAvailability({
+  preview,
+  rubles,
+  formatDate,
+}: {
+  preview: ForecastPreview | null;
+  rubles: OverviewProps['rubles'];
+  formatDate: OverviewProps['formatDate'];
+}) {
   return (
     <section className="surface" aria-label="Прогноз">
       <div className="section-title" style={{ marginTop: 0 }}>
@@ -129,9 +139,28 @@ function ForecastAvailability() {
           Открыть прогноз <Icon name="chevron" />
         </button>
       </div>
-      <p className="small-hint">
-        Прогноз пока недоступен. Подтвердите начальные остатки в разделе прогноза.
-      </p>
+      {preview ? (
+        <>
+          <p className="small-hint">Ожидаемо доступно на {formatDate(preview.endDate)}</p>
+          <div className="kpi-num">{rubles(preview.closingAvailableMinor)}</div>
+          <p className="small-hint">Минимум за месяц: {rubles(preview.minimumAvailableMinor)}</p>
+          {preview.firstGap ? (
+            <p className="neg">
+              Кассовый разрыв {formatDate(preview.firstGap.date)}:{' '}
+              {rubles(preview.firstGap.shortfallCents)}
+            </p>
+          ) : (
+            <p className="small-hint">Кассовый разрыв не прогнозируется.</p>
+          )}
+          {preview.loanEstimated && (
+            <p className="small-hint">Кредитный календарь ориентировочный.</p>
+          )}
+        </>
+      ) : (
+        <p className="small-hint">
+          Прогноз пока недоступен. Подтвердите начальные остатки в разделе прогноза.
+        </p>
+      )}
     </section>
   );
 }
@@ -149,6 +178,7 @@ export function Overview({
   formatDate,
   financeEnabled = false,
   cashflowEnabled = false,
+  forecastPreview = null,
   verifiedActorUserId = null,
   serverView = false,
   serverReserveView,
@@ -175,7 +205,9 @@ export function Overview({
         {serverView && serverReserveView && (
           <ConfirmedBalances view={serverReserveView} rubles={rubles} />
         )}
-        {serverView && cashflowEnabled && <ForecastAvailability />}
+        {serverView && cashflowEnabled && (
+          <ForecastAvailability preview={forecastPreview} rubles={rubles} formatDate={formatDate} />
+        )}
         <div className="surface empty-panel">
           <Icon name="lock" />
           <h3>
@@ -376,7 +408,13 @@ export function Overview({
               <div className="empty-mini">В этом месяце больше нет запланированных событий.</div>
             )}
           </div>
-          {serverView && cashflowEnabled && <ForecastAvailability />}
+          {serverView && cashflowEnabled && (
+            <ForecastAvailability
+              preview={forecastPreview}
+              rubles={rubles}
+              formatDate={formatDate}
+            />
+          )}
           <div className="section-title">
             <h2>{loan ? 'Кредитный горизонт' : 'Кредиты'}</h2>
             <button className="button-text" data-view="loans">

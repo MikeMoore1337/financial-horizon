@@ -53,6 +53,7 @@ function AccountAdd({
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const selecting = useRef(false);
   const titleId = useId();
   const [online, setOnline] = useState(navigator.onLine !== false);
   const enabled = allowed && online;
@@ -79,7 +80,10 @@ function AccountAdd({
         disabled={!enabled}
         onClick={(event) => {
           event.stopPropagation();
-          if (enabled) dialog.current?.showModal();
+          if (enabled) {
+            selecting.current = false;
+            dialog.current?.showModal();
+          }
         }}
       >
         <Icon name="plus" />
@@ -89,7 +93,9 @@ function AccountAdd({
         ref={dialog}
         className="dialog p1-add-dialog"
         aria-labelledby={titleId}
-        onClose={() => button.current?.focus()}
+        onClose={() => {
+          if (!selecting.current) button.current?.focus();
+        }}
       >
         <div className="dialog-body">
           <div className="dialog-head">
@@ -115,7 +121,8 @@ function AccountAdd({
                   key={item.kind}
                   disabled={!enabled}
                   onClick={() => {
-                    if (!enabled) return;
+                    if (!enabled || selecting.current) return;
+                    selecting.current = true;
                     dialog.current?.close();
                     onSelect(item.kind);
                   }}

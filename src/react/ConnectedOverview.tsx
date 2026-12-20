@@ -5,6 +5,7 @@ import { projectPayPeriods } from '../domain/planner/pay-periods.mjs';
 import { projectOverviewCategories, projectOverviewLoan } from './OverviewModels';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
+import { clearForecastPreview, readForecastPreview } from './cashflow/forecast-preview';
 
 function ServerOverview(props: OverviewProps & { actor: string }) {
   const gateway = useMemo(() => new ReservesFinanceGateway(), [props.actor]);
@@ -47,6 +48,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       if (document.visibilityState === 'visible' && navigator.onLine !== false) void load();
     };
     const goOffline = () => {
+      clearForecastPreview();
       generation++;
       setOffline(true);
       setView(null);
@@ -114,6 +116,18 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           loan={summary}
           serverView
           serverReserveView={view}
+          forecastPreview={
+            props.cashflowEnabled
+              ? readForecastPreview({
+                  actor: props.actor,
+                  profileId: view.profileId,
+                  revision: view.revision,
+                  asOfDate: props.currentDate,
+                  totalMinor: view.totalMinor,
+                  reservedMinor: view.reservedMinor,
+                })
+              : null
+          }
         />
       </>
     );

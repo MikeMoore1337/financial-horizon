@@ -29,6 +29,8 @@ import {createVerifiedForegroundRefresh,FOREGROUND_ACCOUNT_REFRESH_MS,FOREGROUND
 import {ReservesFinanceGateway} from './src/react/reserves-finance-gateway.ts';
 import {inspectAccountOnlyLegacy,readAccountOnlySource,withStableAccountOnlySource,prepareAccountOnlyRetirement,retireAccountOnlyData,readAccountOnlyPendingPayment,acknowledgeAccountOnlyPendingPayment} from './src/cloud/account-only-transition.mjs';
 
+import {clearForecastPreview} from './src/react/cashflow/forecast-preview.ts';
+
 const $=sel=>document.querySelector(sel);
 const svg=name=>`<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-${name}"></use></svg>`;
 const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -190,6 +192,7 @@ async function connectAccountSync(){
 let familyUnavailable=false;
 const selectedFamily=()=>captureFinanceSpace()?.type==='family'?captureFinanceSpace():null;
 function revokeDisplayedLedger(){
+ clearForecastPreview();
  clearFinanceSpace();
  accountOnlyAbort.abort();legacyTransition=null;transitionPreferences=null;
  accountSyncLink=null;
@@ -221,6 +224,7 @@ function revokeDisplayedLedger(){
  }
 }
 function clearSpaceViews(){
+ clearForecastPreview();
  ui.addIntent=null;
  accountOnlyAbort.abort();accountOnlyAbort=new AbortController();
  pendingExcelImport=null;pendingCloudImport=null;cloudImportController?.abort();cloudImportController=null;
@@ -439,13 +443,25 @@ function render(){
  }
  if(selectedFamily()&&ui.view==='settings'){
   if(screenRoot){screenRoot.unmount();screenRoot=null;}
-  const heading=document.createElement('h1');heading.textContent='Семейный бюджет';
-  const panel=document.createElement('section');panel.className='surface';
-  const text=document.createElement('p');text.textContent=selectedFamily().name+(selectedFamily().writable?'':' · Только чтение');panel.append(heading,text);
-  const links=[['accounts-connected','Счета',financeAccountsEnabled],['obligations','Платежи',financeSyncEnabled],['loans','Кредиты',financeSyncEnabled],['budgets','Бюджеты',financeBudgetsEnabled],['goals','Цели',financeGoalsEnabled],['cashflow','Денежный поток',financeCashflowEnabled],['analytics','Аналитика',financeAnalyticsEnabled],['bank-import','Банковские выписки',bankImportEnabled]];
-  for(const [view,label,enabled] of links)if(enabled){const button=document.createElement('button');button.className='button-secondary';button.dataset.view=view;button.textContent=label;panel.append(button);}
-  if(canImportExcelToAccount()){const xlsx=document.createElement('button');xlsx.className='button-secondary';xlsx.dataset.action='excel-import';xlsx.textContent='Импорт Excel';panel.append(xlsx);}
-  main.replaceChildren(panel);syncAccountControls();return;
+  const space=selectedFamily(),heading=document.createElement('h1'),header=document.createElement('header'),subtitle=document.createElement('p'),grid=document.createElement('div');
+  heading.textContent='Настройки';header.className='page-header';subtitle.className='subtitle';subtitle.textContent=space.name+(space.writable?'':' · Только чтение');
+  const intro=document.createElement('div');intro.append(heading,subtitle);header.append(intro);grid.className='settings-grid';
+  const addCard=(id,title,description)=>{
+   const card=document.createElement('section'),body=document.createElement('div'),h=document.createElement('h2'),p=document.createElement('p'),actions=document.createElement('div');
+   card.className='surface settings-card p1-family-settings-card';card.dataset.settingsCard=id;body.className='settings-card-body';h.textContent=title;p.textContent=description;actions.className='setting-actions';
+   body.append(h,p,actions);card.append(body);grid.append(card);return actions;
+  };
+  const action=(parent,label,attributes)=>{const button=document.createElement('button');button.type='button';button.className='button-secondary';button.textContent=label;Object.assign(button.dataset,attributes);parent.append(button);};
+  const account=addCard('account','Аккаунт','Управление email, паролем и способами входа.');
+  const accountLink=document.createElement('a');accountLink.className='button-secondary';accountLink.href='./account.html';accountLink.textContent='Управление аккаунтом';account.append(accountLink);
+  action(account,'Выйти из аккаунта',{action:'account-logout'});
+  const preferences=addCard('preferences','Предпочтения','Отображение приложения на этом устройстве.');
+  action(preferences,'Светлая тема',{action:'theme',theme:'light'});action(preferences,'Тёмная тема',{action:'theme',theme:'dark'});
+  const data=addCard('family-data','Данные семейного бюджета',space.writable?'Импорт и данные относятся к выбранному пространству.':'Только чтение. Импорт и изменение данных недоступны.');
+  if(space.writable&&bankImportEnabled)action(data,'Банковские выписки',{view:'bank-import'});
+  if(canImportExcelToAccount())action(data,'Импорт Excel',{action:'excel-import'});
+  addCard('family','Семья','Участники, приглашения и переключение пространств доступны на верхней панели.');
+  main.replaceChildren(header,grid);syncAccountControls();return;
  }
  if(ui.view==='calendar'||ui.view==='overview'||ui.view==='obligations'||ui.view==='loans'||ui.view==='settings'||ui.view==='accounts-connected'||ui.view==='bank-import'){
   if(!screenRoot){main.replaceChildren();screenRoot=createScreenRoot(main,getAuthAccess);}
@@ -591,7 +607,7 @@ function syncAccountControls(){
   onAddIntent:accountOnlyMode?openGlobalAdd:undefined,
   accountNavigation:accountOnlyMode?{
    accountsEnabled:financeAccountsEnabled&&signedIn,
-   bankImportEnabled:bankImportEnabled&&signedIn,
+   bankImportEnabled:bankImportEnabled&&signedIn&&selectedFamily()?.writable!==false,
    excelImportEnabled:canImportExcelToAccount(),
    reservesEnabled:financeReservesEnabled&&signedIn,
    budgetsEnabled:financeBudgetsEnabled&&signedIn,

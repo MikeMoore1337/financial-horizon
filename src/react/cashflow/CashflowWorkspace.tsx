@@ -1,7 +1,7 @@
 /** Owner-approved #36 read-only screen. Checkpoint and reconciliation choices
  * stay in the mounted, scoped component; no writes, network, or vault changes.
  */
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { validateState } from '../../../finance.js';
 import { readGuestBankLedger, guestBankMovements } from '../../importers/bank-statements/guest-ledger.js';
 import { projectAuthorizedCashflow } from '../../domain/cashflow/server-projection.ts';
@@ -13,6 +13,7 @@ import { formatRubMinor } from '../accounts-view-model';
 import { Icon } from '../Calendar';
 import './cashflow.css';
 import { ScenarioWorkspace } from './ScenarioWorkspace';
+import {clearForecastPreview,publishForecastPreview} from './forecast-preview';
 import type { ScenarioBasis } from '../../domain/cashflow/scenarios.ts';
 
 type Entity = { id: string; kind: string; entity_revision: number; data: unknown };
@@ -266,6 +267,15 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
     try { return {projection:calculate(props,m,confirmed,horizon),invalid:false}; }
     catch { return {projection:null,invalid:true}; }
   },[props,m,confirmed,editing,blocked,horizon]);
+  useEffect(()=>{
+    if(props.mode!=='account')return;
+    clearForecastPreview();
+    if(props.stale||blocked||editing||!confirmed||!projection)return;
+    try {
+      const one=horizon===1?projection:calculate(props,m,confirmed,1);
+      publishForecastPreview({actor:props.actor,profileId:props.profileId,revision:props.revision,asOfDate:props.asOfDate},one.result,one.loanEstimated);
+    } catch { clearForecastPreview(); }
+  },[props,m,blocked,editing,confirmed,projection,horizon]);
   const submit=(e:FormEvent<HTMLFormElement>)=>{
     e.preventDefault();setError(false);
     try {

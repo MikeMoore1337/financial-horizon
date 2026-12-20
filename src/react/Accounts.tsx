@@ -218,13 +218,13 @@ export function Accounts({
     if (
       addIntent?.kind !== 'transfer' ||
       consumedTransfer.current === addIntent.token ||
-      !canTransfer ||
+      !canWrite ||
       panel
     )
       return;
     consumedTransfer.current = addIntent.token;
-    startTransfer();
-  }, [addIntent, canTransfer, panel]);
+    if (canTransfer) startTransfer();
+  }, [addIntent, canWrite, canTransfer, panel]);
 
   function closePanel() {
     if (!busy) {
@@ -465,6 +465,12 @@ export function Accounts({
             Обновить
           </button>
         </div>
+      )}
+      {addIntent?.kind === 'transfer' && model && status === 'ready' && active.length < 2 && (
+        <p className="surface small-hint" role="status">
+          Для внутреннего перевода нужны два действующих счёта. Создайте недостающий счёт и
+          повторите выбор перевода.
+        </p>
       )}
       {model && status !== 'locked' ? (
         <>

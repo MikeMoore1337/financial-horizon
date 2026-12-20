@@ -61,7 +61,13 @@ export async function view(page,name){
   await expect(shortcut).toBeVisible();
   await shortcut.click();
  }
- await expect(side).toHaveAttribute('aria-current','page');
+ if(await page.locator('[data-nav-group="accounts"]').count()){
+  const group={'accounts-connected':'accounts','bank-import':'accounts',obligations:'payments',calendar:'payments',budgets:'planning',cashflow:'planning',loans:'planning',goals:'planning'}[name]||name;
+  const desktop=page.locator('.sidebar-nav [data-nav-group="'+group+'"]');
+  const mobile=page.locator('.bottom-nav [data-nav-group="'+(['analytics','settings'].includes(name)?'more':group)+'"]');
+  await expect(desktop).toHaveAttribute('aria-current','page');
+  await expect(mobile).toHaveAttribute('aria-current','page');
+ }else await expect(side).toHaveAttribute('aria-current','page');
 }
 export async function nativeDb(page){
  return page.evaluate(async ({dbName,storeName})=>{

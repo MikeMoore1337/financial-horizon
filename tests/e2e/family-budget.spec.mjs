@@ -30,8 +30,7 @@ async function openFamily(page){
   return dialog;
 }
 async function planner(page){
-  await view(page,'settings');
-  await page.getByRole('button',{name:'Платежи',exact:true}).click();
+  await view(page,'obligations');
   const region=page.getByRole('region',{name:'Планировщик аккаунта'});
   await expect(region).toBeVisible({timeout:30000});
   return region;
@@ -240,6 +239,9 @@ test('family UI: editor XLSX target, duplicate prevention, role change, archive 
     await expect(editorPage.getByText('Только чтение',{exact:true})).toBeVisible({timeout:30000});
     await view(editorPage,'settings');
     await expect(editorPage.locator('[data-action="excel-import"]')).toHaveCount(0);
+    await expect(editorPage.locator('#top-add')).toBeDisabled();
+    await expect(editorPage.locator('[data-settings-card="account-reset"]')).toHaveCount(0);
+    await expect(editorPage.locator('[data-settings-card="family-data"]')).toContainText('Только чтение');
     page.once('dialog',prompt=>prompt.accept());
     await admin.getByRole('button',{name:'Архивировать семью'}).click();
     await expect(admin.getByRole('status')).toContainText('выполнено');
