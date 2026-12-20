@@ -93,6 +93,23 @@ export function DailyTemplates({
   const [name, setName] = useState(''),
     [editing, edit] = useState<Preset>(),
     [error, warn] = useState('');
+  const pendingId = useRef('');
+  useEffect(() => {
+    if (!daily.value || daily.busy) return;
+    if (pendingId.current && daily.value.templates.some((t) => t.id === pendingId.current)) {
+      pendingId.current = '';
+      setName('');
+      warn('Шаблон уже сохранён.');
+    }
+    if (
+      editing &&
+      !daily.value.templates.some((t) => t.id === editing.id && t.version === editing.version)
+    ) {
+      edit(undefined);
+      setName('');
+      warn('Список обновился. Для редактирования выберите актуальный шаблон.');
+    }
+  }, [daily.value, daily.busy, editing]);
   const valid = (account: string, category: string | null) =>
     entities.some(
       (e) =>
@@ -114,7 +131,7 @@ export function DailyTemplates({
         throw Error();
       if (
         await daily.load({
-          id: editing?.id || crypto.randomUUID(),
+          id: editing?.id || (pendingId.current ||= crypto.randomUUID()),
           version: editing?.version || 0,
           name: name.trim(),
           account_id: draft.account,
@@ -126,6 +143,7 @@ export function DailyTemplates({
       ) {
         edit(undefined);
         setName('');
+        pendingId.current = '';
         warn('Шаблон сохранён. Операция не создана.');
       }
     } catch {

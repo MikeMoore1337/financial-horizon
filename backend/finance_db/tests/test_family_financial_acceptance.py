@@ -202,6 +202,22 @@ def test_full_family_finance_matrix_and_personal_reset(family_world):
     expense = ident()
     act("owner", "transaction.record", {"id": expense, "account_id": a, "kind": "expense",
         "occurred_on": "2026-11-08", "signed_minor": -8000}, [a])
+    # Author labels and templates follow the authenticated space, even with identical account IDs.
+    daily = PREFIX + "/daily"
+    template = {"id": ident(), "version": 0, "name": "Synthetic grocery", "account_id": a,
+                "kind": "expense", "note": "Synthetic", "amount_minor": 8000}
+    baseline = snapshot(owner, header["owner"])
+    assert outsider.get(daily, headers=header["outsider"]).status_code == 403
+    assert viewer.post(daily, headers={**ORIGIN_HEADER, **header["viewer"]}, json=template).status_code == 403
+    assert editor.post(daily, headers=header["editor"], json=template).status_code == 403
+    response = editor.post(daily, headers={**ORIGIN_HEADER, **header["editor"]}, json=template)
+    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    assert owner.get(daily, headers=header["owner"]).json()["authors"][expense] == "Вы"
+    shared = viewer.get(daily, headers=header["viewer"]).json()
+    assert shared["authors"][expense] == "Владелец семьи"
+    assert shared["templates"][0]["id"] == template["id"]
+    assert owner.get(daily, headers=other_header).json() == {"templates": [], "authors": {}}
+    unchanged(baseline, snapshot(owner, header["owner"]))
     act("editor", "account.transfer", {"from_account_id": a, "to_account_id": b,
         "amount_minor": 5000, "occurred_on": "2026-11-08"}, [a, b], replay=True)
     bill, loan, reserve = ident(), ident(), ident()

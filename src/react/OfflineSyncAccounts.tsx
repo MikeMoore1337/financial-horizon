@@ -277,6 +277,7 @@ export function OfflineSyncAccounts({
   const [cashDate, setCashDate] = useState(() =>
     accountOnly ? localCalendarDate(new Date()) : '',
   );
+  const [cashVersion, bumpCash] = useState(0);
   const [category, setCategory] = useState('');
   const daily = useDaily(
     actor,
@@ -320,9 +321,10 @@ export function OfflineSyncAccounts({
     setCashAmount('');
     setCashDate(localCalendarDate(new Date()));
     setCashNote('');
+    bumpCash((x) => x + 1);
     setCategory('');
     cashDetails.current.open = true;
-    cashDetails.current.querySelector<HTMLSelectElement>('select')?.focus();
+    cashDetails.current.querySelector<HTMLInputElement>('form input')?.focus();
   }, [accountOnly, addIntent, view, state, plannerMode, busy, online, needsVerification]);
   const paymentRef = useRef<HTMLDetailsElement>(null),
     reverseRef = useRef<HTMLDetailsElement>(null);
@@ -1034,6 +1036,7 @@ export function OfflineSyncAccounts({
       if (mounted.current) {
         setCashAmount('');
         setCashNote('');
+        bumpCash((x) => x + 1);
         setCategory('');
       }
 
@@ -2023,6 +2026,24 @@ export function OfflineSyncAccounts({
       return;
     onBack();
   };
+  const recent = state.cloud.entities
+    .filter((e) => e.kind === 'transaction' && (e.data as TransactionData).kind === cashKind)
+    .sort((a, b) =>
+      String((b.data as { posted_at: string }).posted_at).localeCompare(
+        String((a.data as { posted_at: string }).posted_at),
+      ),
+    )
+    .slice(0, 20);
+  const recentAccounts = recent.map((e) => (e.data as TransactionData).postings?.[0]?.account_id);
+  const recentCategories = new Set(
+    state.cloud.entities
+      .filter(
+        (e) =>
+          e.kind === 'budget_assignment' &&
+          recent.some((r) => r.id === (e.data as { transaction_id: string }).transaction_id),
+      )
+      .map((e) => (e.data as { category_id: string }).category_id),
+  );
   const reversible = state.cloud.entities.filter((entity) => {
     if (entity.kind !== 'transaction') return false;
     if (
@@ -2287,6 +2308,14 @@ export function OfflineSyncAccounts({
       {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <>
           {accountOnly && <strong>{spaceName}</strong>}
+          {daily.error && !plannerMode && (
+            <p role="alert">
+              {daily.error}{' '}
+              <button type="button" className="button-secondary" onClick={() => void daily.load()}>
+                Повторить загрузку
+              </button>
+            </p>
+          )}
           {accountOnly &&
             state.onlineVerified &&
             online &&
@@ -2314,6 +2343,7 @@ export function OfflineSyncAccounts({
             )}
           {accountOnly && state.onlineVerified && online && !needsVerification && !plannerMode && (
             <DailyJournal
+              canPlan={!!state.canPlanner}
               key={actor + state.cloud.profileId}
               entities={state.cloud.entities}
               authors={daily.value?.authors || {}}
@@ -2346,7 +2376,7 @@ export function OfflineSyncAccounts({
               )}
             {accountOnly && !state.readOnly && (
               <DailyTemplates
-                key={actor + state.cloud.profileId}
+                key={actor + state.cloud.profileId + cashVersion}
                 daily={daily}
                 entities={state.cloud.entities}
                 draft={{
@@ -2392,6 +2422,11 @@ export function OfflineSyncAccounts({
                         entity.kind === 'account' &&
                         (entity.data as { archived_at?: unknown })?.archived_at === null,
                     )
+                    .sort(
+                      (a, b) =>
+                        Number(recentAccounts.includes(b.id)) -
+                        Number(recentAccounts.includes(a.id)),
+                    )
                     .map((entity) => (
                       <option key={entity.id} value={entity.id}>
                         {String((entity.data as { name: string }).name)}
@@ -2420,6 +2455,10 @@ export function OfflineSyncAccounts({
                           e.kind === 'budget_category' &&
                           !(e.data as { archived: boolean }).archived,
                       )
+                      .sort(
+                        (a, b) =>
+                          Number(recentCategories.has(b.id)) - Number(recentCategories.has(a.id)),
+                      )
                       .map((e) => (
                         <option key={e.id} value={e.id}>
                           {(e.data as { name: string }).name}
@@ -2428,23 +2467,26 @@ export function OfflineSyncAccounts({
                   </select>
                 </label>
               )}
-              <label className="field">
-                <span>Дата операции</span>
-                <input
-                  type="date"
-                  value={cashDate}
-                  onChange={(event) => setCashDate(event.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Примечание</span>
-                <input
-                  value={cashNote}
-                  onChange={(event) => setCashNote(event.target.value)}
-                  maxLength={500}
-                />
-              </label>
+              <details open={!accountOnly || undefined}>
+                <summary>Дата и примечание · {cashDate}</summary>
+                <label className="field">
+                  <span>Дата операции</span>
+                  <input
+                    type="date"
+                    value={cashDate}
+                    onChange={(event) => setCashDate(event.target.value)}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>Примечание</span>
+                  <input
+                    value={cashNote}
+                    onChange={(event) => setCashNote(event.target.value)}
+                    maxLength={500}
+                  />
+                </label>
+              </details>
               {accountOnly && (
                 <p aria-live="polite">
                   {spaceName} · {cashKind === 'income' ? 'Поступление' : 'Списание'} {cashAmount} ₽
@@ -3321,7 +3363,10 @@ export function OfflineSyncAccounts({
                 <span>Резерв для оплаты</span>
                 <select
                   value={paymentReserve}
-                  onChange={(event) => setPaymentReserve(event.target.value)}
+                  onChange={(event) => {
+                    setPaymentReserve(event.target.value);
+                    setPaymentReservedUsed('0');
+                  }}
                 >
                   <option value="">Без резерва</option>
                   {state.cloud.entities

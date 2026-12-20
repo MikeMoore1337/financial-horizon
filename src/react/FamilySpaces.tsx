@@ -84,6 +84,8 @@ export function FamilySpaces({
   const [spaces, setSpaces] = useState<Space[] | null>(null);
   const [selected, setSelected] = useState('');
   const [metadata, setMetadata] = useState<Metadata | null>(null);
+  const seen = useRef(new Set<string>());
+  const [unread, setUnread] = useState(0);
   const [incoming, setIncoming] = useState<Invitation[]>([]);
   const [outgoing, setOutgoing] = useState<Invitation[]>([]);
   const [name, setName] = useState('');
@@ -138,9 +140,20 @@ export function FamilySpaces({
       } else {
         setSelected('');
       }
-      if (dialog.current?.open) {
+      try {
         const inbox = await request(actor, base + '/family-invitations', signal);
-        setIncoming(inbox.invitations);
+        const pending = inbox.invitations.filter((i: Invitation) => i.status === 'pending');
+        if (dialog.current?.open) {
+          pending.forEach((i: Invitation) => seen.current.add(i.id));
+          setIncoming(inbox.invitations);
+        }
+        setUnread(pending.filter((i: Invitation) => !seen.current.has(i.id)).length);
+      } catch {
+        if (signal.aborted) return;
+        setUnread(0);
+        if (dialog.current?.open) throw Error('Приглашения недоступны');
+      }
+      if (dialog.current?.open) {
         const space = list.find((item) => item.profile_id === captureFinanceSpace()?.profileId);
         if (space?.type === 'family') {
           const path = base + '/families/' + space.profile_id;
@@ -341,6 +354,7 @@ export function FamilySpaces({
       >
         Семья
       </button>
+      {unread > 0 && <span role="status">Новые приглашения: {unread}</span>}
       <dialog
         ref={dialog}
         className="fh-family-dialog"

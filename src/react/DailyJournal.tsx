@@ -107,10 +107,12 @@ export function DailyJournal({
   entities,
   authors,
   canReverse,
+  canPlan,
   reverse,
 }: {
   entities: Entities;
   authors: Record<string, string>;
+  canPlan: boolean;
   canReverse: Set<string>;
   reverse?: (id: string) => void;
 }) {
@@ -302,19 +304,21 @@ export function DailyJournal({
               <details>
                 <summary>{item.title}</summary>
                 {item.source.kind === 'loan' ? 'Кредит' : 'Обязательство'} · {item.title}
-                <a
-                  href={'#plan-' + item.source.id}
-                  onClick={(e) => {
-                    const target = document.getElementById('plan-' + item.source?.id);
-                    if (target) {
-                      e.preventDefault();
-                      target.scrollIntoView();
-                      target.focus();
-                    }
-                  }}
-                >
-                  К записи
-                </a>
+                {canPlan && (
+                  <a
+                    href={'#plan-' + item.source.id}
+                    onClick={(e) => {
+                      const target = document.getElementById('plan-' + item.source?.id);
+                      if (target) {
+                        e.preventDefault();
+                        target.scrollIntoView();
+                        target.focus();
+                      }
+                    }}
+                  >
+                    К записи
+                  </a>
+                )}
                 <button data-view={item.source.kind === 'loan' ? 'loans' : 'obligations'}>
                   Открыть раздел
                 </button>

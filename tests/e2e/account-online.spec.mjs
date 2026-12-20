@@ -609,6 +609,7 @@ test('#254 #255 #257 scoped template fills cash form and journal without automat
  const cash=page.locator('details').filter({has:page.getByText('Записать доход или расход',{exact:true})}).last();
  await cash.getByLabel('Счёт операции').selectOption({label:name});
  await cash.getByLabel('Сумма, ₽',{exact:true}).fill('12');
+ await cash.getByText(/Дата и примечание/).click();
  await cash.getByLabel('Примечание',{exact:true}).fill('synthetic groceries');
  await cash.getByText('Шаблоны операций',{exact:true}).click();
  await cash.getByLabel('Название шаблона').fill('daily');
