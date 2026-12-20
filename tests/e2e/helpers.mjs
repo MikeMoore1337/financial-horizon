@@ -40,7 +40,12 @@ export async function view(page,name){
  const bottom=page.locator('.bottom-nav [data-view="'+name+'"]');
  if(await side.isVisible())await side.click();
  else if(await bottom.isVisible())await bottom.click();
- else{
+ else if(await page.locator('[data-nav-group="accounts"]:visible').count()){
+  const groups={'accounts-connected':'accounts','bank-import':'accounts',obligations:'payments',calendar:'payments',budgets:'planning',cashflow:'planning',loans:'planning',goals:'planning',analytics:'more',settings:'more'};
+  if(!groups[name])throw Error('Missing account destination: '+name);
+  await page.locator('[data-nav-group="'+groups[name]+'"]:visible').click();
+  await page.locator('.p1-nav-destinations [data-view="'+name+'"]:visible').click();
+ }else{
   // The compact mobile layout exposes omitted destinations in Settings,
   // not in a hamburger that is hidden at the mobile breakpoint.
   const settings=page.locator('.bottom-nav [data-view="settings"]');

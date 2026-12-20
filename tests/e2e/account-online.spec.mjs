@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
@@ -36,6 +37,22 @@ async function ledger(context){
  expect(response.status()).toBe(200);
  return await response.json();
 }
+test('#249 guest entry is not visible in account-only mode',async({page})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ await page.goto('/account.html');
+ const links=page.locator('[data-legacy-guest]');
+ await expect(links).toHaveCount(2);
+ for(const width of [320,393,768,1440]){
+  await page.setViewportSize({width,height:852});
+  for(const link of await links.all())await expect(link).toBeHidden();
+  await expect(page.locator('#auth-form')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ }
+ await page.goto('/?guest=1');
+ await expect(page).toHaveURL(/account\.html/);
+ await expect(page.locator('#auth-form')).toBeVisible();
+});
+
 test('#240 account-only login, direct writes and reload across two devices',async({page,context,browser})=>{
  test.skip(!enabled,'requires account-only real PostgreSQL fixture');
  test.setTimeout(150000);
@@ -454,4 +471,39 @@ test('#51 fresh email registration provisions only its own server budget and sup
   await assertNoFinancialDatabase(fresh);
   watch.assertClean();
  }finally{await other.close();}
+});
+
+test('#248 P1 account add is read-only until submit and remains accessible in both themes',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(120000);
+ const session=await context.request.post('/__e2e__/personal-session');
+ expect(session.status()).toBe(200);
+ await page.goto('/');
+ await expect(page.locator('#top-add')).toBeEnabled({timeout:30000});
+ const before=await ledger(context);
+ for(const theme of ['light','dark']){
+  if(await page.locator('body').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
+  await expect(page.locator('body')).toHaveAttribute('data-theme',theme);
+  for(const width of [320,393,768,1440]){
+   await page.setViewportSize({width,height:852});
+   await page.locator('#top-add').click();
+   const dialog=page.locator('.p1-add-dialog');
+   await expect(dialog).toBeVisible();
+   await expect(dialog.locator('.p1-add-row')).toHaveCount(6);
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+   if(width===393||width===1440){
+    const report=await new AxeBuilder({page}).include('.p1-add-dialog').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+    expect(report.violations).toEqual([]);
+   }
+   await dialog.getByRole('button',{name:'Закрыть',exact:true}).click();
+   await expect(dialog).toBeHidden();
+  }
+ }
+ await page.locator('#top-add').click();
+ await page.locator('.p1-add-dialog .p1-add-row').nth(3).click();
+ await expect((await records(page)).getByRole('form',{name:'Редактор планировщика'})).toBeVisible();
+ const after=await ledger(context);
+ expect(after.revision).toBe(before.revision);
+ expect(after.entities).toEqual(before.entities);
+ await assertNoFinancialDatabase(page);
 });

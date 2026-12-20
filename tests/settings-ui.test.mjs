@@ -8,9 +8,13 @@ const settings=read('src/react/Settings.tsx');
 const css=read('styles.css');
 const html=read('index.html');
 
-test('React Settings avoids duplicated account/theme controls and retains header access',()=>{
+test('React Settings offers account/theme preferences only for account-only and retains header access',()=>{
  assert.match(settings,/export function Settings\(/);
- assert.doesNotMatch(settings,/id="account-entry"|id="account-session"|id="account-logout-settings"|data-action="theme"|<h2>Оформление|<h2>Аккаунт/);
+ assert.doesNotMatch(settings,/id="account-entry"|id="account-session"|id="account-logout-settings"/);
+ assert.match(settings,/\{accountOnly && \(\s*<SettingsCard id="account"/);
+ assert.match(settings,/\{accountOnly && \(\s*<SettingsCard id="preferences"/);
+ assert.match(settings,/data-action="theme" data-theme="light"/);
+ assert.match(settings,/data-action="theme" data-theme="dark"/);
  assert.match(html,/id="account-logout-toolbar"[^>]*data-action="account-logout"/);
  assert.match(html,/id="theme-toggle"/);
  assert.doesNotMatch(settings,/Hermes VPS|MikeMoore|Вариант А|YFC/);
@@ -21,8 +25,8 @@ test('eight Settings cards include approved bank import; optional accounts, plan
  for(const id of ['security','backup','import','categories','archive','history','install'])
   assert.ok(settings.includes('<SettingsCard id="'+id+'"'),id);
  const cards=[...settings.matchAll(/<SettingsCard id="([^"]+)"/g)].map(x=>x[1]);
- assert.equal(cards.length,15);
- assert.equal(cards.filter(id=>!['finance-accounts','finance-planning','finance-analytics','account-reset','account-sync','account-budget','previous-device-data'].includes(id)).length,8);
+ assert.equal(cards.length,18);
+ assert.equal(cards.filter(id=>!['finance-accounts','finance-planning','finance-analytics','account-reset','account-sync','account-budget','previous-device-data','account','preferences','family'].includes(id)).length,8);
  assert.equal(cards.filter(id=>id==='account-sync').length,1);
  assert.match(settings,/\{!accountOnly && \(showAccountLink \|\| accountLinked\) && \(/);
  assert.match(settings,/\{accountOnly && \(legacyTransition \|\| legacyInspectionFailed\) && \(/);
@@ -34,10 +38,10 @@ test('eight Settings cards include approved bank import; optional accounts, plan
  assert.match(settings,/\{showFinanceAccounts && onAccountReset && \(/);
  assert.equal(cards.filter(id=>id==='finance-planning').length,1);
  assert.equal(cards.filter(id=>id==='finance-analytics').length,1);
- assert.match(settings,/\{showAnalyticsShortcut && \(/);
+ assert.match(settings,/\{!accountOnly && showAnalyticsShortcut && \(/);
  assert.match(settings,/showAnalyticsShortcut = false/);
  assert.match(settings,/data-view="analytics"/);
- assert.match(settings,/\{showCashflowShortcuts && \(/);
+ assert.match(settings,/\{!accountOnly && showCashflowShortcuts && \(/);
  assert.match(settings,/showCashflowShortcuts = false/);
  assert.match(settings,/\{showBudgetShortcut && \(/);
  assert.match(settings,/data-view="obligations"/);
@@ -45,7 +49,7 @@ test('eight Settings cards include approved bank import; optional accounts, plan
  assert.ok(cards.includes('bank-statement-import'));
  assert.match(settings,/data-view="bank-import"/);
  assert.equal(cards.filter(id=>id==='finance-accounts').length,1);
- assert.match(settings,/\{showFinanceAccounts && \(/);
+ assert.match(settings,/\{!accountOnly && showFinanceAccounts && \(/);
  assert.match(html,/<meta name="fh-finance-accounts" content="enabled">/);
  assert.match(html,/<meta name="fh-finance-import" content="enabled">/);
  assert.ok(settings.includes('settings-install'));

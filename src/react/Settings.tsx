@@ -105,7 +105,7 @@ export function Settings({
           <p className="subtitle">Безопасность, данные и управление записями</p>
         </div>
         <div className="header-tools">
-          {showLoansShortcut && (
+          {!accountOnly && showLoansShortcut && (
             <button type="button" className="button-secondary" data-view="loans">
               <Icon name="credit" /> Кредиты
             </button>
@@ -113,7 +113,35 @@ export function Settings({
         </div>
       </header>
       <div className="settings-grid">
-        {showAnalyticsShortcut && (
+        {accountOnly && (
+          <SettingsCard id="account" icon="shield">
+            <h2>Аккаунт</h2>
+            <p>Управление email, паролем и способами входа.</p>
+            <div className="setting-actions">
+              <a className="button-secondary" href="./account.html">
+                Управление аккаунтом
+              </a>
+              <button className="button-secondary" data-action="account-logout">
+                Выйти из аккаунта
+              </button>
+            </div>
+          </SettingsCard>
+        )}
+        {accountOnly && (
+          <SettingsCard id="preferences" icon="settings">
+            <h2>Предпочтения</h2>
+            <p>Отображение приложения на этом устройстве.</p>
+            <div className="setting-actions">
+              <button className="button-secondary" data-action="theme" data-theme="light">
+                Светлая тема
+              </button>
+              <button className="button-secondary" data-action="theme" data-theme="dark">
+                Тёмная тема
+              </button>
+            </div>
+          </SettingsCard>
+        )}
+        {!accountOnly && showAnalyticsShortcut && (
           <SettingsCard id="finance-analytics" icon="chart">
             <h2>Финансовая аналитика</h2>
             <p>Доходы, расходы, категории и исполнение бюджетов за выбранный период.</p>
@@ -124,7 +152,7 @@ export function Settings({
             </div>
           </SettingsCard>
         )}
-        {showCashflowShortcuts && (
+        {!accountOnly && showCashflowShortcuts && (
           <SettingsCard id="finance-planning" icon="layers">
             <h2>Планирование</h2>
             <div className="setting-actions">
@@ -139,7 +167,7 @@ export function Settings({
             </div>
           </SettingsCard>
         )}
-        {showFinanceAccounts && (
+        {!accountOnly && showFinanceAccounts && (
           <SettingsCard id="finance-accounts" icon="credit">
             <h2>Счета и кошельки</h2>
             <p>
@@ -156,8 +184,8 @@ export function Settings({
         )}
         {accountOnly && (
           <SettingsCard id="account-budget" icon="layers">
-            <h2>Бюджет аккаунта</h2>
-            <p>Все данные сохраняются на сервере и доступны после входа с любого устройства.</p>
+            <h2>Справочники и напоминания</h2>
+            <p>Данные текущего бюджета сохраняются в аккаунте.</p>
             <div className="setting-actions">
               <button className="button-secondary" data-view="obligations">
                 Категории и напоминания
@@ -474,6 +502,15 @@ export function Settings({
               </details>
             </SettingsCard>
           </>
+        )}
+        {accountOnly && (
+          <SettingsCard id="family" icon="layers">
+            <h2>Семья</h2>
+            <p>
+              Семейные бюджеты, приглашения и участники доступны через переключатель пространства на
+              верхней панели.
+            </p>
+          </SettingsCard>
         )}
         {showFinanceAccounts && onAccountReset && (
           <SettingsCard id="account-reset" icon="trash">

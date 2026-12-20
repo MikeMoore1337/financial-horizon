@@ -40,6 +40,7 @@ export interface OverviewProps {
   rubles: CalendarProps['rubles'];
   formatDate: CalendarProps['formatDate'];
   financeEnabled?: boolean;
+  cashflowEnabled?: boolean;
   verifiedActorUserId?: string | null;
   month?: string;
   serverView?: boolean;
@@ -80,6 +81,61 @@ function PageHeader({
   );
 }
 
+export function ConfirmedBalances({
+  view,
+  rubles,
+}: {
+  view: Pick<ReservesServerView, 'accounts' | 'totalMinor' | 'reservedMinor' | 'availableMinor'>;
+  rubles: OverviewProps['rubles'];
+}) {
+  const hasAccounts = view.accounts.some((account) => !account.archived);
+  return (
+    <section className="surface" aria-label="Средства сейчас">
+      <div className="section-title" style={{ marginTop: 0 }}>
+        <h2>Средства сейчас</h2>
+        <button type="button" className="button-text" data-view="accounts-connected">
+          Счета и операции <Icon name="chevron" />
+        </button>
+      </div>
+      {hasAccounts ? (
+        <>
+          <div className="hero-label">Доступно сейчас</div>
+          <div className="kpi-num">{rubles(view.availableMinor)}</div>
+          <p className="small-hint">Подтверждённые остатки за вычетом резервов.</p>
+          <div className="kpi-grid">
+            <div className="kpi">
+              <div className="kpi-label">На счетах</div>
+              <strong>{rubles(view.totalMinor)}</strong>
+            </div>
+            <div className="kpi">
+              <div className="kpi-label">Зарезервировано</div>
+              <strong>{rubles(view.reservedMinor)}</strong>
+            </div>
+          </div>
+        </>
+      ) : (
+        <p>Пока нет действующих счетов. Добавьте счёт или импортируйте данные.</p>
+      )}
+    </section>
+  );
+}
+
+function ForecastAvailability() {
+  return (
+    <section className="surface" aria-label="Прогноз">
+      <div className="section-title" style={{ marginTop: 0 }}>
+        <h2>Прогноз</h2>
+        <button type="button" className="button-text" data-view="cashflow">
+          Открыть прогноз <Icon name="chevron" />
+        </button>
+      </div>
+      <p className="small-hint">
+        Прогноз пока недоступен. Подтвердите начальные остатки в разделе прогноза.
+      </p>
+    </section>
+  );
+}
+
 export function Overview({
   currentDate,
   monthTitle,
@@ -92,6 +148,7 @@ export function Overview({
   rubles,
   formatDate,
   financeEnabled = false,
+  cashflowEnabled = false,
   verifiedActorUserId = null,
   serverView = false,
   serverReserveView,
@@ -115,6 +172,10 @@ export function Overview({
               : 'Начните без регистрации. Все записи сохранятся только в этом браузере.'
           }
         />
+        {serverView && serverReserveView && (
+          <ConfirmedBalances view={serverReserveView} rubles={rubles} />
+        )}
+        {serverView && cashflowEnabled && <ForecastAvailability />}
         <div className="surface empty-panel">
           <Icon name="lock" />
           <h3>
@@ -184,6 +245,9 @@ export function Overview({
       </PageHeader>
       <div className="overview-grid">
         <div className="overview-column">
+          {serverView && serverReserveView && (
+            <ConfirmedBalances view={serverReserveView} rubles={rubles} />
+          )}
           <div className="surface hero-money">
             <div className="hero-label">Плановый остаток после обязательств</div>
             <div className="hero-amount">{rubles(totals.netPlanCents)}</div>
@@ -252,13 +316,53 @@ export function Overview({
         </div>
         <div className="overview-column">
           <div className="section-title" style={{ marginTop: 0 }}>
-            <h2>Ближайшие события</h2>
+            <h2>{serverView ? 'Ближайшие платежи' : 'Ближайшие события'}</h2>
             <button className="button-text" data-view="calendar">
               Календарь <Icon name="chevron" />
             </button>
           </div>
           <div className="surface plain-list">
-            {upcoming.length ? (
+            {serverView ? (
+              <>
+                <p className="small-hint">Осталось оплатить в выбранном месяце</p>
+                <div className="kpi-num">
+                  {rubles(
+                    upcoming.reduce(
+                      (total, event) => total + Math.max(0, event.plannedCents - event.paidCents),
+                      0,
+                    ),
+                  )}
+                </div>
+                {upcoming.length ? (
+                  upcoming.slice(0, 4).map((event) => (
+                    <div
+                      className="list-row"
+                      key={event.source + '-' + event.id + '-' + event.date}
+                    >
+                      <div className="list-row-main">
+                        <strong>{event.title}</strong>
+                        <small>
+                          {event.date < currentDate
+                            ? 'Просрочено'
+                            : event.date === currentDate
+                              ? 'Сегодня'
+                              : 'Скоро'}{' '}
+                          · {formatDate(event.date)}
+                        </small>
+                      </div>
+                      <div className="list-row-right">
+                        <strong>{rubles(event.plannedCents - event.paidCents)}</strong>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <p className="small-hint">Неоплаченных платежей нет.</p>
+                )}
+                <button className="button-text" data-action="open-server-payments">
+                  Все платежи <Icon name="chevron" />
+                </button>
+              </>
+            ) : upcoming.length ? (
               upcoming.map((event, index) => (
                 <EventRow
                   key={event.source + '-' + event.id + '-' + index}
@@ -272,6 +376,7 @@ export function Overview({
               <div className="empty-mini">В этом месяце больше нет запланированных событий.</div>
             )}
           </div>
+          {serverView && cashflowEnabled && <ForecastAvailability />}
           <div className="section-title">
             <h2>{loan ? 'Кредитный горизонт' : 'Кредиты'}</h2>
             <button className="button-text" data-view="loans">

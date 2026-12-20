@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef, useState } from 'react';
 import { Icon } from './Calendar';
 
 export type FinanceView =
@@ -9,7 +10,9 @@ export type FinanceView =
   | 'budgets'
   | 'goals'
   | 'cashflow'
-  | 'analytics';
+  | 'analytics'
+  | 'accounts-connected'
+  | 'bank-import';
 export type NavigationVariant = 'sidebar' | 'bottom';
 type NavigationItem = {
   view: FinanceView;
@@ -35,6 +38,200 @@ const items: readonly NavigationItem[] = [
   { view: 'settings', title: 'Настройки', shortTitle: 'Настройки', icon: 'settings' },
 ];
 
+export interface AccountNavigationOptions {
+  accountsEnabled?: boolean;
+  bankImportEnabled?: boolean;
+  excelImportEnabled?: boolean;
+  reservesEnabled?: boolean;
+  budgetsEnabled?: boolean;
+  goalsEnabled?: boolean;
+  cashflowEnabled?: boolean;
+  analyticsEnabled?: boolean;
+}
+
+type Destination = {
+  label: string;
+  view?: FinanceView;
+  action?: string;
+  enabled: boolean;
+};
+
+function AccountNavigation({
+  view,
+  variant,
+  options,
+}: {
+  view: FinanceView;
+  variant: NavigationVariant;
+  options: AccountNavigationOptions;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const buttons = useRef<Record<string, HTMLButtonElement | null>>({});
+  const panel = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const mobile = variant === 'bottom';
+  const analytics: Destination = {
+    label: 'Аналитика',
+    view: 'analytics',
+    enabled: Boolean(options.analyticsEnabled),
+  };
+  const settings: Destination = { label: 'Настройки', view: 'settings', enabled: true };
+  const groups = [
+    {
+      id: 'overview',
+      label: 'Обзор',
+      icon: 'nav-overview',
+      direct: 'overview' as FinanceView,
+      children: [],
+    },
+    {
+      id: 'accounts',
+      label: mobile ? 'Счета' : 'Счета и операции',
+      icon: 'credit',
+      children: [
+        {
+          label: 'Счета и кошельки',
+          view: 'accounts-connected',
+          enabled: Boolean(options.accountsEnabled),
+        },
+        {
+          label: 'Импорт банковской выписки',
+          view: 'bank-import',
+          enabled: Boolean(options.bankImportEnabled),
+        },
+        {
+          label: 'Импорт из Excel',
+          action: 'excel-import',
+          enabled: Boolean(options.excelImportEnabled),
+        },
+      ] as Destination[],
+    },
+    {
+      id: 'payments',
+      label: 'Платежи',
+      icon: 'calendar',
+      children: [
+        { label: 'Обязательства и центр оплат', view: 'obligations', enabled: true },
+        { label: 'Календарь', view: 'calendar', enabled: true },
+      ] as Destination[],
+    },
+    {
+      id: 'planning',
+      label: mobile ? 'Планы' : 'Планирование',
+      icon: 'layers',
+      children: [
+        { label: 'Бюджеты', view: 'budgets', enabled: Boolean(options.budgetsEnabled) },
+        {
+          label: 'Прогноз и сценарии',
+          view: 'cashflow',
+          enabled: Boolean(options.cashflowEnabled),
+        },
+        { label: 'Кредиты', view: 'loans', enabled: true },
+        { label: 'Финансовые цели', view: 'goals', enabled: Boolean(options.goalsEnabled) },
+        {
+          label: 'Накопления и резервы',
+          action: 'open-reserves',
+          enabled: Boolean(options.reservesEnabled),
+        },
+      ] as Destination[],
+    },
+    ...(mobile
+      ? [{ id: 'more', label: 'Ещё', icon: 'menu', children: [analytics, settings] }]
+      : [
+          {
+            id: 'analytics',
+            label: 'Аналитика',
+            icon: 'nav-analytics',
+            direct: 'analytics' as FinanceView,
+            disabled: !options.analyticsEnabled,
+            children: [],
+          },
+          {
+            id: 'settings',
+            label: 'Настройки',
+            icon: 'settings',
+            direct: 'settings' as FinanceView,
+            children: [],
+          },
+        ]),
+  ];
+  useEffect(() => setOpen(null), [view]);
+  useEffect(() => {
+    if (open) panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  }, [open]);
+  const close = (id: string) => {
+    setOpen(null);
+    buttons.current[id]?.focus();
+  };
+  return (
+    <>
+      {groups.map((group) => {
+        const active = group.direct === view || group.children.some((item) => item.view === view);
+        const expanded = open === group.id;
+        return (
+          <button
+            key={group.id}
+            ref={(node) => {
+              buttons.current[group.id] = node;
+            }}
+            type="button"
+            className={
+              (mobile ? 'p1-nav-item' : 'nav-item p1-nav-item') + (active ? ' active' : '')
+            }
+            data-view={group.direct}
+            data-nav-group={group.id}
+            disabled={group.disabled}
+            aria-current={active ? 'page' : undefined}
+            aria-expanded={group.direct ? undefined : expanded}
+            aria-controls={expanded ? panelId : undefined}
+            onKeyDown={(event) => {
+              if (expanded && event.key === 'Escape') close(group.id);
+            }}
+            onClick={() => (group.direct ? setOpen(null) : setOpen(expanded ? null : group.id))}
+          >
+            <Icon name={group.icon} />
+            <span>{group.label}</span>
+          </button>
+        );
+      })}
+      {groups
+        .filter((group) => group.id === open && !group.direct)
+        .map((group) => (
+          <div
+            key={group.id}
+            className="p1-nav-destinations"
+            id={panelId}
+            ref={panel}
+            role="group"
+            aria-label={group.label}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                close(group.id);
+              }
+            }}
+          >
+            {group.children.map((item) => (
+              <button
+                type="button"
+                key={item.label}
+                className="nav-item"
+                data-view={item.view}
+                data-action={item.action}
+                disabled={!item.enabled}
+                aria-current={item.view === view ? 'page' : undefined}
+                onClick={() => close(group.id)}
+              >
+                <span>{item.label}</span>
+                {!item.enabled && <small>Недоступно</small>}
+              </button>
+            ))}
+          </div>
+        ))}
+    </>
+  );
+}
+
 export function Navigation({
   view,
   variant,
@@ -42,6 +239,7 @@ export function Navigation({
   goalsEnabled = false,
   cashflowEnabled = false,
   analyticsEnabled = false,
+  accountNavigation,
 }: {
   view: FinanceView;
   variant: NavigationVariant;
@@ -49,7 +247,10 @@ export function Navigation({
   goalsEnabled?: boolean;
   cashflowEnabled?: boolean;
   analyticsEnabled?: boolean;
+  accountNavigation?: AccountNavigationOptions;
 }) {
+  if (accountNavigation)
+    return <AccountNavigation view={view} variant={variant} options={accountNavigation} />;
   return (
     <>
       {items

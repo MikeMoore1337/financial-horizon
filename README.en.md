@@ -8,10 +8,10 @@
 <h1>Your finances. A clearer horizon.</h1>
 
 <p>Track income, expenses, recurring payments, and loans in one place.<br>
-A responsive web app and installable PWA - no bank connection or mandatory sign-up.</p>
+A responsive web app and installable PWA - a shared account across devices, no bank API connection.</p>
 
 <p>
-  <a href="https://fin-horizon.mikemoore.top/?guest=1"><strong>Try guest mode</strong></a>
+  <a href="https://fin-horizon.mikemoore.top/"><strong>Open the app</strong></a>
   &nbsp;·&nbsp;
   <a href="#features">Features</a>
   &nbsp;·&nbsp;
@@ -25,7 +25,7 @@ A responsive web app and installable PWA - no bank connection or mandatory sign-
     <img src="https://github.com/MikeMoore1337/financial-horizon/actions/workflows/tests.yml/badge.svg?branch=main" alt="GitHub Actions status">
   </a>
   <br>
-  <sub>React 19 · TypeScript · Vite · PWA · IndexedDB · FastAPI</sub>
+  <sub>React 19 · TypeScript · Vite · PWA · PostgreSQL · FastAPI</sub>
 </p>
 
 </div>
@@ -77,25 +77,25 @@ A responsive interface with light and dark modes. Screenshots use demonstration 
 | **Loans** | Track outstanding balances and estimate the impact of early repayments by reducing the term or monthly payment. |
 | **Imports** | Preview compatible XLSX worksheets, detect duplicates, and import CSV loan schedules for reference. |
 | **Encrypted backups** | Export and restore data using an AES-256-GCM encrypted file. |
-| **Installable PWA** | Use light/dark themes and access locally stored records offline after the app shell has been loaded. |
+| **Installable PWA** | Use light/dark themes and load the cached app shell; internet access is required for current financial records and changes. |
 
-Entries can be edited, archived, and restored. Sample financial data is loaded **only when explicitly requested**.
+Entries can be edited, archived, and restored. Personal and family budgets are separate; family access depends on the member's role.
 
 ## Privacy by design - and its boundaries
 
-Financial Horizon follows a **local-first** model:
+Financial Horizon uses **account-only storage**:
 
-- Financial records remain in **IndexedDB in the current browser, profile, and origin**. They are not uploaded to the server, and there are no banking integrations.
-- **Sign-up is optional.** Guest mode works without an account. A separate email authentication service exists but is currently restricted; [security acceptance #51](https://github.com/MikeMoore1337/financial-horizon/issues/51) is required before public registration.
-- An account **does not synchronize finances across devices**. The authentication backend stores account/session information, not the ledger.
-- Downloadable backups are encrypted. **Data inside IndexedDB is not encrypted by the application**; protect your browser profile/device and create backups regularly.
-- Service Worker caching covers the application shell, **not** the financial ledger.
+- Financial records are stored in server-side PostgreSQL. Signing into the same account provides access to the budget across devices. The app does not directly connect to bank accounts.
+- Sign-in is required to access a budget; guest mode is no longer supported. Email and enabled OAuth providers are available.
+- Personal records are not shared with family-budget members. Owner, editor, and viewer roles have different permissions within the family space.
+- If records from an older version remain on a device, use the explicit migration flow if available. Old records are not automatically merged.
+- Service Worker caching covers the application shell, **not** current financial responses; an internet connection is required to work with a budget.
 
 > **Loan projections are estimates**, not official bank repayment schedules. Actual interest calculations, fees, and payment dates may differ.
 
 ## Quick start
 
-Explore the [live guest experience](https://fin-horizon.mikemoore.top/?guest=1), or build and serve the application locally with Vite (serving raw source HTML is no longer supported):
+[Sign into your account](https://fin-horizon.mikemoore.top/), or build and serve the application locally with Vite (serving raw source HTML is no longer supported):
 
 ~~~bash
 git clone https://github.com/MikeMoore1337/financial-horizon.git
@@ -105,19 +105,19 @@ npm run build
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist
 ~~~
 
-Open **http://127.0.0.1:8765/** and choose **«Продолжить без регистрации»** (continue without registering). On Windows, use `py` instead of `python3`. Guest mode does not need the authentication backend. Avoid opening `index.html` directly from a `file://` URL.
+Open **http://127.0.0.1:8765/** to inspect the app shell. Full local use requires configured isolated authentication and financial API services with PostgreSQL. On Windows, use `py` instead of `python3`. Avoid opening `index.html` directly from a `file://` URL.
 
-HTTPS is required to install the hosted PWA. Browser profiles, separate browsers, and installed PWAs may use distinct storage; move records using an encrypted export/import.
+HTTPS is required to install the hosted PWA. The installed app uses the same account budget; signing in on another device does not require transferring records.
 
 ## Technology
 
 | Layer | Implementation |
 | --- | --- |
 | Frontend | Vite 8, TypeScript 6, React 19 (all five main screens; staged shell/forms migration), HTML/CSS and existing ES modules |
-| Storage | IndexedDB, versioned migrations, concurrent-write checks |
+| Storage | PostgreSQL, server-side finance APIs; compatibility with legacy IndexedDB data |
 | Backup encryption | Web Crypto API, AES-256-GCM, PBKDF2-SHA256 |
 | Offline | Web App Manifest, Service Worker |
-| Optional authentication | Python, FastAPI, SQLite, Argon2id, external TLS email relay, Turnstile |
+| Authentication | Python, FastAPI, SQLite, Argon2id, external TLS email relay, Turnstile |
 | Quality | Node.js test runner, pytest, real-browser Playwright E2E, GitHub Actions |
 
 <details>
@@ -174,9 +174,8 @@ E2E tests start isolated FastAPI/SQLite services and use synthetic test data. Se
 
 Current code and public availability are deliberately distinguished:
 
-- **Available:** local budgeting, loan projections, imports, encrypted backups, PWA, versioned migrations, real-browser E2E.
-- **Release gate:** [independent security acceptance for public email registration #51](https://github.com/MikeMoore1337/financial-horizon/issues/51).
-- **In progress:** [cross-device synchronization #7](https://github.com/MikeMoore1337/financial-horizon/issues/7) and [third-party OAuth sign-in #9](https://github.com/MikeMoore1337/financial-horizon/issues/9).
+- **Implemented:** account-based budgeting, family budgets, loan projections, imports, email/OAuth sign-in, PWA and real-browser E2E.
+- **In progress:** [UX and feature development #248](https://github.com/MikeMoore1337/financial-horizon/issues/248).
 - **Quality work:** [accessibility and PWA improvements #44](https://github.com/MikeMoore1337/financial-horizon/issues/44).
 
 See [GitHub Issues](https://github.com/MikeMoore1337/financial-horizon/issues) for the current status. Code or passing automated checks alone do **not** imply a feature is enabled in production.

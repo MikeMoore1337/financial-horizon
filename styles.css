@@ -153,3 +153,24 @@ body[data-theme=light] .bottom-nav button:not(.active){color:#41536c}
 
 /* The server accounts view has its own New Account action, not the local planner Add. */
 #top-add[hidden]{display:none}
+
+/* Account-only P1 navigation groups: existing routes, no new financial actions. */
+.p1-nav-item:disabled,.p1-nav-destinations button:disabled{opacity:.55;cursor:not-allowed}
+.p1-nav-destinations{display:grid;gap:4px;padding:8px;border-radius:14px;background:var(--surface);border:1px solid var(--line);min-width:0}
+.p1-nav-destinations .nav-item{width:100%;min-height:44px;justify-content:space-between;font-size:13px;overflow-wrap:anywhere;white-space:normal}
+.p1-nav-destinations .nav-item[aria-current=page]{color:var(--accent-deep);background:var(--soft)}
+.p1-nav-destinations small{font-size:11px;color:var(--sub)}
+@media (max-width:760px){
+ .bottom-nav .p1-nav-destinations{position:absolute;bottom:calc(100% + 8px);left:0;right:0;max-height:min(65dvh,460px);overflow:auto;box-shadow:var(--shadow)}
+ .bottom-nav .p1-nav-destinations .nav-item{padding:10px 12px;flex-direction:row;justify-content:space-between;font-size:14px;text-align:left;border-radius:10px}
+ .bottom-nav .p1-nav-destinations button span{text-align:left}
+}
+
+.p1-add-group{display:grid;gap:6px;min-width:0}
+.p1-add-group h3{font-size:13px;color:var(--sub);margin:0 0 4px}
+.p1-add-row{width:100%;display:grid;grid-template-columns:24px minmax(0,1fr) 18px;gap:12px;align-items:center;text-align:left;min-height:60px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.p1-add-row:hover{background:var(--soft)}
+.p1-add-row svg{width:20px;height:20px}
+.p1-add-row strong,.p1-add-row small{display:block;overflow-wrap:anywhere;white-space:normal}
+.p1-add-row small{font-size:12px;color:var(--sub);margin-top:4px}
+@media(max-width:760px){.p1-add-dialog{margin:auto 0 0;width:100%;max-width:100%;max-height:calc(100dvh - env(safe-area-inset-top,0px));border-radius:24px 24px 0 0}.p1-add-dialog .dialog-body{padding-bottom:max(20px,env(safe-area-inset-bottom,0px))}}

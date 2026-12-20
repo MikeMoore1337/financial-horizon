@@ -221,6 +221,7 @@ function revokeDisplayedLedger(){
  }
 }
 function clearSpaceViews(){
+ ui.addIntent=null;
  accountOnlyAbort.abort();accountOnlyAbort=new AbortController();
  pendingExcelImport=null;pendingCloudImport=null;cloudImportController?.abort();cloudImportController=null;
  ui.reserveSuggestions=[];ui.focusReserveId=null;ui.selectedLoan=null;ui.expandedEntry=null;
@@ -285,7 +286,7 @@ function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false,a
     paymentReminders:state.settings?.paymentReminders,
     paymentSources:state.entries.filter(entry=>entry.paymentMethods?.length)
      .map(entry=>({id:entry.id,title:entry.title,date:entry.date,methods:structuredClone(entry.paymentMethods)}))}:undefined;
- backgroundSyncRoot.setBudgetMode(budgetMode===true,goalMode===true,cashflowMode===true,analyticsMode===true,plannerMode,usingAccountBudget(),archivedPreferences);
+ backgroundSyncRoot.setBudgetMode(budgetMode===true,goalMode===true,cashflowMode===true,analyticsMode===true,plannerMode,usingAccountBudget(),archivedPreferences,ui.addIntent);
  $('#main').style.display='none';backgroundSyncHost.style.display='';
  offlineSyncView=true;syncStorageContext();syncAccountControls();
  if(accountOnlyMode)window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
@@ -352,7 +353,14 @@ function syncStorageContext(){
   lastSyncContext=syncView;
  }
 }
-function navigation(view){
+let addIntentSequence=0;
+function canOpenGlobalAdd(){return accountOnlyMode&&!familyUnavailable&&canLinkAccount()&&selectedFamily()?.writable!==false&&!busy&&!excelImportSubmitting&&!legacyReviewBusy&&!backgroundSyncRoot?.hasPending?.()&&!captureFinanceSpace()?.hasPendingWrite();}
+function openGlobalAdd(kind){
+ if(!canOpenGlobalAdd()||navigator.onLine===false)return;
+ const target=['expense','income','transfer'].includes(kind)?'accounts-connected':kind==='loan'?'loans':['planned','recurring'].includes(kind)?'obligations':null;
+ if(target)navigation(target,{kind,token:++addIntentSequence});
+}
+function navigation(view,addIntent=null){
  if(accountOnlyMode&&view!==ui.view&&(excelImportSubmitting||legacyReviewBusy||backgroundSyncRoot?.hasPending?.())){toast('Сначала проверьте результат предыдущей операции','error');return;}
  if(view==='analytics'&&(!financeAnalyticsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='cashflow'&&(!financeCashflowEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
@@ -364,7 +372,7 @@ function navigation(view){
  if(view==='accounts-connected')accountScreenVersion++;
  if(view==='calendar'&&ui.view!=='calendar')ui.calendarSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
  if(view==='overview'&&ui.view!=='overview')ui.overviewSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
- ui.view=view;$('.sidebar')?.classList.remove('open');window.scrollTo({top:0,behavior:'instant'});render();if(view==='settings'){void renderStorageStatus();if(!guestMode)void refreshEmailSession();}}
+ ui.addIntent=addIntent;ui.view=view;$('.sidebar')?.classList.remove('open');window.scrollTo({top:0,behavior:'instant'});render();if(view==='settings'){void renderStorageStatus();if(!guestMode)void refreshEmailSession();}}
 function render(){
  if(!state)return;
  syncStorageContext();
@@ -477,7 +485,7 @@ function render(){
    const loan=state.loans.find(isActive)||null;
    const snapshot=loan?loanLedger(loan,state.loanPayments):null;
    const loanSummary=projectOverviewLoan(loan,snapshot);
-   screenRoot.render({view:'overview',props:{spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
+   screenRoot.render({view:'overview',props:{spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,cashflowEnabled:financeCashflowEnabled&&financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
   }else if(ui.view==='obligations'){
    const rows=projectObligationRows(state.entries,state.settlements,ui.month,ui.filter,dayInMonth);
    const totals=monthTotals(monthEvents()),currentDate=today();
@@ -567,7 +575,7 @@ function syncAccountControls(){
  if(!state)return;
  const signedIn=Boolean(emailSession.userId);
  if(!navRoots)navRoots=createAppShellRoots($('.sidebar-nav'),$('.bottom-nav'),$('.toolbar'));
- navRoots.render(ui.view==='accounts-connected'||ui.view==='bank-import'?'settings':ui.view,{
+ navRoots.render(!accountOnlyMode&&(ui.view==='accounts-connected'||ui.view==='bank-import')?'settings':ui.view,{
   title:titles[ui.view],theme:document.body.dataset.theme==='dark'?'dark':'light',
   signedIn,busy:Boolean(emailSession.busy),
   spaceName:selectedFamily()?.name??(familyUnavailable?'Выберите бюджет':undefined),
@@ -578,6 +586,19 @@ function syncAccountControls(){
   goalsEnabled:financeGoalsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
   analyticsEnabled:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
   cashflowEnabled:financeCashflowEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
+  addEnabled:canOpenGlobalAdd(),
+  addContextKey:activeUserId+':'+(captureFinanceSpace()?.profileId??'personal'),
+  onAddIntent:accountOnlyMode?openGlobalAdd:undefined,
+  accountNavigation:accountOnlyMode?{
+   accountsEnabled:financeAccountsEnabled&&signedIn,
+   bankImportEnabled:bankImportEnabled&&signedIn,
+   excelImportEnabled:canImportExcelToAccount(),
+   reservesEnabled:financeReservesEnabled&&signedIn,
+   budgetsEnabled:financeBudgetsEnabled&&signedIn,
+   goalsEnabled:financeGoalsEnabled&&financeSyncEnabled&&signedIn,
+   analyticsEnabled:financeAnalyticsEnabled&&financeSyncEnabled&&signedIn,
+   cashflowEnabled:financeCashflowEnabled&&financeSyncEnabled&&signedIn,
+  }:undefined,
   hideGlobalAdd:ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow'||ui.view==='analytics',
  });
 }

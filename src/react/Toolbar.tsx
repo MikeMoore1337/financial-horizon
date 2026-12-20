@@ -1,5 +1,140 @@
+import { useEffect, useId, useRef, useState } from 'react';
 import { Icon } from './Calendar';
+import type { AccountNavigationOptions } from './Navigation';
 import { FamilySpaces, type Space, type FinanceBootstrap } from './FamilySpaces';
+
+export type AddIntentKind = 'expense' | 'income' | 'transfer' | 'planned' | 'recurring' | 'loan';
+export type AddIntent = { kind: AddIntentKind; token: number };
+const addGroups: readonly {
+  label: string;
+  items: readonly { kind: AddIntentKind; title: string; hint: string; icon: string }[];
+}[] = [
+  {
+    label: 'Фактические операции',
+    items: [
+      {
+        kind: 'expense',
+        title: 'Фактический расход',
+        hint: 'Деньги уже потрачены',
+        icon: 'upload',
+      },
+      { kind: 'income', title: 'Фактический доход', hint: 'Деньги уже получены', icon: 'download' },
+      {
+        kind: 'transfer',
+        title: 'Внутренний перевод',
+        hint: 'Между счетами бюджета',
+        icon: 'layers',
+      },
+    ],
+  },
+  {
+    label: 'Планирование',
+    items: [
+      { kind: 'planned', title: 'Плановый платёж', hint: 'Предстоит оплатить', icon: 'calendar' },
+      {
+        kind: 'recurring',
+        title: 'Регулярный доход',
+        hint: 'Ожидаемые поступления по графику',
+        icon: 'download',
+      },
+      { kind: 'loan', title: 'Кредит', hint: 'Условия и график выплат', icon: 'credit' },
+    ],
+  },
+];
+
+function AccountAdd({
+  enabled: allowed,
+  spaceName,
+  onSelect,
+}: {
+  enabled: boolean;
+  spaceName: string;
+  onSelect: (kind: AddIntentKind) => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [online, setOnline] = useState(navigator.onLine !== false);
+  const enabled = allowed && online;
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine !== false);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
+  useEffect(() => {
+    if (!enabled && dialog.current?.open) dialog.current.close();
+  }, [enabled]);
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="button-primary toolbar-add"
+        id="top-add"
+        aria-label="Добавить запись"
+        disabled={!enabled}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (enabled) dialog.current?.showModal();
+        }}
+      >
+        <Icon name="plus" />
+        <span>Добавить</span>
+      </button>
+      <dialog
+        ref={dialog}
+        className="dialog p1-add-dialog"
+        aria-labelledby={titleId}
+        onClose={() => button.current?.focus()}
+      >
+        <div className="dialog-body">
+          <div className="dialog-head">
+            <h2 id={titleId}>Добавить запись</h2>
+            <button
+              type="button"
+              className="tool-icon"
+              autoFocus
+              aria-label="Закрыть"
+              onClick={() => dialog.current?.close()}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <p className="small-hint">{spaceName}</p>
+          {addGroups.map((group) => (
+            <section key={group.label} className="p1-add-group" aria-label={group.label}>
+              <h3>{group.label}</h3>
+              {group.items.map((item) => (
+                <button
+                  type="button"
+                  className="p1-add-row"
+                  key={item.kind}
+                  disabled={!enabled}
+                  onClick={() => {
+                    if (!enabled) return;
+                    dialog.current?.close();
+                    onSelect(item.kind);
+                  }}
+                >
+                  <Icon name={item.icon} />
+                  <span>
+                    <strong>{item.title}</strong>
+                    <small>{item.hint}</small>
+                  </span>
+                  <Icon name="chevron" />
+                </button>
+              ))}
+            </section>
+          ))}
+        </div>
+      </dialog>
+    </>
+  );
+}
 
 export interface ToolbarProps {
   title: string;
@@ -9,6 +144,10 @@ export interface ToolbarProps {
   goalsEnabled?: boolean;
   cashflowEnabled?: boolean;
   analyticsEnabled?: boolean;
+  accountNavigation?: AccountNavigationOptions;
+  addEnabled?: boolean;
+  addContextKey?: string;
+  onAddIntent?: (kind: AddIntentKind) => void;
   hideGlobalAdd?: boolean;
   theme: 'light' | 'dark';
   signedIn: boolean;
@@ -28,6 +167,9 @@ export function Toolbar({
   serverAccounts,
   localSnapshot = false,
   hideGlobalAdd = false,
+  addEnabled = false,
+  addContextKey,
+  onAddIntent,
   familyActor,
   spaceName,
   onSpaceSelect,
@@ -94,16 +236,25 @@ export function Toolbar({
           <span className="lucide-logout-icon" aria-hidden="true" />
           <span className="toolbar-logout-label">Выйти</span>
         </button>
-        <button
-          type="button"
-          className="button-primary toolbar-add"
-          id="top-add"
-          aria-label="Добавить запись"
-          hidden={serverAccounts || hideGlobalAdd}
-        >
-          <Icon name="plus" />
-          <span>Добавить</span>
-        </button>
+        {onAddIntent ? (
+          <AccountAdd
+            key={addContextKey}
+            enabled={addEnabled && !busy}
+            spaceName={spaceName ?? 'Личный бюджет'}
+            onSelect={onAddIntent}
+          />
+        ) : (
+          <button
+            type="button"
+            className="button-primary toolbar-add"
+            id="top-add"
+            aria-label="Добавить запись"
+            hidden={serverAccounts || hideGlobalAdd}
+          >
+            <Icon name="plus" />
+            <span>Добавить</span>
+          </button>
+        )}
       </div>
     </>
   );
