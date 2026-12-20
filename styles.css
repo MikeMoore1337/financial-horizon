@@ -180,3 +180,12 @@ body[data-theme=light] .bottom-nav button:not(.active){color:#41536c}
 .p1-add-dialog .dialog-body{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}
 .p1-add-dialog .dialog-head h2{min-width:0;overflow-wrap:anywhere}
 @media(max-width:760px){.p1-add-dialog{inset-inline:0;margin-inline:auto}.p1-add-dialog .dialog-body{padding-inline:clamp(12px,4vw,20px)}}
+
+.p1-confirmed-balances .p1-balance-available{padding:14px 16px;border-radius:13px;background:var(--soft)}
+.p1-balance-amount{font-size:clamp(29px,3vw,34px);line-height:1.17;font-weight:750;letter-spacing:-.025em;overflow-wrap:anywhere;margin:5px 0 6px}
+.p1-confirmed-balances .kpi-grid{margin-top:12px}
+.p1-confirmed-balances .kpi{padding:10px 0 0;border-top:1px solid var(--line);min-width:0;overflow-wrap:anywhere}
+.p1-plan-summary .hero-amount{font-size:clamp(23px,2.7vw,29px);color:var(--ink)}
+.p1-plan-summary .hero-foot{color:var(--sub)}
+.p1-urgent{display:none}
+@media(max-width:640px){.p1-urgent{display:flex;align-items:center;justify-content:space-between;font-size:13px;gap:8px}.p1-urgent span{min-width:0;overflow-wrap:anywhere}.p1-confirmed-balances .p1-balance-available{padding:10px 12px}.p1-confirmed-balances .section-title button{white-space:normal;text-align:right}.p1-confirmed-balances .section-title h2{flex:1;min-width:0}}

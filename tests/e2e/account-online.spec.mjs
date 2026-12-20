@@ -122,6 +122,7 @@ test('#240 account-only login, direct writes and reload across two devices',asyn
   await expect(second.getByText('Операция подтверждена сервером.',{exact:true})).toBeVisible({timeout:30000});
   await assertNoFinancialDatabase(second);
   await page.reload();
+  await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
   await view(page,'obligations');
   await expect((await records(page)).getByText(secondTitle,{exact:true})).toBeVisible();
   const final=await ledger(context);
@@ -491,7 +492,7 @@ test('#248 P1 account add is read-only until submit and remains accessible in bo
   await editor.getByLabel('Название').fill(name);
   await editor.getByLabel(/Начальный остаток/).fill(amount);
   await editor.getByRole('button',{name:'Сохранить'}).click();
-  await expect(page.getByText(name,{exact:true})).toBeVisible({timeout:30000});
+  await expect(page.getByRole('heading',{name,exact:true})).toBeVisible({timeout:30000});
  }
  await view(page,'overview');
  const before=await ledger(context);
@@ -563,7 +564,7 @@ test('#251 compact forecast uses the confirmed checkpoint in the current revisio
  await accountDialog.getByLabel('Название').fill(name);
  await accountDialog.getByLabel(/Начальный остаток/).fill('20000');
  await accountDialog.getByRole('button',{name:'Сохранить'}).click();
- await expect(page.getByText(name,{exact:true})).toBeVisible({timeout:30000});
+ await expect(page.getByRole('heading',{name,exact:true})).toBeVisible({timeout:30000});
  const before=await ledger(context);
  await view(page,'cashflow');
  const form=page.getByRole('form',{name:'Подтверждение начального остатка'});

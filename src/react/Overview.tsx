@@ -92,7 +92,7 @@ export function ConfirmedBalances({
 }) {
   const hasAccounts = view.accounts.some((account) => !account.archived);
   return (
-    <section className="surface" aria-label="Средства сейчас">
+    <section className="surface p1-confirmed-balances" aria-label="Средства сейчас">
       <div className="section-title" style={{ marginTop: 0 }}>
         <h2>Средства сейчас</h2>
         <button type="button" className="button-text" data-view="accounts-connected">
@@ -101,9 +101,11 @@ export function ConfirmedBalances({
       </div>
       {hasAccounts ? (
         <>
-          <div className="hero-label">Доступно сейчас</div>
-          <div className="kpi-num">{rubles(view.availableMinor)}</div>
-          <p className="small-hint">Подтверждённые остатки за вычетом резервов.</p>
+          <div className="p1-balance-available">
+            <div className="hero-label">Доступно сейчас</div>
+            <div className="p1-balance-amount">{rubles(view.availableMinor)}</div>
+            <p className="small-hint">Подтверждённые остатки за вычетом резервов.</p>
+          </div>
           <div className="kpi-grid">
             <div className="kpi">
               <div className="kpi-label">На счетах</div>
@@ -186,6 +188,9 @@ export function Overview({
   spaceName,
   spaceReadOnly = false,
 }: OverviewProps) {
+  const overdue = serverView
+    ? upcoming.filter((event) => event.date < currentDate && event.plannedCents > event.paidCents)
+    : [];
   if (!hasData) {
     return (
       <>
@@ -280,7 +285,20 @@ export function Overview({
           {serverView && serverReserveView && (
             <ConfirmedBalances view={serverReserveView} rubles={rubles} />
           )}
-          <div className="surface hero-money">
+          {overdue.length > 0 && (
+            <div className="surface p1-urgent" role="status">
+              <span className="neg">
+                К оплате с истёкшим сроком:{' '}
+                {rubles(
+                  overdue.reduce((sum, event) => sum + event.plannedCents - event.paidCents, 0),
+                )}
+              </span>
+              <button type="button" className="button-text" data-action="open-server-payments">
+                Оплаты <Icon name="chevron" />
+              </button>
+            </div>
+          )}
+          <div className={serverView ? 'surface p1-plan-summary' : 'surface hero-money'}>
             <div className="hero-label">Плановый остаток после обязательств</div>
             <div className="hero-amount">{rubles(totals.netPlanCents)}</div>
             <div className="hero-foot">
