@@ -339,10 +339,6 @@ test('family UI: two actors on two contexts each, scoped totals, forecast and la
     }});
     expect(response.status(),action+' '+await response.text()).toBe(201);
   }
-  async function section(target,label){
-    await view(target,'settings');
-    await target.locator('#main').getByRole('button',{name:label,exact:true}).click();
-  }
   const metrics=target=>target.locator('.fh-an-metric strong');
   try{
     const owner=await signed(context), viewer=await signed(viewerContext);
@@ -402,7 +398,7 @@ test('family UI: two actors on two contexts each, scoped totals, forecast and la
     await select(page,first);
     await expect.poll(()=>page.evaluate(()=>window.__familySnapshotHeld===true)).toBe(true);
     await select(page,second);
-    await section(page,'Аналитика');
+    await view(page,'analytics');
     await expect(metrics(page)).toHaveText(['77,00 ₽','0,00 ₽','77,00 ₽']);
     await page.evaluate(()=>window.__releaseFamilySnapshot?.());
     await expect(metrics(page)).toHaveText(['77,00 ₽','0,00 ₽','77,00 ₽']);
@@ -410,21 +406,21 @@ test('family UI: two actors on two contexts each, scoped totals, forecast and la
     await expect(metrics(page)).toHaveText(['2 500,00 ₽','1 500,00 ₽','1 000,00 ₽']);
     for(const p of pages.slice(1)){
       await select(p,first);
-      await section(p,'Аналитика');
+      await view(p,'analytics');
       await expect(metrics(p)).toHaveText(['2 500,00 ₽','1 500,00 ₽','1 000,00 ₽']);
     }
     const reader=pages[1];
-    await section(reader,'Бюджеты');
+    await view(reader,'budgets');
     const budget=reader.locator('.fh-budgets');
     await expect(budget).toContainText('Категория семьи '+tag);
     await expect(budget).toContainText('3 000,00 ₽');
     await expect(budget).toContainText('1 500,00 ₽');
     await expect(budget.getByRole('button',{name:'Лимит',exact:true})).toBeDisabled();
-    await section(reader,'Цели');
+    await view(reader,'goals');
     const goals=reader.locator('.goal-workspace');
     await expect(goals).toContainText('Семейная цель '+tag);
     await expect(goals.getByRole('button',{name:'Создать цель',exact:true})).toBeDisabled();
-    await section(reader,'Денежный поток');
+    await view(reader,'cashflow');
     const forecast=reader.locator('.fh-cashflow');
     const confirm=forecast.getByRole('form',{name:'Подтверждение начального остатка'});
     await expect(confirm).toBeVisible();
