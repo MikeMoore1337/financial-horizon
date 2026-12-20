@@ -835,6 +835,42 @@ def mount_finance_routes(
     if enable_account_v2_candidate:
         v2 = APIRouter(prefix="/api/finance/v2", include_in_schema=False)
 
+        if account_online_enabled or sync_test_allow_all:
+            def daily_response(request, change=None):
+                from fastapi.encoders import jsonable_encoder
+                from .daily import daily_data
+                rate(request, "finance-write" if change else "finance-read")
+                verified = scope(request)
+                if (request.headers.getlist("x-fh-expected-actor") != [verified.user_id] or
+                        request.headers.getlist("x-fh-expected-profile") != [str(verified.profile_id)]):
+                    raise HTTPException(403)
+                try:
+                    result = daily_data(engine, verified, change)
+                except SQLAlchemyError:
+                    raise HTTPException(503) from None
+                return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "private, no-store"})
+
+            @v2.get("/daily")
+            def read_daily(request: Request):
+                return daily_response(request)
+
+            @v2.post("/daily")
+            async def save_template(request: Request):
+                from .daily import Template
+                _guard_origin(request, public_origin)
+                if request.headers.get("content-type", "").split(";")[0] != "application/json":
+                    raise HTTPException(415)
+                data = bytearray()
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > 8192:
+                        raise HTTPException(413)
+                    data.extend(chunk)
+                try:
+                    change = Template.model_validate_json(bytes(data))
+                except ValueError:
+                    raise HTTPException(422) from None
+                return await run_in_threadpool(daily_response, request, change)
+
         @v2.post("/commands/cancel")
         async def cancel_v2_command(request: Request):
             return await cancel_command(request, v2=True)
