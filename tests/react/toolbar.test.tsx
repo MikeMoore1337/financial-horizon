@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { Toolbar } from '../../src/react/Toolbar';
@@ -73,4 +73,34 @@ describe('React toolbar presentation and delegated actions', () => {
       document.removeEventListener('click', listener);
     }
   });
+});
+
+it('account add is disabled without permission or network and recovers online', () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  const onAddIntent = vi.fn();
+  try {
+    const props = {
+      title: 'Overview',
+      theme: 'light' as const,
+      signedIn: true,
+      busy: false,
+      serverAccounts: true,
+      onAddIntent,
+    };
+    const { rerender } = render(<Toolbar {...props} addEnabled={false} />);
+    const button = document.getElementById('top-add') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    rerender(<Toolbar {...props} addEnabled />);
+    expect(button.disabled).toBe(false);
+    online.mockReturnValue(false);
+    fireEvent(window, new Event('offline'));
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(onAddIntent).not.toHaveBeenCalled();
+    online.mockReturnValue(true);
+    fireEvent(window, new Event('online'));
+    expect(button.disabled).toBe(false);
+  } finally {
+    online.mockRestore();
+  }
 });

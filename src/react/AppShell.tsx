@@ -1,7 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { Navigation, type FinanceView, type NavigationVariant } from './Navigation';
+import {
+  Navigation,
+  type FinanceView,
+  type NavigationVariant,
+  type AccountNavigationOptions,
+} from './Navigation';
 import { Toolbar, type ToolbarProps } from './Toolbar';
 
 /** React owns only the contents of the existing three shell containers. */
@@ -12,6 +17,7 @@ export function AppShell({
   goalsEnabled = false,
   cashflowEnabled = false,
   analyticsEnabled = false,
+  accountNavigation,
 }: {
   view: FinanceView;
   variant: NavigationVariant;
@@ -19,6 +25,7 @@ export function AppShell({
   goalsEnabled?: boolean;
   cashflowEnabled?: boolean;
   analyticsEnabled?: boolean;
+  accountNavigation?: AccountNavigationOptions;
 }) {
   return (
     <Navigation
@@ -28,6 +35,7 @@ export function AppShell({
       goalsEnabled={goalsEnabled}
       cashflowEnabled={cashflowEnabled}
       analyticsEnabled={analyticsEnabled}
+      accountNavigation={accountNavigation}
     />
   );
 }
@@ -62,6 +70,7 @@ export function createAppShellRoots(
               goalsEnabled={options.goalsEnabled}
               cashflowEnabled={options.cashflowEnabled}
               analyticsEnabled={options.analyticsEnabled}
+              accountNavigation={options.accountNavigation}
             />
           </StrictMode>,
         );
@@ -74,6 +83,7 @@ export function createAppShellRoots(
               goalsEnabled={options.goalsEnabled}
               cashflowEnabled={options.cashflowEnabled}
               analyticsEnabled={options.analyticsEnabled}
+              accountNavigation={options.accountNavigation}
             />
           </StrictMode>,
         );

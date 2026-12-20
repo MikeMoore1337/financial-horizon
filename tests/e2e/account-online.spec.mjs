@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
@@ -36,6 +37,22 @@ async function ledger(context){
  expect(response.status()).toBe(200);
  return await response.json();
 }
+test('#249 guest entry is not visible in account-only mode',async({page})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ await page.goto('/account.html');
+ const links=page.locator('[data-legacy-guest]');
+ await expect(links).toHaveCount(2);
+ for(const width of [320,393,768,1440]){
+  await page.setViewportSize({width,height:852});
+  for(const link of await links.all())await expect(link).toBeHidden();
+  await expect(page.locator('#auth-form')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ }
+ await page.goto('/?guest=1');
+ await expect(page).toHaveURL(/account\.html/);
+ await expect(page.locator('#auth-form')).toBeVisible();
+});
+
 test('#240 account-only login, direct writes and reload across two devices',async({page,context,browser})=>{
  test.skip(!enabled,'requires account-only real PostgreSQL fixture');
  test.setTimeout(150000);
@@ -64,7 +81,7 @@ test('#240 account-only login, direct writes and reload across two devices',asyn
  await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
  await expect(page.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30000});
  await view(page,'settings');
- await expect(page.locator('[data-settings-card="account-budget"]').getByRole('heading',{name:'Бюджет аккаунта'})).toBeVisible();
+ await expect(page.locator('[data-settings-card="account-budget"]').getByRole('heading',{name:'Справочники и напоминания'})).toBeVisible();
  for(const action of ['connect-account-sync','backup','restore','verify-backup','persist','cloud-import'])
   await expect(page.locator('[data-action="'+action+'"]')).toHaveCount(0);
  await expect(page.getByRole('heading',{name:'Прежние данные устройства'})).toHaveCount(0);
@@ -105,6 +122,7 @@ test('#240 account-only login, direct writes and reload across two devices',asyn
   await expect(second.getByText('Операция подтверждена сервером.',{exact:true})).toBeVisible({timeout:30000});
   await assertNoFinancialDatabase(second);
   await page.reload();
+  await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
   await view(page,'obligations');
   await expect((await records(page)).getByText(secondTitle,{exact:true})).toBeVisible();
   const final=await ledger(context);
@@ -454,4 +472,117 @@ test('#51 fresh email registration provisions only its own server budget and sup
   await assertNoFinancialDatabase(fresh);
   watch.assertClean();
  }finally{await other.close();}
+});
+
+test('#248 P1 account add is read-only until submit and remains accessible in both themes',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(120000);
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+ await page.goto('/');
+ await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
+ await expect(page.locator('#top-add')).toBeEnabled({timeout:30000});
+ const originalViewport=page.viewportSize();
+ await view(page,'accounts-connected');
+ for(const [suffix,amount] of [['A','100'],['B','0']]){
+  const name='Synthetic P1 transfer '+suffix+' '+randomUUID();
+  await page.getByRole('button',{name:/Новый счёт/}).click();
+  const editor=page.getByRole('dialog');
+  await editor.getByLabel('Название').fill(name);
+  await editor.getByLabel(/Начальный остаток/).fill(amount);
+  await editor.getByRole('button',{name:'Сохранить'}).click();
+  await expect(page.getByRole('heading',{name,exact:true})).toBeVisible({timeout:30000});
+ }
+ await view(page,'overview');
+ const before=await ledger(context);
+ for(const theme of ['light','dark']){
+  if(await page.locator('body').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
+  await expect(page.locator('body')).toHaveAttribute('data-theme',theme);
+  for(const width of [320,393,768,1440]){
+   await page.setViewportSize({width,height:852});
+   await page.locator('#top-add').click();
+   const dialog=page.locator('.p1-add-dialog');
+   await expect(dialog).toBeVisible();
+   await expect(dialog.locator('.p1-add-row')).toHaveCount(6);
+   const overflow=await page.evaluate(()=>({scrollWidth:document.documentElement.scrollWidth,innerWidth,elements:[...document.querySelectorAll('body *')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.right>innerWidth+1;}).slice(0,10).map(el=>el.tagName+'.'+String(el.className).slice(0,80)+' [text='+String(el.textContent).trim().slice(0,40)+']')}));
+   expect(overflow.scrollWidth,JSON.stringify({theme,width,...overflow})).toBeLessThanOrEqual(overflow.innerWidth+1);
+   if(width===393||width===1440){
+    const report=await new AxeBuilder({page}).include('.p1-add-dialog').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+    expect(report.violations).toEqual([]);
+   }
+   await dialog.getByRole('button',{name:'Закрыть',exact:true}).click();
+   await expect(dialog).toBeHidden();
+  }
+ }
+ if(originalViewport)await page.setViewportSize(originalViewport);
+ const choose=async(index)=>{
+  await page.locator('#top-add').click();
+  await page.locator('.p1-add-dialog .p1-add-row').nth(index).click();
+ };
+ for(const [index,direction] of [[0,'expense'],[1,'income']]){
+  await choose(index);
+  const cash=page.locator('details[open]').filter({has:page.getByText('Записать доход или расход',{exact:true})});
+  await expect(cash.getByLabel('Направление')).toHaveValue(direction);
+  await view(page,'overview');
+ }
+ await choose(2);
+ const transfer=page.getByRole('dialog');
+ await expect(transfer.getByRole('button',{name:'Подтвердить перевод'})).toBeVisible();
+ await transfer.getByRole('button',{name:'Отмена'}).click();
+ await view(page,'overview');
+ for(const [index,direction,recurrence] of [[3,'expense','none'],[4,'income','month']]){
+  await choose(index);
+  const form=(await records(page)).getByRole('form',{name:'Редактор планировщика'});
+  await expect(form.locator('[name=direction]')).toHaveValue(direction);
+  await expect(form.locator('[name=recurrence]')).toHaveValue(recurrence);
+  await form.getByRole('button',{name:'Отмена'}).click();
+  await view(page,'overview');
+ }
+ await choose(5);
+ const loan=(await records(page)).getByRole('form',{name:'Редактор планировщика'});
+ await expect(loan.locator('[name=opening]')).toBeVisible();
+ await loan.getByRole('button',{name:'Отмена'}).click();
+ const after=await ledger(context);
+ expect(after.revision).toBe(before.revision);
+ expect(after.entities).toEqual(before.entities);
+ await assertNoFinancialDatabase(page);
+});
+
+test('#251 compact forecast uses the confirmed checkpoint in the current revision',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(120000);
+ expect((await context.request.post('/__e2e__/personal-session?new_account=true')).status()).toBe(200);
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+ await page.goto('/');
+ await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
+ await expect(page.locator('#top-add')).toBeEnabled({timeout:30000});
+ await view(page,'accounts-connected');
+ await page.getByRole('button',{name:/Новый счёт/}).click();
+ const accountDialog=page.getByRole('dialog');
+ const name='Synthetic P1 account '+randomUUID();
+ await accountDialog.getByLabel('Название').fill(name);
+ await accountDialog.getByLabel(/Начальный остаток/).fill('20000');
+ await accountDialog.getByRole('button',{name:'Сохранить'}).click();
+ await expect(page.getByRole('heading',{name,exact:true})).toBeVisible({timeout:30000});
+ const before=await ledger(context);
+ await view(page,'cashflow');
+ const form=page.getByRole('form',{name:'Подтверждение начального остатка'});
+ const date=await page.evaluate(()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');});
+ await form.getByLabel('Дата начального остатка').fill(date);
+ await form.getByLabel(name+' · ₽').fill('20000');
+ await form.getByLabel(/Я подтверждаю/).check();
+ await form.getByRole('button',{name:'Сверить и рассчитать'}).click();
+ await expect(form).toBeHidden();
+ await view(page,'overview');
+ const forecast=page.getByRole('region',{name:'Прогноз',exact:true});
+ await expect(forecast).toContainText('Ожидаемо доступно на');
+ await expect(forecast).toContainText(/20\s*000/);
+ await expect(forecast).not.toContainText('Прогноз пока недоступен');
+ const after=await ledger(context);
+ expect(after.revision).toBe(before.revision);
+ expect(after.entities).toEqual(before.entities);
+ await page.reload();
+ await expect(page.getByRole('region',{name:'Прогноз',exact:true})).toContainText('Прогноз пока недоступен');
+ await assertNoFinancialDatabase(page);
 });

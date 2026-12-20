@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Icon } from './Calendar';
+import type { AddIntent } from './Toolbar';
 import type { LedgerState } from '../domain/accounts/ledger.ts';
 import {
   deriveAccountsView,
@@ -65,6 +66,7 @@ export interface AccountsProps {
   onTransfer?: (input: AccountTransfer) => Promise<void>;
   onArchive?: (input: AccountArchive) => Promise<void>;
   onUnarchive?: (input: AccountArchive) => Promise<void>;
+  addIntent?: AddIntent | null;
 }
 
 type WritePanel =
@@ -103,6 +105,7 @@ export function Accounts({
   onTransfer,
   onArchive,
   onUnarchive,
+  addIntent,
 }: AccountsProps) {
   const [panel, setPanel] = useState<Panel | null>(null);
   const [name, setName] = useState('');
@@ -210,6 +213,19 @@ export function Accounts({
     setFeedback(null);
     openWritePanel({ kind: 'transfer', fromId: fromAccountId });
   }
+  const consumedTransfer = useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      addIntent?.kind !== 'transfer' ||
+      consumedTransfer.current === addIntent.token ||
+      !canWrite ||
+      panel
+    )
+      return;
+    consumedTransfer.current = addIntent.token;
+    if (canTransfer) startTransfer();
+  }, [addIntent, canWrite, canTransfer, panel]);
+
   function closePanel() {
     if (!busy) {
       setPanel(null);
@@ -449,6 +465,12 @@ export function Accounts({
             Обновить
           </button>
         </div>
+      )}
+      {addIntent?.kind === 'transfer' && model && status === 'ready' && active.length < 2 && (
+        <p className="surface small-hint" role="status">
+          Для внутреннего перевода нужны два действующих счёта. Создайте недостающий счёт и
+          повторите выбор перевода.
+        </p>
       )}
       {model && status !== 'locked' ? (
         <>

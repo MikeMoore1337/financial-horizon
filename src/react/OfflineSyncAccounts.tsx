@@ -188,6 +188,8 @@ export function operationLabel(command: Command, state: Pick<SyncState, 'cloud'>
   }
 }
 
+import type { AddIntent } from './Toolbar';
+
 export function OfflineSyncAccounts({
   actor,
   onBack,
@@ -206,6 +208,7 @@ export function OfflineSyncAccounts({
   accountOnly = false,
   onPendingChange,
   archivedPreferences,
+  addIntent,
 }: {
   actor: string;
   onBack: () => void;
@@ -224,6 +227,7 @@ export function OfflineSyncAccounts({
   accountOnly?: boolean;
   onPendingChange?: (pending: boolean) => void;
   archivedPreferences?: ArchivedPlannerPreferences;
+  addIntent?: AddIntent | null;
 }) {
   const controller = useRef<FinanceSyncController | null>(null);
   const onlineController = useRef<AccountOnlineController | null>(null);
@@ -268,6 +272,36 @@ export function OfflineSyncAccounts({
   const [cashAmount, setCashAmount] = useState('');
   const [cashDate, setCashDate] = useState('');
   const [cashNote, setCashNote] = useState('');
+  const cashDetails = useRef<HTMLDetailsElement>(null);
+  const consumedCashIntent = useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      !accountOnly ||
+      !addIntent ||
+      !['expense', 'income'].includes(addIntent.kind) ||
+      consumedCashIntent.current === addIntent.token ||
+      !view ||
+      !state ||
+      !cashDetails.current ||
+      plannerMode ||
+      busy ||
+      !online ||
+      needsVerification ||
+      state.readOnly ||
+      !state.onlineVerified ||
+      state.onlinePending ||
+      state.status === 'CONFLICT'
+    )
+      return;
+    consumedCashIntent.current = addIntent.token;
+    setCashKind(addIntent.kind === 'income' ? 'income' : 'expense');
+    setCashAccount('');
+    setCashAmount('');
+    setCashDate(localCalendarDate(new Date()));
+    setCashNote('');
+    cashDetails.current.open = true;
+    cashDetails.current.querySelector<HTMLSelectElement>('select')?.focus();
+  }, [accountOnly, addIntent, view, state, plannerMode, busy, online, needsVerification]);
   const [reverseId, setReverseId] = useState('');
   const [reverseReason, setReverseReason] = useState('');
   const [paymentObligation, setPaymentObligation] = useState('');
@@ -2191,8 +2225,18 @@ export function OfflineSyncAccounts({
       )}
       {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <>
-          <details hidden={Boolean(plannerMode)}>
+          <details ref={cashDetails} hidden={Boolean(plannerMode)}>
             <summary>Записать доход или расход</summary>
+            {accountOnly &&
+              !state.cloud.entities.some(
+                (entity) =>
+                  entity.kind === 'account' &&
+                  (entity.data as { archived_at?: unknown })?.archived_at === null,
+              ) && (
+                <p className="small-hint">
+                  Для фактической операции сначала добавьте действующий счёт.
+                </p>
+              )}
             <form onSubmit={(event) => void recordCashMovement(event)}>
               <label className="field">
                 <span>Счёт операции</span>
@@ -2941,6 +2985,7 @@ export function OfflineSyncAccounts({
                   ? archivedPreferences.paymentSources
                   : undefined
               }
+              addIntent={accountOnly ? addIntent : undefined}
               onlyKind={
                 plannerMode === 'loans'
                   ? 'loan'
@@ -3420,6 +3465,7 @@ export function OfflineSyncAccounts({
           onArchive={(x) => archive(x, false)}
           onUnarchive={(x) => archive(x, true)}
           onTransfer={transfer}
+          addIntent={accountOnly ? addIntent : undefined}
         />
       )}
       {(plannerMode || budgetMode || goalMode || cashflowMode || analyticsMode) && (

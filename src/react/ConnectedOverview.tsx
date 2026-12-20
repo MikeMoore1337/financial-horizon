@@ -5,50 +5,78 @@ import { projectPayPeriods } from '../domain/planner/pay-periods.mjs';
 import { projectOverviewCategories, projectOverviewLoan } from './OverviewModels';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
+import { clearForecastPreview, readForecastPreview } from './cashflow/forecast-preview';
 
 function ServerOverview(props: OverviewProps & { actor: string }) {
   const gateway = useMemo(() => new ReservesFinanceGateway(), [props.actor]);
   const [view, setView] = useState<ReservesServerView | null>(null);
   const [error, setError] = useState(false);
+  const [offline, setOffline] = useState(navigator.onLine === false);
   useEffect(() => {
     const controller = new AbortController();
     let ready = false;
     let loading = false;
+    let generation = 0;
+    let retryAfterLoad = false;
     const load = async () => {
-      if (loading || controller.signal.aborted) return;
+      if (controller.signal.aborted || navigator.onLine === false) return;
+      if (loading) return;
       loading = true;
+      const attempt = generation;
+      setView(null);
+      setError(false);
       try {
         const next = ready
           ? await gateway.refresh(props.actor, props.currentDate, controller.signal)
           : await gateway.open(props.actor, props.currentDate, controller.signal);
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && Boolean(navigator.onLine) && attempt === generation) {
           ready = true;
           setView(next);
           setError(false);
         }
       } catch {
-        if (!controller.signal.aborted) setError(true);
+        if (!controller.signal.aborted && attempt === generation) setError(true);
       } finally {
         loading = false;
+        if (retryAfterLoad) {
+          retryAfterLoad = false;
+          void load();
+        }
       }
     };
     const refresh = () => {
       if (document.visibilityState === 'visible' && navigator.onLine !== false) void load();
     };
+    const goOffline = () => {
+      clearForecastPreview();
+      generation++;
+      setOffline(true);
+      setView(null);
+    };
+    const goOnline = () => {
+      setOffline(false);
+      if (loading) retryAfterLoad = true;
+      else void load();
+    };
+    setOffline(navigator.onLine === false);
+    setView(null);
     void load();
     window.addEventListener('focus', refresh);
-    window.addEventListener('online', refresh);
+    window.addEventListener('offline', goOffline);
+    window.addEventListener('online', goOnline);
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     return () => {
       controller.abort();
       gateway.invalidate();
       window.removeEventListener('focus', refresh);
-      window.removeEventListener('online', refresh);
+      window.removeEventListener('offline', goOffline);
+      window.removeEventListener('online', goOnline);
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     };
   }, [gateway, props.actor, props.currentDate]);
+  if (offline) return <p role="alert">Нет подключения. Финансовые данные недоступны.</p>;
   if (error) return <p role="alert">Не удалось загрузить обзор аккаунта. Проверьте подключение.</p>;
   if (!view) return <p role="status">Загрузка обзора аккаунта…</p>;
   try {
@@ -82,10 +110,24 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           totals={totals}
           payPeriods={projectPayPeriods(events, planner.entries, planner.loans)}
           categories={projectOverviewCategories(events)}
-          upcoming={events.filter((item) => item.date >= props.currentDate).slice(0, 4)}
+          upcoming={events
+            .filter((item) => item.kind === 'expense' && item.plannedCents > item.paidCents)
+            .sort((a, b) => a.date.localeCompare(b.date))}
           loan={summary}
           serverView
           serverReserveView={view}
+          forecastPreview={
+            props.cashflowEnabled
+              ? readForecastPreview({
+                  actor: props.actor,
+                  profileId: view.profileId,
+                  revision: view.revision,
+                  asOfDate: props.currentDate,
+                  totalMinor: view.totalMinor,
+                  reservedMinor: view.reservedMinor,
+                })
+              : null
+          }
         />
       </>
     );

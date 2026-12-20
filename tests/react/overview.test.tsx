@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { Overview, type OverviewProps } from '../../src/react/Overview';
+import { ConfirmedBalances, Overview, type OverviewProps } from '../../src/react/Overview';
 import { createScreenRoot } from '../../src/react/ScreenRoot';
 
 const empty: OverviewProps = {
@@ -26,6 +26,62 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 describe('React Overview screen', () => {
+  it('presents authoritative account totals separately and does not invent a balance', () => {
+    const view = {
+      accounts: [
+        {
+          id: 'synthetic',
+          name: 'Основной',
+          kind: 'bank' as const,
+          entityRevision: 1,
+          archived: false,
+          balanceMinor: 9450000,
+          reservedMinor: 2450000,
+          availableMinor: 7000000,
+        },
+      ],
+      totalMinor: 9450000,
+      reservedMinor: 2450000,
+      availableMinor: 7000000,
+    };
+    const { rerender } = render(<ConfirmedBalances view={view} rubles={empty.rubles} />);
+    expect(screen.getByText('70000.00')).toBeTruthy();
+    expect(screen.getByText('94500.00')).toBeTruthy();
+    expect(screen.getByText('24500.00')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Счета и операции' }).getAttribute('data-view')).toBe(
+      'accounts-connected',
+    );
+    rerender(<ConfirmedBalances view={{ ...view, accounts: [] }} rubles={empty.rubles} />);
+    expect(screen.queryByText('70000.00')).toBeNull();
+    expect(screen.getByText(/Пока нет действующих счетов/)).toBeTruthy();
+  });
+  it('shows remaining server payments, not their original planned amounts', () => {
+    const row = {
+      kind: 'expense' as const,
+      source: 'entry',
+      category: 'Связь',
+      plannedCents: 50000,
+      paidCents: 20000,
+    };
+    render(
+      <Overview
+        {...empty}
+        hasData
+        serverView
+        upcoming={[
+          { ...row, id: 'overdue', title: 'Платёж 1', date: '2026-11-06' },
+          { ...row, id: 'today', title: 'Платёж 2', date: '2026-11-07' },
+          { ...row, id: 'soon', title: 'Платёж 3', date: '2026-11-08' },
+        ]}
+      />,
+    );
+    expect(screen.getByText('900.00')).toBeTruthy();
+    expect(screen.getAllByText('300.00')).toHaveLength(3);
+    expect(screen.getByText(/Просрочено/)).toBeTruthy();
+    expect(screen.getByText(/Сегодня/)).toBeTruthy();
+    expect(screen.getByText(/Скоро/)).toBeTruthy();
+  });
+
   it('keeps empty guest calls-to-action delegated once in StrictMode', () => {
     const actions: string[] = [];
     const listener = (event: MouseEvent) => {
@@ -120,4 +176,13 @@ describe('React Overview screen', () => {
     root.unmount();
     expect(host.childElementCount).toBe(0);
   });
+});
+
+it('offers the forecast only when enabled and never substitutes an unconfirmed value', () => {
+  const { rerender } = render(<Overview {...empty} hasData serverView cashflowEnabled />);
+  const region = screen.getByRole('region', { name: 'Прогноз' });
+  expect(region.textContent).toContain('Прогноз пока недоступен');
+  expect(region.querySelector('button')?.dataset.view).toBe('cashflow');
+  rerender(<Overview {...empty} hasData serverView />);
+  expect(screen.queryByRole('region', { name: 'Прогноз' })).toBeNull();
 });

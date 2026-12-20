@@ -11,6 +11,34 @@ afterEach(() => {
 });
 
 describe('React navigation shell and auth boundary', () => {
+  it('keeps stable account-only groups and exposes valid existing routes', () => {
+    const { rerender } = render(
+      <Navigation
+        variant="bottom"
+        view="bank-import"
+        accountNavigation={{ accountsEnabled: true, bankImportEnabled: true }}
+      />,
+    );
+    expect(document.querySelectorAll('[data-nav-group]')).toHaveLength(5);
+    const accounts = screen.getByRole('button', { name: 'Счета' });
+    expect(accounts.getAttribute('aria-current')).toBe('page');
+    fireEvent.click(accounts);
+    expect(
+      screen.getByRole('button', { name: 'Импорт банковской выписки' }).getAttribute('data-view'),
+    ).toBe('bank-import');
+    expect(screen.getByRole('button', { name: /Импорт из Excel/ })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    fireEvent.keyDown(screen.getByRole('group', { name: 'Счета' }), { key: 'Escape' });
+    expect(accounts.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(accounts);
+    rerender(<Navigation variant="sidebar" view="calendar" accountNavigation={{}} />);
+    expect(document.querySelectorAll('[data-nav-group]')).toHaveLength(6);
+    expect(screen.getByRole('button', { name: 'Платежи' }).getAttribute('aria-current')).toBe(
+      'page',
+    );
+  });
   it('renders five accessible navigation buttons with the original labels and current state', () => {
     render(
       <StrictMode>

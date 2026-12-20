@@ -2810,7 +2810,7 @@ test('#138 online payment center survives a lost response and synchronizes two d
     await expect(card(page)).toContainText('35');
     await view(page,'overview');
     await expect(page.locator('#storage-context-chip')).toHaveText('На сервере');
-    await expect(page.locator('.kpi-grid')).toContainText(/Оплачено:.*20/);
+    await expect(page.locator('.kpi-grid').filter({hasText:'Плановые доходы'})).toContainText(/Оплачено:.*20/);
     await view(page,'calendar');
     await expect(page.locator('#storage-context-chip')).toHaveText('На сервере');
     await page.locator('.cal-day[data-date="2026-11-12"]').click();

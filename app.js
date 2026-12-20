@@ -29,6 +29,8 @@ import {createVerifiedForegroundRefresh,FOREGROUND_ACCOUNT_REFRESH_MS,FOREGROUND
 import {ReservesFinanceGateway} from './src/react/reserves-finance-gateway.ts';
 import {inspectAccountOnlyLegacy,readAccountOnlySource,withStableAccountOnlySource,prepareAccountOnlyRetirement,retireAccountOnlyData,readAccountOnlyPendingPayment,acknowledgeAccountOnlyPendingPayment} from './src/cloud/account-only-transition.mjs';
 
+import {clearForecastPreview} from './src/react/cashflow/forecast-preview.ts';
+
 const $=sel=>document.querySelector(sel);
 const svg=name=>`<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ico-${name}"></use></svg>`;
 const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -190,6 +192,7 @@ async function connectAccountSync(){
 let familyUnavailable=false;
 const selectedFamily=()=>captureFinanceSpace()?.type==='family'?captureFinanceSpace():null;
 function revokeDisplayedLedger(){
+ clearForecastPreview();
  clearFinanceSpace();
  accountOnlyAbort.abort();legacyTransition=null;transitionPreferences=null;
  accountSyncLink=null;
@@ -221,6 +224,8 @@ function revokeDisplayedLedger(){
  }
 }
 function clearSpaceViews(){
+ clearForecastPreview();
+ ui.addIntent=null;
  accountOnlyAbort.abort();accountOnlyAbort=new AbortController();
  pendingExcelImport=null;pendingCloudImport=null;cloudImportController?.abort();cloudImportController=null;
  ui.reserveSuggestions=[];ui.focusReserveId=null;ui.selectedLoan=null;ui.expandedEntry=null;
@@ -285,7 +290,7 @@ function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false,a
     paymentReminders:state.settings?.paymentReminders,
     paymentSources:state.entries.filter(entry=>entry.paymentMethods?.length)
      .map(entry=>({id:entry.id,title:entry.title,date:entry.date,methods:structuredClone(entry.paymentMethods)}))}:undefined;
- backgroundSyncRoot.setBudgetMode(budgetMode===true,goalMode===true,cashflowMode===true,analyticsMode===true,plannerMode,usingAccountBudget(),archivedPreferences);
+ backgroundSyncRoot.setBudgetMode(budgetMode===true,goalMode===true,cashflowMode===true,analyticsMode===true,plannerMode,usingAccountBudget(),archivedPreferences,ui.addIntent);
  $('#main').style.display='none';backgroundSyncHost.style.display='';
  offlineSyncView=true;syncStorageContext();syncAccountControls();
  if(accountOnlyMode)window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
@@ -352,7 +357,14 @@ function syncStorageContext(){
   lastSyncContext=syncView;
  }
 }
-function navigation(view){
+let addIntentSequence=0;
+function canOpenGlobalAdd(){return accountOnlyMode&&!familyUnavailable&&canLinkAccount()&&selectedFamily()?.writable!==false&&!busy&&!excelImportSubmitting&&!legacyReviewBusy&&!backgroundSyncRoot?.hasPending?.()&&!captureFinanceSpace()?.hasPendingWrite();}
+function openGlobalAdd(kind){
+ if(!canOpenGlobalAdd()||navigator.onLine===false)return;
+ const target=['expense','income','transfer'].includes(kind)?'accounts-connected':kind==='loan'?'loans':['planned','recurring'].includes(kind)?'obligations':null;
+ if(target)navigation(target,{kind,token:++addIntentSequence});
+}
+function navigation(view,addIntent=null){
  if(accountOnlyMode&&view!==ui.view&&(excelImportSubmitting||legacyReviewBusy||backgroundSyncRoot?.hasPending?.())){toast('Сначала проверьте результат предыдущей операции','error');return;}
  if(view==='analytics'&&(!financeAnalyticsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='cashflow'&&(!financeCashflowEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
@@ -364,7 +376,7 @@ function navigation(view){
  if(view==='accounts-connected')accountScreenVersion++;
  if(view==='calendar'&&ui.view!=='calendar')ui.calendarSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
  if(view==='overview'&&ui.view!=='overview')ui.overviewSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
- ui.view=view;$('.sidebar')?.classList.remove('open');window.scrollTo({top:0,behavior:'instant'});render();if(view==='settings'){void renderStorageStatus();if(!guestMode)void refreshEmailSession();}}
+ ui.addIntent=addIntent;ui.view=view;$('.sidebar')?.classList.remove('open');window.scrollTo({top:0,behavior:'instant'});render();if(view==='settings'){void renderStorageStatus();if(!guestMode)void refreshEmailSession();}}
 function render(){
  if(!state)return;
  syncStorageContext();
@@ -431,13 +443,25 @@ function render(){
  }
  if(selectedFamily()&&ui.view==='settings'){
   if(screenRoot){screenRoot.unmount();screenRoot=null;}
-  const heading=document.createElement('h1');heading.textContent='Семейный бюджет';
-  const panel=document.createElement('section');panel.className='surface';
-  const text=document.createElement('p');text.textContent=selectedFamily().name+(selectedFamily().writable?'':' · Только чтение');panel.append(heading,text);
-  const links=[['accounts-connected','Счета',financeAccountsEnabled],['obligations','Платежи',financeSyncEnabled],['loans','Кредиты',financeSyncEnabled],['budgets','Бюджеты',financeBudgetsEnabled],['goals','Цели',financeGoalsEnabled],['cashflow','Денежный поток',financeCashflowEnabled],['analytics','Аналитика',financeAnalyticsEnabled],['bank-import','Банковские выписки',bankImportEnabled]];
-  for(const [view,label,enabled] of links)if(enabled){const button=document.createElement('button');button.className='button-secondary';button.dataset.view=view;button.textContent=label;panel.append(button);}
-  if(canImportExcelToAccount()){const xlsx=document.createElement('button');xlsx.className='button-secondary';xlsx.dataset.action='excel-import';xlsx.textContent='Импорт Excel';panel.append(xlsx);}
-  main.replaceChildren(panel);syncAccountControls();return;
+  const space=selectedFamily(),heading=document.createElement('h1'),header=document.createElement('header'),subtitle=document.createElement('p'),grid=document.createElement('div');
+  heading.textContent='Настройки';header.className='page-header';subtitle.className='subtitle';subtitle.textContent=space.name+(space.writable?'':' · Только чтение');
+  const intro=document.createElement('div');intro.append(heading,subtitle);header.append(intro);grid.className='settings-grid';
+  const addCard=(id,title,description)=>{
+   const card=document.createElement('section'),body=document.createElement('div'),h=document.createElement('h2'),p=document.createElement('p'),actions=document.createElement('div');
+   card.className='surface settings-card p1-family-settings-card';card.dataset.settingsCard=id;body.className='settings-card-body';h.textContent=title;p.textContent=description;actions.className='setting-actions';
+   body.append(h,p,actions);card.append(body);grid.append(card);return actions;
+  };
+  const action=(parent,label,attributes)=>{const button=document.createElement('button');button.type='button';button.className='button-secondary';button.textContent=label;Object.assign(button.dataset,attributes);parent.append(button);};
+  const account=addCard('account','Аккаунт','Управление email, паролем и способами входа.');
+  const accountLink=document.createElement('a');accountLink.className='button-secondary';accountLink.href='./account.html';accountLink.textContent='Управление аккаунтом';account.append(accountLink);
+  action(account,'Выйти из аккаунта',{action:'account-logout'});
+  const preferences=addCard('preferences','Предпочтения','Отображение приложения на этом устройстве.');
+  action(preferences,'Светлая тема',{action:'theme',theme:'light'});action(preferences,'Тёмная тема',{action:'theme',theme:'dark'});
+  const data=addCard('family-data','Данные семейного бюджета',space.writable?'Импорт и данные относятся к выбранному пространству.':'Только чтение. Импорт и изменение данных недоступны.');
+  if(space.writable&&bankImportEnabled)action(data,'Банковские выписки',{view:'bank-import'});
+  if(canImportExcelToAccount())action(data,'Импорт Excel',{action:'excel-import'});
+  addCard('family','Семья','Участники, приглашения и переключение пространств доступны на верхней панели.');
+  main.replaceChildren(header,grid);syncAccountControls();return;
  }
  if(ui.view==='calendar'||ui.view==='overview'||ui.view==='obligations'||ui.view==='loans'||ui.view==='settings'||ui.view==='accounts-connected'||ui.view==='bank-import'){
   if(!screenRoot){main.replaceChildren();screenRoot=createScreenRoot(main,getAuthAccess);}
@@ -477,7 +501,7 @@ function render(){
    const loan=state.loans.find(isActive)||null;
    const snapshot=loan?loanLedger(loan,state.loanPayments):null;
    const loanSummary=projectOverviewLoan(loan,snapshot);
-   screenRoot.render({view:'overview',props:{spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
+   screenRoot.render({view:'overview',props:{spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,cashflowEnabled:financeCashflowEnabled&&financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
   }else if(ui.view==='obligations'){
    const rows=projectObligationRows(state.entries,state.settlements,ui.month,ui.filter,dayInMonth);
    const totals=monthTotals(monthEvents()),currentDate=today();
@@ -567,7 +591,7 @@ function syncAccountControls(){
  if(!state)return;
  const signedIn=Boolean(emailSession.userId);
  if(!navRoots)navRoots=createAppShellRoots($('.sidebar-nav'),$('.bottom-nav'),$('.toolbar'));
- navRoots.render(ui.view==='accounts-connected'||ui.view==='bank-import'?'settings':ui.view,{
+ navRoots.render(!accountOnlyMode&&(ui.view==='accounts-connected'||ui.view==='bank-import')?'settings':ui.view,{
   title:titles[ui.view],theme:document.body.dataset.theme==='dark'?'dark':'light',
   signedIn,busy:Boolean(emailSession.busy),
   spaceName:selectedFamily()?.name??(familyUnavailable?'Выберите бюджет':undefined),
@@ -578,6 +602,19 @@ function syncAccountControls(){
   goalsEnabled:financeGoalsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
   analyticsEnabled:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
   cashflowEnabled:financeCashflowEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
+  addEnabled:canOpenGlobalAdd(),
+  addContextKey:activeUserId+':'+(captureFinanceSpace()?.profileId??'personal'),
+  onAddIntent:accountOnlyMode?openGlobalAdd:undefined,
+  accountNavigation:accountOnlyMode?{
+   accountsEnabled:financeAccountsEnabled&&signedIn,
+   bankImportEnabled:bankImportEnabled&&signedIn&&selectedFamily()?.writable!==false,
+   excelImportEnabled:canImportExcelToAccount(),
+   reservesEnabled:financeReservesEnabled&&signedIn,
+   budgetsEnabled:financeBudgetsEnabled&&signedIn,
+   goalsEnabled:financeGoalsEnabled&&financeSyncEnabled&&signedIn,
+   analyticsEnabled:financeAnalyticsEnabled&&financeSyncEnabled&&signedIn,
+   cashflowEnabled:financeCashflowEnabled&&financeSyncEnabled&&signedIn,
+  }:undefined,
   hideGlobalAdd:ui.view==='budgets'||ui.view==='goals'||ui.view==='cashflow'||ui.view==='analytics',
  });
 }

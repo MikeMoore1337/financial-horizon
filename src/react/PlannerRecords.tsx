@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import type { AddIntent } from './Toolbar';
 import { formatRubMinor, parseRubMinor } from './accounts-view-model';
 import { parseSchedule } from '../../schedule.js';
 import { readPlannerPreferences } from '../domain/planner/preferences.mjs';
@@ -33,6 +34,7 @@ type Props = {
   archivedPaymentSources?: readonly ArchivedPaymentSource[];
   writable: boolean;
   accountOnly?: boolean;
+  addIntent?: AddIntent | null;
   onCommand: (command: Command) => Promise<void>;
 };
 
@@ -82,7 +84,12 @@ export function PlannerRecords(props: Props) {
   const changedRevision = editor?.revision !== revision;
   const stale = Boolean(editor && (changedProfile || changedRevision));
 
-  function open(kind: Kind, operation: Editor['operation'], entity?: Entity) {
+  function open(
+    kind: Kind,
+    operation: Editor['operation'],
+    entity?: Entity,
+    defaults?: Record<string, unknown>,
+  ) {
     if (!writable || busy) return;
     setError('');
     setEditor({
@@ -92,9 +99,35 @@ export function PlannerRecords(props: Props) {
       revision,
       id: entity?.id ?? crypto.randomUUID(),
       entityRevision: entity?.entity_revision ?? 0,
-      data: entity ? record(entity.data) : {},
+      data: entity ? record(entity.data) : (defaults ?? {}),
     });
   }
+
+  const consumedAdd = useRef<number | null>(null);
+  useEffect(() => {
+    const intent = props.addIntent;
+    if (
+      !props.accountOnly ||
+      !intent ||
+      consumedAdd.current === intent.token ||
+      !writable ||
+      busy ||
+      editor
+    )
+      return;
+    if (intent.kind !== 'loan' && intent.kind !== 'planned' && intent.kind !== 'recurring') return;
+    const kind = intent.kind === 'loan' ? 'loan' : 'obligation';
+    if (onlyKind && onlyKind !== kind) return;
+    consumedAdd.current = intent.token;
+    open(
+      kind,
+      'create',
+      undefined,
+      intent.kind === 'recurring'
+        ? { direction: 'income', recurrence_unit: 'month' }
+        : { direction: 'expense', recurrence_unit: 'none' },
+    );
+  }, [props.accountOnly, props.addIntent, writable, busy, editor, onlyKind]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
