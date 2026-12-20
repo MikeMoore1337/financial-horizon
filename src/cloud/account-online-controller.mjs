@@ -2,6 +2,7 @@
  * durable client-side commands. All durable financial facts belong to the
  * authenticated PostgreSQL profile. An uncertain request is pinned in RAM
  * until its exact UUID is confirmed, rejected, or explicitly fenced. */
+import {captureFinanceSpace, scopeFinanceTransport, requireActiveFinanceSpace} from './family-space.mjs';
 import {verifyFinanceSnapshotPagesCandidate} from './verified-delta-candidate.mjs';
 import {prepareOnlineFinanceCommandCandidate, verifyOnlineFinanceReceiptCandidate}
   from './encrypted-command-outbox-candidate.mjs';
@@ -49,7 +50,7 @@ async function boundedBody(response, limit) {
 }
 
 export class AccountOnlineController {
-  #actor; #scope; #origin; #fetch; #onClose; #identity = null; #capabilities = null;
+  #space; #actor; #scope; #origin; #fetch; #onClose; #identity = null; #capabilities = null;
   #abort = new AbortController(); #closed = false; #busy = false; #channel = null;
   #cloud = null; #pending = null; #onlineVerified = false; #connectivity = 0;
   #usedMutations = new Set();
@@ -69,7 +70,9 @@ export class AccountOnlineController {
     this.#actor = verifiedActorUserId;
     this.#scope = 'account:' + verifiedActorUserId;
     this.#origin = origin;
-    this.#fetch = fetchImpl.bind(globalThis);
+    this.#space = captureFinanceSpace();
+    if (this.#space && this.#space.actor !== this.#actor) hold('Аккаунт изменился');
+    this.#fetch = scopeFinanceTransport(fetchImpl.bind(globalThis), this.#space);
     this.#onClose = onClose;
     if (typeof globalThis.BroadcastChannel === 'function') {
       try {
@@ -84,6 +87,7 @@ export class AccountOnlineController {
   }
 
   #active() {
+    requireActiveFinanceSpace(this.#space);
     if (this.#closed || this.#abort.signal.aborted) hold('Войдите в аккаунт заново','ACCOUNT_AUTH');
   }
   #network() {
@@ -191,17 +195,19 @@ export class AccountOnlineController {
     return this.#exclusive(async connectivity => {
       if (this.#identity) hold('Аккаунт уже открыт');
       await this.#assertActor();
-      const {body} = await this.#request('/api/auth/email/finance/session', {
+      const body = this.#space?.session ?? (await this.#request('/api/auth/email/finance/session', {
         method:'POST', headers:{'Content-Type':'application/json','X-FH-Expected-Actor':this.#actor},body:'{}',
-      });
+      })).body;
       if (body?.ok !== true || !UUID.test(body.profile_id || '') ||
           body.sync_allowed_v1 !== true || body.payment_guard_v1 !== true ||
           body.sync_profile_fence_v1 !== true || body.sync_cancel_fence_v1 !== true ||
           body.planner_commands_v1 !== true) hold('Сервер не подтвердил доступ к бюджету аккаунта');
-      this.#identity = {scope:this.#scope, profileId:body.profile_id, generation:1,
+      this.#identity = {scope:this.#scope, profileId:this.#space?.profileId ?? body.profile_id, generation:1,
+        familyProfile:this.#space?.type === 'family',
         epoch:crypto.randomUUID().replaceAll('-',''),signal:this.#abort.signal};
       this.#capabilities = {canBudget:body.budget_commands_v1 === true,
-        canGoal:body.goal_commands_v1 === true, canPlanner:true, canCancel:true};
+        canGoal:body.goal_commands_v1 === true, canPlanner:true, canCancel:true,
+        readOnly:this.#space?.writable === false};
       try { return await this.#pull(connectivity); }
       catch (error) {
         this.#identity = null; this.#capabilities = null;
@@ -237,6 +243,7 @@ export class AccountOnlineController {
       ...(command.action === 'planner.obligation.payment_methods' ? {'X-FH-Payment-Metadata':'1'} : {})};
   }
   #checkAction(command) {
+    if (this.#capabilities?.readOnly) hold('Доступно только чтение');
     if ((command.action.startsWith('budget.') && !this.#capabilities?.canBudget) ||
         (command.action === 'goal.append' && !this.#capabilities?.canGoal))
       hold('Действие недоступно для аккаунта');

@@ -57,6 +57,7 @@ export type SyncState = {
   canBudget?: boolean;
   canGoal?: boolean;
   canPlanner?: boolean;
+  readOnly?: boolean;
   onlineVerified: boolean;
   confirmedServerAt?: string | null;
   onlinePending?: string | null;
@@ -850,6 +851,7 @@ export function OfflineSyncAccounts({
         !current ||
         !online ||
         !state?.onlineVerified ||
+        state.readOnly ||
         state.onlinePending ||
         submittingOnline.current
       )
@@ -1894,7 +1896,11 @@ export function OfflineSyncAccounts({
 
   const accountWriteBlocked =
     accountOnly &&
-    (!online || needsVerification || !state.onlineVerified || Boolean(state.onlinePending));
+    (state.readOnly ||
+      !online ||
+      needsVerification ||
+      !state.onlineVerified ||
+      Boolean(state.onlinePending));
   const canCompareServerLoan =
     online &&
     !offlineOnly &&
@@ -1963,9 +1969,11 @@ export function OfflineSyncAccounts({
           {accountOnly
             ? state.onlinePending
               ? 'Результат операции не подтверждён'
-              : accountWriteBlocked
-                ? 'Данные требуют обновления'
-                : 'Данные аккаунта'
+              : state.readOnly
+                ? 'Доступно только чтение'
+                : accountWriteBlocked
+                  ? 'Данные требуют обновления'
+                  : 'Данные аккаунта'
             : online && needsVerification
               ? 'Проверяем доступ'
               : state.status === 'CONFLICT'

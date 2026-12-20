@@ -123,7 +123,7 @@ function validateSnapshotBody(body, profileId) {
  * Every page belongs to exactly the same authenticated server profile/rev.
  */
 export function verifyFinanceSnapshotPagesCandidate(
-  pages, {scope, profileId, generation, epoch, signal},
+  pages, {scope, profileId, generation, epoch, signal, familyProfile = false},
 ) {
   validateIdentity({scope, profileId, generation, epoch, signal});
   if (!Array.isArray(pages) || pages.length < 1 || pages.length > 500) {
@@ -160,8 +160,9 @@ export function verifyFinanceSnapshotPagesCandidate(
     if (entities.size > 100_000) reject('Слишком большой снимок');
     const next = body.next_cursor;
     if (next !== undefined && next !== null) {
+      const prefix = familyProfile ? profileId + ':' : '';
       const actualCursor = lastEntity
-        ? revision + ':' + lastEntity.kind + ':' + lastEntity.id : null;
+        ? prefix + revision + ':' + lastEntity.kind + ':' + lastEntity.id : null;
       if (i === pages.length - 1 || typeof next !== 'string' ||
           next !== actualCursor || body.entities.length === 0) {
         reject('Снимок обрывается или курсор не соответствует записям');

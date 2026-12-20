@@ -3,6 +3,7 @@ import {readState,updateState,replaceState,withStableImportSnapshot,askPersisten
 import {encryptBackup,decryptBackup} from './backup.js';
 import {parseSchedule} from './schedule.js';
 import {readXlsxRows,parseBudgetRows,previewImportChanges,applyExcelRowReview,applyExcelPaymentReview} from './excel-import.js';
+import {captureFinanceSpace,selectFinanceSpace,clearFinanceSpace,FAMILY_ACCESS_REJECTED} from './src/cloud/family-space.mjs';
 import {prepareAccountExcelImportCandidate,executeAccountExcelImportCandidate} from './src/cloud/excel-account-import.mjs';
 import {previewXlsxReserves} from './src/domain/reserves/xlsx-preview.ts';
 import {createEmailSession} from './auth-session.js?rev=auth-scopes-v18';
@@ -45,7 +46,7 @@ const financeGoalsEnabled=document.querySelector('meta[name="fh-finance-goals"]'
 const financeCashflowEnabled=document.querySelector('meta[name="fh-finance-cashflow"]')?.content==='enabled';
 const financeAnalyticsEnabled=document.querySelector('meta[name="fh-finance-analytics"]')?.content==='enabled';
 const financeImportEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-import"]')?.content==='enabled';
-function canTransferLocalFinance(){if(accountOnlyMode)return canLinkAccount()&&Boolean(legacyTransition?.canTransfer)&&emailSession.financeOwnerImportEnabled===true;
+function canTransferLocalFinance(){if(selectedFamily()||familyUnavailable)return false;if(accountOnlyMode)return canLinkAccount()&&Boolean(legacyTransition?.canTransfer)&&emailSession.financeOwnerImportEnabled===true;
  return !accountSyncLink&&financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&
  emailSession.userId===activeUserId&&!emailSession.busy&&
  ((financeImportEnabled&&emailSession.financeLegacyImportEnabled===true)||emailSession.financeOwnerImportEnabled===true);}
@@ -61,7 +62,7 @@ let legacyTransition=null,legacyInspectionFailed=false,accountOnlyAbort=new Abor
 const usingAccountBudget=()=>accountOnlyMode||Boolean(accountSyncLink);
 let excelImportSubmitting=false;
 const guardExcelUnload=event=>{event.preventDefault();event.returnValue='';};
-function canImportExcelToAccount(){return accountOnlyMode&&canLinkAccount()&&emailSession.financeOwnerImportEnabled===true;}
+function canImportExcelToAccount(){return !familyUnavailable&&accountOnlyMode&&canLinkAccount()&&emailSession.financeOwnerImportEnabled===true&&selectedFamily()?.writable!==false;}
 const hasLegacyTransition=()=>Boolean(legacyTransition&&(legacyTransition.legacy||legacyTransition.pendingPayment||legacyTransition.encrypted||legacyTransition.staging));
 async function inspectLegacyTransition(){
  if(!accountOnlyMode||!activeUserId||!accountResetStatus)return;
@@ -186,7 +187,10 @@ async function connectAccountSync(){
   window.location.reload();
  }finally{controller.abort();gateway.invalidate();accountLinkBusy=false;}
 }
+let familyUnavailable=false;
+const selectedFamily=()=>captureFinanceSpace()?.type==='family'?captureFinanceSpace():null;
 function revokeDisplayedLedger(){
+ clearFinanceSpace();
  accountOnlyAbort.abort();legacyTransition=null;transitionPreferences=null;
  accountSyncLink=null;
  revokeStateScope(); // invalidate pending IDB reads/writes before clearing the UI
@@ -216,6 +220,32 @@ function revokeDisplayedLedger(){
   dialog.replaceChildren();
  }
 }
+function clearSpaceViews(){
+ accountOnlyAbort.abort();accountOnlyAbort=new AbortController();
+ pendingExcelImport=null;pendingCloudImport=null;cloudImportController?.abort();cloudImportController=null;
+ ui.reserveSuggestions=[];ui.focusReserveId=null;ui.selectedLoan=null;ui.expandedEntry=null;
+ for(const dialog of document.querySelectorAll('dialog:not(.fh-family-dialog)')){
+  if(dialog.open)dialog.close();
+  for(const form of dialog.querySelectorAll('form'))form.reset();
+ }
+ for(const id of ['excel-import-summary','excel-import-items','excel-import-warnings','cloud-import-comparison','cloud-import-summary','payment-methods-list','payment-preview','settlement-description'])document.getElementById(id)?.replaceChildren();
+ for(const id of ['excel-file','cloud-import-file','restore-file','verify-backup-file']){const field=document.getElementById(id);if(field)field.value='';}
+ restoreFile=null;verifyBackupFile=null;cloudImportFile=null;scheduleLoanId=null;lastDialogActivator=null;
+ if(screenRoot){screenRoot.unmount();screenRoot=null;}
+ if(backgroundSyncRoot){backgroundSyncRoot.unmount();backgroundSyncRoot=null;}
+ if(backgroundSyncHost){backgroundSyncHost.remove();backgroundSyncHost=null;}
+ $('#main').replaceChildren();$('#main').style.display='';offlineSyncView=false;
+}
+function changeFinancialSpace(space,forced=false,financeSession=null){
+ if(!state||!activeUserId||emailSession.userId!==activeUserId||!accountOnlyMode)return false;
+ if(!forced&&(busy||cloudImportBusy||legacyReviewBusy||excelImportSubmitting||backgroundSyncRoot?.hasPending?.()||captureFinanceSpace()?.hasPendingWrite())){toast('Сначала проверьте результат предыдущей операции','error');return false;}
+ selectFinanceSpace(activeUserId,space,financeSession);familyUnavailable=false;clearSpaceViews();
+ if(ui.view==='settings'||ui.view==='bank-import')ui.view='overview';
+ render();return true;
+}
+function suspendFamilySpace(){
+ clearFinanceSpace();familyUnavailable=true;clearSpaceViews();render();
+}
 function startOfflineSync(actor){
  // The hint merely chooses an encrypted vault; it is never a live auth session.
  // If cross-tab revocation cannot be observed, do not expose the local vault.
@@ -237,7 +267,7 @@ function startOfflineSync(actor){
  screenRoot=createOfflineSyncRoot(main,actor,()=>window.location.replace('./account.html'),true,undefined,financeBudgetsEnabled,financeGoalsEnabled,financeCashflowEnabled,financeAnalyticsEnabled);
 }
 function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false,analyticsMode=false,plannerMode=null){
- if(!financeSyncEnabled||guestMode||!activeUserId||emailSession.userId!==activeUserId)return;
+ if(familyUnavailable||!financeSyncEnabled||guestMode||!activeUserId||emailSession.userId!==activeUserId)return;
  if(!backgroundSyncRoot){
   const main=$('#main');
   backgroundSyncHost=document.createElement('main');
@@ -245,11 +275,12 @@ function openBackgroundSync(budgetMode=false,goalMode=false,cashflowMode=false,a
   main.insertAdjacentElement('afterend',backgroundSyncHost);
   const actor=activeUserId;
   backgroundSyncRoot=createOfflineSyncRoot(backgroundSyncHost,actor,()=>navigation('overview'),false,()=>{
+   if(selectedFamily()){suspendFamilySpace();return;}
    forgetOfflineActor(actor);revokeDisplayedLedger();window.location.replace('./account.html');
   },false,false,false,false,accountOnlyMode);
  }
  // Only the verified, unchanged archive of this profile can supply a draft.
- const archivedPreferences=accountOnlyMode?transitionPreferences:linkedAccountReady()&&state?.revision===accountSyncLink.sourceRevision
+ const archivedPreferences=selectedFamily()?undefined:accountOnlyMode?transitionPreferences:linkedAccountReady()&&state?.revision===accountSyncLink.sourceRevision
   ?{actor:activeUserId,profileId:accountSyncLink.profileId,categories:[...state.categories],
     paymentReminders:state.settings?.paymentReminders,
     paymentSources:state.entries.filter(entry=>entry.paymentMethods?.length)
@@ -338,6 +369,9 @@ function render(){
  if(!state)return;
  syncStorageContext();
  const main=$('#main');
+ if(familyUnavailable){
+  hideBackgroundSync();const message=document.createElement('p');message.setAttribute('role','alert');message.textContent='Выберите доступное финансовое пространство. Данные прежнего бюджета очищены.';main.replaceChildren(message);syncAccountControls();return;
+ }
  if(accountOnlyMode&&!canLinkAccount()){
   hideBackgroundSync();
   if(backgroundSyncRoot){backgroundSyncRoot.unmount();backgroundSyncRoot=null;}
@@ -395,6 +429,16 @@ function render(){
    }}});
   syncAccountControls();return;
  }
+ if(selectedFamily()&&ui.view==='settings'){
+  if(screenRoot){screenRoot.unmount();screenRoot=null;}
+  const heading=document.createElement('h1');heading.textContent='Семейный бюджет';
+  const panel=document.createElement('section');panel.className='surface';
+  const text=document.createElement('p');text.textContent=selectedFamily().name+(selectedFamily().writable?'':' · Только чтение');panel.append(heading,text);
+  const links=[['accounts-connected','Счета',financeAccountsEnabled],['obligations','Платежи',financeSyncEnabled],['loans','Кредиты',financeSyncEnabled],['budgets','Бюджеты',financeBudgetsEnabled],['goals','Цели',financeGoalsEnabled],['cashflow','Денежный поток',financeCashflowEnabled],['analytics','Аналитика',financeAnalyticsEnabled],['bank-import','Банковские выписки',bankImportEnabled]];
+  for(const [view,label,enabled] of links)if(enabled){const button=document.createElement('button');button.className='button-secondary';button.dataset.view=view;button.textContent=label;panel.append(button);}
+  if(canImportExcelToAccount()){const xlsx=document.createElement('button');xlsx.className='button-secondary';xlsx.dataset.action='excel-import';xlsx.textContent='Импорт Excel';panel.append(xlsx);}
+  main.replaceChildren(panel);syncAccountControls();return;
+ }
  if(ui.view==='calendar'||ui.view==='overview'||ui.view==='obligations'||ui.view==='loans'||ui.view==='settings'||ui.view==='accounts-connected'||ui.view==='bank-import'){
   if(!screenRoot){main.replaceChildren();screenRoot=createScreenRoot(main,getAuthAccess);}
   if(ui.view==='accounts-connected'){
@@ -425,7 +469,7 @@ function render(){
    }});
   }else if(ui.view==='calendar'){
    const events=monthEvents(),totals=monthTotals(events,state,ui.month);
-   screenRoot.render({view:'calendar',props:{events,month:ui.month,selectedDate:ui.selectedDate,currentDate:today(),monthTitle:monthLabel(ui.month),netPlanCents:totals.netPlanCents,netFactCents:totals.netFactCents,formatDate,rubles,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.calendarSource=source;syncStorageContext();syncAccountControls();}}});
+   screenRoot.render({view:'calendar',props:{spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,events,month:ui.month,selectedDate:ui.selectedDate,currentDate:today(),monthTitle:monthLabel(ui.month),netPlanCents:totals.netPlanCents,netFactCents:totals.netFactCents,formatDate,rubles,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.calendarSource=source;syncStorageContext();syncAccountControls();}}});
   }else if(ui.view==='overview'){
    const currentDate=today(),events=monthEvents(),totals=monthTotals(events);
    const upcoming=events.filter(event=>event.date>=currentDate).slice(0,4);
@@ -433,7 +477,7 @@ function render(){
    const loan=state.loans.find(isActive)||null;
    const snapshot=loan?loanLedger(loan,state.loanPayments):null;
    const loanSummary=projectOverviewLoan(loan,snapshot);
-   screenRoot.render({view:'overview',props:{currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
+   screenRoot.render({view:'overview',props:{spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
   }else if(ui.view==='obligations'){
    const rows=projectObligationRows(state.entries,state.settlements,ui.month,ui.filter,dayInMonth);
    const totals=monthTotals(monthEvents()),currentDate=today();
@@ -526,6 +570,8 @@ function syncAccountControls(){
  navRoots.render(ui.view==='accounts-connected'||ui.view==='bank-import'?'settings':ui.view,{
   title:titles[ui.view],theme:document.body.dataset.theme==='dark'?'dark':'light',
   signedIn,busy:Boolean(emailSession.busy),
+  spaceName:selectedFamily()?.name??(familyUnavailable?'Выберите бюджет':undefined),
+  familyActor:accountOnlyMode&&emailSession.financeFamilySpacesEnabled&&!guestMode&&signedIn?activeUserId:undefined,onSpaceSelect:changeFinancialSpace,onSpaceUnavailable:suspendFamilySpace,
   serverAccounts:lastStorageContext===true,
   localSnapshot:!accountOnlyMode&&lastSyncContext,
   budgetsEnabled:financeBudgetsEnabled&&(guestMode||Boolean(activeUserId)&&emailSession.userId===activeUserId),
@@ -640,6 +686,7 @@ async function refreshEmailSession(){
  // in-flight check avoids a stale response falsely signing out a valid session.
  if(sessionValidation)return sessionValidation;
  const pending=(async()=>{
+  const previousFamily=emailSession.financeFamilySpacesEnabled;
   const previousOwnerImport=emailSession.financeOwnerImportEnabled,previousLegacyImport=emailSession.financeLegacyImportEnabled,previousPlannerLink=emailSession.financePlannerLinkEnabled;
   const verified=await emailSession.refresh();
   if(!verified||emailSession.userId!==activeUserId){
@@ -652,6 +699,7 @@ async function refreshEmailSession(){
    return false;
   }
   if(!await refreshAccountResetBoundary(activeUserId)||!await refreshAccountLinkBoundary())return false;
+  if(previousFamily&&!emailSession.financeFamilySpacesEnabled&&selectedFamily()){suspendFamilySpace();return false;}
   if((previousOwnerImport!==emailSession.financeOwnerImportEnabled||previousLegacyImport!==emailSession.financeLegacyImportEnabled||previousPlannerLink!==emailSession.financePlannerLinkEnabled)&&state)render();
   syncAccountControls();
   return true;
@@ -1135,6 +1183,7 @@ async function previewExcelImport(file,review=null){
  if(!/\.xlsx$/i.test(file.name))throw Error('Выберите файл XLSX. Старый формат XLS не поддерживается.');
  if(file.size>4000000)throw Error('Размер XLSX не должен превышать 4 МБ');
  const onlineImport=accountOnlyMode,actor=activeUserId,signal=accountOnlyAbort.signal;
+ const label=$('#excel-import-dialog .eyebrow');if(label&&onlineImport)label.textContent=selectedFamily()?.name??'Бюджет аккаунта';
  if(busy||cloudImportBusy||legacyReviewBusy||backgroundSyncRoot?.hasPending?.()||
     (usingAccountBudget()&&!canImportExcelToAccount()))throw Error('Импорт Excel сейчас недоступен');
  if(onlineImport)busy=true;
@@ -1147,7 +1196,8 @@ async function previewExcelImport(file,review=null){
  let account=null,generation=null;
  if(onlineImport){
   if(!await refreshEmailSession()||signal.aborted||actor!==activeUserId||!canImportExcelToAccount())throw Error('Сессия финансового аккаунта изменилась');
-  const status=accountResetStatus;
+  const personalStatus=accountResetStatus;
+  const status=selectedFamily()?{...personalStatus,profileId:selectedFamily().profileId}:personalStatus;
   generation=status.generation;
   if(review&&(review.actor!==actor||review.profileId!==status.profileId||review.generation!==generation))throw Error('Аккаунт изменился после проверки строк');
   if(parsed.reviewRows.length||parsed.paymentReviewRows.length){
@@ -1158,7 +1208,7 @@ async function previewExcelImport(file,review=null){
   account=await prepareAccountExcelImportCandidate({parsed,fileBytes,verifiedActorUserId:actor,
    profileId:status.profileId,origin:window.location.origin,fetchImpl:window.fetch.bind(window),signal});
   if(signal.aborted||actor!==activeUserId||emailSession.userId!==actor||ui.view!=='settings'||
-     accountResetStatus?.profileId!==status.profileId||accountResetStatus?.generation!==generation)
+     (selectedFamily()?.profileId??accountResetStatus?.profileId)!==status.profileId||accountResetStatus?.generation!==generation)
    throw Error('Аккаунт или раздел изменился. Выберите файл ещё раз.');
  }
  if(review&&!$('#excel-import-dialog').open)throw Error('Предпросмотр Excel отменён');
@@ -1243,12 +1293,12 @@ async function confirmAccountExcelImport(data){
  window.addEventListener('beforeunload',guardExcelUnload);
  try{
   if(!await refreshEmailSession()||signal.aborted||actor!==activeUserId||!canImportExcelToAccount()||
-     accountResetStatus?.profileId!==prepared.profileId||accountResetStatus?.generation!==data.generation||
-     accountResetStatus?.revision!==prepared.revision)
+     (selectedFamily()?.profileId??accountResetStatus?.profileId)!==prepared.profileId||accountResetStatus?.generation!==data.generation||
+     (!selectedFamily()&&accountResetStatus?.revision!==prepared.revision))
    throw Error('Бюджет изменился после просмотра. Выберите файл ещё раз.');
   requested=true;
   const result=await executeAccountExcelImportCandidate({prepared,verifiedActorUserId:actor,
-   profileId:accountResetStatus.profileId,explicitConsent:true,fetchImpl:window.fetch.bind(window),signal});
+   profileId:selectedFamily()?.profileId??accountResetStatus.profileId,explicitConsent:true,fetchImpl:window.fetch.bind(window),signal});
   if(signal.aborted||actor!==activeUserId||emailSession.userId!==actor)throw Error('Сеанс аккаунта изменился');
   if(result.status!=='COMMITTED_AND_SOURCE_RESTORED')throw Error('Сервер не подтвердил импорт');
   pendingExcelImport=null;completed=true;dialog.close();
@@ -1871,6 +1921,9 @@ async function onFormSubmit(event){
  }catch(e){if(state)fail(e);}
 }
 function bindEvents(){
+ window.addEventListener(FAMILY_ACCESS_REJECTED,event=>{
+  const scope=selectedFamily();if(scope&&event.detail?.actor===scope.actor&&event.detail?.profileId===scope.profileId)suspendFamilySpace();
+ });
  // Safari does not always focus clicked buttons; retain the actual dialog trigger.
  document.addEventListener('click',event=>{
   const button=event.target instanceof Element?event.target.closest('button,[role="button"]'):null;

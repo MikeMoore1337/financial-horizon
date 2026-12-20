@@ -61,7 +61,9 @@ function ServerCalendar(props: CalendarProps & { actor: string }) {
       <>
         <p className="small-hint">
           {props.accountLinked
-            ? 'Обязательства и оплаты из бюджета аккаунта.'
+            ? props.spaceName
+              ? 'Обязательства и оплаты из семейного бюджета.'
+              : 'Обязательства и оплаты из бюджета аккаунта.'
             : 'Обязательства и оплаты из аккаунта. Локальные записи доступны отдельно.'}
         </p>
         {!props.accountLinked && view.planner.serverLoanCount > 0 && (

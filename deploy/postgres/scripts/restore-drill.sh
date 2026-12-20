@@ -55,8 +55,12 @@ case "$version" in
     expected_tables=23 ;;
   0010_account_reset)
     expected_tables=24 ;;
-  0011_planner_preferences|0012_planner_notes)
+  0011_planner_preferences|0012_planner_notes|0013_profile_type)
     expected_tables=25 ;;
+  0014_family_schema|0015_family_admin|0016_family_invites|0017_family_rls|0018_family_receipts|0019_family_directory)
+    expected_tables=28 ;;
+  0020_family_outbox|0021_family_import_actor|0022_family_expiry_audit|0023_family_inbox_metadata|0024_private_import_source)
+    expected_tables=29 ;;
   *)
     echo "Unsupported finance migration version in backup" >&2
     exit 1 ;;
@@ -88,6 +92,14 @@ test "$(docker exec "$name" psql -U postgres -d fh_restore -Atc \
    WHERE n.nspname='finance' AND c.relkind='r'
      AND c.relname<>'alembic_version'
      AND c.relrowsecurity AND c.relforcerowsecurity")" = "$expected_tables"
+if [ "$version" = "0024_private_import_source" ]; then
+  test "$(docker exec "$name" psql -U fh_finance_runtime -d fh_restore -Atc \
+    "SELECT has_column_privilege(current_user,'finance.import_batches','source_canonical_json','SELECT')")" = "f"
+  test "$(docker exec "$name" psql -U fh_finance_runtime -d fh_restore -Atc \
+    "SELECT has_column_privilege(current_user,'finance.import_batches','status','SELECT') AND has_function_privilege(current_user,'finance.read_import_source(uuid,bytea)','EXECUTE')")" = "t"
+  test "$(docker exec "$name" psql -U fh_finance_runtime -d fh_restore -Atc \
+    "SELECT finance.read_import_source(NULL,NULL) IS NULL")" = "t"
+fi
 # pg_amcheck requires amcheck in the target DB. Install in disposable restore DB,
 # never in source or production data.
 docker exec "$name" psql -v ON_ERROR_STOP=1 -U postgres -d fh_restore \

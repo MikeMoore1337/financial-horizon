@@ -65,7 +65,9 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       <>
         <p className="small-hint">
           {props.accountLinked
-            ? 'Подтверждённый бюджет аккаунта.'
+            ? props.spaceName
+              ? 'Подтверждённый семейный бюджет.'
+              : 'Подтверждённый бюджет аккаунта.'
             : 'Обзор данных аккаунта. Локальные записи доступны отдельно.'}
         </p>
         {!props.accountLinked && view.planner.serverLoanCount > 0 && (

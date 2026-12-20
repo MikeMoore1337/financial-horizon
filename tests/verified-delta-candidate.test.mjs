@@ -255,3 +255,19 @@ test('cannot regress from a higher entity kind to an earlier kind', () => {
     {cursorSent: first.next_cursor, body: next},
   ], guard()));
 });
+
+test('family snapshot pages require the selected profile in the cursor', () => {
+  const identity = {...guard(), familyProfile:true};
+  const first = {schema_version:1,profile_id:PROFILE,revision:7,currency:'RUB',
+    entities:[account(A,2,9000)],next_cursor:PROFILE+':7:account:'+A};
+  const second = {...first,entities:[account(B,1,10000)]};
+  delete second.next_cursor;
+  const pages = [{cursorSent:null,body:first},{cursorSent:first.next_cursor,body:second}];
+  assert.equal(verifyFinanceSnapshotPagesCandidate(pages,identity).entities.length,2);
+  for (const cursor of ['7:account:'+A, B+':7:account:'+A]) {
+    expectHold(()=>verifyFinanceSnapshotPagesCandidate([
+      {cursorSent:null,body:{...first,next_cursor:cursor}},
+      {cursorSent:cursor,body:second},
+    ],identity));
+  }
+});

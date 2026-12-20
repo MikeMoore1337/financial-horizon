@@ -65,3 +65,21 @@ test('static import UI cannot imply legacy server support; capability is revoked
  assert.equal(session.financeLegacyImportEnabled,false);
  assert.equal(session.financeOwnerImportEnabled,false);
 });
+
+test('family UI capability is explicit, authenticated and cleared on logout',async()=>{
+  let body={authenticated:true,user:{id:actor,email:null}};
+  const session=createEmailSession(async(_url,init)=>reply(init.method==='POST'?{ok:true}:body));
+  await session.refresh();
+  assert.equal(session.financeFamilySpacesEnabled,false);
+  body={...body,finance_family_spaces_v1:true};
+  await session.refresh();
+  assert.equal(session.financeFamilySpacesEnabled,true);
+  body={authenticated:false,user:null,finance_family_spaces_v1:true};
+  await session.refresh();
+  assert.equal(session.financeFamilySpacesEnabled,false);
+  body={authenticated:true,user:{id:actor,email:null},finance_family_spaces_v1:true};
+  await session.refresh();
+  assert.equal(session.financeFamilySpacesEnabled,true);
+  await session.logout();
+  assert.equal(session.financeFamilySpacesEnabled,false);
+});

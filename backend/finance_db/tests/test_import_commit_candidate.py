@@ -5,6 +5,8 @@ from real IndexedDB and no current production API is changed.
 """
 from __future__ import annotations
 
+import os
+
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
@@ -483,13 +485,18 @@ def test_mid_transaction_failure_rolls_back_every_record_receipt_and_revision(co
         )
     assert counts(engine, scope) == start
     assert get_account_snapshot(engine, scope=scope).body["revision"] == 0
-    with finance_transaction(engine, verified_user_id=scope.user_id,
-                             profile_id=scope.profile_id) as s:
-        status, content = s.execute(text("""
-            SELECT status,source_canonical_json FROM import_batches
-            WHERE profile_id=:p
-        """), {"p":scope.profile_id}).one()
-    assert status == "staged" and content is None
+    from sqlalchemy import create_engine
+    migrator = create_engine(os.environ["FH_FINANCE_MIGRATION_URL"])
+    try:
+        with finance_transaction(migrator, verified_user_id=scope.user_id,
+                                 profile_id=scope.profile_id) as s:
+            status, content = s.execute(text("""
+                SELECT status,source_canonical_json FROM import_batches
+                WHERE profile_id=:p
+            """), {"p":scope.profile_id}).one()
+        assert status == "staged" and content is None
+    finally:
+        migrator.dispose()
 
 
 def test_bad_hash_duplicate_json_and_manifest_mismatch_fail_without_writes(context):

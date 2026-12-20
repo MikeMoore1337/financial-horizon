@@ -1,4 +1,5 @@
 import { Icon } from './Calendar';
+import { FamilySpaces, type Space, type FinanceBootstrap } from './FamilySpaces';
 
 export interface ToolbarProps {
   title: string;
@@ -12,6 +13,10 @@ export interface ToolbarProps {
   theme: 'light' | 'dark';
   signedIn: boolean;
   busy: boolean;
+  familyActor?: string;
+  spaceName?: string;
+  onSpaceSelect?: (space: Space, forced?: boolean, session?: FinanceBootstrap | null) => boolean;
+  onSpaceUnavailable?: () => void;
 }
 
 /** Presentation only; existing delegated handlers own every action. */
@@ -23,6 +28,10 @@ export function Toolbar({
   serverAccounts,
   localSnapshot = false,
   hideGlobalAdd = false,
+  familyActor,
+  spaceName,
+  onSpaceSelect,
+  onSpaceUnavailable,
 }: ToolbarProps) {
   return (
     <>
@@ -35,11 +44,19 @@ export function Toolbar({
         >
           <Icon name="menu" />
         </button>
-        <span className="crumb">Личные финансы</span>
+        <span className="crumb">{spaceName ?? 'Личные финансы'}</span>
         <span className="crumb-slash">/</span>
         <span id="toolbar-title">{title}</span>
       </div>
       <div className="toolbar-actions">
+        {familyActor && onSpaceSelect && onSpaceUnavailable && (
+          <FamilySpaces
+            key={familyActor}
+            actor={familyActor}
+            onSelect={onSpaceSelect}
+            onUnavailable={onSpaceUnavailable}
+          />
+        )}
         <span className="local-chip">
           <span className="privacy-dot" />
           <span id="storage-context-chip">

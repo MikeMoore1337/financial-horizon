@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {selectFinanceSpace,clearFinanceSpace} from '../src/cloud/family-space.mjs';
 import {AccountOnlineController} from '../src/cloud/account-online-controller.mjs';
 
 const origin='https://fin-horizon.mikemoore.top';
@@ -220,4 +221,40 @@ test('#240 no offline writes and reconnect requires a fresh server snapshot',asy
   await assert.rejects(c.submit(command()),/обновите бюджет/);
   await c.refresh();
   assert.equal((await c.submit(command())).status,'CONFIRMED');
+});
+
+
+test('family switch reuses verified public capabilities while still requesting actor and scoped state',async()=>{
+  const mock=fixture();
+  const other='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const session={ok:true,profile_id:profile,sync_allowed_v1:true,payment_guard_v1:true,
+    sync_profile_fence_v1:true,sync_cancel_fence_v1:true,planner_commands_v1:true};
+  try {
+    for (const selected of [profile,other]) {
+      mock.profile=selected;
+      selectFinanceSpace(actor,{profile_id:selected,type:'family',role:'owner'},session);
+      const controller=new AccountOnlineController({verifiedActorUserId:actor,origin,fetchImpl:mock.fetch});
+      try {
+        const result=await controller.open();
+        assert.equal(result.cloud.profileId,selected);
+        assert.equal(mock.calls.filter(call=>call.path==='/api/auth/email/finance/session').length,0);
+        const state=mock.calls.filter(call=>call.path==='/api/finance/v1/state').at(-1);
+        assert.equal(state.headers.get('X-FH-Family-Profile'),selected);
+        assert.ok(mock.calls.some(call=>call.path==='/api/auth/email/me'));
+      } finally {controller.close();}
+    }
+  } finally {clearFinanceSpace();}
+});
+
+test('cached family capabilities never allow a changed actor to read data',async()=>{
+  const mock=fixture();
+  const session={ok:true,profile_id:profile,sync_allowed_v1:true,payment_guard_v1:true,
+    sync_profile_fence_v1:true,sync_cancel_fence_v1:true,planner_commands_v1:true};
+  selectFinanceSpace(actor,{profile_id:profile,type:'family',role:'owner'},session);
+  mock.actor='b'.repeat(32);
+  const controller=new AccountOnlineController({verifiedActorUserId:actor,origin,fetchImpl:mock.fetch});
+  try {
+    await assert.rejects(controller.open(),/Сменился аккаунт/);
+    assert.deepEqual(mock.calls.map(call=>call.path),['/api/auth/email/me']);
+  } finally {controller.close();clearFinanceSpace();}
 });

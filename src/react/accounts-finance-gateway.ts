@@ -32,7 +32,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+import {captureFinanceSpace,scopeFinanceTransport} from '../cloud/family-space.mjs';
+
 export class AccountsFinanceGateway {
+  private readonly space = captureFinanceSpace();
   private actorId: string | null = null;
   private profile: string | null = null;
   private view: AccountServerView | null = null;
@@ -55,7 +58,7 @@ export class AccountsFinanceGateway {
     // A native Window.fetch is a WebIDL method and can reject a foreign
     // receiver when invoked as this.transport(...). Preserve the Window
     // receiver for both real browsers and injected E2E/QA transports.
-    this.transport = transport.bind(window);
+    this.transport = scopeFinanceTransport(transport.bind(window),this.space);
     this.origin = origin;
     this.makeId = makeId;
     const source = new URL(origin);
@@ -67,7 +70,7 @@ export class AccountsFinanceGateway {
 
   get profileId(): string | null { return this.profile; }
   get syncRolloutAllowed(): boolean { return this.syncAllowed; }
-  get writeBlocked(): boolean { return this.uncertain || this.writing || !this.view; }
+  get writeBlocked(): boolean { return this.space?.writable === false || this.uncertain || this.writing || !this.view; }
 
   invalidate(): void {
     this.generation += 1;
@@ -167,8 +170,9 @@ export class AccountsFinanceGateway {
     this.invalidate();
     const epoch = this.generation;
     if (!ACTOR.test(verifiedActorId)) throw new FinanceBridgeError('locked');
+    if (this.space && this.space.actor !== verifiedActorId) throw new FinanceBridgeError('locked');
     this.actorId = verifiedActorId;
-    const response = await this.json('/api/auth/email/finance/session', {
+    const response = this.space?.session ? {status:200, body:this.space.session} : await this.json('/api/auth/email/finance/session', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
     }, signal);
     if (epoch !== this.generation) throw new FinanceBridgeError('locked');
@@ -177,7 +181,7 @@ export class AccountsFinanceGateway {
       !UUID.test(response.body.profile_id)) {
       throw new FinanceBridgeError('error');
     }
-    this.profile = response.body.profile_id;
+    this.profile = this.space?.profileId ?? response.body.profile_id;
     this.syncAllowed = response.body.sync_allowed_v1 === true &&
       response.body.payment_guard_v1 === true && response.body.sync_profile_fence_v1 === true;
     this.uncertain = false;
