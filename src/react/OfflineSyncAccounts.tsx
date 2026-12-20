@@ -3168,7 +3168,7 @@ export function OfflineSyncAccounts({
           </details>
           {state.canPlanner === true && plannerMode !== 'loans' && (
             <PlannerPreferences
-              key={actor + ':' + state.cloud.profileId}
+              key={'PlannerPreferences:' + actor + ':' + state.cloud.profileId}
               actor={actor}
               profileId={state.cloud.profileId}
               revision={state.cloud.revision}
@@ -3187,7 +3187,7 @@ export function OfflineSyncAccounts({
           )}
           {state.canPlanner === true && (
             <PlannerRecords
-              key={actor + ':' + state.cloud.profileId}
+              key={'PlannerRecords:' + actor + ':' + state.cloud.profileId}
               revision={state.cloud.revision}
               profileId={state.cloud.profileId}
               entities={state.cloud.entities}
