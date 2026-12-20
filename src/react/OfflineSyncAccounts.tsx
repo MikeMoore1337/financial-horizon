@@ -1,3 +1,6 @@
+import { DailyJournal } from './DailyJournal';
+import { DailyPayments } from './DailyPayments';
+import { captureFinanceSpace } from '../cloud/family-space.mjs';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Accounts,
@@ -302,6 +305,10 @@ export function OfflineSyncAccounts({
     cashDetails.current.open = true;
     cashDetails.current.querySelector<HTMLSelectElement>('select')?.focus();
   }, [accountOnly, addIntent, view, state, plannerMode, busy, online, needsVerification]);
+  const paymentRef = useRef<HTMLDetailsElement>(null),
+    reverseRef = useRef<HTMLDetailsElement>(null);
+  const space = captureFinanceSpace();
+  const spaceName = space?.type === 'family' ? 'Семейный бюджет · ' + space.name : 'Личный бюджет';
   const [reverseId, setReverseId] = useState('');
   const [reverseReason, setReverseReason] = useState('');
   const [paymentObligation, setPaymentObligation] = useState('');
@@ -2225,6 +2232,50 @@ export function OfflineSyncAccounts({
       )}
       {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <>
+          {accountOnly && <strong>{spaceName}</strong>}
+          {accountOnly &&
+            state.onlineVerified &&
+            online &&
+            !needsVerification &&
+            plannerMode === 'obligations' && (
+              <DailyPayments
+                entities={state.cloud.entities}
+                today={localCalendarDate(new Date())}
+                disabled={busy || accountWriteBlocked || state.status === 'CONFLICT'}
+                pay={(id, date, amount) => {
+                  setPaymentObligation(id);
+                  setPaymentOccurrence(date);
+                  setPaymentAmount(amount);
+                  setPaymentDate(localCalendarDate(new Date()));
+                  setPaymentReserve('');
+                  setPaymentAccount('');
+                  if (paymentRef.current) {
+                    paymentRef.current.open = true;
+                    paymentRef.current.querySelector('select')?.focus();
+                  }
+                }}
+              />
+            )}
+          {accountOnly && state.onlineVerified && online && !needsVerification && !plannerMode && (
+            <DailyJournal
+              key={actor + state.cloud.profileId}
+              entities={state.cloud.entities}
+              authors={{}}
+              canReverse={new Set(reversible.map((r) => r.id))}
+              reverse={
+                busy || accountWriteBlocked
+                  ? undefined
+                  : (id) => {
+                      setReverseId(id);
+                      setReverseReason('');
+                      if (reverseRef.current) {
+                        reverseRef.current.open = true;
+                        reverseRef.current.querySelector('input')?.focus();
+                      }
+                    }
+              }
+            />
+          )}
           <details ref={cashDetails} hidden={Boolean(plannerMode)}>
             <summary>Записать доход или расход</summary>
             {accountOnly &&
@@ -2238,6 +2289,15 @@ export function OfflineSyncAccounts({
                 </p>
               )}
             <form onSubmit={(event) => void recordCashMovement(event)}>
+              <label className="field">
+                <span>Сумма, ₽</span>
+                <input
+                  value={cashAmount}
+                  onChange={(event) => setCashAmount(event.target.value)}
+                  inputMode="decimal"
+                  required
+                />
+              </label>
               <label className="field">
                 <span>Счёт операции</span>
                 <select
@@ -2270,15 +2330,6 @@ export function OfflineSyncAccounts({
                 </select>
               </label>
               <label className="field">
-                <span>Сумма, ₽</span>
-                <input
-                  value={cashAmount}
-                  onChange={(event) => setCashAmount(event.target.value)}
-                  inputMode="decimal"
-                  required
-                />
-              </label>
-              <label className="field">
                 <span>Дата операции</span>
                 <input
                   type="date"
@@ -2295,6 +2346,30 @@ export function OfflineSyncAccounts({
                   maxLength={500}
                 />
               </label>
+              {accountOnly && (
+                <p aria-live="polite">
+                  {spaceName} · {cashKind === 'income' ? 'Поступление' : 'Списание'} {cashAmount} ₽
+                  · {cashDate}{' '}
+                  {(() => {
+                    try {
+                      const data = state.cloud.entities.find(
+                        (e) => e.kind === 'account' && e.id === cashAccount,
+                      )?.data as { balance_minor: number; name: string } | undefined;
+                      const amount = parseRubMinor(cashAmount);
+                      return data && amount > 0
+                        ? ' · ' +
+                            data.name +
+                            ' → ' +
+                            formatRubMinor(
+                              data.balance_minor + (cashKind === 'income' ? amount : -amount),
+                            )
+                        : '';
+                    } catch {
+                      return cashAmount ? 'Проверьте сумму' : '';
+                    }
+                  })()}
+                </p>
+              )}
               <p>Остаток изменится после подтверждения сервером.</p>
               <button
                 type="submit"
@@ -3071,7 +3146,7 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details hidden={plannerMode === 'loans'}>
+          <details ref={paymentRef} hidden={plannerMode === 'loans'}>
             <summary>Записать оплату обязательства</summary>
             <form onSubmit={(event) => void recordSettlement(event)}>
               <label className="field">
@@ -3284,7 +3359,7 @@ export function OfflineSyncAccounts({
                 <p className="small-hint">Сверка доступна после подтверждения серверного снимка.</p>
               ))}
           </details>
-          <details>
+          <details ref={reverseRef}>
             <summary>Отменить подтверждённую операцию</summary>
             <p>
               Будет создана компенсирующая проводка; история сохранится. До ответа сервера остаток

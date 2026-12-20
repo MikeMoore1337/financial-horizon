@@ -387,6 +387,9 @@ export function FamilySpaces({
         </form>
         <section>
           <h3>Мои приглашения</h3>
+          <p role="status">
+            Ждут ответа: {incoming.filter((item) => item.status === 'pending').length}
+          </p>
           {!incoming.length && <p>Приглашений пока нет.</p>}
           {incoming.map((item) => (
             <article key={item.id} className="fh-family-row">
@@ -443,10 +446,19 @@ export function FamilySpaces({
               {metadata.archived_at ? ' · Архив' : ''}
             </p>
             <h4>Участники</h4>
-            {metadata.members.map((member) => (
+            <p>
+              Владелец управляет доступом. Редактор меняет записи. Читатель может только
+              просматривать бюджет.
+            </p>
+            {metadata.members.map((member, index) => (
               <article className="fh-family-row" key={member.user_id}>
                 <span>
-                  {member.user_id === actor ? 'Вы' : member.user_id} · {roleName[member.role]}
+                  {member.user_id === actor
+                    ? 'Вы'
+                    : member.role === 'owner'
+                      ? 'Владелец семьи'
+                      : 'Участник ' + (index + 1)}{' '}
+                  · {roleName[member.role]}
                 </span>
                 {metadata.role === 'owner' && member.role !== 'owner' && !metadata.archived_at && (
                   <div>

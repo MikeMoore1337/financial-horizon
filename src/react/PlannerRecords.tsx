@@ -262,7 +262,7 @@ export function PlannerRecords(props: Props) {
               ? formatRubMinor(minor)
               : 'Сумма недоступна';
           return (
-            <article key={entity.id} className="surface fh-account-card">
+            <article id={'plan-' + entity.id} key={entity.id} className="surface fh-account-card">
               <h3>{str(data.title)}</h3>
               <p>
                 {reference ? 'Кредитный лимит (справочно)' : label + ' · ' + formatted}
