@@ -409,7 +409,7 @@ export function FamilySpaces({
         </form>
         <section>
           <h3>Мои приглашения</h3>
-          <p role="status">
+          <p aria-live="polite">
             Ждут ответа: {incoming.filter((item) => item.status === 'pending').length}
           </p>
           {!incoming.length && <p>Приглашений пока нет.</p>}
