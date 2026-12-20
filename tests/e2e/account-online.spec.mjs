@@ -586,3 +586,53 @@ test('#251 compact forecast uses the confirmed checkpoint in the current revisio
  await expect(page.getByRole('region',{name:'Прогноз',exact:true})).toContainText('Прогноз пока недоступен');
  await assertNoFinancialDatabase(page);
 });
+
+
+test('#254 #255 #257 scoped template fills cash form and journal without automatic spending',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(120000);
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+ await page.goto('/');
+ await expect(page.locator('#top-add')).toBeEnabled({timeout:30000});
+ await view(page,'accounts-connected');
+ const name='Synthetic daily '+randomUUID().slice(0,8);
+ await page.getByRole('button',{name:/Новый счёт/}).click();
+ const editor=page.getByRole('dialog');
+ await editor.getByLabel('Название').fill(name);
+ await editor.getByLabel(/Начальный остаток/).fill('100');
+ await editor.getByRole('button',{name:'Сохранить'}).click();
+ await expect(page.getByRole('heading',{name,exact:true})).toBeVisible({timeout:30000});
+ const before=await ledger(context);
+ await page.getByText('Записать доход или расход',{exact:true}).click();
+ const cash=page.locator('details').filter({has:page.getByText('Записать доход или расход',{exact:true})}).last();
+ await cash.getByLabel('Счёт операции').selectOption({label:name});
+ await cash.getByLabel('Сумма, ₽',{exact:true}).fill('12');
+ await cash.getByLabel('Примечание',{exact:true}).fill('synthetic groceries');
+ await cash.getByText('Шаблоны операций',{exact:true}).click();
+ await cash.getByLabel('Название шаблона').fill('daily');
+ await cash.getByText('Создать шаблон из формы',{exact:true}).click();
+ await expect(cash.getByText('Применить',{exact:true})).toBeVisible();
+ await cash.getByLabel('Сумма, ₽',{exact:true}).fill('');
+ await cash.getByText('Применить',{exact:true}).click();
+ await expect(cash.getByLabel('Сумма, ₽',{exact:true})).toHaveValue('12.00');
+ expect((await ledger(context)).entities).toEqual(before.entities);
+ await cash.getByText('Сохранить операцию',{exact:true}).click();
+ await expect(cash.getByLabel('Сумма, ₽',{exact:true})).toHaveValue('');
+ await page.getByText('Журнал операций',{exact:true}).click();
+ const journal=page.locator('details.daily').filter({hasText:'Журнал операций'});
+ await journal.getByLabel('Поиск').fill('groceries');
+ await expect(journal.locator('.daily-row')).toHaveCount(1);
+ await journal.locator('.daily-row').click();
+ await expect(journal.locator('article')).toContainText('synthetic groceries');
+ await journal.getByText('К списку',{exact:true}).click();
+ for(const theme of ['light','dark']){
+  if(await page.locator('body').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
+  for(const width of [320,393,768,1440]){
+   await page.setViewportSize({width,height:852});
+   expect(await journal.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+  }
+ }
+ await assertNoFinancialDatabase(page);
+});

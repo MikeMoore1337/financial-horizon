@@ -27,13 +27,16 @@ def upgrade():
         USING (profile_id=nullif(current_setting('fh.profile_id',true),'')::uuid
           AND EXISTS (SELECT 1 FROM finance.finance_profiles p WHERE p.id=profile_id))
     """)
-    op.execute("""
-        CREATE POLICY write_templates ON finance.transaction_templates FOR ALL TO fh_finance_runtime
-        USING (profile_id=nullif(current_setting('fh.profile_id',true),'')::uuid
+    permitted = """
+        (profile_id=nullif(current_setting('fh.profile_id',true),'')::uuid
           AND (EXISTS (SELECT 1 FROM finance.finance_profiles p WHERE p.id=profile_id
             AND p.profile_type='personal' AND p.owner_user_id=nullif(current_setting('fh.user_id',true),''))
-            OR finance.family_role() IN ('owner','editor') AND finance.family_write_allowed()))
-    """)
+            OR finance.family_write_allowed()))
+    """
+    op.execute("CREATE POLICY add_templates ON finance.transaction_templates FOR INSERT "
+               "TO fh_finance_runtime WITH CHECK " + permitted)
+    op.execute("CREATE POLICY change_templates ON finance.transaction_templates FOR UPDATE "
+               "TO fh_finance_runtime USING " + permitted + " WITH CHECK " + permitted)
     op.execute("GRANT SELECT, INSERT, UPDATE ON finance.transaction_templates TO fh_finance_runtime")
 
 

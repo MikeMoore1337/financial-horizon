@@ -275,7 +275,15 @@ export function FamilySpaces({
       leave: 'Покинуть семейный бюджет?',
       archive: 'Архивировать семейный бюджет? Финансовые изменения будут запрещены.',
     }[actionName];
-    if (confirmation && !window.confirm(confirmation + (target ? ' ID участника: ' + target : '')))
+    if (
+      confirmation &&
+      !window.confirm(
+        confirmation +
+          (target
+            ? ' Участник ' + ((metadata?.members.findIndex((m) => m.user_id === target) ?? -1) + 1)
+            : ''),
+      )
+    )
       return;
     void operation(async (signal) => {
       await request(actor, base + '/families/' + metadata.profile_id + '/actions', signal, {

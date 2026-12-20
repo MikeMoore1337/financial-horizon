@@ -52,7 +52,7 @@ def test_mapping_covers_all_finance_tables():
         "change_log", "import_batches", "import_record_map",
         "bank_import_batches", "bank_import_rows",
         "budget_categories", "budget_rules", "budget_assignments", "financial_goals", "goal_events",
-        "planner_preferences",
+        "planner_preferences", "transaction_templates",
     }
     assert {t.name for t in Base.metadata.tables.values()} == expected
 
@@ -609,3 +609,30 @@ def test_settlement_lock_prevents_concurrent_direction_update(runtime):
         assert s.execute(text("""
             SELECT signed_minor FROM ledger_postings WHERE profile_id=:p AND transaction_id=:tx
         """), {"p": PROFILE_A, "tx": txid}).scalar_one() == 125
+
+
+def test_daily_templates_never_post_or_cross_profiles(runtime):
+    from backend.finance_db.daily import daily_data, Template
+    from backend.finance_db.ledger_service import VerifiedFinanceScope
+    from fastapi import HTTPException
+    owner = VerifiedFinanceScope(USER_A, PROFILE_A)
+    other = VerifiedFinanceScope(USER_B, PROFILE_B)
+    edit = Template(id=uuid4(), version=0, account_id=ACCOUNT_A1, name="Synthetic",
+                    kind="expense", amount_minor=None)
+    def count():
+        with finance_transaction(runtime, verified_user_id=USER_A, profile_id=PROFILE_A) as s:
+            return s.scalar(text("SELECT count(*) FROM ledger_transactions"))
+    before = count()
+    assert daily_data(runtime, owner, edit)["templates"][0]["version"] == 1
+    assert not daily_data(runtime, other)["templates"]
+    with pytest.raises(HTTPException):
+        daily_data(runtime, other, edit)
+    with pytest.raises(HTTPException):
+        daily_data(runtime, owner, edit)
+    edit.version = 1
+    edit.amount_minor = 321
+    assert daily_data(runtime, owner, edit)["templates"][0]["amount_minor"] == 321
+    edit.version = 2
+    edit.archived = True
+    assert not daily_data(runtime, owner, edit)["templates"]
+    assert count() == before

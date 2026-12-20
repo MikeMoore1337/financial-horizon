@@ -16,11 +16,13 @@ export function DailyPayments({
   entities,
   today,
   disabled,
+  canPlan,
   pay,
 }: {
   entities: SyncState['cloud']['entities'];
   today: string;
   disabled: boolean;
+  canPlan: boolean;
   pay: (id: string, date: string, amount: string) => void;
 }) {
   const [repeat, toggle] = useState(false);
@@ -28,7 +30,11 @@ export function DailyPayments({
     try {
       const planner = projectServerPaymentPlanner(entities),
         loans = readServerBudgetLoanInputs(entities);
-      const events: Event[] = getReminderMonthEvents({ ...planner, ...loans }, today.slice(0, 7));
+      const events: Event[] = getReminderMonthEvents(
+        { ...planner, ...loans },
+        today.slice(0, 7),
+        true,
+      );
       return {
         missing: loans.missing,
         events: events.filter((e) => e.plannedCents > e.paidCents),
@@ -67,16 +73,18 @@ export function DailyPayments({
                 </small>
               </span>
               <strong>{formatRubMinor(e.amountCents)}</strong>
-              <a href={'#plan-' + e.id}>К записи</a>
+              {canPlan && <a href={'#plan-' + e.id}>К записи</a>}
             </div>
           ))}
         </>
       ) : (
         <>
           <h3>Ближайшие платежи</h3>
-          <p>До конца следующего месяца · разовые за последние 12 месяцев и текущие</p>
+          <p>До конца следующего месяца</p>
           {result.missing && <p>По части кредитов нет полного графика.</p>}
-          {!result.events.length && <p>В этом периоде нет неоплаченных платежей.</p>}
+          {!result.missing && !result.events.length && (
+            <p>В этом периоде нет неоплаченных платежей.</p>
+          )}
           {result.events.map((e) => (
             <div className="daily-row" key={e.source + e.id + e.date}>
               <span>

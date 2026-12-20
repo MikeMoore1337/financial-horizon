@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useRef, useState, useMemo } from 'react';
 import { formatRubMinor } from './accounts-view-model';
 import type { SyncState } from './OfflineSyncAccounts';
 import './daily.css';
@@ -114,6 +114,8 @@ export function DailyJournal({
   canReverse: Set<string>;
   reverse?: (id: string) => void;
 }) {
+  const previous = useRef<HTMLButtonElement | null>(null);
+  const detail = useRef<HTMLElement | null>(null);
   const all = useMemo(() => journalRows(entities), [entities]);
   const [filters, set] = useState({
     query: '',
@@ -234,7 +236,11 @@ export function DailyJournal({
                 className="button-secondary daily-row"
                 aria-pressed={r.id === item.id}
                 key={r.id}
-                onClick={() => select(r.id)}
+                onClick={(e) => {
+                  previous.current = e.currentTarget;
+                  select(r.id);
+                  requestAnimationFrame(() => detail.current?.focus());
+                }}
               >
                 <span>
                   {r.title || r.note || r.kind}
@@ -269,9 +275,16 @@ export function DailyJournal({
               </div>
             )}
           </div>
-          <article className="surface">
+          <article className="surface" tabIndex={-1} ref={detail}>
+            {!rows.includes(item) && <p>Связанная операция за пределами фильтра</p>}
             {selected && (
-              <button className="button-secondary" onClick={() => select('')}>
+              <button
+                className="button-secondary"
+                onClick={() => {
+                  select('');
+                  requestAnimationFrame(() => previous.current?.focus());
+                }}
+              >
                 К списку
               </button>
             )}
@@ -289,6 +302,19 @@ export function DailyJournal({
               <details>
                 <summary>{item.title}</summary>
                 {item.source.kind === 'loan' ? 'Кредит' : 'Обязательство'} · {item.title}
+                <a
+                  href={'#plan-' + item.source.id}
+                  onClick={(e) => {
+                    const target = document.getElementById('plan-' + item.source?.id);
+                    if (target) {
+                      e.preventDefault();
+                      target.scrollIntoView();
+                      target.focus();
+                    }
+                  }}
+                >
+                  К записи
+                </a>
                 <button data-view={item.source.kind === 'loan' ? 'loans' : 'obligations'}>
                   Открыть раздел
                 </button>
