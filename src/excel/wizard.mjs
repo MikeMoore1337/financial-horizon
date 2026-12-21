@@ -1,0 +1,188 @@
+import { fields, mapPlan } from './mapping.mjs';
+import { readXlsxRows } from '../../excel-import.js';
+function el(tag, label = '') {
+  const e = document.createElement(tag);
+  e.textContent = label;
+  return e;
+}
+function select(label, values) {
+  const s = el('select');
+  s.setAttribute('aria-label', label);
+  for (const [i, name] of values.entries()) s.add(new Option(name, String(i)));
+  return s;
+}
+function field(name, input) {
+  const l = el('label', name);
+  l.className = 'field';
+  l.append(input);
+  return l;
+}
+function action(label, fn) {
+  const b = el('button', label);
+  b.type = 'button';
+  b.className = 'button-secondary';
+  b.onclick = fn;
+  return b;
+}
+export async function choosePlan(file, signal, scope, done) {
+  const bytes = await file.arrayBuffer();
+  const info = await readXlsxRows(bytes, null, true);
+  if (signal.aborted) return;
+  const d = el('dialog');
+  d.className = 'p3-dialog';
+  const body = el('section'),
+    err = el('p');
+  err.role = 'alert';
+  const sheet = select('Лист', info.sheets);
+  sheet.value = String(info.index);
+  const mode = select('Способ', ['Сопоставить колонки', 'Шаблон с зарплатой и авансом']);
+  const cancel = () => d.close();
+  const header = el('input');
+  header.type = 'number';
+  header.min = '1';
+  header.max = '499';
+  header.value = '1';
+  let version = 0;
+  function clear() {
+    version++;
+    body.replaceChildren();
+    err.textContent = '';
+  }
+  sheet.onchange = mode.onchange = header.oninput = clear;
+  const next = action('Продолжить', async () => {
+    clear();
+    const token = version;
+    try {
+      const index = Number(sheet.value);
+      if (mode.value === '1') {
+        cancel();
+        await done({ index });
+        return;
+      }
+      const data = await readXlsxRows(bytes, index);
+      if (token !== version || !d.open) return;
+      const start = Number(header.value),
+        titles = data.rows[start - 1];
+      if (!Number.isInteger(start) || start < 1 || !titles?.length)
+        throw Error('Укажите строку заголовков');
+      const width = Math.max(...data.rows.map((x) => x?.length || 0).filter(Boolean));
+      const cols = [
+        'Не выбрано',
+        ...Array.from({ length: width }, (_, i) => i + 1 + ' · ' + (titles[i] ?? 'Без названия')),
+      ];
+      const mapping = {},
+        grid = el('div'),
+        review = el('div');
+      grid.className = 'p3-grid';
+      for (const [key, name] of Object.entries(fields)) {
+        const s = select(name, cols);
+        mapping[key] = s;
+        s.onchange = () => review.replaceChildren();
+        grid.append(field(name, s));
+      }
+      body.append(
+        grid,
+        action('Проверить строки', () => {
+          err.textContent = '';
+          review.replaceChildren();
+          const used = Object.values(mapping)
+            .map((s) => +s.value)
+            .filter(Boolean);
+          if (!used.length || new Set(used).size !== used.length) {
+            err.textContent = 'Выберите разные колонки';
+            return;
+          }
+          const rows = [];
+          data.rows.forEach((cells, i) => {
+            if (i < start || !cells.length) return;
+            const row = Object.fromEntries(
+              Object.entries(mapping).map(([k, s]) => [k, cells[+s.value - 1] ?? '']),
+            );
+            const box = el('details'),
+              head = el('summary'),
+              status = el('p'),
+              skip = el('input');
+            skip.type = 'checkbox';
+            const inputs = el('div');
+            inputs.className = 'p3-grid';
+            const item = { skip, box, update };
+            rows.push(item);
+            function update() {
+              head.textContent = 'Строка ' + (i + 1) + ' · ' + (row.title || 'Без названия');
+              item.record = null;
+              try {
+                if (skip.checked) {
+                  status.textContent = 'Исключена';
+                  return;
+                }
+                item.record = mapPlan(row, i + 1, data.epoch1904);
+                status.textContent =
+                  'Готово · ' +
+                  row.kind +
+                  ' · ' +
+                  (row.amount || row.principal) +
+                  ' ₽ · ' +
+                  (item.record.date || item.record.asOfDate);
+              } catch (e) {
+                status.textContent = e.message;
+              }
+            }
+            skip.onchange = update;
+            for (const [k, name] of Object.entries(fields)) {
+              const input = el('input');
+              input.value = String(row[k]);
+              input.oninput = () => {
+                row[k] = input.value;
+                update();
+              };
+              inputs.append(field(name, input));
+            }
+            update();
+            box.open = !item.record;
+            box.append(head, status, field('Пропустить строку', skip), inputs);
+            review.append(box);
+          });
+          review.append(
+            action('Сверить с бюджетом', async () => {
+              const invalid = rows.find((x) => !x.skip.checked && !x.record);
+              if (invalid) {
+                invalid.box.open = true;
+                invalid.box.querySelector('summary').focus();
+                err.textContent = 'Исправьте или пропустите строку';
+                return;
+              }
+              const records = rows.map((x) => x.record).filter(Boolean);
+              if (!records.length) {
+                err.textContent = 'Нет выбранных строк';
+                return;
+              }
+              cancel();
+              await done({ index, records, skipped: rows.length - records.length });
+            }),
+          );
+        }),
+        review,
+      );
+    } catch (e) {
+      err.textContent = e.message;
+    }
+  });
+  d.append(
+    el('h2', 'Импорт из Excel'),
+    el('p', scope + ' · ' + file.name),
+    field('Лист', sheet),
+    field('Способ', mode),
+    field('Строка заголовков для сопоставления', header),
+    next,
+    action('Отмена', cancel),
+    body,
+    err,
+  );
+  d.onclose = () => {
+    signal.removeEventListener('abort', cancel);
+    d.remove();
+  };
+  signal.addEventListener('abort', cancel, { once: true });
+  document.body.append(d);
+  d.showModal();
+}

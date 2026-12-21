@@ -1,0 +1,48 @@
+.p3-dialog {
+  background: var(--surface, Canvas);
+  color: inherit;
+  width: min(42rem, 94vw);
+  max-height: 88dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid currentColor;
+  border-radius: 16px;
+  padding: clamp(12px, 3vw, 24px);
+}
+.p3-dialog::backdrop {
+  background: #08162780;
+}
+.p3-dialog button,
+.p3-panel button {
+  margin: 4px;
+  min-height: 44px;
+  white-space: normal;
+}
+.p3-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 12px;
+}
+.p3-dialog details,
+.p3-panel details {
+  padding-block: 12px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+.p3-dialog summary,
+.p3-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 8px 0;
+}
+.p3-dialog :is(label, select, input),
+.p3-panel :is(label, select, input) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.p3-panel {
+  padding: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}

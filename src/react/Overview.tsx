@@ -213,6 +213,21 @@ export function Overview({
         {serverView && cashflowEnabled && (
           <ForecastAvailability preview={forecastPreview} rubles={rubles} formatDate={formatDate} />
         )}
+        {serverView &&
+          accountLinked &&
+          !spaceReadOnly &&
+          serverReserveView?.accounts.length === 0 && (
+            <section className="surface p3-panel">
+              <h2>С чего начнём?</h2>
+              <button className="button-primary" data-action="map-excel">
+                Импортировать XLSX
+              </button>
+              <button className="button-secondary" data-view="accounts-connected">
+                Настроить вручную
+              </button>
+              <p>Можно вернуться позже в раздел «Счета».</p>
+            </section>
+          )}
         <div className="surface empty-panel">
           <Icon name="lock" />
           <h3>
@@ -228,7 +243,7 @@ export function Overview({
                 ? spaceReadOnly
                   ? 'Записи могут добавлять владелец и редакторы.'
                   : 'Создайте обязательство в этом бюджете.'
-                : 'Создайте обязательство или перенесите проверенную локальную копию через настройки.'}
+                : 'Создайте обязательство или выберите таблицу в настройках.'}
             </p>
           ) : (
             <p>
