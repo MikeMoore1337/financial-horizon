@@ -46,3 +46,45 @@
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+
+.p3-dialog label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.p3-dialog label input[type='checkbox'] {
+  width: 20px;
+  min-height: 20px;
+  height: 20px;
+  margin: 0;
+  order: -1;
+}
+.p3-dialog .p3-credit {
+  border: 0;
+  padding: 4px 0;
+}
+.p3-dialog .p3-warning {
+  font-weight: 600;
+  color: #a12e46;
+}
+body[data-theme='dark'] .p3-dialog .p3-warning {
+  color: #ffaeb8;
+}
+.p3-dialog[data-p3-receipt] {
+  position: fixed;
+  inset: auto 0 6rem;
+  z-index: 30;
+  max-height: 45dvh;
+}
+.p3-dialog input[aria-invalid='true'] {
+  border: 2px solid #a12e46;
+}
+body[data-theme='dark'] .p3-dialog input[aria-invalid='true'] {
+  border-color: #ffaeb8;
+}
+.p3-dialog .p3-grid > div {
+  min-width: 0;
+}

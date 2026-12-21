@@ -36,7 +36,7 @@ export async function visitGuest(page){
  await expect(page.locator('#main')).not.toContainText('Проверяем доступ');
 }
 export async function view(page,name){
- if(process.env.FH_E2E_ACCOUNT_ONLY==='yes' && process.env.FH_E2E_REAL_FINANCE==='yes'){
+ if(process.env.FH_E2E_ACCOUNT_ONLY==='yes' && process.env.FH_E2E_REAL_FINANCE==='yes' && !new URL(page.url()).searchParams.has('fh_previous_version_e2e')){
   await expect(page.locator('[data-nav-group="accounts"]:visible').first()).toBeVisible({timeout:30000});
  }
  const side=page.locator('.sidebar-nav [data-view="'+name+'"]');

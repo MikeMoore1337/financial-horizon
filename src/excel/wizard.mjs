@@ -20,7 +20,7 @@ function field(name, input) {
 function action(label, fn) {
   const b = el('button', label);
   b.type = 'button';
-  b.className = 'button-secondary';
+  b.className = label === 'Сверить с бюджетом' ? 'button-primary' : 'button-secondary';
   b.onclick = fn;
   return b;
 }
@@ -29,6 +29,7 @@ export async function choosePlan(file, signal, scope, done) {
   const info = await readXlsxRows(bytes, null, true);
   if (signal.aborted) return;
   const d = el('dialog');
+  d.setAttribute('aria-label', 'Импорт из Excel');
   d.className = 'p3-dialog';
   const body = el('section'),
     err = el('p');
@@ -103,13 +104,30 @@ export async function choosePlan(file, signal, scope, done) {
               status = el('p'),
               skip = el('input');
             skip.type = 'checkbox';
+            const credit = el('details'),
+              creditFields = el('div');
+            credit.className = 'p3-credit';
+            creditFields.className = 'p3-grid';
+            credit.append(el('summary', 'Условия кредита'), creditFields);
+            credit.open =
+              ['кредит', 'loan'].includes(String(row.kind).toLowerCase()) ||
+              ['principal', 'payment', 'months', 'rate', 'day'].some((k) => row[k] !== '');
             const inputs = el('div');
             inputs.className = 'p3-grid';
             const item = { skip, box, update };
+            const dateError = el('small');
+            dateError.id = 'p3-date-' + i;
+            dateError.className = 'p3-warning';
+            let dateInput;
             rows.push(item);
             function update() {
               head.textContent = 'Строка ' + (i + 1) + ' · ' + (row.title || 'Без названия');
               item.record = null;
+              dateError.textContent = '';
+              dateInput.removeAttribute('aria-invalid');
+              dateInput.removeAttribute('aria-describedby');
+              status.className = '';
+              if (['кредит', 'loan'].includes(String(row.kind).toLowerCase())) credit.open = true;
               try {
                 if (skip.checked) {
                   status.textContent = 'Исключена';
@@ -124,7 +142,13 @@ export async function choosePlan(file, signal, scope, done) {
                   ' ₽ · ' +
                   (item.record.date || item.record.asOfDate);
               } catch (e) {
-                status.textContent = e.message;
+                status.className = 'p3-warning';
+                if (e.message.startsWith('Уточните дату')) {
+                  dateInput.setAttribute('aria-invalid', 'true');
+                  dateInput.setAttribute('aria-describedby', dateError.id);
+                  dateError.textContent = e.message;
+                  status.textContent = 'Требуется проверка';
+                } else status.textContent = e.message;
               }
             }
             skip.onchange = update;
@@ -135,11 +159,19 @@ export async function choosePlan(file, signal, scope, done) {
                 row[k] = input.value;
                 update();
               };
-              inputs.append(field(name, input));
+              if (['principal', 'payment', 'months', 'rate', 'day'].includes(k))
+                creditFields.append(field(name, input));
+              else if (k === 'date') {
+                dateInput = input;
+                const label = field(name, input);
+                const holder = el('div');
+                inputs.append(holder);
+                holder.append(label, dateError);
+              } else inputs.append(field(name, input));
             }
             update();
             box.open = !item.record;
-            box.append(head, status, field('Пропустить строку', skip), inputs);
+            box.append(head, status, field('Пропустить строку', skip), inputs, credit);
             review.append(box);
           });
           review.append(

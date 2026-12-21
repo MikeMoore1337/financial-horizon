@@ -700,3 +700,43 @@ test('#258 #259 #260 mapped plan, scope, cancellation and safe export',async({pa
  expect(content).not.toContain('<f>');
  expect(content).not.toContain(state.profile_id);
 });
+
+test('#261 confirmed category survives bank import and reload',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(90000);
+ page.setDefaultTimeout(10000);
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ const actor=(await session.json()).user;
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+ const id=randomUUID();
+ for(const [action,payload] of [['account.create',{id:randomUUID(),name:'Основной',kind:'cash',currency:'RUB',opening_minor:50000}],['budget.category.create',{id,name:'Еда'}]]){
+  const read=await context.request.get('/api/finance/v1/state');
+  const snapshot=await read.json(),mutation=randomUUID();
+  const response=await context.request.post('/api/finance/v2/commands',{headers:{Origin:ORIGIN,'If-Match':read.headers().etag,'Idempotency-Key':mutation,'X-FH-Offline-Sync':'1','X-FH-Expected-Actor':actor.id,'X-FH-Expected-Profile':snapshot.profile_id},data:{schema_version:2,client_mutation_id:mutation,base_revision:snapshot.revision,action,expected_entity_revisions:{},payload}});
+  expect(response.status(),await response.text()).toBe(201);
+ }
+ await page.goto('/');
+ await view(page,'bank-import');
+ await page.getByText(/Правила категорий ·/).click();
+ await page.getByText('Новое правило',{exact:true}).click();
+ await page.getByLabel('Текст',{exact:true}).fill('Пекарня');
+ await page.locator('.fh-bank-screen').getByRole('combobox',{name:'Категория',exact:true}).selectOption(id);
+ await page.getByText('Сохранить правило').click();
+ await expect(page.getByText('Изменить',{exact:true})).toBeVisible();
+ const csv={name:'statement.csv',mimeType:'text/csv',buffer:Buffer.from('Дата;Сумма;Описание;Счёт;Тип;ID\n07.11.2026;-100,50;Пекарня;Основной;;SYN-1\n')};
+ await page.locator('.fh-bank-file input').setInputFiles(csv);
+ await expect(page.locator('.fh-bank-table')).toContainText('Совпадение');
+ const select=page.getByLabel(/Категория строки/);
+ await select.selectOption('reject');
+ await select.selectOption(id);
+ const before=await ledger(context);
+ expect(before.entities.some(e=>e.kind==='budget_assignment')).toBe(false);
+ await page.locator('.fh-bank-submit').click();
+ await expect(page.locator('.fh-bank-notice')).toContainText('Импорт подтверждён');
+ await page.reload();
+ const after=await ledger(context);
+ expect(after.revision).toBe(before.revision+1);
+ expect(after.entities.filter(e=>e.kind==='budget_assignment').map(e=>e.data.category_id)).toEqual([id]);
+ expect(after.entities.find(e=>e.kind==='account').data.balance_minor).toBe(39950);
+});
