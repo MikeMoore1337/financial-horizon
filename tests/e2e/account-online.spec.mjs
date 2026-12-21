@@ -759,6 +759,7 @@ test('Desktop v1 keeps the active section isolated across repeated navigation',a
   await expect(main.locator('details.daily input[type=month]').first()).toBeVisible();
   await view(page,'loans');
   await expect(main.locator('.credit-list')).toBeVisible();
+  await expect(main.locator('.plan-section button[hidden]')).toBeHidden();
   await expect(review).toHaveCount(0);
  }
  await view(page,'accounts-connected');

@@ -85,6 +85,14 @@ export function DailyPayments({
           {!result.missing && !result.events.length && (
             <p>В этом периоде нет неоплаченных платежей.</p>
           )}
+          {!!result.events.length && (
+            <div className="payment-head" aria-hidden="true">
+              <span>Платёж</span>
+              <span>Срок</span>
+              <span>Статус</span>
+              <span>К оплате</span>
+            </div>
+          )}
           {result.events.map((e) => (
             <div className="daily-row payment-line" key={e.source + e.id + e.date}>
               <span>
