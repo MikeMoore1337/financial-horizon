@@ -104,12 +104,14 @@ export function journalCSV(rows: Row[]) {
   );
 }
 export function DailyJournal({
+  initial,
   entities,
   authors,
   canReverse,
   canPlan,
   reverse,
 }: {
+  initial?: { start: string; end: string; category: string };
   entities: Entities;
   authors: Record<string, string>;
   canPlan: boolean;
@@ -127,6 +129,7 @@ export function DailyJournal({
     category: '',
     kind: '',
     order: '',
+    ...initial,
   });
   const [index, move] = useState(0),
     [selected, select] = useState('');

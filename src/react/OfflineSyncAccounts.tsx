@@ -1,3 +1,4 @@
+import { MonthReview } from './MonthReview';
 import { ExcelPanel } from './ExcelPanel';
 import { DailyTemplates, useDaily } from './DailyTemplates';
 import { DailyJournal } from './DailyJournal';
@@ -282,14 +283,7 @@ export function OfflineSyncAccounts({
   const [category, setCategory] = useState('');
   const daily = useDaily(
     actor,
-    accountOnly &&
-      online &&
-      !needsVerification &&
-      state?.onlineVerified &&
-      !plannerMode &&
-      !budgetMode &&
-      !goalMode &&
-      !analyticsMode
+    accountOnly && online && !needsVerification && state?.onlineVerified && !budgetMode && !goalMode
       ? state.cloud.profileId
       : '',
     state?.cloud.revision || 0,
@@ -2225,6 +2219,16 @@ export function OfflineSyncAccounts({
           {analyticsMode ? 'Счета и кошельки' : 'Аналитика'}
         </button>
       )}
+      {analyticsMode && accountOnly && (
+        <MonthReview
+          key={actor + ':' + state.cloud.profileId}
+          actor={actor}
+          state={state}
+          daily={daily}
+          blocked={!!accountWriteBlocked}
+          today={localCalendarDate(new Date())}
+        />
+      )}
       {analyticsMode && (
         <AnalyticsWorkspace
           key={actor + ':' + state.cloud.profileId}
@@ -2247,6 +2251,8 @@ export function OfflineSyncAccounts({
       )}
       {cashflowMode && (
         <CashflowWorkspace
+          daily={daily}
+          writable={!state.readOnly && !accountWriteBlocked && !busy}
           key={actor + ':' + state.cloud.profileId}
           mode="account"
           asOfDate={localCalendarDate(new Date())}

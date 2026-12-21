@@ -1,3 +1,4 @@
+import { MonthCompare } from './MonthCompare';
 /** #41, owner-approved B: read-only reporting over the selected finance scope. */
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Icon } from '../Calendar';
@@ -236,6 +237,7 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
           <div key={title}><span>{title}</span><strong>{changeLabel(change)}</strong><span>{money(change.previousMinor)} → {money(change.currentMinor)}</span></div>)}</div>
           :<p className="fh-an-empty">Нет сопоставимой подтверждённой истории. Для процентного сравнения нужны два одинаковых по числу полных месяцев периода с фактическими операциями.</p>}
       </Panel>
+      {props.mode==="account" && <MonthCompare source={props} today={asOf}/>}
       <Details data={data}/>
     </>}
   </div>;
