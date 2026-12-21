@@ -295,6 +295,27 @@ export function Overview({
           <Icon name="chevron" />
         </button>
       </PageHeader>
+      <div className="plan-totals">
+        <div className={serverView ? 'surface p1-plan-summary' : 'surface hero-money'}>
+          <div className="hero-label">Плановый остаток после обязательств</div>
+          <div className="hero-amount">{rubles(totals.netPlanCents)}</div>
+          <div className="hero-foot">
+            Доходы за месяц минус обязательные платежи. Это не остаток на банковском счёте.
+          </div>
+        </div>
+        <div className="kpi-grid">
+          <div className="surface kpi">
+            <div className="kpi-label">Плановые доходы</div>
+            <div className="kpi-num pos">{rubles(totals.incomeCents)}</div>
+            <div className="small-hint">Получено: {rubles(totals.incomePaidCents)}</div>
+          </div>
+          <div className="surface kpi">
+            <div className="kpi-label">Обязательства</div>
+            <div className="kpi-num">{rubles(totals.expenseCents)}</div>
+            <div className="small-hint">Оплачено: {rubles(totals.expensePaidCents)}</div>
+          </div>
+        </div>
+      </div>
       <div className="overview-grid">
         <div className="overview-column">
           {serverView && serverReserveView && (
@@ -313,25 +334,6 @@ export function Overview({
               </button>
             </div>
           )}
-          <div className={serverView ? 'surface p1-plan-summary' : 'surface hero-money'}>
-            <div className="hero-label">Плановый остаток после обязательств</div>
-            <div className="hero-amount">{rubles(totals.netPlanCents)}</div>
-            <div className="hero-foot">
-              Доходы за месяц минус обязательные платежи. Это не остаток на банковском счёте.
-            </div>
-          </div>
-          <div className="kpi-grid">
-            <div className="surface kpi">
-              <div className="kpi-label">Плановые доходы</div>
-              <div className="kpi-num pos">{rubles(totals.incomeCents)}</div>
-              <div className="small-hint">Получено: {rubles(totals.incomePaidCents)}</div>
-            </div>
-            <div className="surface kpi">
-              <div className="kpi-label">Обязательства</div>
-              <div className="kpi-num">{rubles(totals.expenseCents)}</div>
-              <div className="small-hint">Оплачено: {rubles(totals.expensePaidCents)}</div>
-            </div>
-          </div>
           {payPeriods.length > 0 && (
             <section className="surface" aria-label="Бюджет по поступлениям">
               <h2>Бюджет по поступлениям</h2>

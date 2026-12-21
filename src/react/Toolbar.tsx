@@ -5,7 +5,11 @@ import { FamilySpaces, type Space, type FinanceBootstrap } from './FamilySpaces'
 
 export type AddIntentKind =
   'expense' | 'income' | 'transfer' | 'planned' | 'recurring' | 'loan' | 'monthly-expense';
-export type AddIntent = { kind: AddIntentKind; token: number };
+export type AddIntent = {
+  kind: AddIntentKind | 'journal' | 'record';
+  token: number;
+  recordId?: string;
+};
 const addGroups: readonly {
   label: string;
   items: readonly { kind: AddIntentKind; title: string; hint: string; icon: string }[];

@@ -188,6 +188,9 @@ export function MonthReview({
   return (
     <details className="daily surface" onToggle={(e) => expand(e.currentTarget.open)}>
       <summary>Сверка месяца</summary>
+      <p className="small-hint">
+        Сравните план с фактическими платежами и проверьте остатки на начало и конец месяца.
+      </p>
       <label>
         Месяц{' '}
         <input type="month" max={current} value={month} onChange={(e) => select(e.target.value)} />
