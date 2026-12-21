@@ -22,7 +22,7 @@ type GuestMovement = {id:string; date:string; amountCents:number; kind:string;
   accountId:string; description:string; voidedAt:string|null};
 type Match = { key:string; kind:GuestPaymentLink['kind']; factId:string; title:string;
   date:string; amount:number; candidates:GuestMovement[] };
-export type CashflowWorkspaceProps = {asOfDate:string} & (
+export type CashflowWorkspaceProps = {asOfDate:string;daily?:ReturnType<typeof import('../DailyTemplates').useDaily>;writable?:boolean} & (
   {mode:'guest'; guestState:unknown} |
   {mode:'account'; profileId:string; actor:string; revision:number; entities:readonly Entity[];
     accounts:readonly Account[]; stale:boolean; blocked:boolean}
@@ -387,6 +387,6 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
         <p>Будущие циклы резервов рассчитаны при неизменной цели и периодичности. Операции из очереди синхронизации не включены.</p>
       </div>
     </>}
-    <ScenarioWorkspace key={props.mode==='guest'?'guest':JSON.stringify([props.actor,props.profileId])} visible={scenarioMode} basis={scenarioBasis}/>
+    <ScenarioWorkspace key={props.mode==='guest'?'guest':JSON.stringify([props.actor,props.profileId])} visible={scenarioMode} basis={scenarioBasis} archive={props.mode==='account' && props.daily && !props.stale && !blocked ? {daily:props.daily,write:!!props.writable,revision:props.revision,day:props.asOfDate,horizon,setHorizon}:undefined}/>
   </section>;
 }

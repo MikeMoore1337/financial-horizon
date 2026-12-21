@@ -216,7 +216,7 @@ def test_full_family_finance_matrix_and_personal_reset(family_world):
     shared = viewer.get(daily, headers=header["viewer"]).json()
     assert shared["authors"][expense] == "Владелец семьи"
     assert shared["templates"][0]["id"] == template["id"]
-    assert owner.get(daily, headers=other_header).json() == {"templates": [], "authors": {}, "rules": [], "categories": []}
+    assert owner.get(daily, headers=other_header).json() == {"templates": [], "authors": {}, "rules": [], "categories": [], "scenarios": [], "reviews": []}
     unchanged(baseline, snapshot(owner, header["owner"]))
     act("editor", "account.transfer", {"from_account_id": a, "to_account_id": b,
         "amount_minor": 5000, "occurred_on": "2026-11-08"}, [a, b], replay=True)

@@ -7,7 +7,9 @@ import type { CashflowResult } from '../../domain/cashflow/types.ts';
 import { formatRubMinor } from '../accounts-view-model';
 import './scenarios.css';
 
-type Item={id:number;name:string;edits:ScenarioEdit[]};
+type Saved=import('../DailyTemplates').SavedScenario;
+type Archive={daily:ReturnType<typeof import('../DailyTemplates').useDaily>;write:boolean;revision:number;day:string;horizon:Saved['horizon'];setHorizon:(n:Saved['horizon'])=>void};
+type Item={id:number;saved?:Saved;name:string;edits:ScenarioEdit[]};
 const kinds=['income','expense','change','reserve','goal','loan'] as const;
 type Kind=typeof kinds[number];
 const labels:Record<Kind,string>={income:'Дополнительный доход',expense:'Дополнительный расход',
@@ -151,7 +153,7 @@ function Editor({basis,existing,onSave,onCancel}:{basis:ScenarioBasis;existing:S
 function summary(basis:ScenarioBasis,edit:ScenarioEdit):string{
   if(edit.kind==='add-flow')return labels[edit.direction]+' · '+money(edit.amountCents)+' · '+date(edit.date)+(edit.monthly?' · ежемесячно':'');
   if(edit.kind==='reserve')return labels.reserve+' · '+money(edit.amountCents)+' · '+date(edit.date)+(edit.monthly?' · ежемесячно':'');
-  if(edit.kind==='change-flow')return (basis.flows.find(f=>f.id===edit.sourceId)?.title??'Плановая запись')+' · '+date(edit.anchor)+' · '+(edit.cancelled?'Отмена':[
+  if(edit.kind==='change-flow')return (basis.flows.find(f=>f.id===edit.sourceId)?.title??'Исходная запись отсутствует')+' · '+date(edit.anchor)+' · '+(edit.cancelled?'Отмена':[
     edit.amountCents!==undefined?money(edit.amountCents):'',edit.date?'Перенос на '+date(edit.date):''].filter(Boolean).join(' · '))+(edit.series?' · серия':'');
   if(edit.kind==='goal')return 'Цель: '+(basis.goals.find(g=>g.record.id===edit.goalId)?.record.events.find(e=>e.type==='create')?.title??'Исходная запись отсутствует');
   return 'Кредит: '+(basis.loans.find(l=>l.loan.id===edit.loanId)?.title??'Исходная запись отсутствует')+' · '+({extra:'Досрочное погашение',rate:'Новая ставка',payment:'Новый платёж',date:'Новая дата'}[edit.change.kind]);
@@ -178,8 +180,9 @@ function metricTotal(r:CashflowResult,kind:'income'|'expense'){
   const n=r.days.reduce((sum,d)=>sum+BigInt(kind==='income'?d.projectedIncomeCents:d.projectedExpenseCents),0n);
   return n>BigInt(Number.MAX_SAFE_INTEGER)?null:Number(n);
 }
-export function ScenarioWorkspace({basis,visible}:{basis:ScenarioBasis|null;visible:boolean}){
+export function ScenarioWorkspace({basis,visible,archive}:{archive?:Archive;basis:ScenarioBasis|null;visible:boolean}){
   const next=useRef(1);
+  const [invalid,setInvalid]=useState('');
   const [items,setItems]=useState<Item[]>([]);
   const [active,setActive]=useState(0);
   const [editIndex,setEditIndex]=useState<number|null>(null);
@@ -196,6 +199,18 @@ export function ScenarioWorkspace({basis,visible}:{basis:ScenarioBasis|null;visi
   if(!visible)return null;
   if(!basis)return <p className="surface small-hint" role="status">Для моделирования подтвердите начальные остатки и актуальный финансовый снимок. Временные изменения остаются в открытом разделе, но расчёт скрыт до сверки.</p>;
   const c=comparison;
+  const saved=item?.saved;
+  function restore(row:Saved){
+    if(!basis)return;try{compareScenario(basis,row.edits)}catch{setInvalid(row.name);return}setInvalid("");const id=next.current++;setItems(list=>[...list,{id,name:row.name,edits:row.edits,saved:row}]);archive?.setHorizon(row.horizon);choose(id);
+  }
+  async function persist(copy:boolean){
+    if(!archive?.write||!item||!comparison||!item.name.trim())return;
+    const id=copy||!saved?crypto.randomUUID():saved.id;
+    const row:Saved={id,kind:'scenario',version:copy?0:saved?.version??0,name:copy?item.name.trim().slice(0,51)+' (копия)':item.name.trim(),edits:item.edits,baseline_date:archive.day,horizon:archive.horizon,revision:archive.revision,archived:false};
+    if(await archive.daily.load(row)){
+      if(!copy)setItems(list=>list.map(i=>i.id===item.id?{...i,saved:{...row,version:row.version+1}}:i));
+    }
+  }
   const a=c?.baseline,b=c?.scenario;
   const gap=(r:CashflowResult)=>r.firstCashGap?date(r.firstCashGap.date)+' · '+money(r.firstCashGap.shortfallCents):'Нет';
   const rows:aRow[]=a&&b&&c?[
@@ -211,8 +226,18 @@ export function ScenarioWorkspace({basis,visible}:{basis:ScenarioBasis|null;visi
   ]:[];
   type aRow=[string,string,string];
   return <div className="fh-sc-workspace">
-    <div className="surface fh-sc-notice"><strong>Режим моделирования</strong><p>Изменения не затрагивают реальный бюджет, счета, историю платежей или резервные копии. Сценарии временные: при выходе из раздела или перезапуске они удаляются.</p></div>
-    <div className="surface fh-sc-tabs" role="group" aria-label="Сценарии">
+    <div className="surface fh-sc-notice"><strong>Режим моделирования</strong><p>Изменения не затрагивают реальный бюджет, счета, историю платежей или резервные копии. {archive?'Сохраняются только выбранные параметры. Несохранённые изменения пропадут при выходе.':'Сценарии временные: при выходе из раздела или перезапуске они удаляются.'}</p></div>
+    {archive&&<section className="surface"><h2>Сохранённые сценарии</h2>
+{invalid&&<p role="alert">{invalid} · Параметры несовместимы с текущим планом. Проверьте даты и доступность исходных записей.</p>}
+{archive.daily.error&&<p role="alert">{archive.daily.error} <button type="button" className="button-secondary" onClick={()=>void archive.daily.load()}>Обновить</button></p>}
+{archive.daily.busy&&<p role="status">Обновляем данные…</p>}
+{archive.daily.value&&!archive.daily.value.scenarios?.length&&<p>Пока нет сохранённых сценариев.</p>}
+{archive.daily.value?.scenarios?.map(row=><div key={row.id} className="fh-sc-tabs"><span>{row.name} · {row.baseline_date} · {row.horizon} мес. {row.archived?'· Архив':''}</span>
+<button type="button" className="button-secondary" disabled={items.length>=20} onClick={()=>restore(row)}>{row.revision!==archive.revision||row.baseline_date!==archive.day?'План изменился · открыть и пересчитать':'Открыть'}</button>
+{archive.write&&!row.archived&&<button type="button" className="button-secondary" disabled={archive.daily.busy} onClick={()=>void archive.daily.load({...row,kind:'scenario',archived:true})}>В архив</button>}</div>)}
+{saved&&(saved.revision!==archive.revision||saved.baseline_date!==archive.day)&&<p role="status">Исходный план устарел. Сравнение использует текущий прогноз. Проверьте параметры.</p>}
+{!archive.write?<p>Только просмотр</p>:item&&<div className="fh-sc-tabs"><button type="button" className="button-primary" disabled={!!saved?.archived||!c||!item.edits.length||archive.daily.busy||!item.name.trim()||editIndex!==null} onClick={()=>void persist(false)}>Сохранить сценарий</button><button type="button" className="button-secondary" disabled={!c||!item.edits.length||archive.daily.busy||!item.name.trim()||editIndex!==null} onClick={()=>void persist(true)}>Создать копию</button></div>}</section>}
+<div className="surface fh-sc-tabs" role="group" aria-label="Сценарии">
       <button type="button" className="button-secondary" aria-pressed={active===0} onClick={()=>choose(0)}>Базовый план</button>
       {items.map(i=><button type="button" className="button-secondary" key={i.id} aria-pressed={active===i.id} onClick={()=>choose(i.id)}>{i.name.trim()||'Без названия'}</button>)}
       <button type="button" className="button-primary" disabled={items.length>=20} onClick={create}>Создать сценарий</button>
@@ -239,7 +264,7 @@ export function ScenarioWorkspace({basis,visible}:{basis:ScenarioBasis|null;visi
             <Editor key={item.id+':'+formVersion} basis={basis} existing={item.edits[editIndex]??null} onCancel={()=>setEditIndex(null)}
               onSave={edit=>{const edits=[...item.edits];edits[editIndex]=edit;compareScenario(basis,edits);update({edits});setEditIndex(null);}}/>}
           <div className="fh-sc-actions"><button type="button" className="button-secondary" onClick={()=>{update({edits:[]});setEditIndex(null);}}>Сбросить сценарий</button>
-            <button type="button" className="button-secondary" onClick={()=>{setItems(list=>list.filter(i=>i.id!==active));choose(0);}}>Удалить сценарий</button></div>
+            <button type="button" className="button-secondary" onClick={()=>{setItems(list=>list.filter(i=>i.id!==active));choose(0);}}>{saved?'Закрыть черновик':'Удалить сценарий'}</button></div>
         </>}
       </article>
     </div>

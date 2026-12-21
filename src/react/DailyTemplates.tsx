@@ -21,7 +21,21 @@ export type Rule = {
   category_id: string;
   archived?: boolean;
 };
+export type SavedScenario = {
+  kind: 'scenario';
+  id: string;
+  name: string;
+  edits: import('../domain/cashflow/scenarios').ScenarioEdit[];
+  baseline_date: string;
+  revision: number;
+  version: number;
+  archived: boolean;
+  horizon: 1 | 3 | 6 | 12;
+};
+type Review = { month: string; revision: number; version: number; reviewed_at: string };
 type Directory = {
+  reviews?: Review[];
+  scenarios?: SavedScenario[];
   rules?: Rule[];
   categories?: { id: string; name: string }[];
   templates: Preset[];
@@ -33,7 +47,9 @@ export function useDaily(actor: string, profile: string, revision: number) {
   );
   const key = [actor, profile, revision].join(':');
   const active = useRef<AbortController | null>(null);
-  async function load(edit?: Preset | Rule) {
+  async function load(
+    edit?: (Omit<Review, 'reviewed_at'> & { kind: 'review' }) | SavedScenario | Preset | Rule,
+  ) {
     if (!profile || (active.current && edit)) return;
     active.current?.abort();
     const controller = new AbortController();
@@ -67,7 +83,7 @@ export function useDaily(actor: string, profile: string, revision: number) {
         set({
           key,
           error: edit
-            ? 'Сохранение не подтверждено. Обновите шаблоны перед повтором.'
+            ? 'Сохранение не подтверждено. Обновите данные перед повтором.'
             : 'Шаблоны и авторство недоступны.',
         });
     } finally {

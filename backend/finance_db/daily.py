@@ -1,9 +1,11 @@
 """Account-only journal display metadata and non-posting form presets."""
+import json
+from datetime import date, datetime, timezone
 from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 
 from .db import finance_transaction
@@ -56,7 +58,119 @@ def save_rule(session, values):
     """), values)
 
 
-def daily_data(engine, scope, edit: Template | CategoryRule | None = None):
+class Planning(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    revision: int = Field(strict=True, ge=0, le=2**53-1)
+    version: int = Field(strict=True, ge=0, le=2**53-1)
+
+
+class Review(Planning):
+    kind: Literal["review"]
+    month: str = Field(pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[012])$")
+
+
+class Scenario(Planning):
+    kind: Literal["scenario"]
+    id: UUID
+    name: str = Field(min_length=1, max_length=80)
+    baseline_date: date = Field(strict=True)
+    horizon: Literal[1, 3, 6, 12]
+    edits: list[dict] = Field(min_length=1, max_length=100)
+    archived: bool = Field(strict=True)
+
+
+    @field_validator("edits")
+    @classmethod
+    def validate_edits(cls, edits):
+        def require(ok):
+            if not ok:
+                raise ValueError("Invalid scenario assumption")
+
+        def amount(n):
+            return type(n) is int and 0 < n < 2**53
+
+        def day(value):
+            require(isinstance(value, str) and date.fromisoformat(value).isoformat() == value)
+
+        for e in edits:
+            kind = e.get("kind")
+            if kind in ("reserve", "add-flow"):
+                require(amount(e.get("amountCents")) and isinstance(e.get("monthly"), bool))
+                day(e.get("date"))
+                if kind == "add-flow":
+                    require(e.get("direction") in ("income", "expense"))
+            elif kind == "change-flow":
+                require(isinstance(e.get("sourceId"), str) and isinstance(e.get("series"), bool))
+                day(e.get("anchor"))
+                require(e.get("cancelled") is True or "amountCents" in e or "date" in e)
+                if "date" in e:
+                    day(e["date"])
+                if "amountCents" in e:
+                    require(amount(e["amountCents"]))
+            elif kind == "goal":
+                require(isinstance(e.get("goalId"), str) and isinstance(e.get("changes"), dict))
+                require(e["changes"] or "savedDeltaCents" in e)
+                if "savedDeltaCents" in e:
+                    delta = e["savedDeltaCents"]
+                    require(type(delta) is int and 0 < abs(delta) < 2**53)
+                for key, value in e["changes"].items():
+                    if key == "monthlyCents" and value is None:
+                        continue
+                    if key == "targetDate":
+                        day(value)
+                    else:
+                        require(key in ("targetCents", "monthlyCents") and amount(value))
+            elif kind == "loan":
+                t, c = e.get("terms"), e.get("change")
+                require(isinstance(t, dict) and isinstance(c, dict) and e.get("confirmed") is True)
+                require(all(isinstance(e.get(k), str) and e[k] for k in ("loanId", "sourceSignature")))
+                require(amount(t.get("principalCents")) and amount(t.get("termMonths")) and t["termMonths"] <= 1200)
+                day(t.get("startDate"))
+                day(t.get("firstDueDate"))
+                require(all(isinstance(t.get(k), str) for k in ("scheduleType", "dayCount", "rounding")))
+                require(type(t.get("annualRateMicroPercent")) is int and amount(t.get("dueDayAnchor")))
+                if c.get("kind") in ("extra", "payment"):
+                    require(amount(c.get("amountCents")))
+                elif c.get("kind") == "date":
+                    day(c.get("firstDueDate"))
+                    require(amount(c.get("dueDayAnchor")) and c["dueDayAnchor"] <= 31)
+                else:
+                    require(c.get("kind") == "rate" and type(c.get("annualRateMicroPercent")) is int)
+            else:
+                raise ValueError("Unknown assumption")
+        return edits
+
+
+def save_planning(session, p, edit):
+    if isinstance(edit, Review) and edit.month >= datetime.now(timezone.utc).strftime("%Y-%m"):
+        raise HTTPException(422)
+    current = session.execute(text('SELECT revision FROM finance_profiles WHERE id=:p'), {'p': p}).scalar_one()
+    if edit.revision > current or (isinstance(edit, Review) and edit.revision != current):
+        raise HTTPException(409)
+    if isinstance(edit, Scenario) and any(e.get('kind') not in ('change-flow','add-flow','reserve','goal','loan') for e in edit.edits):
+        raise HTTPException(422)
+    try:
+        payload = json.dumps(edit.model_dump(mode='json', exclude={'version','kind'}), allow_nan=False)
+    except ValueError:
+        raise HTTPException(422) from None
+    if r'\u0000' in payload:
+        raise HTTPException(422)
+    args = dict(p=p, k=edit.kind, key=edit.month if isinstance(edit, Review) else str(edit.id),
+                payload=payload, version=edit.version)
+    if edit.version:
+        return session.execute(text("""
+            UPDATE planning_records SET payload=CAST(:payload AS jsonb), version=version+1, changed_at=now()
+            WHERE profile_id=:p AND kind=:k AND entry_key=:key AND version=:version
+        """), args)
+    return session.execute(text("""
+        INSERT INTO planning_records(profile_id,kind,entry_key,payload)
+        SELECT :p,:k,:key,CAST(:payload AS jsonb)
+        WHERE (SELECT count(*) FROM planning_records WHERE profile_id=:p AND kind=:k)<500
+        ON CONFLICT DO NOTHING
+    """), args)
+
+
+def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review | None = None):
     p = scope.profile_id
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=p) as session:
         if edit is not None:
@@ -67,7 +181,9 @@ def daily_data(engine, scope, edit: Template | CategoryRule | None = None):
             if not allowed:
                 raise HTTPException(403)
             values = dict(edit.model_dump(), p=p)
-            if isinstance(edit, CategoryRule):
+            if isinstance(edit, Planning):
+                changed = save_planning(session, p, edit)
+            elif isinstance(edit, CategoryRule):
                 changed = save_rule(session, values)
             elif edit.archived:
                 changed = session.execute(text("""
@@ -123,5 +239,13 @@ def daily_data(engine, scope, edit: Template | CategoryRule | None = None):
             SELECT id,pattern,match_type,category_id,version FROM bank_category_rules
             WHERE profile_id=:p AND NOT archived ORDER BY pattern,id
         """), {"p": p}).mappings()
-        return {"authors": authors, "templates": [dict(row) for row in rows],
+        plans = {"scenarios": [], "reviews": []}
+        for kind, payload, version, stamp in session.execute(text("""
+            SELECT kind,payload,version,changed_at FROM planning_records
+            WHERE profile_id=:p ORDER BY changed_at DESC,entry_key
+        """), {"p":p}):
+            if kind == 'review':
+                payload['reviewed_at'] = stamp
+            plans[kind+'s'].append(dict(payload, version=version))
+        return {**plans, "authors": authors, "templates": [dict(row) for row in rows],
                 "rules": [dict(row) for row in rules], "categories": [dict(row) for row in categories]}

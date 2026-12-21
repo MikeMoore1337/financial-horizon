@@ -344,3 +344,46 @@ def test_p3_bank_category_part_of_atomic_commit(scoped):
     assignments = list(entities(engine, owner, "budget_assignment").values())
     assert len(assignments) == 1
     assert assignments[0]["data"]["category_id"] == good
+
+
+def test_p4_plans_scoped_versioned_no_postings(scoped):
+    from datetime import date
+    from backend.finance_db.daily import Review, Scenario, daily_data
+    from fastapi import HTTPException
+    engine, owner, other = scoped
+    create_account(engine, owner)
+    initial = get_budget_candidate_snapshot(engine, scope=owner).body
+    revision = initial["revision"]
+    scenario = Scenario(id=uuid4(), version=0, kind="scenario", name="Trip", horizon=3,
+                        baseline_date=date(2026, 12, 21), archived=False, revision=revision,
+                        edits=[dict(kind="reserve", date="2027-01-03", amountCents=900, monthly=False)])
+    review = Review(month="2020-11", version=0, revision=revision, kind="review")
+    with pytest.raises(ValueError):
+        Scenario.model_validate({**scenario.model_dump(), "edits": [{"kind": "loan"}]})
+    goal = dict(kind="goal", goalId="test", changes={"monthlyCents": None})
+    Scenario.model_validate({**scenario.model_dump(), "edits": [goal]})
+    with pytest.raises(ValueError):
+        Scenario.model_validate({**scenario.model_dump(), "edits": [dict(goal, savedDeltaCents=True)]})
+    with pytest.raises(HTTPException) as future:
+        daily_data(engine, owner, review.model_copy(update={"month": "9999-12"}))
+    assert future.value.status_code == 422
+    assert daily_data(engine, owner, scenario)["scenarios"][0]["version"] == 1
+    assert daily_data(engine, owner, review)["reviews"][0]["reviewed_at"]
+    foreign = daily_data(engine, other)
+    assert foreign["reviews"] == foreign["scenarios"] == []
+    for edit in (review, scenario):
+        with pytest.raises(HTTPException) as conflict:
+            daily_data(engine, owner, edit)
+        assert conflict.value.status_code == 409
+        edit.version = 1
+    scenario.archived = True
+    assert daily_data(engine, owner, scenario)["scenarios"][0]["archived"]
+    assert daily_data(engine, owner, review)["reviews"][0]["version"] == 2
+    current = get_budget_candidate_snapshot(engine, scope=owner).body
+    assert (current["revision"], current["entities"]) == (revision, initial["entities"])
+    create_category(engine, owner)
+    review.version = 2
+    with pytest.raises(HTTPException) as stale:
+        daily_data(engine, owner, review)
+    assert stale.value.status_code == 409
+    assert daily_data(engine, owner)["reviews"][0]["revision"] == revision

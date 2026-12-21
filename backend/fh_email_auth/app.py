@@ -431,7 +431,7 @@ def create_app(
         mount_finance_routes(
             app, engine=finance_engine, namespace=finance_profile_namespace,
             public_origin=config.public_origin,
-            auth_resolver=store.current,
+            auth_resolver=store.current, push_store=store,
             secure_cookie=not config.test_mode,
             rate_limiter=lambda request, action: throttle(request, action),
             enable_account_v2_candidate=enable_account_v2_candidate,

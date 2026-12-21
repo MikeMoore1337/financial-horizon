@@ -29,7 +29,7 @@ export function journalRows(entities: Entities) {
       .filter((e) => e.kind === 'budget_assignment')
       .map((e) => {
         const a = e.data as { transaction_id: string; category_id: string };
-        return [a.transaction_id, (byId.get(a.category_id)?.data as { name: string })?.name];
+        return [a.transaction_id, a.category_id];
       }),
   );
   const reversed = new Map<string, string>();
@@ -63,7 +63,16 @@ export function journalRows(entities: Entities) {
         transfer,
         accounts,
         parts,
-        category: categories.get(e.id) || t.category || record?.category || 'Без категории',
+        categoryId: categories.get(t.reversed_transaction_id || e.id),
+        category:
+          (
+            byId.get(categories.get(t.reversed_transaction_id || e.id) || '')?.data as {
+              name?: string;
+            }
+          )?.name ||
+          t.category ||
+          record?.category ||
+          'Без категории',
         note: t.note || '',
         title: record?.title || '',
         source,
@@ -104,12 +113,14 @@ export function journalCSV(rows: Row[]) {
   );
 }
 export function DailyJournal({
+  initial,
   entities,
   authors,
   canReverse,
   canPlan,
   reverse,
 }: {
+  initial?: { start: string; end: string; categoryId: string };
   entities: Entities;
   authors: Record<string, string>;
   canPlan: boolean;
@@ -127,6 +138,7 @@ export function DailyJournal({
     category: '',
     kind: '',
     order: '',
+    ...initial,
   });
   const [index, move] = useState(0),
     [selected, select] = useState('');
@@ -138,6 +150,7 @@ export function DailyJournal({
   const q = filters.query.trim().toLocaleLowerCase('ru');
   const rows = all.filter(
     (r) =>
+      (!initial || initial.categoryId === r.categoryId) &&
       (!filters.start || r.date >= filters.start) &&
       (!filters.end || r.date <= filters.end) &&
       (!filters.account || r.parts.some((p) => p.account_id === filters.account)) &&

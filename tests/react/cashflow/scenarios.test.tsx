@@ -71,3 +71,18 @@ describe('FH42 scenario memory-only workspace',()=>{
     expect(screen.getByRole('table')).toBeTruthy();
   });
 });
+
+it('reopens a versioned scenario read-only and rejects a missing source',()=>{
+ const basis=source(), before=JSON.stringify(basis);
+ const row={id:'s',kind:'scenario' as const,name:'Поездка',version:1,baseline_date:'2026-11-01',revision:3,horizon:1 as const,archived:false};
+ const scenarios=[{...row,edits:[{kind:'reserve' as const,amountCents:10000,date:'2026-12-10',monthly:false}]},
+ {...row,id:'z',name:'Старый платёж',edits:[{kind:'change-flow' as const,sourceId:'missing',anchor:'2026-12-10',series:false,cancelled:true}]}];
+ render(<ScenarioWorkspace basis={basis} visible archive={{write:false,revision:4,day:'2026-12-01',horizon:1,setHorizon:()=>{},daily:{value:{scenarios,templates:[],authors:{}},load:async()=>{throw Error('unexpected write')}}}}/>);
+ const actions=screen.getAllByRole('button',{name:/План изменился/});
+ fireEvent.click(actions[0]!);
+ expect(screen.getByText(/Исходный план устарел/)).toBeTruthy();
+ expect(screen.queryByRole('button',{name:'Сохранить сценарий'})).toBeNull();
+ fireEvent.click(actions[1]!);
+ expect(screen.getByText(/Параметры несовместимы/)).toBeTruthy();
+ expect(JSON.stringify(basis)).toBe(before);
+});

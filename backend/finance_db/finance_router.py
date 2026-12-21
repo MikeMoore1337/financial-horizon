@@ -134,6 +134,7 @@ def mount_finance_routes(
     enable_family_candidate: bool = False,
     family_email_resolver: Callable[[str], str | None] | None = None,
     family_code_resolver: Callable[[str], str | None] | None = None,
+    push_store=None,
     family_code_issuer: Callable[[str], str] | None = None,
 ) -> None:
     """Explicit application wiring only; create_app() default does not call it.
@@ -836,6 +837,10 @@ def mount_finance_routes(
         v2 = APIRouter(prefix="/api/finance/v2", include_in_schema=False)
 
         if account_online_enabled or sync_test_allow_all:
+            if push_store is not None:
+                from .web_push import mount
+                mount(app, v2, push_store, engine, public_origin, scope, _guard_origin, rate, FINANCE_COOKIE)
+
             def daily_response(request, change=None):
                 from fastapi.encoders import jsonable_encoder
                 from .daily import daily_data
@@ -856,7 +861,7 @@ def mount_finance_routes(
 
             @v2.post("/daily")
             async def save_template(request: Request):
-                from .daily import Template, CategoryRule
+                from .daily import Template, CategoryRule, Scenario, Review
                 from pydantic import TypeAdapter
                 _guard_origin(request, public_origin)
                 if request.headers.get("content-type", "").split(";")[0] != "application/json":
@@ -867,7 +872,7 @@ def mount_finance_routes(
                         raise HTTPException(413)
                     data.extend(chunk)
                 try:
-                    change = TypeAdapter(Template | CategoryRule).validate_json(bytes(data))
+                    change = TypeAdapter(Template | CategoryRule | Scenario | Review).validate_json(bytes(data))
                 except ValueError:
                     raise HTTPException(422) from None
                 return await run_in_threadpool(daily_response, request, change)
