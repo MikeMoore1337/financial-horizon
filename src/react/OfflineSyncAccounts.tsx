@@ -1,3 +1,7 @@
+import { DailyTemplates, useDaily } from './DailyTemplates';
+import { DailyJournal } from './DailyJournal';
+import { DailyPayments } from './DailyPayments';
+import { captureFinanceSpace } from '../cloud/family-space.mjs';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Accounts,
@@ -270,7 +274,25 @@ export function OfflineSyncAccounts({
   const [cashAccount, setCashAccount] = useState('');
   const [cashKind, setCashKind] = useState<'income' | 'expense'>('expense');
   const [cashAmount, setCashAmount] = useState('');
-  const [cashDate, setCashDate] = useState('');
+  const [cashDate, setCashDate] = useState(() =>
+    accountOnly ? localCalendarDate(new Date()) : '',
+  );
+  const [cashVersion, bumpCash] = useState(0);
+  const [category, setCategory] = useState('');
+  const daily = useDaily(
+    actor,
+    accountOnly &&
+      online &&
+      !needsVerification &&
+      state?.onlineVerified &&
+      !plannerMode &&
+      !budgetMode &&
+      !goalMode &&
+      !analyticsMode
+      ? state.cloud.profileId
+      : '',
+    state?.cloud.revision || 0,
+  );
   const [cashNote, setCashNote] = useState('');
   const cashDetails = useRef<HTMLDetailsElement>(null);
   const consumedCashIntent = useRef<number | null>(null);
@@ -299,9 +321,15 @@ export function OfflineSyncAccounts({
     setCashAmount('');
     setCashDate(localCalendarDate(new Date()));
     setCashNote('');
+    bumpCash((x) => x + 1);
+    setCategory('');
     cashDetails.current.open = true;
-    cashDetails.current.querySelector<HTMLSelectElement>('select')?.focus();
+    cashDetails.current.querySelector<HTMLInputElement>('form input')?.focus();
   }, [accountOnly, addIntent, view, state, plannerMode, busy, online, needsVerification]);
+  const paymentRef = useRef<HTMLDetailsElement>(null),
+    reverseRef = useRef<HTMLDetailsElement>(null);
+  const space = captureFinanceSpace();
+  const spaceName = space?.type === 'family' ? 'Семейный бюджет · ' + space.name : 'Личный бюджет';
   const [reverseId, setReverseId] = useState('');
   const [reverseReason, setReverseReason] = useState('');
   const [paymentObligation, setPaymentObligation] = useState('');
@@ -987,6 +1015,8 @@ export function OfflineSyncAccounts({
       )
         throw Error('Расход затронет зарезервированные средства');
       if (cashNote.length > 500) throw Error('Примечание слишком длинное');
+      const transactionId = crypto.randomUUID();
+      const current = onlineController.current;
       setBusy(true);
       await enqueue({
         schema_version: 2,
@@ -995,7 +1025,7 @@ export function OfflineSyncAccounts({
         action: 'transaction.record',
         expected_entity_revisions: { [account.id]: account.entity_revision },
         payload: {
-          id: crypto.randomUUID(),
+          id: transactionId,
           account_id: account.id,
           kind: cashKind,
           signed_minor: cashKind === 'expense' ? -amount : amount,
@@ -1006,6 +1036,40 @@ export function OfflineSyncAccounts({
       if (mounted.current) {
         setCashAmount('');
         setCashNote('');
+        bumpCash((x) => x + 1);
+        setCategory('');
+      }
+
+      if (
+        accountOnly &&
+        current &&
+        current === onlineController.current &&
+        mounted.current &&
+        category &&
+        cashKind === 'expense' &&
+        state.canBudget
+      ) {
+        try {
+          const latest = onlineView(current.read());
+          if (
+            latest.cloud.profileId !== state.cloud.profileId ||
+            !latest.cloud.entities.some((e) => e.id === transactionId && e.kind === 'transaction')
+          )
+            throw Error();
+          await enqueue({
+            schema_version: 2,
+            client_mutation_id: crypto.randomUUID(),
+            base_revision: latest.cloud.revision,
+            action: 'budget.category.assign',
+            expected_entity_revisions: { [transactionId]: 1 },
+            payload: { transaction_id: transactionId, category_id: category },
+          });
+        } catch {
+          if (mounted.current)
+            setMessage(
+              'Расход сохранён. Назначение категории не подтверждено. Проверьте раздел «Бюджеты», не повторяйте расход.',
+            );
+        }
       }
     } catch (error) {
       showError(error);
@@ -1962,6 +2026,24 @@ export function OfflineSyncAccounts({
       return;
     onBack();
   };
+  const recent = state.cloud.entities
+    .filter((e) => e.kind === 'transaction' && (e.data as TransactionData).kind === cashKind)
+    .sort((a, b) =>
+      String((b.data as { posted_at: string }).posted_at).localeCompare(
+        String((a.data as { posted_at: string }).posted_at),
+      ),
+    )
+    .slice(0, 20);
+  const recentAccounts = recent.map((e) => (e.data as TransactionData).postings?.[0]?.account_id);
+  const recentCategories = new Set(
+    state.cloud.entities
+      .filter(
+        (e) =>
+          e.kind === 'budget_assignment' &&
+          recent.some((r) => r.id === (e.data as { transaction_id: string }).transaction_id),
+      )
+      .map((e) => (e.data as { category_id: string }).category_id),
+  );
   const reversible = state.cloud.entities.filter((entity) => {
     if (entity.kind !== 'transaction') return false;
     if (
@@ -2225,7 +2307,62 @@ export function OfflineSyncAccounts({
       )}
       {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <>
-          <details ref={cashDetails} hidden={Boolean(plannerMode)}>
+          {accountOnly && <strong>{spaceName}</strong>}
+          {daily.error && !plannerMode && (
+            <p role="alert">
+              {daily.error}{' '}
+              <button type="button" className="button-secondary" onClick={() => void daily.load()}>
+                Повторить загрузку
+              </button>
+            </p>
+          )}
+          {accountOnly &&
+            state.onlineVerified &&
+            online &&
+            !needsVerification &&
+            plannerMode === 'obligations' && (
+              <DailyPayments
+                canPlan={!!state.canPlanner}
+                entities={state.cloud.entities}
+                today={localCalendarDate(new Date())}
+                disabled={busy || accountWriteBlocked || state.status === 'CONFLICT'}
+                pay={(id, date, amount) => {
+                  setPaymentObligation(id);
+                  setPaymentOccurrence(date);
+                  setPaymentAmount(amount);
+                  setPaymentDate(localCalendarDate(new Date()));
+                  setPaymentReserve('');
+                  setPaymentReservedUsed('0');
+                  setPaymentAccount('');
+                  if (paymentRef.current) {
+                    paymentRef.current.open = true;
+                    paymentRef.current.querySelector('select')?.focus();
+                  }
+                }}
+              />
+            )}
+          {accountOnly && state.onlineVerified && online && !needsVerification && !plannerMode && (
+            <DailyJournal
+              canPlan={!!state.canPlanner}
+              key={actor + state.cloud.profileId}
+              entities={state.cloud.entities}
+              authors={daily.value?.authors || {}}
+              canReverse={new Set(reversible.map((r) => r.id))}
+              reverse={
+                busy || accountWriteBlocked
+                  ? undefined
+                  : (id) => {
+                      setReverseId(id);
+                      setReverseReason('');
+                      if (reverseRef.current) {
+                        reverseRef.current.open = true;
+                        reverseRef.current.querySelector('input')?.focus();
+                      }
+                    }
+              }
+            />
+          )}
+          <details ref={cashDetails} hidden={Boolean(plannerMode) || !!state.readOnly}>
             <summary>Записать доход или расход</summary>
             {accountOnly &&
               !state.cloud.entities.some(
@@ -2237,7 +2374,40 @@ export function OfflineSyncAccounts({
                   Для фактической операции сначала добавьте действующий счёт.
                 </p>
               )}
+            {accountOnly && !state.readOnly && (
+              <DailyTemplates
+                key={actor + state.cloud.profileId + cashVersion}
+                daily={daily}
+                entities={state.cloud.entities}
+                draft={{
+                  amount: cashAmount,
+                  category: cashKind === 'expense' ? category : '',
+                  account: cashAccount,
+                  note: cashNote,
+                  kind: cashKind,
+                }}
+                blocked={busy || accountWriteBlocked}
+                apply={(v) => {
+                  setCashDate(localCalendarDate(new Date()));
+                  setCashAmount(v.amount);
+                  setCashKind(v.kind);
+                  setCashAccount(v.account);
+                  setCategory(v.category);
+                  setCashNote(v.note);
+                  cashDetails.current?.querySelector<HTMLInputElement>('form input')?.focus();
+                }}
+              />
+            )}
             <form onSubmit={(event) => void recordCashMovement(event)}>
+              <label className="field">
+                <span>Сумма, ₽</span>
+                <input
+                  value={cashAmount}
+                  onChange={(event) => setCashAmount(event.target.value)}
+                  inputMode="decimal"
+                  required
+                />
+              </label>
               <label className="field">
                 <span>Счёт операции</span>
                 <select
@@ -2251,6 +2421,11 @@ export function OfflineSyncAccounts({
                       (entity) =>
                         entity.kind === 'account' &&
                         (entity.data as { archived_at?: unknown })?.archived_at === null,
+                    )
+                    .sort(
+                      (a, b) =>
+                        Number(recentAccounts.includes(b.id)) -
+                        Number(recentAccounts.includes(a.id)),
                     )
                     .map((entity) => (
                       <option key={entity.id} value={entity.id}>
@@ -2269,32 +2444,73 @@ export function OfflineSyncAccounts({
                   <option value="income">Доход</option>
                 </select>
               </label>
-              <label className="field">
-                <span>Сумма, ₽</span>
-                <input
-                  value={cashAmount}
-                  onChange={(event) => setCashAmount(event.target.value)}
-                  inputMode="decimal"
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Дата операции</span>
-                <input
-                  type="date"
-                  value={cashDate}
-                  onChange={(event) => setCashDate(event.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Примечание</span>
-                <input
-                  value={cashNote}
-                  onChange={(event) => setCashNote(event.target.value)}
-                  maxLength={500}
-                />
-              </label>
+              {accountOnly && state.canBudget && cashKind === 'expense' && (
+                <label className="field">
+                  Категория расхода
+                  <select value={category} onChange={(e) => setCategory(e.target.value)}>
+                    <option value="">Без категории</option>
+                    {state.cloud.entities
+                      .filter(
+                        (e) =>
+                          e.kind === 'budget_category' &&
+                          !(e.data as { archived: boolean }).archived,
+                      )
+                      .sort(
+                        (a, b) =>
+                          Number(recentCategories.has(b.id)) - Number(recentCategories.has(a.id)),
+                      )
+                      .map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {(e.data as { name: string }).name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
+              <details open={!accountOnly || undefined}>
+                <summary>Дата и примечание · {cashDate}</summary>
+                <label className="field">
+                  <span>Дата операции</span>
+                  <input
+                    type="date"
+                    value={cashDate}
+                    onChange={(event) => setCashDate(event.target.value)}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>Примечание</span>
+                  <input
+                    value={cashNote}
+                    onChange={(event) => setCashNote(event.target.value)}
+                    maxLength={500}
+                  />
+                </label>
+              </details>
+              {accountOnly && (
+                <p aria-live="polite">
+                  {spaceName} · {cashKind === 'income' ? 'Поступление' : 'Списание'} {cashAmount} ₽
+                  · {cashDate}{' '}
+                  {(() => {
+                    try {
+                      const data = state.cloud.entities.find(
+                        (e) => e.kind === 'account' && e.id === cashAccount,
+                      )?.data as { balance_minor: number; name: string } | undefined;
+                      const amount = parseRubMinor(cashAmount);
+                      return data && amount > 0
+                        ? ' · ' +
+                            data.name +
+                            ' → ' +
+                            formatRubMinor(
+                              data.balance_minor + (cashKind === 'income' ? amount : -amount),
+                            )
+                        : '';
+                    } catch {
+                      return cashAmount ? 'Проверьте сумму' : '';
+                    }
+                  })()}
+                </p>
+              )}
               <p>Остаток изменится после подтверждения сервером.</p>
               <button
                 type="submit"
@@ -2952,7 +3168,7 @@ export function OfflineSyncAccounts({
           </details>
           {state.canPlanner === true && plannerMode !== 'loans' && (
             <PlannerPreferences
-              key={actor + ':' + state.cloud.profileId}
+              key={'PlannerPreferences:' + actor + ':' + state.cloud.profileId}
               actor={actor}
               profileId={state.cloud.profileId}
               revision={state.cloud.revision}
@@ -2971,7 +3187,7 @@ export function OfflineSyncAccounts({
           )}
           {state.canPlanner === true && (
             <PlannerRecords
-              key={actor + ':' + state.cloud.profileId}
+              key={'PlannerRecords:' + actor + ':' + state.cloud.profileId}
               revision={state.cloud.revision}
               profileId={state.cloud.profileId}
               entities={state.cloud.entities}
@@ -3071,7 +3287,7 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details hidden={plannerMode === 'loans'}>
+          <details ref={paymentRef} hidden={plannerMode === 'loans'}>
             <summary>Записать оплату обязательства</summary>
             <form onSubmit={(event) => void recordSettlement(event)}>
               <label className="field">
@@ -3147,7 +3363,10 @@ export function OfflineSyncAccounts({
                 <span>Резерв для оплаты</span>
                 <select
                   value={paymentReserve}
-                  onChange={(event) => setPaymentReserve(event.target.value)}
+                  onChange={(event) => {
+                    setPaymentReserve(event.target.value);
+                    setPaymentReservedUsed('0');
+                  }}
                 >
                   <option value="">Без резерва</option>
                   {state.cloud.entities
@@ -3284,7 +3503,7 @@ export function OfflineSyncAccounts({
                 <p className="small-hint">Сверка доступна после подтверждения серверного снимка.</p>
               ))}
           </details>
-          <details>
+          <details ref={reverseRef}>
             <summary>Отменить подтверждённую операцию</summary>
             <p>
               Будет создана компенсирующая проводка; история сохранится. До ответа сервера остаток

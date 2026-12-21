@@ -1,0 +1,237 @@
+import { useEffect, useState, useRef } from 'react';
+import { captureFinanceSpace, scopeFinanceTransport } from '../cloud/family-space.mjs';
+import { parseRubMinor, formatRubMinor } from './accounts-view-model';
+import type { SyncState } from './OfflineSyncAccounts';
+type Preset = {
+  id: string;
+  name: string;
+  version: number;
+  kind: 'income' | 'expense';
+  account_id: string;
+  category_id: string | null;
+  amount_minor: number | null;
+  note: string;
+  archived?: boolean;
+};
+type Directory = { templates: Preset[]; authors: Record<string, string> };
+export function useDaily(actor: string, profile: string, revision: number) {
+  const [state, set] = useState<{ key: string; value?: Directory; error?: string; busy?: boolean }>(
+    { key: '' },
+  );
+  const key = [actor, profile, revision].join(':');
+  const active = useRef<AbortController | null>(null);
+  async function load(edit?: Preset) {
+    if (!profile || (active.current && edit)) return;
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    set((prev) => ({ key, busy: true, value: edit && prev.key === key ? prev.value : undefined }));
+    try {
+      const space = captureFinanceSpace();
+      if (space && (space.profileId !== profile || space.actor !== actor)) throw Error();
+      const response = await scopeFinanceTransport(fetch, space)('/api/finance/v2/daily', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: controller.signal,
+        headers: {
+          'X-FH-Expected-Actor': actor,
+          'X-FH-Expected-Profile': profile,
+          ...(edit ? { 'Content-Type': 'application/json' } : {}),
+        },
+        method: edit ? 'POST' : 'GET',
+        body: edit ? JSON.stringify(edit) : undefined,
+      });
+      if (!response.ok) throw Error();
+      const value = await response.json();
+      if (!Array.isArray(value.templates) || !value.authors) throw Error();
+      if (!controller.signal.aborted && !space?.signal.aborted) {
+        set({ key, value });
+        return true;
+      }
+    } catch {
+      if (!controller.signal.aborted)
+        set({
+          key,
+          error: edit
+            ? 'Сохранение не подтверждено. Обновите шаблоны перед повтором.'
+            : 'Шаблоны и авторство недоступны.',
+        });
+    } finally {
+      if (active.current === controller) active.current = null;
+    }
+  }
+  useEffect(() => {
+    if (profile) void load();
+    return () => {
+      active.current?.abort();
+      active.current = null;
+    };
+  }, [key]);
+  return { ...(state.key === key ? state : {}), load };
+}
+type Draft = {
+  account: string;
+  category: string;
+  kind: Preset['kind'];
+  amount: string;
+  note: string;
+};
+export function DailyTemplates({
+  daily,
+  draft,
+  apply,
+  entities,
+  blocked,
+}: {
+  daily: ReturnType<typeof useDaily>;
+  draft: Draft;
+  apply: (v: Draft) => void;
+  entities: SyncState['cloud']['entities'];
+  blocked: boolean;
+}) {
+  const [name, setName] = useState(''),
+    [editing, edit] = useState<Preset>(),
+    [error, warn] = useState('');
+  const pendingId = useRef('');
+  useEffect(() => {
+    if (!daily.value || daily.busy) return;
+    if (pendingId.current && daily.value.templates.some((t) => t.id === pendingId.current)) {
+      pendingId.current = '';
+      setName('');
+      warn('Шаблон уже сохранён.');
+    }
+    if (
+      editing &&
+      !daily.value.templates.some((t) => t.id === editing.id && t.version === editing.version)
+    ) {
+      edit(undefined);
+      setName('');
+      warn('Список обновился. Для редактирования выберите актуальный шаблон.');
+    }
+  }, [daily.value, daily.busy, editing]);
+  const valid = (account: string, category: string | null) =>
+    entities.some(
+      (e) =>
+        e.id === account &&
+        e.kind === 'account' &&
+        (e.data as { archived_at: unknown }).archived_at === null,
+    ) &&
+    (!category ||
+      entities.some(
+        (e) =>
+          e.id === category &&
+          e.kind === 'budget_category' &&
+          !(e.data as { archived: boolean }).archived,
+      ));
+  async function save() {
+    try {
+      const amount = draft.amount ? parseRubMinor(draft.amount) : null;
+      if (!name.trim() || !valid(draft.account, draft.category) || (amount !== null && amount <= 0))
+        throw Error();
+      if (
+        await daily.load({
+          id: editing?.id || (pendingId.current ||= crypto.randomUUID()),
+          version: editing?.version || 0,
+          name: name.trim(),
+          account_id: draft.account,
+          category_id: draft.category || null,
+          amount_minor: amount,
+          kind: draft.kind,
+          note: draft.note,
+        })
+      ) {
+        edit(undefined);
+        setName('');
+        pendingId.current = '';
+        warn('Шаблон сохранён. Операция не создана.');
+      }
+    } catch {
+      warn('Проверьте название, счёт и сумму шаблона.');
+    }
+  }
+  return (
+    <details className="daily">
+      <summary>Шаблоны операций</summary>
+      <p>Применение заполнит форму на сегодня. Подтвердите операцию отдельно.</p>
+      {daily.busy && <p role="status">Загрузка шаблонов…</p>}
+      {daily.error && (
+        <p role="alert">
+          {daily.error}
+          <button type="button" onClick={() => void daily.load()}>
+            Обновить шаблоны
+          </button>
+        </p>
+      )}
+      {daily.value && (
+        <fieldset disabled={blocked || daily.busy}>
+          {daily.value.templates.map((t) => (
+            <div key={t.id} className="daily-row">
+              <span>
+                {t.name} · {t.kind === 'expense' ? 'Расход' : 'Доход'} ·{' '}
+                {t.amount_minor ? formatRubMinor(t.amount_minor) : 'Без суммы'}
+              </span>
+              {valid(t.account_id, t.category_id) ? (
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => {
+                    apply({
+                      account: t.account_id,
+                      category: t.category_id || '',
+                      amount: t.amount_minor ? (t.amount_minor / 100).toFixed(2) : '',
+                      note: t.note,
+                      kind: t.kind,
+                    });
+                    edit(t);
+                    setName(t.name);
+                    warn('Форма заполнена. Проверьте сумму и счёт.');
+                  }}
+                >
+                  Применить
+                </button>
+              ) : (
+                <span>Счёт или категория недоступны</span>
+              )}
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={async () => {
+                  if (
+                    window.confirm('Архивировать шаблон «' + t.name + '»?') &&
+                    (await daily.load({ ...t, archived: true })) &&
+                    editing?.id === t.id
+                  ) {
+                    edit(undefined);
+                    setName('');
+                  }
+                }}
+              >
+                Архивировать
+              </button>
+            </div>
+          ))}
+          <label>
+            Название шаблона
+            <input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <button type="button" className="button-secondary" onClick={() => void save()}>
+            {editing ? 'Обновить шаблон из формы' : 'Создать шаблон из формы'}
+          </button>
+          {editing && (
+            <button
+              type="button"
+              onClick={() => {
+                edit(undefined);
+                setName('');
+              }}
+            >
+              Новый шаблон
+            </button>
+          )}
+        </fieldset>
+      )}
+      <p role="status">{error}</p>
+    </details>
+  );
+}

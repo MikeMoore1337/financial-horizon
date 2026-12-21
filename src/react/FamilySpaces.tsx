@@ -84,6 +84,8 @@ export function FamilySpaces({
   const [spaces, setSpaces] = useState<Space[] | null>(null);
   const [selected, setSelected] = useState('');
   const [metadata, setMetadata] = useState<Metadata | null>(null);
+  const seen = useRef(new Set<string>());
+  const [unread, setUnread] = useState(0);
   const [incoming, setIncoming] = useState<Invitation[]>([]);
   const [outgoing, setOutgoing] = useState<Invitation[]>([]);
   const [name, setName] = useState('');
@@ -138,9 +140,20 @@ export function FamilySpaces({
       } else {
         setSelected('');
       }
-      if (dialog.current?.open) {
+      try {
         const inbox = await request(actor, base + '/family-invitations', signal);
-        setIncoming(inbox.invitations);
+        const pending = inbox.invitations.filter((i: Invitation) => i.status === 'pending');
+        if (dialog.current?.open) {
+          pending.forEach((i: Invitation) => seen.current.add(i.id));
+          setIncoming(inbox.invitations);
+        }
+        setUnread(pending.filter((i: Invitation) => !seen.current.has(i.id)).length);
+      } catch {
+        if (signal.aborted) return;
+        setUnread(0);
+        if (dialog.current?.open) throw Error('Приглашения недоступны');
+      }
+      if (dialog.current?.open) {
         const space = list.find((item) => item.profile_id === captureFinanceSpace()?.profileId);
         if (space?.type === 'family') {
           const path = base + '/families/' + space.profile_id;
@@ -275,7 +288,15 @@ export function FamilySpaces({
       leave: 'Покинуть семейный бюджет?',
       archive: 'Архивировать семейный бюджет? Финансовые изменения будут запрещены.',
     }[actionName];
-    if (confirmation && !window.confirm(confirmation + (target ? ' ID участника: ' + target : '')))
+    if (
+      confirmation &&
+      !window.confirm(
+        confirmation +
+          (target
+            ? ' Участник ' + ((metadata?.members.findIndex((m) => m.user_id === target) ?? -1) + 1)
+            : ''),
+      )
+    )
       return;
     void operation(async (signal) => {
       await request(actor, base + '/families/' + metadata.profile_id + '/actions', signal, {
@@ -333,6 +354,7 @@ export function FamilySpaces({
       >
         Семья
       </button>
+      {unread > 0 && <span role="status">Новые приглашения: {unread}</span>}
       <dialog
         ref={dialog}
         className="fh-family-dialog"
@@ -387,6 +409,9 @@ export function FamilySpaces({
         </form>
         <section>
           <h3>Мои приглашения</h3>
+          <p aria-live="polite">
+            Ждут ответа: {incoming.filter((item) => item.status === 'pending').length}
+          </p>
           {!incoming.length && <p>Приглашений пока нет.</p>}
           {incoming.map((item) => (
             <article key={item.id} className="fh-family-row">
@@ -443,10 +468,19 @@ export function FamilySpaces({
               {metadata.archived_at ? ' · Архив' : ''}
             </p>
             <h4>Участники</h4>
-            {metadata.members.map((member) => (
+            <p>
+              Владелец управляет доступом. Редактор меняет записи. Читатель может только
+              просматривать бюджет.
+            </p>
+            {metadata.members.map((member, index) => (
               <article className="fh-family-row" key={member.user_id}>
                 <span>
-                  {member.user_id === actor ? 'Вы' : member.user_id} · {roleName[member.role]}
+                  {member.user_id === actor
+                    ? 'Вы'
+                    : member.role === 'owner'
+                      ? 'Владелец семьи'
+                      : 'Участник ' + (index + 1)}{' '}
+                  · {roleName[member.role]}
                 </span>
                 {metadata.role === 'owner' && member.role !== 'owner' && !metadata.archived_at && (
                   <div>

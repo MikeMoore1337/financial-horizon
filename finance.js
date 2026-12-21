@@ -188,11 +188,11 @@ export function getMonthEvents(state,month){
  return [...entries,...loans].sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title,'ru'));
 }
 /** Reuse the calendar's occurrence model for every outstanding historical period. */
-export function getReminderMonthEvents(state,currentMonth){
+export function getReminderMonthEvents(state,currentMonth,includeOlderOnce=false){
  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(currentMonth))throw Error('Некорректный период напоминаний');
  const base=monthIndex(currentMonth),starts=[];
  for(const entry of state.entries){
-  if(!isActive(entry)||entry.kind!=='expense'||entry.recurrence==='once')continue;
+  if(!isActive(entry)||entry.kind!=='expense'||(!includeOlderOnce&&entry.recurrence==='once'))continue;
   const month=monthKey(entry.date);
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error('Некорректная дата обязательства');
   starts.push(monthIndex(month));

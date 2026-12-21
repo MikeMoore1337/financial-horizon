@@ -585,3 +585,19 @@ class GoalEvent(ProfileEntity, Base):
     event: Mapped[dict[str, Any]] = mapped_column(JSONB)
     delta_minor: Mapped[int] = mapped_column(BigInteger)
     ledger_transaction_id: Mapped[Uuid | None] = mapped_column(UUID(as_uuid=True))
+
+
+class TransactionTemplate(Base):
+    __tablename__ = "transaction_templates"
+    __table_args__ = (ForeignKeyConstraint(["profile_id", "account_id"],
+                      ["accounts.profile_id", "accounts.id"], ondelete="CASCADE"),)
+    profile_id: Mapped[Uuid] = mapped_column(UUID, primary_key=True)
+    id: Mapped[Uuid] = mapped_column(UUID, primary_key=True)
+    account_id: Mapped[Uuid] = mapped_column(UUID)
+    name: Mapped[str] = mapped_column(String(80))
+    kind: Mapped[str] = mapped_column(Text)
+    category_id: Mapped[Uuid | None] = mapped_column(UUID)
+    amount_minor: Mapped[int | None] = mapped_column(BigInteger)
+    note: Mapped[str] = mapped_column(String(500))
+    version: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
+    archived: Mapped[bool] = mapped_column(server_default=text("false"))
