@@ -637,3 +637,64 @@ test('#254 #255 #257 scoped template fills cash form and journal without automat
  }
  await assertNoFinancialDatabase(page);
 });
+
+test('#258 #259 #260 mapped plan, scope, cancellation and safe export',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(150000);
+ const {workbook}=await import('../../src/excel/workbook.mjs');
+ const sheet=[['Название','Сумма','Тип','Дата','Категория','Повтор','Период'],['=Дом',1250.50,'Расход','03/04/26','Дом','Ежемесячно','Аванс']];
+ const buffer=Buffer.from(await workbook({'Лист 1':[['Нет данных']],'План':sheet}).arrayBuffer());
+ expect((await context.request.post('/__e2e__/personal-session?new_account=true')).status()).toBe(200);
+ await page.goto('/');
+ const open=async()=>{
+  await view(page,'settings');
+  const file=page.waitForEvent('filechooser');
+  await page.locator('[data-action="map-excel"]').click();
+  await (await file).setFiles({name:'plan.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer});
+  const d=page.locator('.p3-dialog');
+  await d.getByLabel('Лист',{exact:true}).selectOption('1');
+  await d.getByText('Продолжить',{exact:true}).click();
+  const selects=d.locator('.p3-grid select');
+  for(const [i,n] of [1,2,3,4,5,6,7].entries())await selects.nth(i).selectOption(String(n));
+  await d.getByText('Проверить строки').click();
+  await expect(d.getByText(/Уточните дату/)).toBeVisible();
+  await d.locator('details').getByLabel('Дата',{exact:true}).fill('2026-01-01');
+  return d;
+ };
+ await expect(page.getByText('С чего начнём?',{exact:true})).toBeVisible();
+ const d=await open();
+ for(const theme of ['light','dark']){
+  await page.evaluate(t=>document.body.dataset.theme=t,theme);
+  for(const width of [320,393,768,1440]){
+   await page.setViewportSize({width,height:852});
+   expect(await d.evaluate(x=>x.scrollWidth<=x.clientWidth+1)).toBeTruthy();
+   if(width===393||width===1440){
+    const report=await new AxeBuilder({page}).include('.p3-dialog').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+    expect(report.violations).toEqual([]);
+   }
+  }
+ }
+ await d.getByText('Отмена',{exact:true}).click();
+ expect((await ledger(context)).entities).toEqual([]);
+ await (await open()).getByText('Сверить с бюджетом').click();
+ await expect(page.locator('#excel-import-dialog')).toBeVisible();
+ await page.locator('#excel-import-confirm').click();
+ await expect(page.locator('[data-p3-receipt]')).toBeVisible({timeout:30000});
+ const state=await ledger(context);
+ expect(state.entities).toHaveLength(1);
+ expect(state.entities[0].data).toMatchObject({title:'=Дом',amount_minor:125050,direction:'expense'});
+ await page.locator('[data-p3-receipt] button').click();
+ await view(page,'accounts-connected');
+ await page.getByText('Экспорт в Excel',{exact:true}).click();
+ const panel=page.locator('.p3-panel').filter({hasText:'Скачать XLSX'});
+ await panel.locator('input[type=date]').first().fill('2026-01-01');
+ await panel.locator('input[type=date]').last().fill('2026-12-31');
+ const download=page.waitForEvent('download');
+ await panel.getByText('Скачать XLSX').click();
+ const {readFileSync}=await import('node:fs');
+ const content=readFileSync(await (await download).path()).toString();
+ expect(content).toContain('=Дом');
+ expect(content).toContain('<v>1250.5</v>');
+ expect(content).not.toContain('<f>');
+ expect(content).not.toContain(state.profile_id);
+});
