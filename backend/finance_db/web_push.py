@@ -230,6 +230,7 @@ def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
                         AND revoked_at IS NULL AND expires_at>?)""", (endpoint, int(store.now())))
                     if db.execute("""SELECT 1 FROM fh_web_push WHERE endpoint=? AND active=1
                         AND (session_hash<>? OR profile<>?)""", (endpoint, sid, profile)).fetchone():
+                        db.rollback()
                         raise HTTPException(409)
                     db.execute("DELETE FROM fh_web_push WHERE session_hash=? AND profile=? AND endpoint<>?",
                                (sid, profile, endpoint))
