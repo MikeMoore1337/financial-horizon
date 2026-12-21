@@ -375,6 +375,7 @@ function navigation(view,addIntent=null){
  if(view==='budgets'&&(!financeBudgetsEnabled||(!guestMode&&(!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='accounts-connected'&&(!financeAccountsEnabled||guestMode||!activeUserId||emailSession.userId!==activeUserId))return;
  if(view==='bank-import'&&!guestMode&&(!bankImportEnabled||!activeUserId||emailSession.userId!==activeUserId))return;
+ document.querySelector('[data-p3-receipt]')?.remove();
  hideBackgroundSync();
  if(view==='accounts-connected')accountScreenVersion++;
  if(view==='calendar'&&ui.view!=='calendar')ui.calendarSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';

@@ -345,7 +345,9 @@ test('#244 XLSX import directly into the account, append and repeat without loca
   payment_minor:500000,apr_basis_points:1200});
  expect(first.entities).toHaveLength(5);
  await assertNoFinancialDatabase(page);
+ await expect(page.locator('[data-p3-receipt]')).toBeVisible();
  await preview(file);
+ await expect(page.locator('[data-p3-receipt]')).toHaveCount(0);
  await expect(page.locator('#excel-import-summary')).toContainText('Пропущено повторов: 5');
  await expect(page.locator('#excel-import-confirm')).toBeDisabled();
  await cancel();

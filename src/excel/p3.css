@@ -79,6 +79,9 @@ body[data-theme='dark'] .p3-dialog .p3-warning {
   z-index: 30;
   max-height: 45dvh;
 }
+body:has(.bottom-nav .p1-nav-destinations) [data-p3-receipt] {
+  display: none;
+}
 .p3-dialog input[aria-invalid='true'] {
   border: 2px solid #a12e46;
 }
