@@ -614,3 +614,13 @@ class BankCategoryRule(Base):
     category_id: Mapped[Uuid] = mapped_column(UUID)
     version: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
     archived: Mapped[bool] = mapped_column(server_default=text("false"))
+
+
+class PlanningRecord(Base):
+    __tablename__ = 'planning_records'
+    profile_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    entry_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    version: Mapped[int] = mapped_column(BigInteger, server_default=text('1'))
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text('now()'))
