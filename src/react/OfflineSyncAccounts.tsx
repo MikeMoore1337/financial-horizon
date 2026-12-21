@@ -290,6 +290,36 @@ export function OfflineSyncAccounts({
   );
   const [cashNote, setCashNote] = useState('');
   const cashDetails = useRef<HTMLDetailsElement>(null);
+  const focusedIntent = useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      !accountOnly ||
+      !addIntent ||
+      focusedIntent.current === addIntent.token ||
+      !view ||
+      !state?.onlineVerified ||
+      !online ||
+      needsVerification
+    )
+      return;
+    if (addIntent.kind !== 'journal' && addIntent.kind !== 'record') return;
+    const target =
+      addIntent.kind === 'journal'
+        ? document.getElementById('account-journal')
+        : document.getElementById('plan-' + addIntent.recordId);
+    if (!target) return;
+    const frame = requestAnimationFrame(() => {
+      if (!target.isConnected) return;
+      focusedIntent.current = addIntent.token;
+      if (target instanceof HTMLDetailsElement) target.open = true;
+      const focus = target instanceof HTMLDetailsElement ? target.querySelector('summary') : target;
+      if (focus instanceof HTMLElement) {
+        focus.focus({ preventScroll: true });
+        focus.scrollIntoView({ block: 'start' });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [accountOnly, addIntent, view, state, online, needsVerification, plannerMode]);
   const consumedCashIntent = useRef<number | null>(null);
   useEffect(() => {
     if (
@@ -2067,7 +2097,7 @@ export function OfflineSyncAccounts({
     );
   });
   return (
-    <section className="fh-sync">
+    <section className="fh-sync" data-online={accountOnly && !state.outbox.length}>
       {!accountOnly && !budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <p>
           Синхронизация счетов, переводов, отдельных доходов и расходов, обязательств и платежей по
@@ -2075,7 +2105,7 @@ export function OfflineSyncAccounts({
           работают отдельно.
         </p>
       )}
-      <div role="status" aria-live="polite">
+      <div className="sync-status" role="status" aria-live="polite">
         <strong>
           {accountOnly
             ? state.onlinePending
@@ -2221,7 +2251,7 @@ export function OfflineSyncAccounts({
       )}
       {analyticsMode && accountOnly && (
         <MonthReview
-          key={actor + ':' + state.cloud.profileId}
+          key={'review:' + actor + ':' + state.cloud.profileId}
           actor={actor}
           state={state}
           daily={daily}
@@ -2231,7 +2261,7 @@ export function OfflineSyncAccounts({
       )}
       {analyticsMode && (
         <AnalyticsWorkspace
-          key={actor + ':' + state.cloud.profileId}
+          key={'analytics:' + actor + ':' + state.cloud.profileId}
           mode="account"
           asOfDate={localCalendarDate(new Date())}
           profileId={state.cloud.profileId}
@@ -2253,7 +2283,7 @@ export function OfflineSyncAccounts({
         <CashflowWorkspace
           daily={daily}
           writable={!state.readOnly && !accountWriteBlocked && !busy}
-          key={actor + ':' + state.cloud.profileId}
+          key={'cashflow:' + actor + ':' + state.cloud.profileId}
           mode="account"
           asOfDate={localCalendarDate(new Date())}
           profileId={state.cloud.profileId}
@@ -2315,24 +2345,25 @@ export function OfflineSyncAccounts({
       {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <>
           {accountOnly && <strong>{spaceName}</strong>}
-          {accountOnly &&
-            !plannerMode &&
-            state.onlineVerified &&
-            online &&
-            !needsVerification &&
-            !busy &&
-            !state.onlinePending &&
-            state.status !== 'CONFLICT' && (
-              <ExcelPanel
-                key={actor + state.cloud.profileId + state.cloud.revision}
-                actor={actor}
-                cloud={state.cloud}
-                space={spaceName}
-                today={localCalendarDate(new Date())}
-                writable={!state.readOnly && !accountWriteBlocked}
-                canBudget={!!state.canBudget}
-              />
-            )}
+          {!plannerMode && (
+            <Accounts
+              snapshot={view.ledger}
+              activeProfileId={state.cloud.profileId}
+              reservedMinorByAccount={view.reservedMinorByAccount}
+              status="ready"
+              writable={!busy && !accountWriteBlocked && state.status !== 'CONFLICT'}
+              onBack={leave}
+              exitLocalCopy={offlineOnly}
+              onRefresh={() => void (accountOnly ? refresh() : read())}
+              onCreate={createAccount}
+              onUpdate={updateAccount}
+              onArchive={(x) => archive(x, false)}
+              onUnarchive={(x) => archive(x, true)}
+              onTransfer={transfer}
+              addIntent={accountOnly ? addIntent : undefined}
+            />
+          )}
+
           {daily.error && !plannerMode && (
             <p role="alert">
               {daily.error}{' '}
@@ -2546,671 +2577,714 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details hidden={plannerMode === 'loans'}>
-            <summary>Создать резерв</summary>
-            {accountOnly && (
-              <div aria-label="Резервы из Excel">
-                {excelReserveHints.map((hint) => (
-                  <div key={hint.obligationId}>
-                    <p className="small-hint">{hint.note}</p>
-                    <button
-                      type="button"
-                      className="button-secondary"
-                      disabled={busy || accountWriteBlocked}
-                      onClick={() => prepareImportedReserve(hint)}
-                    >
-                      Подготовить резерв: {hint.title}
-                    </button>
-                  </div>
-                ))}
-                <p className="small-hint">
-                  Проверьте сумму платежа, период и дату. Выберите реальный счёт и укажите уже
-                  накопленные средства. Резерв не создаёт новый доход или банковский остаток.
-                </p>
-              </div>
+          {accountOnly &&
+            !plannerMode &&
+            state.onlineVerified &&
+            online &&
+            !needsVerification &&
+            !busy &&
+            !state.onlinePending &&
+            state.status !== 'CONFLICT' && (
+              <ExcelPanel
+                key={actor + state.cloud.profileId + state.cloud.revision}
+                actor={actor}
+                cloud={state.cloud}
+                space={spaceName}
+                today={localCalendarDate(new Date())}
+                writable={!state.readOnly && !accountWriteBlocked}
+                canBudget={!!state.canBudget}
+              />
             )}
-            <form onSubmit={(event) => void createReserve(event)}>
-              <label className="field">
-                <span>Название резерва</span>
-                <input
-                  value={reserveTitle}
-                  onChange={(event) => setReserveTitle(event.target.value)}
-                  maxLength={160}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Расход для резерва</span>
-                <select
-                  value={reserveObligation}
-                  onChange={(event) => setReserveObligation(event.target.value)}
-                  required
-                >
-                  <option value="">Выберите обязательство</option>
-                  {state.cloud.entities
-                    .filter((entity) => {
-                      const data = entity.data as { deleted_at?: unknown; direction?: unknown };
-                      return (
-                        entity.kind === 'obligation' &&
-                        data?.deleted_at === null &&
-                        data.direction === 'expense'
-                      );
-                    })
-                    .map((entity) => (
-                      <option key={entity.id} value={entity.id}>
-                        {String((entity.data as { title: string }).title)}
-                      </option>
+          {(!accountOnly || plannerMode === 'obligations') && (
+            <div className="reserve-actions">
+              <details hidden={plannerMode === 'loans'}>
+                <summary>Создать резерв</summary>
+                {accountOnly && (
+                  <div aria-label="Резервы из Excel">
+                    {excelReserveHints.map((hint) => (
+                      <div key={hint.obligationId}>
+                        <p className="small-hint">{hint.note}</p>
+                        <button
+                          type="button"
+                          className="button-secondary"
+                          disabled={busy || accountWriteBlocked}
+                          onClick={() => prepareImportedReserve(hint)}
+                        >
+                          Подготовить резерв: {hint.title}
+                        </button>
+                      </div>
                     ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Счёт для резерва</span>
-                <select
-                  value={reserveAccount}
-                  onChange={(event) => setReserveAccount(event.target.value)}
-                  required
-                >
-                  <option value="">Выберите счёт</option>
-                  {state.cloud.entities
-                    .filter(
-                      (entity) =>
-                        entity.kind === 'account' &&
-                        (entity.data as { archived_at?: unknown })?.archived_at === null,
-                    )
-                    .map((entity) => (
-                      <option key={entity.id} value={entity.id}>
-                        {String((entity.data as { name: string }).name)}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Цель резерва, ₽</span>
-                <input
-                  value={reserveTarget}
-                  onChange={(event) => setReserveTarget(event.target.value)}
-                  inputMode="decimal"
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Дата открытия резерва</span>
-                <input
-                  type="date"
-                  value={reserveOpened}
-                  onChange={(event) => setReserveOpened(event.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Первая дата оплаты резерва</span>
-                <input
-                  type="date"
-                  value={reserveDue}
-                  onChange={(event) => {
-                    setReserveDue(event.target.value);
-                    setReserveDay(String(Number(event.target.value.slice(-2)) || ''));
-                  }}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Период резерва, месяцев</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="60"
-                  step="1"
-                  value={reservePeriod}
-                  onChange={(event) => setReservePeriod(event.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>День месяца резерва</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="31"
-                  step="1"
-                  value={reserveDay}
-                  onChange={(event) => setReserveDay(event.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Режим взноса резерва</span>
-                <select
-                  value={reserveMode}
-                  onChange={(event) => setReserveMode(event.target.value as 'auto' | 'fixed')}
-                >
-                  <option value="auto">Автоматический</option>
-                  <option value="fixed">Фиксированный</option>
-                </select>
-              </label>
-              {reserveMode === 'fixed' && (
+                    <p className="small-hint">
+                      Проверьте сумму платежа, период и дату. Выберите реальный счёт и укажите уже
+                      накопленные средства. Резерв не создаёт новый доход или банковский остаток.
+                    </p>
+                  </div>
+                )}
+                <form onSubmit={(event) => void createReserve(event)}>
+                  <label className="field">
+                    <span>Название резерва</span>
+                    <input
+                      value={reserveTitle}
+                      onChange={(event) => setReserveTitle(event.target.value)}
+                      maxLength={160}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Расход для резерва</span>
+                    <select
+                      value={reserveObligation}
+                      onChange={(event) => setReserveObligation(event.target.value)}
+                      required
+                    >
+                      <option value="">Выберите обязательство</option>
+                      {state.cloud.entities
+                        .filter((entity) => {
+                          const data = entity.data as { deleted_at?: unknown; direction?: unknown };
+                          return (
+                            entity.kind === 'obligation' &&
+                            data?.deleted_at === null &&
+                            data.direction === 'expense'
+                          );
+                        })
+                        .map((entity) => (
+                          <option key={entity.id} value={entity.id}>
+                            {String((entity.data as { title: string }).title)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Счёт для резерва</span>
+                    <select
+                      value={reserveAccount}
+                      onChange={(event) => setReserveAccount(event.target.value)}
+                      required
+                    >
+                      <option value="">Выберите счёт</option>
+                      {state.cloud.entities
+                        .filter(
+                          (entity) =>
+                            entity.kind === 'account' &&
+                            (entity.data as { archived_at?: unknown })?.archived_at === null,
+                        )
+                        .map((entity) => (
+                          <option key={entity.id} value={entity.id}>
+                            {String((entity.data as { name: string }).name)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Цель резерва, ₽</span>
+                    <input
+                      value={reserveTarget}
+                      onChange={(event) => setReserveTarget(event.target.value)}
+                      inputMode="decimal"
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Дата открытия резерва</span>
+                    <input
+                      type="date"
+                      value={reserveOpened}
+                      onChange={(event) => setReserveOpened(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Первая дата оплаты резерва</span>
+                    <input
+                      type="date"
+                      value={reserveDue}
+                      onChange={(event) => {
+                        setReserveDue(event.target.value);
+                        setReserveDay(String(Number(event.target.value.slice(-2)) || ''));
+                      }}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Период резерва, месяцев</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="60"
+                      step="1"
+                      value={reservePeriod}
+                      onChange={(event) => setReservePeriod(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>День месяца резерва</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="31"
+                      step="1"
+                      value={reserveDay}
+                      onChange={(event) => setReserveDay(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Режим взноса резерва</span>
+                    <select
+                      value={reserveMode}
+                      onChange={(event) => setReserveMode(event.target.value as 'auto' | 'fixed')}
+                    >
+                      <option value="auto">Автоматический</option>
+                      <option value="fixed">Фиксированный</option>
+                    </select>
+                  </label>
+                  {reserveMode === 'fixed' && (
+                    <label className="field">
+                      <span>Фиксированный взнос, ₽</span>
+                      <input
+                        value={reserveFixed}
+                        onChange={(event) => setReserveFixed(event.target.value)}
+                        inputMode="decimal"
+                        required
+                      />
+                    </label>
+                  )}
+                  <label className="field">
+                    <span>Начальное распределение резерва, ₽</span>
+                    <input
+                      value={reserveOpening}
+                      onChange={(event) => setReserveOpening(event.target.value)}
+                      inputMode="decimal"
+                      required
+                    />
+                  </label>
+                  <p>
+                    Начальное распределение повлияет на доступный остаток после подтверждения
+                    сервером.
+                  </p>
+                  <button
+                    type="submit"
+                    className="button-secondary"
+                    disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
+                  >
+                    {accountOnly ? 'Сохранить резерв' : 'Сохранить резерв в очередь'}
+                  </button>
+                </form>
+              </details>
+              <details hidden={plannerMode === 'loans'}>
+                <summary>Завершить или восстановить цикл резерва</summary>
                 <label className="field">
-                  <span>Фиксированный взнос, ₽</span>
-                  <input
-                    value={reserveFixed}
-                    onChange={(event) => setReserveFixed(event.target.value)}
-                    inputMode="decimal"
-                    required
-                  />
-                </label>
-              )}
-              <label className="field">
-                <span>Начальное распределение резерва, ₽</span>
-                <input
-                  value={reserveOpening}
-                  onChange={(event) => setReserveOpening(event.target.value)}
-                  inputMode="decimal"
-                  required
-                />
-              </label>
-              <p>
-                Начальное распределение повлияет на доступный остаток после подтверждения сервером.
-              </p>
-              <button
-                type="submit"
-                className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
-              >
-                {accountOnly ? 'Сохранить резерв' : 'Сохранить резерв в очередь'}
-              </button>
-            </form>
-          </details>
-          <details hidden={plannerMode === 'loans'}>
-            <summary>Завершить или восстановить цикл резерва</summary>
-            <label className="field">
-              <span>Резерв для цикла</span>
-              <select
-                value={cycleReserveId}
-                onChange={(event) => setCycleReserveId(event.target.value)}
-              >
-                <option value="">Выберите резерв</option>
-                {state.cloud.entities
-                  .filter((entity) => {
-                    const data = entity.data as { archived_at?: unknown; period_months?: unknown };
-                    return (
-                      entity.kind === 'reserve' &&
-                      data?.archived_at === null &&
-                      typeof data.period_months === 'number'
-                    );
-                  })
-                  .map((entity) => (
-                    <option key={entity.id} value={entity.id}>
-                      {String((entity.data as { title: string }).title)}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label className="field">
-              <span>Дата действия с циклом</span>
-              <input
-                type="date"
-                value={cycleDate}
-                onChange={(event) => setCycleDate(event.target.value)}
-              />
-            </label>
-            <label className="field">
-              <span>Причина восстановления цикла</span>
-              <input
-                value={cycleReason}
-                onChange={(event) => setCycleReason(event.target.value)}
-                maxLength={500}
-              />
-            </label>
-            <p>Цикл можно завершить после полной оплаты. Результат подтвердит сервер.</p>
-            <div className="dialog-actions">
-              <button
-                type="button"
-                className="button-secondary"
-                disabled={
-                  busy || state.status === 'CONFLICT' || accountWriteBlocked || !cycleReserveId
-                }
-                onClick={() => void changeReserveCycle(true)}
-              >
-                Завершить цикл
-              </button>
-              <button
-                type="button"
-                className="button-secondary"
-                disabled={
-                  busy || state.status === 'CONFLICT' || accountWriteBlocked || !cycleReserveId
-                }
-                onClick={() => void changeReserveCycle(false)}
-              >
-                Отменить закрытие цикла
-              </button>
-            </div>
-          </details>
-          <details hidden={plannerMode === 'loans'}>
-            <summary>Отменить событие резерва</summary>
-            <form onSubmit={(event) => void voidReserveEventAction(event)}>
-              <label className="field">
-                <span>Резерв для отмены события</span>
-                <select
-                  value={voidReserveId}
-                  onChange={(event) => {
-                    setVoidReserveId(event.target.value);
-                    setVoidReserveEvent('');
-                  }}
-                  required
-                >
-                  <option value="">Выберите резерв</option>
-                  {state.cloud.entities
-                    .filter((entity) => {
-                      const data = entity.data as { archived_at?: unknown; account_id?: unknown };
-                      return (
-                        entity.kind === 'reserve' &&
-                        data?.archived_at === null &&
-                        typeof data.account_id === 'string'
-                      );
-                    })
-                    .map((entity) => (
-                      <option key={entity.id} value={entity.id}>
-                        {String((entity.data as { title: string }).title)}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Событие для отмены</span>
-                <select
-                  value={voidReserveEvent}
-                  onChange={(event) => setVoidReserveEvent(event.target.value)}
-                  required
-                >
-                  <option value="">Выберите событие</option>
-                  {(() => {
-                    const reserve = state.cloud.entities.find(
-                      (x) => x.kind === 'reserve' && x.id === voidReserveId,
-                    );
-                    const data = reserve?.data as
-                      | {
-                          cycle_number?: number;
-                          event_log?: Array<{
-                            id: string;
-                            kind: string;
-                            cycle_number: number;
-                            occurred_on: string;
-                            target_event_id?: string | null;
-                          }>;
-                        }
-                      | undefined;
-                    const history = data?.event_log || [];
-                    return history
-                      .filter(
-                        (item) =>
-                          ['skip', 'contribution', 'release'].includes(item.kind) &&
-                          item.cycle_number === data?.cycle_number &&
-                          !history.some(
-                            (other) => other.kind === 'void' && other.target_event_id === item.id,
-                          ),
-                      )
-                      .map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.occurred_on} ·{' '}
-                          {item.kind === 'skip'
-                            ? 'Пропуск'
-                            : item.kind === 'contribution'
-                              ? 'Пополнение'
-                              : 'Освобождение'}
-                        </option>
-                      ));
-                  })()}
-                </select>
-              </label>
-              <label className="field">
-                <span>Дата отмены события</span>
-                <input
-                  type="date"
-                  value={voidReserveDate}
-                  onChange={(event) => setVoidReserveDate(event.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Причина отмены события</span>
-                <input
-                  value={voidReserveReason}
-                  onChange={(event) => setVoidReserveReason(event.target.value)}
-                  maxLength={500}
-                  required
-                />
-              </label>
-              <p>Компенсация распределения и остаток будут подтверждены сервером.</p>
-              <button
-                type="submit"
-                className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
-              >
-                {accountOnly ? 'Сохранить отмену события' : 'Сохранить отмену события в очередь'}
-              </button>
-            </form>
-          </details>
-          <details hidden={plannerMode === 'loans'}>
-            <summary>Отметить пропущенный взнос</summary>
-            <form onSubmit={(event) => void skipReserveContribution(event)}>
-              <label className="field">
-                <span>Резерв для пропуска</span>
-                <select
-                  value={skipReserveId}
-                  onChange={(event) => setSkipReserveId(event.target.value)}
-                  required
-                >
-                  <option value="">Выберите резерв</option>
-                  {state.cloud.entities
-                    .filter((entity) => {
-                      const data = entity.data as {
-                        archived_at?: unknown;
-                        period_months?: unknown;
-                      };
-                      return (
-                        entity.kind === 'reserve' &&
-                        data?.archived_at === null &&
-                        typeof data.period_months === 'number'
-                      );
-                    })
-                    .map((entity) => (
-                      <option key={entity.id} value={entity.id}>
-                        {String((entity.data as { title: string }).title)}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Дата пропущенного взноса</span>
-                <input
-                  type="date"
-                  value={skipSlot}
-                  onChange={(event) => setSkipSlot(event.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Дата отметки пропуска</span>
-                <input
-                  type="date"
-                  value={skipDate}
-                  onChange={(event) => setSkipDate(event.target.value)}
-                  required
-                />
-              </label>
-              <p>Остаток счёта и резерва не изменится.</p>
-              <button
-                type="submit"
-                className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
-              >
-                {accountOnly ? 'Сохранить пропуск' : 'Сохранить пропуск в очередь'}
-              </button>
-            </form>
-          </details>
-          <details hidden={plannerMode === 'loans'}>
-            <summary>Изменить название или цель резерва</summary>
-            <form onSubmit={(event) => void updateReserve(event)}>
-              <label className="field">
-                <span>Резерв для изменения</span>
-                <select
-                  value={editReserveId}
-                  onChange={(event) => {
-                    const id = event.target.value;
-                    const selected = state.cloud.entities.find(
-                      (item) => item.kind === 'reserve' && item.id === id,
-                    );
-                    const data = selected?.data as
-                      | {
-                          title?: unknown;
-                          target_minor?: unknown;
-                          first_due_on?: unknown;
+                  <span>Резерв для цикла</span>
+                  <select
+                    value={cycleReserveId}
+                    onChange={(event) => setCycleReserveId(event.target.value)}
+                  >
+                    <option value="">Выберите резерв</option>
+                    {state.cloud.entities
+                      .filter((entity) => {
+                        const data = entity.data as {
+                          archived_at?: unknown;
                           period_months?: unknown;
-                          due_day?: unknown;
-                          contribution_mode?: unknown;
-                          fixed_monthly_minor?: unknown;
-                        }
-                      | undefined;
-                    setEditReserveId(id);
-                    setEditReserveTitle(typeof data?.title === 'string' ? data.title : '');
-                    setEditReserveTarget(
-                      typeof data?.target_minor === 'number'
-                        ? (data.target_minor / 100).toFixed(2).replace('.', ',')
-                        : '',
-                    );
-                    setEditReserveDue(
-                      typeof data?.first_due_on === 'string' ? data.first_due_on : '',
-                    );
-                    setEditReservePeriod(
-                      typeof data?.period_months === 'number' ? String(data.period_months) : '',
-                    );
-                    setEditReserveDay(
-                      typeof data?.due_day === 'number' ? String(data.due_day) : '',
-                    );
-                    setEditReserveMode(data?.contribution_mode === 'fixed' ? 'fixed' : 'auto');
-                    setEditReserveFixed(
-                      typeof data?.fixed_monthly_minor === 'number'
-                        ? (data.fixed_monthly_minor / 100).toFixed(2).replace('.', ',')
-                        : '',
-                    );
-                  }}
-                  required
-                >
-                  <option value="">Выберите резерв</option>
-                  {state.cloud.entities
-                    .filter((entity) => {
-                      const data = entity.data as {
-                        archived_at?: unknown;
-                        period_months?: unknown;
-                      };
-                      return (
-                        entity.kind === 'reserve' &&
-                        data?.archived_at === null &&
-                        typeof data.period_months === 'number'
-                      );
-                    })
-                    .map((entity) => (
-                      <option key={entity.id} value={entity.id}>
-                        {String((entity.data as { title: string }).title)}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Новое название резерва</span>
-                <input
-                  value={editReserveTitle}
-                  onChange={(event) => setEditReserveTitle(event.target.value)}
-                  maxLength={160}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Новая цель резерва, ₽</span>
-                <input
-                  value={editReserveTarget}
-                  onChange={(event) => setEditReserveTarget(event.target.value)}
-                  inputMode="decimal"
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Первая дата оплаты изменённого резерва</span>
-                <input
-                  type="date"
-                  value={editReserveDue}
-                  onChange={(event) => setEditReserveDue(event.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Период изменённого резерва, месяцев</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="60"
-                  step="1"
-                  value={editReservePeriod}
-                  onChange={(event) => setEditReservePeriod(event.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>День месяца изменённого резерва</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="31"
-                  step="1"
-                  value={editReserveDay}
-                  onChange={(event) => setEditReserveDay(event.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Режим взноса изменённого резерва</span>
-                <select
-                  value={editReserveMode}
-                  onChange={(event) => setEditReserveMode(event.target.value as 'auto' | 'fixed')}
-                >
-                  <option value="auto">Автоматический</option>
-                  <option value="fixed">Фиксированный</option>
-                </select>
-              </label>
-              {editReserveMode === 'fixed' && (
+                        };
+                        return (
+                          entity.kind === 'reserve' &&
+                          data?.archived_at === null &&
+                          typeof data.period_months === 'number'
+                        );
+                      })
+                      .map((entity) => (
+                        <option key={entity.id} value={entity.id}>
+                          {String((entity.data as { title: string }).title)}
+                        </option>
+                      ))}
+                  </select>
+                </label>
                 <label className="field">
-                  <span>Новый фиксированный взнос, ₽</span>
+                  <span>Дата действия с циклом</span>
                   <input
-                    value={editReserveFixed}
-                    onChange={(event) => setEditReserveFixed(event.target.value)}
-                    inputMode="decimal"
-                    required
+                    type="date"
+                    value={cycleDate}
+                    onChange={(event) => setCycleDate(event.target.value)}
                   />
                 </label>
-              )}
-              <label className="field">
-                <span>Дата изменения резерва</span>
-                <input
-                  type="date"
-                  value={editReserveDate}
-                  onChange={(event) => setEditReserveDate(event.target.value)}
-                  required
-                />
-              </label>
-              <p>Остаток резерва сохраняется. Изменение графика доступно до первых событий.</p>
-              <button
-                type="submit"
-                className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
-              >
-                {accountOnly
-                  ? 'Сохранить изменение резерва'
-                  : 'Сохранить изменение резерва в очередь'}
-              </button>
-            </form>
-          </details>
-          <details hidden={plannerMode === 'loans'}>
-            <summary>Пополнить или освободить резерв</summary>
-            <form onSubmit={(event) => void allocateReserve(event)}>
-              <label className="field">
-                <span>Резерв</span>
-                <select
-                  value={allocationReserve}
-                  onChange={(event) => setAllocationReserve(event.target.value)}
-                  required
-                >
-                  <option value="">Выберите резерв</option>
-                  {state.cloud.entities
-                    .filter((entity) => {
-                      const data = entity.data as {
-                        archived_at?: unknown;
-                        period_months?: unknown;
-                        account_id?: unknown;
-                      };
-                      return (
-                        entity.kind === 'reserve' &&
-                        data?.archived_at === null &&
-                        typeof data.period_months === 'number' &&
-                        typeof data.account_id === 'string'
-                      );
-                    })
-                    .map((entity) => (
-                      <option key={entity.id} value={entity.id}>
-                        {String((entity.data as { title: string }).title)}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Действие с резервом</span>
-                <select
-                  value={allocationKind}
-                  onChange={(event) =>
-                    setAllocationKind(event.target.value as 'contribution' | 'release')
-                  }
-                >
-                  <option value="contribution">Пополнить</option>
-                  <option value="release">Освободить</option>
-                </select>
-              </label>
-              <label className="field">
-                <span>Сумма распределения, ₽</span>
-                <input
-                  value={allocationAmount}
-                  onChange={(event) => setAllocationAmount(event.target.value)}
-                  inputMode="decimal"
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Дата распределения</span>
-                <input
-                  type="date"
-                  value={allocationDate}
-                  onChange={(event) => setAllocationDate(event.target.value)}
-                  required
-                />
-              </label>
-              <p>Доступный и зарезервированный остатки изменятся после подтверждения сервером.</p>
-              <button
-                type="submit"
-                className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
-              >
-                {accountOnly ? 'Сохранить распределение' : 'Сохранить распределение в очередь'}
-              </button>
-              <button
-                type="button"
-                className="button-secondary"
-                onClick={() => void archiveReserve()}
-                disabled={
-                  busy || state.status === 'CONFLICT' || accountWriteBlocked || !allocationReserve
-                }
-              >
-                Архивировать выбранный резерв
-              </button>
-            </form>
-          </details>
-          {state.canPlanner === true && plannerMode !== 'loans' && (
-            <PlannerPreferences
-              key={'PlannerPreferences:' + actor + ':' + state.cloud.profileId}
-              actor={actor}
-              profileId={state.cloud.profileId}
-              revision={state.cloud.revision}
-              entities={state.cloud.entities}
-              currentDate={localCalendarDate(new Date())}
-              archivedPreferences={linkedAccount && !offlineOnly ? archivedPreferences : undefined}
-              accountOnly={accountOnly}
-              writable={
-                !busy &&
-                !accountWriteBlocked &&
-                state.status !== 'CONFLICT' &&
-                state.outbox.length === 0
-              }
-              onCommand={enqueue}
-            />
+                <label className="field">
+                  <span>Причина восстановления цикла</span>
+                  <input
+                    value={cycleReason}
+                    onChange={(event) => setCycleReason(event.target.value)}
+                    maxLength={500}
+                  />
+                </label>
+                <p>Цикл можно завершить после полной оплаты. Результат подтвердит сервер.</p>
+                <div className="dialog-actions">
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    disabled={
+                      busy || state.status === 'CONFLICT' || accountWriteBlocked || !cycleReserveId
+                    }
+                    onClick={() => void changeReserveCycle(true)}
+                  >
+                    Завершить цикл
+                  </button>
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    disabled={
+                      busy || state.status === 'CONFLICT' || accountWriteBlocked || !cycleReserveId
+                    }
+                    onClick={() => void changeReserveCycle(false)}
+                  >
+                    Отменить закрытие цикла
+                  </button>
+                </div>
+              </details>
+              <details hidden={plannerMode === 'loans'}>
+                <summary>Отменить событие резерва</summary>
+                <form onSubmit={(event) => void voidReserveEventAction(event)}>
+                  <label className="field">
+                    <span>Резерв для отмены события</span>
+                    <select
+                      value={voidReserveId}
+                      onChange={(event) => {
+                        setVoidReserveId(event.target.value);
+                        setVoidReserveEvent('');
+                      }}
+                      required
+                    >
+                      <option value="">Выберите резерв</option>
+                      {state.cloud.entities
+                        .filter((entity) => {
+                          const data = entity.data as {
+                            archived_at?: unknown;
+                            account_id?: unknown;
+                          };
+                          return (
+                            entity.kind === 'reserve' &&
+                            data?.archived_at === null &&
+                            typeof data.account_id === 'string'
+                          );
+                        })
+                        .map((entity) => (
+                          <option key={entity.id} value={entity.id}>
+                            {String((entity.data as { title: string }).title)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Событие для отмены</span>
+                    <select
+                      value={voidReserveEvent}
+                      onChange={(event) => setVoidReserveEvent(event.target.value)}
+                      required
+                    >
+                      <option value="">Выберите событие</option>
+                      {(() => {
+                        const reserve = state.cloud.entities.find(
+                          (x) => x.kind === 'reserve' && x.id === voidReserveId,
+                        );
+                        const data = reserve?.data as
+                          | {
+                              cycle_number?: number;
+                              event_log?: Array<{
+                                id: string;
+                                kind: string;
+                                cycle_number: number;
+                                occurred_on: string;
+                                target_event_id?: string | null;
+                              }>;
+                            }
+                          | undefined;
+                        const history = data?.event_log || [];
+                        return history
+                          .filter(
+                            (item) =>
+                              ['skip', 'contribution', 'release'].includes(item.kind) &&
+                              item.cycle_number === data?.cycle_number &&
+                              !history.some(
+                                (other) =>
+                                  other.kind === 'void' && other.target_event_id === item.id,
+                              ),
+                          )
+                          .map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.occurred_on} ·{' '}
+                              {item.kind === 'skip'
+                                ? 'Пропуск'
+                                : item.kind === 'contribution'
+                                  ? 'Пополнение'
+                                  : 'Освобождение'}
+                            </option>
+                          ));
+                      })()}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Дата отмены события</span>
+                    <input
+                      type="date"
+                      value={voidReserveDate}
+                      onChange={(event) => setVoidReserveDate(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Причина отмены события</span>
+                    <input
+                      value={voidReserveReason}
+                      onChange={(event) => setVoidReserveReason(event.target.value)}
+                      maxLength={500}
+                      required
+                    />
+                  </label>
+                  <p>Компенсация распределения и остаток будут подтверждены сервером.</p>
+                  <button
+                    type="submit"
+                    className="button-secondary"
+                    disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
+                  >
+                    {accountOnly
+                      ? 'Сохранить отмену события'
+                      : 'Сохранить отмену события в очередь'}
+                  </button>
+                </form>
+              </details>
+              <details hidden={plannerMode === 'loans'}>
+                <summary>Отметить пропущенный взнос</summary>
+                <form onSubmit={(event) => void skipReserveContribution(event)}>
+                  <label className="field">
+                    <span>Резерв для пропуска</span>
+                    <select
+                      value={skipReserveId}
+                      onChange={(event) => setSkipReserveId(event.target.value)}
+                      required
+                    >
+                      <option value="">Выберите резерв</option>
+                      {state.cloud.entities
+                        .filter((entity) => {
+                          const data = entity.data as {
+                            archived_at?: unknown;
+                            period_months?: unknown;
+                          };
+                          return (
+                            entity.kind === 'reserve' &&
+                            data?.archived_at === null &&
+                            typeof data.period_months === 'number'
+                          );
+                        })
+                        .map((entity) => (
+                          <option key={entity.id} value={entity.id}>
+                            {String((entity.data as { title: string }).title)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Дата пропущенного взноса</span>
+                    <input
+                      type="date"
+                      value={skipSlot}
+                      onChange={(event) => setSkipSlot(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Дата отметки пропуска</span>
+                    <input
+                      type="date"
+                      value={skipDate}
+                      onChange={(event) => setSkipDate(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <p>Остаток счёта и резерва не изменится.</p>
+                  <button
+                    type="submit"
+                    className="button-secondary"
+                    disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
+                  >
+                    {accountOnly ? 'Сохранить пропуск' : 'Сохранить пропуск в очередь'}
+                  </button>
+                </form>
+              </details>
+              <details hidden={plannerMode === 'loans'}>
+                <summary>Изменить название или цель резерва</summary>
+                <form onSubmit={(event) => void updateReserve(event)}>
+                  <label className="field">
+                    <span>Резерв для изменения</span>
+                    <select
+                      value={editReserveId}
+                      onChange={(event) => {
+                        const id = event.target.value;
+                        const selected = state.cloud.entities.find(
+                          (item) => item.kind === 'reserve' && item.id === id,
+                        );
+                        const data = selected?.data as
+                          | {
+                              title?: unknown;
+                              target_minor?: unknown;
+                              first_due_on?: unknown;
+                              period_months?: unknown;
+                              due_day?: unknown;
+                              contribution_mode?: unknown;
+                              fixed_monthly_minor?: unknown;
+                            }
+                          | undefined;
+                        setEditReserveId(id);
+                        setEditReserveTitle(typeof data?.title === 'string' ? data.title : '');
+                        setEditReserveTarget(
+                          typeof data?.target_minor === 'number'
+                            ? (data.target_minor / 100).toFixed(2).replace('.', ',')
+                            : '',
+                        );
+                        setEditReserveDue(
+                          typeof data?.first_due_on === 'string' ? data.first_due_on : '',
+                        );
+                        setEditReservePeriod(
+                          typeof data?.period_months === 'number' ? String(data.period_months) : '',
+                        );
+                        setEditReserveDay(
+                          typeof data?.due_day === 'number' ? String(data.due_day) : '',
+                        );
+                        setEditReserveMode(data?.contribution_mode === 'fixed' ? 'fixed' : 'auto');
+                        setEditReserveFixed(
+                          typeof data?.fixed_monthly_minor === 'number'
+                            ? (data.fixed_monthly_minor / 100).toFixed(2).replace('.', ',')
+                            : '',
+                        );
+                      }}
+                      required
+                    >
+                      <option value="">Выберите резерв</option>
+                      {state.cloud.entities
+                        .filter((entity) => {
+                          const data = entity.data as {
+                            archived_at?: unknown;
+                            period_months?: unknown;
+                          };
+                          return (
+                            entity.kind === 'reserve' &&
+                            data?.archived_at === null &&
+                            typeof data.period_months === 'number'
+                          );
+                        })
+                        .map((entity) => (
+                          <option key={entity.id} value={entity.id}>
+                            {String((entity.data as { title: string }).title)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Новое название резерва</span>
+                    <input
+                      value={editReserveTitle}
+                      onChange={(event) => setEditReserveTitle(event.target.value)}
+                      maxLength={160}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Новая цель резерва, ₽</span>
+                    <input
+                      value={editReserveTarget}
+                      onChange={(event) => setEditReserveTarget(event.target.value)}
+                      inputMode="decimal"
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Первая дата оплаты изменённого резерва</span>
+                    <input
+                      type="date"
+                      value={editReserveDue}
+                      onChange={(event) => setEditReserveDue(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Период изменённого резерва, месяцев</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="60"
+                      step="1"
+                      value={editReservePeriod}
+                      onChange={(event) => setEditReservePeriod(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>День месяца изменённого резерва</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="31"
+                      step="1"
+                      value={editReserveDay}
+                      onChange={(event) => setEditReserveDay(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Режим взноса изменённого резерва</span>
+                    <select
+                      value={editReserveMode}
+                      onChange={(event) =>
+                        setEditReserveMode(event.target.value as 'auto' | 'fixed')
+                      }
+                    >
+                      <option value="auto">Автоматический</option>
+                      <option value="fixed">Фиксированный</option>
+                    </select>
+                  </label>
+                  {editReserveMode === 'fixed' && (
+                    <label className="field">
+                      <span>Новый фиксированный взнос, ₽</span>
+                      <input
+                        value={editReserveFixed}
+                        onChange={(event) => setEditReserveFixed(event.target.value)}
+                        inputMode="decimal"
+                        required
+                      />
+                    </label>
+                  )}
+                  <label className="field">
+                    <span>Дата изменения резерва</span>
+                    <input
+                      type="date"
+                      value={editReserveDate}
+                      onChange={(event) => setEditReserveDate(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <p>Остаток резерва сохраняется. Изменение графика доступно до первых событий.</p>
+                  <button
+                    type="submit"
+                    className="button-secondary"
+                    disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
+                  >
+                    {accountOnly
+                      ? 'Сохранить изменение резерва'
+                      : 'Сохранить изменение резерва в очередь'}
+                  </button>
+                </form>
+              </details>
+              <details hidden={plannerMode === 'loans'}>
+                <summary>Пополнить или освободить резерв</summary>
+                <form onSubmit={(event) => void allocateReserve(event)}>
+                  <label className="field">
+                    <span>Резерв</span>
+                    <select
+                      value={allocationReserve}
+                      onChange={(event) => setAllocationReserve(event.target.value)}
+                      required
+                    >
+                      <option value="">Выберите резерв</option>
+                      {state.cloud.entities
+                        .filter((entity) => {
+                          const data = entity.data as {
+                            archived_at?: unknown;
+                            period_months?: unknown;
+                            account_id?: unknown;
+                          };
+                          return (
+                            entity.kind === 'reserve' &&
+                            data?.archived_at === null &&
+                            typeof data.period_months === 'number' &&
+                            typeof data.account_id === 'string'
+                          );
+                        })
+                        .map((entity) => (
+                          <option key={entity.id} value={entity.id}>
+                            {String((entity.data as { title: string }).title)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Действие с резервом</span>
+                    <select
+                      value={allocationKind}
+                      onChange={(event) =>
+                        setAllocationKind(event.target.value as 'contribution' | 'release')
+                      }
+                    >
+                      <option value="contribution">Пополнить</option>
+                      <option value="release">Освободить</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Сумма распределения, ₽</span>
+                    <input
+                      value={allocationAmount}
+                      onChange={(event) => setAllocationAmount(event.target.value)}
+                      inputMode="decimal"
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Дата распределения</span>
+                    <input
+                      type="date"
+                      value={allocationDate}
+                      onChange={(event) => setAllocationDate(event.target.value)}
+                      required
+                    />
+                  </label>
+                  <p>
+                    Доступный и зарезервированный остатки изменятся после подтверждения сервером.
+                  </p>
+                  <button
+                    type="submit"
+                    className="button-secondary"
+                    disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
+                  >
+                    {accountOnly ? 'Сохранить распределение' : 'Сохранить распределение в очередь'}
+                  </button>
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={() => void archiveReserve()}
+                    disabled={
+                      busy ||
+                      state.status === 'CONFLICT' ||
+                      accountWriteBlocked ||
+                      !allocationReserve
+                    }
+                  >
+                    Архивировать выбранный резерв
+                  </button>
+                </form>
+              </details>
+            </div>
           )}
-          {state.canPlanner === true && (
+          {state.canPlanner === true &&
+            plannerMode !== 'loans' &&
+            (!accountOnly || plannerMode) && (
+              <PlannerPreferences
+                key={'PlannerPreferences:' + actor + ':' + state.cloud.profileId}
+                actor={actor}
+                profileId={state.cloud.profileId}
+                revision={state.cloud.revision}
+                entities={state.cloud.entities}
+                currentDate={localCalendarDate(new Date())}
+                archivedPreferences={
+                  linkedAccount && !offlineOnly ? archivedPreferences : undefined
+                }
+                accountOnly={accountOnly}
+                writable={
+                  !busy &&
+                  !accountWriteBlocked &&
+                  state.status !== 'CONFLICT' &&
+                  state.outbox.length === 0
+                }
+                onCommand={enqueue}
+              />
+            )}
+          {state.canPlanner === true && (!accountOnly || plannerMode) && (
             <PlannerRecords
               key={'PlannerRecords:' + actor + ':' + state.cloud.profileId}
               revision={state.cloud.revision}
@@ -3312,7 +3386,10 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details ref={paymentRef} hidden={plannerMode === 'loans'}>
+          <details
+            ref={paymentRef}
+            hidden={plannerMode === 'loans' || (accountOnly && !plannerMode)}
+          >
             <summary>Записать оплату обязательства</summary>
             <form onSubmit={(event) => void recordSettlement(event)}>
               <label className="field">
@@ -3436,7 +3513,7 @@ export function OfflineSyncAccounts({
               </button>
             </form>
           </details>
-          <details hidden={plannerMode === 'obligations'}>
+          <details hidden={plannerMode === 'obligations' || (accountOnly && !plannerMode)}>
             <summary>Записать платёж по кредиту</summary>
             <form onSubmit={(event) => void recordLoanPayment(event)}>
               <label className="field">
@@ -3693,24 +3770,6 @@ export function OfflineSyncAccounts({
             </button>
           )}
         </section>
-      )}
-      {!plannerMode && !budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
-        <Accounts
-          snapshot={view.ledger}
-          activeProfileId={state.cloud.profileId}
-          reservedMinorByAccount={view.reservedMinorByAccount}
-          status="ready"
-          writable={!busy && !accountWriteBlocked && state.status !== 'CONFLICT'}
-          onBack={leave}
-          exitLocalCopy={offlineOnly}
-          onRefresh={() => void (accountOnly ? refresh() : read())}
-          onCreate={createAccount}
-          onUpdate={updateAccount}
-          onArchive={(x) => archive(x, false)}
-          onUnarchive={(x) => archive(x, true)}
-          onTransfer={transfer}
-          addIntent={accountOnly ? addIntent : undefined}
-        />
       )}
       {(plannerMode || budgetMode || goalMode || cashflowMode || analyticsMode) && (
         <button type="button" className="button-secondary" onClick={leave}>

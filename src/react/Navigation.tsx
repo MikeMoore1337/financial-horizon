@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { Icon } from './Calendar';
 
 export type FinanceView =
@@ -95,6 +95,11 @@ function AccountNavigation({
           enabled: Boolean(options.accountsEnabled),
         },
         {
+          label: 'Открыть журнал',
+          action: 'show-journal',
+          enabled: Boolean(options.accountsEnabled),
+        },
+        {
           label: 'Импорт банковской выписки',
           view: 'bank-import',
           enabled: Boolean(options.bankImportEnabled),
@@ -155,10 +160,14 @@ function AccountNavigation({
           },
         ]),
   ];
-  useEffect(() => setOpen(null), [view]);
+  const selectedGroup = groups.find((group) =>
+    group.children.some((item) => item.view === view),
+  )?.id;
+  useEffect(() => setOpen(mobile ? null : (selectedGroup ?? null)), [view, mobile, selectedGroup]);
   useEffect(() => {
-    if (open) panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-  }, [open]);
+    if (mobile && open)
+      panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  }, [mobile, open]);
   const close = (id: string) => {
     setOpen(null);
     buttons.current[id]?.focus();
@@ -169,65 +178,65 @@ function AccountNavigation({
         const active = group.direct === view || group.children.some((item) => item.view === view);
         const expanded = open === group.id;
         return (
-          <button
-            key={group.id}
-            ref={(node) => {
-              buttons.current[group.id] = node;
-            }}
-            type="button"
-            className={
-              (mobile ? 'p1-nav-item' : 'nav-item p1-nav-item') + (active ? ' active' : '')
-            }
-            data-view={group.direct}
-            data-nav-group={group.id}
-            disabled={group.disabled}
-            aria-current={active ? 'page' : undefined}
-            aria-expanded={group.direct ? undefined : expanded}
-            aria-controls={expanded ? panelId : undefined}
-            onKeyDown={(event) => {
-              if (expanded && event.key === 'Escape') close(group.id);
-            }}
-            onClick={() => (group.direct ? setOpen(null) : setOpen(expanded ? null : group.id))}
-          >
-            <Icon name={group.icon} />
-            <span>{group.label}</span>
-          </button>
+          <Fragment key={group.id}>
+            <button
+              ref={(node) => {
+                buttons.current[group.id] = node;
+              }}
+              type="button"
+              className={
+                (mobile ? 'p1-nav-item' : 'nav-item p1-nav-item') + (active ? ' active' : '')
+              }
+              data-view={group.direct}
+              data-nav-group={group.id}
+              disabled={group.disabled}
+              aria-current={active ? 'page' : undefined}
+              aria-expanded={group.direct ? undefined : expanded}
+              aria-controls={expanded ? panelId : undefined}
+              onKeyDown={(event) => {
+                if (expanded && event.key === 'Escape') close(group.id);
+              }}
+              onClick={() => (group.direct ? setOpen(null) : setOpen(expanded ? null : group.id))}
+            >
+              <Icon name={group.icon} />
+              <span>{group.label}</span>
+            </button>
+            {expanded && !group.direct && (
+              <div
+                className="p1-nav-destinations"
+                id={panelId}
+                ref={panel}
+                role="group"
+                aria-label={group.label}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    close(group.id);
+                  }
+                }}
+              >
+                {group.children.map((item) => (
+                  <button
+                    type="button"
+                    key={item.label}
+                    className="nav-item"
+                    data-view={item.view}
+                    data-action={item.action}
+                    disabled={!item.enabled}
+                    aria-current={item.view === view ? 'page' : undefined}
+                    onClick={() => {
+                      if (mobile) close(group.id);
+                    }}
+                  >
+                    <span>{item.label}</span>
+                    {!item.enabled && <small>Недоступно</small>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </Fragment>
         );
       })}
-      {groups
-        .filter((group) => group.id === open && !group.direct)
-        .map((group) => (
-          <div
-            key={group.id}
-            className="p1-nav-destinations"
-            id={panelId}
-            ref={panel}
-            role="group"
-            aria-label={group.label}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                close(group.id);
-              }
-            }}
-          >
-            {group.children.map((item) => (
-              <button
-                type="button"
-                key={item.label}
-                className="nav-item"
-                data-view={item.view}
-                data-action={item.action}
-                disabled={!item.enabled}
-                aria-current={item.view === view ? 'page' : undefined}
-                onClick={() => close(group.id)}
-              >
-                <span>{item.label}</span>
-                {!item.enabled && <small>Недоступно</small>}
-              </button>
-            ))}
-          </div>
-        ))}
     </>
   );
 }

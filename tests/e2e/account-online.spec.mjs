@@ -742,3 +742,33 @@ test('#261 confirmed category survives bank import and reload',async({page,conte
  expect(after.entities.filter(e=>e.kind==='budget_assignment').map(e=>e.data.category_id)).toEqual([id]);
  expect(after.entities.find(e=>e.kind==='account').data.balance_minor).toBe(39950);
 });
+
+test('Desktop v1 keeps the active section isolated across repeated navigation',async({page,context},info)=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ const desktop=info.project.name==='chromium-desktop';
+ if(desktop)await page.setViewportSize({width:2560,height:1440});
+ expect((await context.request.post('/__e2e__/personal-session?new_account=true')).status()).toBe(200);
+ await page.goto('/');
+ await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
+ const main=page.locator('#offline-sync-main');
+ const review=main.getByText('Сверка месяца',{exact:true});
+ for(let i=0;i<3;i++){
+  await view(page,'analytics');
+  await expect(review).toHaveCount(1);
+  await review.click();
+  await expect(main.locator('details.daily input[type=month]').first()).toBeVisible();
+  await view(page,'loans');
+  await expect(main.locator('.credit-list')).toBeVisible();
+  await expect(review).toHaveCount(0);
+ }
+ await view(page,'accounts-connected');
+ await expect(main.locator('.fh-accounts')).toBeVisible();
+ await expect(main.locator('.plan-section,.reserve-actions')).toHaveCount(0);
+ const group=page.locator('[data-nav-group=accounts]:visible');
+ if(desktop)await expect(page.locator('.sidebar [data-nav-group=accounts] + .p1-nav-destinations')).toBeVisible();
+ if(await group.getAttribute('aria-expanded')!=='true')await group.click();
+ await page.locator('[data-action=show-journal]:visible').click();
+ await expect(main.locator('#account-journal[open]')).toBeVisible();
+ await expect(main.locator('#account-journal > summary')).toBeFocused();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(0);
+});

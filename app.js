@@ -2020,6 +2020,14 @@ function bindEvents(){
   const nav=event.target.closest('[data-view]');if(nav){event.preventDefault();navigation(nav.dataset.view);return;}
   const actionEl=event.target.closest('[data-action]');if(actionEl){
    event.preventDefault();
+   if(accountOnlyMode&&actionEl.dataset.action==='show-journal'){
+     navigation('accounts-connected',{kind:'journal',token:++addIntentSequence});
+     return;
+   }
+   if(accountOnlyMode&&actionEl.dataset.action==='show-record'){
+     navigation(actionEl.dataset.kind==='loan'?'loans':'obligations',{kind:'record',recordId:actionEl.dataset.id,token:++addIntentSequence});
+     return;
+   }
    if(actionEl.dataset.action==='open-reserves'){
     if(financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId){
      ui.obligationsSection='reserves';ui.focusReserveId=actionEl.dataset.id||null;

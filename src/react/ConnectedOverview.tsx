@@ -1,3 +1,4 @@
+import { formatRubMinor } from './accounts-view-model';
 import { useEffect, useMemo, useState } from 'react';
 import { getMonthEvents, monthTotals, loanLedger } from '../../finance.js';
 import { Overview, type OverviewProps } from './Overview';
@@ -106,6 +107,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         )}
         <Overview
           {...props}
+          rubles={formatRubMinor}
           hasData={planner.entries.some((item) => !item.deletedAt) || planner.loans.length > 0}
           totals={totals}
           payPeriods={projectPayPeriods(events, planner.entries, planner.loans)}

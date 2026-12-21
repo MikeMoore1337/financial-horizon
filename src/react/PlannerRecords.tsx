@@ -1,4 +1,7 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { loanLedger } from '../../finance.js';
+import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.mjs';
+
+import { useMemo, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { AddIntent } from './Toolbar';
 import { formatRubMinor, parseRubMinor } from './accounts-view-model';
 import { parseSchedule } from '../../schedule.js';
@@ -58,6 +61,22 @@ const hasHistory = (entities: readonly Entity[], kind: Kind, id: string) =>
 
 export function PlannerRecords(props: Props) {
   const { entities, profileId, revision, currentDate, writable, onCommand, onlyKind } = props;
+  const balances = useMemo(() => {
+    const result = new Map<string, number>();
+    if (onlyKind === 'loan') {
+      try {
+        const input = readServerBudgetLoanInputs(entities);
+        for (const loan of input.loans) {
+          const value = loanLedger(loan, input.loanPayments).outstandingCents;
+          if (Number.isSafeInteger(value)) result.set(loan.id, value);
+        }
+      } catch {
+        // Missing schedules must never be shown as zero debt.
+        return new Map<string, number>();
+      }
+    }
+    return result;
+  }, [entities, onlyKind]);
   const categoryListId = useId();
   const preferences = readPlannerPreferences(entities);
   const categories = [
@@ -225,8 +244,8 @@ export function PlannerRecords(props: Props) {
   const editing = editor?.operation === 'create' || editor?.operation === 'update';
   const startDate = str(editor?.kind === 'loan' ? d.as_of_date : d.starts_on) || currentDate;
   return (
-    <section className="surface" aria-label="Планировщик аккаунта">
-      <h2>Планировщик аккаунта</h2>
+    <section className="surface plan-section" aria-label="Планировщик аккаунта">
+      <h2>{onlyKind === 'loan' ? 'Кредиты' : 'Планировщик аккаунта'}</h2>
       <p className="small-hint">
         {props.accountOnly
           ? 'Подтверждённые записи аккаунта. Изменения сохраняются на сервере.'
@@ -252,86 +271,109 @@ export function PlannerRecords(props: Props) {
           Новый кредит
         </button>
       </div>
-      {entities
-        .filter(
-          (e) =>
-            (e.kind === 'obligation' || e.kind === 'loan') && (!onlyKind || onlyKind === e.kind),
-        )
-        .map((entity) => {
-          const kind = entity.kind as Kind;
-          const data = record(entity.data);
-          const archived = data.deleted_at !== null;
-          const minor = kind === 'loan' ? data.opening_minor : data.amount_minor;
-          const direction = data.direction === 'income' ? 'Доход' : 'Расход';
-          const reference =
-            kind === 'obligation' && data.category === 'Кредитные лимиты' && minor === 0;
-          const label = kind === 'loan' ? 'Кредит' : direction;
-          const formatted =
-            typeof minor === 'number' && Number.isSafeInteger(minor)
-              ? formatRubMinor(minor)
-              : 'Сумма недоступна';
-          return (
-            <article
-              tabIndex={-1}
-              id={'plan-' + entity.id}
-              key={entity.id}
-              className="surface fh-account-card"
-            >
-              <h3>{str(data.title)}</h3>
-              <p>
-                {reference ? 'Кредитный лимит (справочно)' : label + ' · ' + formatted}
-                {archived && ' · Архив'}
-              </p>
-              {str(data.note) && <p className="small-hint">{str(data.note)}</p>}
-              <div className="setting-actions">
-                {!archived && (
+      <div className={onlyKind === 'loan' ? 'plan-list credit-list' : 'plan-list'}>
+        {onlyKind === 'loan' && !entities.some((e) => e.kind === 'loan') && (
+          <p className="empty-panel">
+            Кредитов пока нет. Добавьте кредит, чтобы отслеживать долг и платежи.
+          </p>
+        )}
+        {entities
+          .filter(
+            (e) =>
+              (e.kind === 'obligation' || e.kind === 'loan') && (!onlyKind || onlyKind === e.kind),
+          )
+          .map((entity) => {
+            const kind = entity.kind as Kind;
+            const data = record(entity.data);
+            const archived = data.deleted_at !== null;
+            const debt = balances.get(entity.id);
+            const minor = kind === 'loan' ? data.opening_minor : data.amount_minor;
+            const direction = data.direction === 'income' ? 'Доход' : 'Расход';
+            const reference =
+              kind === 'obligation' && data.category === 'Кредитные лимиты' && minor === 0;
+            const label = kind === 'loan' ? 'Кредит' : direction;
+            const formatted =
+              typeof minor === 'number' && Number.isSafeInteger(minor)
+                ? formatRubMinor(minor)
+                : 'Сумма недоступна';
+            return (
+              <article
+                tabIndex={-1}
+                id={'plan-' + entity.id}
+                key={entity.id}
+                className="surface fh-account-card"
+              >
+                <h3>{str(data.title)}</h3>
+                {onlyKind === 'loan' && !archived && (
+                  <div className="credit-balance">
+                    <small>Остаток долга</small>
+                    <strong>{debt === undefined ? 'Нет расчёта' : formatRubMinor(debt)}</strong>
+                    {debt !== undefined && typeof minor === 'number' && minor > 0 && (
+                      <progress
+                        aria-label="Погашено от начальной суммы"
+                        max={minor}
+                        value={Math.max(0, minor - debt)}
+                      />
+                    )}
+                  </div>
+                )}
+                <p>
+                  {reference
+                    ? 'Кредитный лимит (справочно)'
+                    : (onlyKind === 'loan' ? 'Начальная сумма' : label) + ' · ' + formatted}
+                  {archived && ' · Архив'}
+                </p>
+                {str(data.note) && <p className="small-hint">{str(data.note)}</p>}
+                <div className="setting-actions">
+                  {!archived && (
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      disabled={!writable || busy || Boolean(editor)}
+                      onClick={() => open(kind, 'update', entity)}
+                    >
+                      Изменить запись
+                    </button>
+                  )}
+                  {!archived && kind === 'loan' && (
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      disabled={!writable || busy || Boolean(editor)}
+                      onClick={() => open(kind, 'schedule', entity)}
+                    >
+                      График кредита
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="button-secondary"
                     disabled={!writable || busy || Boolean(editor)}
-                    onClick={() => open(kind, 'update', entity)}
+                    onClick={() => open(kind, archived ? 'restore' : 'archive', entity)}
                   >
-                    Изменить запись
+                    {archived ? 'Восстановить запись' : 'Архивировать запись'}
                   </button>
-                )}
-                {!archived && kind === 'loan' && (
-                  <button
-                    type="button"
-                    className="button-secondary"
-                    disabled={!writable || busy || Boolean(editor)}
-                    onClick={() => open(kind, 'schedule', entity)}
-                  >
-                    График кредита
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="button-secondary"
-                  disabled={!writable || busy || Boolean(editor)}
-                  onClick={() => open(kind, archived ? 'restore' : 'archive', entity)}
-                >
-                  {archived ? 'Восстановить запись' : 'Архивировать запись'}
-                </button>
-              </div>
-              {kind === 'obligation' &&
-                !archived &&
-                data.direction === 'expense' &&
-                ['month', 'year'].includes(str(data.recurrence_unit)) && (
-                  <PlannerPaymentMethods
-                    profileId={profileId}
-                    revision={revision}
-                    id={entity.id}
-                    entityRevision={entity.entity_revision}
-                    data={data}
-                    writable={writable && !busy && !editor}
-                    archivedSources={props.archivedPaymentSources}
-                    accountOnly={props.accountOnly}
-                    onCommand={onCommand}
-                  />
-                )}
-            </article>
-          );
-        })}
+                </div>
+                {kind === 'obligation' &&
+                  !archived &&
+                  data.direction === 'expense' &&
+                  ['month', 'year'].includes(str(data.recurrence_unit)) && (
+                    <PlannerPaymentMethods
+                      profileId={profileId}
+                      revision={revision}
+                      id={entity.id}
+                      entityRevision={entity.entity_revision}
+                      data={data}
+                      writable={writable && !busy && !editor}
+                      archivedSources={props.archivedPaymentSources}
+                      accountOnly={props.accountOnly}
+                      onCommand={onCommand}
+                    />
+                  )}
+              </article>
+            );
+          })}
+      </div>
       {editor && (
         <form className="fh-accounts-form" aria-label="Редактор планировщика" onSubmit={submit}>
           {editing && (

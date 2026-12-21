@@ -188,7 +188,7 @@ export function DailyJournal({
     </label>
   );
   return (
-    <details className="daily">
+    <details className="daily" id="account-journal">
       <summary>Журнал операций</summary>
       <p>Только подтверждённые движения. Перевод показан один раз.</p>
       <div className="daily-filters">
@@ -318,19 +318,15 @@ export function DailyJournal({
                 <summary>{item.title}</summary>
                 {item.source.kind === 'loan' ? 'Кредит' : 'Обязательство'} · {item.title}
                 {canPlan && (
-                  <a
-                    href={'#plan-' + item.source.id}
-                    onClick={(e) => {
-                      const target = document.getElementById('plan-' + item.source?.id);
-                      if (target) {
-                        e.preventDefault();
-                        target.scrollIntoView();
-                        target.focus();
-                      }
-                    }}
+                  <button
+                    type="button"
+                    className="button-text"
+                    data-action="show-record"
+                    data-kind={item.source.kind}
+                    data-id={item.source.id}
                   >
                     К записи
-                  </a>
+                  </button>
                 )}
                 <button data-view={item.source.kind === 'loan' ? 'loans' : 'obligations'}>
                   Открыть раздел

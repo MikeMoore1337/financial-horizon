@@ -475,21 +475,23 @@ export function Accounts({
       )}
       {model && status !== 'locked' ? (
         <>
-          <div className="surface fh-accounts-total">
-            <div className="hero-label">Всего на счетах</div>
-            <strong className="fh-accounts-amount">{formatRubMinor(model.totalMinor)}</strong>
-            <p className="small-hint">
-              Начальные остатки + подтверждённые проводки. Это не прогноз.
-            </p>
-          </div>
-          <div className="fh-accounts-summary">
-            <div className="surface fh-accounts-summary-item">
-              <div className="kpi-label">Зарезервировано</div>
-              <strong>{formatRubMinor(model.reservedMinor)}</strong>
+          <div className="account-totals">
+            <div className="surface fh-accounts-total">
+              <div className="hero-label">Всего на счетах</div>
+              <strong className="fh-accounts-amount">{formatRubMinor(model.totalMinor)}</strong>
+              <p className="small-hint">
+                Начальные остатки + подтверждённые проводки. Это не прогноз.
+              </p>
             </div>
-            <div className="surface fh-accounts-summary-item">
-              <div className="kpi-label">Доступно</div>
-              <strong className="pos">{formatRubMinor(model.availableMinor)}</strong>
+            <div className="fh-accounts-summary">
+              <div className="surface fh-accounts-summary-item">
+                <div className="kpi-label">Зарезервировано</div>
+                <strong>{formatRubMinor(model.reservedMinor)}</strong>
+              </div>
+              <div className="surface fh-accounts-summary-item">
+                <div className="kpi-label">Доступно</div>
+                <strong className="pos">{formatRubMinor(model.availableMinor)}</strong>
+              </div>
             </div>
           </div>
           <div className="section-title">

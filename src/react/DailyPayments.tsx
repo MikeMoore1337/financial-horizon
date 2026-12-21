@@ -86,14 +86,14 @@ export function DailyPayments({
             <p>В этом периоде нет неоплаченных платежей.</p>
           )}
           {result.events.map((e) => (
-            <div className="daily-row" key={e.source + e.id + e.date}>
+            <div className="daily-row payment-line" key={e.source + e.id + e.date}>
               <span>
                 {e.title}
-                <small>
-                  {e.date < today ? 'Просрочено' : e.date === today ? 'Сегодня' : 'Скоро'} ·{' '}
-                  {e.date}
-                  {e.paidCents > 0 ? ' · Внесено ' + formatRubMinor(e.paidCents) : ''}
-                </small>
+                {e.paidCents > 0 && <small>Внесено {formatRubMinor(e.paidCents)}</small>}
+              </span>
+              <time dateTime={e.date}>{e.date.split('-').reverse().join('.')}</time>
+              <span className={e.date < today ? 'neg' : 'muted'}>
+                {e.date < today ? 'Просрочено' : e.date === today ? 'Сегодня' : 'Скоро'}
               </span>
               <strong>{formatRubMinor(e.plannedCents - e.paidCents)}</strong>
               {e.source === 'loan' ? (
