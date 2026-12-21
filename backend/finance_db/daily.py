@@ -22,7 +22,41 @@ class Template(BaseModel):
     archived: bool = Field(default=False, strict=True)
 
 
-def daily_data(engine, scope, edit: Template | None = None):
+class CategoryRule(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    id: UUID
+    version: int = Field(strict=True, ge=0, le=2**53-1)
+    pattern: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f]+$")
+    match_type: Literal["exact", "contains"]
+    category_id: UUID
+    archived: bool = Field(default=False, strict=True)
+
+
+def save_rule(session, values):
+    if values["archived"]:
+        return session.execute(text("""
+            UPDATE bank_category_rules SET archived=true,version=version+1
+            WHERE profile_id=:p AND id=:id AND version=:version AND NOT archived
+        """), values)
+    if not session.execute(text("""
+        SELECT 1 FROM budget_categories WHERE profile_id=:p AND id=:category_id AND NOT archived
+    """), values).scalar():
+        raise HTTPException(409)
+    if values["version"]:
+        return session.execute(text("""
+            UPDATE bank_category_rules SET pattern=:pattern,match_type=:match_type,
+                category_id=:category_id,version=version+1
+            WHERE profile_id=:p AND id=:id AND version=:version AND NOT archived
+        """), values)
+    return session.execute(text("""
+        INSERT INTO bank_category_rules(profile_id,id,pattern,match_type,category_id)
+        SELECT :p,:id,:pattern,:match_type,:category_id
+        WHERE (SELECT count(*) FROM bank_category_rules WHERE profile_id=:p AND NOT archived)<100
+        ON CONFLICT DO NOTHING
+    """), values)
+
+
+def daily_data(engine, scope, edit: Template | CategoryRule | None = None):
     p = scope.profile_id
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=p) as session:
         if edit is not None:
@@ -33,7 +67,9 @@ def daily_data(engine, scope, edit: Template | None = None):
             if not allowed:
                 raise HTTPException(403)
             values = dict(edit.model_dump(), p=p)
-            if edit.archived:
+            if isinstance(edit, CategoryRule):
+                changed = save_rule(session, values)
+            elif edit.archived:
                 changed = session.execute(text("""
                     UPDATE transaction_templates SET archived=true,version=version+1
                     WHERE profile_id=:p AND id=:id AND version=:version AND NOT archived
@@ -80,4 +116,12 @@ def daily_data(engine, scope, edit: Template | None = None):
             SELECT id,account_id,name,kind,amount_minor,category_id,note,version
             FROM transaction_templates WHERE profile_id=:p AND NOT archived ORDER BY name,id
         """), {"p": p}).mappings()
-        return {"authors": authors, "templates": [dict(row) for row in rows]}
+        categories = session.execute(text("""
+            SELECT id,name FROM budget_categories WHERE profile_id=:p AND NOT archived ORDER BY name,id
+        """), {"p": p}).mappings()
+        rules = session.execute(text("""
+            SELECT id,pattern,match_type,category_id,version FROM bank_category_rules
+            WHERE profile_id=:p AND NOT archived ORDER BY pattern,id
+        """), {"p": p}).mappings()
+        return {"authors": authors, "templates": [dict(row) for row in rows],
+                "rules": [dict(row) for row in rules], "categories": [dict(row) for row in categories]}

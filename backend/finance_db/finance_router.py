@@ -856,7 +856,8 @@ def mount_finance_routes(
 
             @v2.post("/daily")
             async def save_template(request: Request):
-                from .daily import Template
+                from .daily import Template, CategoryRule
+                from pydantic import TypeAdapter
                 _guard_origin(request, public_origin)
                 if request.headers.get("content-type", "").split(";")[0] != "application/json":
                     raise HTTPException(415)
@@ -866,7 +867,7 @@ def mount_finance_routes(
                         raise HTTPException(413)
                     data.extend(chunk)
                 try:
-                    change = Template.model_validate_json(bytes(data))
+                    change = TypeAdapter(Template | CategoryRule).validate_json(bytes(data))
                 except ValueError:
                     raise HTTPException(422) from None
                 return await run_in_threadpool(daily_response, request, change)

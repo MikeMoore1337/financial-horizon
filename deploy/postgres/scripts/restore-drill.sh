@@ -62,6 +62,7 @@ case "$version" in
   0020_family_outbox|0021_family_import_actor|0022_family_expiry_audit|0023_family_inbox_metadata|0024_private_import_source)
     expected_tables=29 ;;
   0025_daily_templates) expected_tables=30 ;;
+  0026_bank_category_rules) expected_tables=31 ;;
   *)
     echo "Unsupported finance migration version in backup" >&2
     exit 1 ;;
@@ -93,7 +94,7 @@ test "$(docker exec "$name" psql -U postgres -d fh_restore -Atc \
    WHERE n.nspname='finance' AND c.relkind='r'
      AND c.relname<>'alembic_version'
      AND c.relrowsecurity AND c.relforcerowsecurity")" = "$expected_tables"
-if [ "$version" = "0024_private_import_source" ] || [ "$version" = "0025_daily_templates" ]; then
+if [ "$version" = "0024_private_import_source" ] || [ "$version" = "0025_daily_templates" ] || [ "$version" = "0026_bank_category_rules" ]; then
   test "$(docker exec "$name" psql -U fh_finance_runtime -d fh_restore -Atc \
     "SELECT has_column_privilege(current_user,'finance.import_batches','source_canonical_json','SELECT')")" = "f"
   test "$(docker exec "$name" psql -U fh_finance_runtime -d fh_restore -Atc \

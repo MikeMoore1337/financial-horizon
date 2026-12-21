@@ -288,3 +288,27 @@ def test_budget_uuid_collision_is_rejected_by_older_account_and_posting_paths(sc
         "currency": "RUB", "opening_minor": 0,
     }, budget=False)
     assert result.status == 201
+
+
+def test_p3_category_rules_scoped_versioned_no_postings(scoped):
+    from backend.finance_db.daily import CategoryRule, daily_data
+    from fastapi import HTTPException
+    engine, owner, other = scoped
+    category = create_category(engine, owner)
+    rule = CategoryRule(id=uuid4(), version=0, category_id=category, match_type="exact", pattern="Cafe")
+    initial = get_budget_candidate_snapshot(engine, scope=owner).body
+    assert daily_data(engine, owner, rule)["rules"][0]["version"] == 1
+    assert daily_data(engine, other)["rules"] == []
+    with pytest.raises(HTTPException):
+        daily_data(engine, other, rule)
+    with pytest.raises(HTTPException):
+        daily_data(engine, owner, rule)
+    rule.version = 1
+    rule.pattern = "Bakery"
+    assert daily_data(engine, owner, rule)["rules"][0]["pattern"] == "Bakery"
+    rule.version = 2
+    rule.archived = True
+    assert not daily_data(engine, owner, rule)["rules"]
+    current = get_budget_candidate_snapshot(engine, scope=owner).body
+    assert initial["revision"] == current["revision"]
+    assert current["entities"] == initial["entities"]

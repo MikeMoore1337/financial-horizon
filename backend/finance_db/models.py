@@ -601,3 +601,16 @@ class TransactionTemplate(Base):
     note: Mapped[str] = mapped_column(String(500))
     version: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
     archived: Mapped[bool] = mapped_column(server_default=text("false"))
+
+
+class BankCategoryRule(Base):
+    __tablename__ = "bank_category_rules"
+    __table_args__ = (ForeignKeyConstraint(["profile_id", "category_id"],
+                      ["finance.budget_categories.profile_id", "finance.budget_categories.id"], ondelete="CASCADE"),)
+    profile_id: Mapped[Uuid] = mapped_column(UUID, primary_key=True)
+    id: Mapped[Uuid] = mapped_column(UUID, primary_key=True)
+    pattern: Mapped[str] = mapped_column(String(100))
+    match_type: Mapped[str] = mapped_column(Text)
+    category_id: Mapped[Uuid] = mapped_column(UUID)
+    version: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
+    archived: Mapped[bool] = mapped_column(server_default=text("false"))
