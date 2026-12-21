@@ -57,6 +57,12 @@ export function PushSettings({
         },
         body: JSON.stringify({ action, endpoint: sub?.endpoint, zone, hour }),
       });
+      if (res.status === 409) {
+        fail(
+          'На устройстве активна другая подписка. Отключите её в прежнем бюджете или завершите прежний сеанс.',
+        );
+        return;
+      }
       if (!res.ok) throw Error();
       const data: Status = await res.json();
       if (signal?.aborted || space?.signal.aborted) return;

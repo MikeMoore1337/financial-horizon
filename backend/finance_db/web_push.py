@@ -34,7 +34,8 @@ def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS fh_web_push(
         endpoint TEXT PRIMARY KEY, session_hash TEXT NOT NULL REFERENCES sessions(hash) ON DELETE CASCADE,
         profile TEXT NOT NULL, zone TEXT NOT NULL, hour INTEGER NOT NULL,
-        last_day TEXT NOT NULL DEFAULT '', UNIQUE(session_hash,profile))""")
+        last_day TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1,
+        pending_until INTEGER NOT NULL DEFAULT 0, UNIQUE(session_hash,profile))""")
 
 
 def due(session, profile, today):
@@ -104,7 +105,7 @@ def tick(store, engine, send, now):
             WHERE s.hash=fh_web_push.session_hash AND s.revoked_at IS NULL
             AND s.expires_at>? AND u.disabled=0)""", (int(now.timestamp()),))
         entries = db.execute("""SELECT endpoint,session_hash,profile,zone,hour,last_day,user_id
-            FROM fh_web_push JOIN sessions ON sessions.hash=session_hash""").fetchall()
+            FROM fh_web_push JOIN sessions ON sessions.hash=session_hash WHERE active=1""").fetchall()
         for endpoint, sid, profile, zone, hour, last, actor in entries:
             try:
                 local = now.astimezone(ZoneInfo(zone))
@@ -121,13 +122,13 @@ def tick(store, engine, send, now):
                     if not due(session, p, local.date()):
                         continue
                 # One device-level summary per local day across concurrent workers.
-                claim = db.execute("""UPDATE fh_web_push SET last_day=? WHERE endpoint=?
+                claim = db.execute("""UPDATE fh_web_push SET last_day=?,pending_until=? WHERE active=1 AND endpoint=?
                     AND session_hash=? AND profile=? AND zone=? AND hour=? AND last_day<?
                     AND EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
                         WHERE s.hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.disabled=0
                         AND (u.verified_at IS NOT NULL OR EXISTS(
                             SELECT 1 FROM oauth_identities o WHERE o.user_id=u.id)))""",
-                                   (day, endpoint, sid, profile, zone, hour, day, sid, int(store.now())))
+                                   (day, int(store.now()) + 300, endpoint, sid, profile, zone, hour, day, sid, int(store.now())))
                 if claim.rowcount == 1:
                     status = send(endpoint)
                     if status in (404, 410):
@@ -136,6 +137,29 @@ def tick(store, engine, send, now):
                         LOG.warning("push delivery rejected status=%d", status)
             except Exception:
                 LOG.warning("push delivery unavailable")
+
+
+def allow_display(store, engine, cookie_value, endpoint):
+    from backend.fh_email_auth.security import token_hash
+    user = store.current(cookie_value)
+    if not user or not isinstance(endpoint, str) or not TARGET.fullmatch(endpoint):
+        return False
+    sid = token_hash(cookie_value)
+    with store._db() as db:
+        row = db.execute("""SELECT profile,zone FROM fh_web_push
+            WHERE session_hash=? AND endpoint=? AND active=1 AND pending_until>?""",
+                         (sid, endpoint, int(store.now()))).fetchone()
+        if not row:
+            return False
+        profile = UUID(row[0])
+        day = datetime.now(ZoneInfo(row[1])).date()
+        with finance_transaction(engine, verified_user_id=user["id"], profile_id=profile) as session:
+            if not due(session, profile, day):
+                return False
+        return db.execute("""UPDATE fh_web_push SET pending_until=0 WHERE session_hash=? AND endpoint=?
+            AND profile=? AND active=1 AND pending_until>? AND EXISTS (
+            SELECT 1 FROM sessions WHERE hash=? AND revoked_at IS NULL AND expires_at>?)""",
+                          (sid, endpoint, row[0], int(store.now()), sid, int(store.now()))).rowcount == 1
 
 
 def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
@@ -174,6 +198,9 @@ def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
     def preferences(request: Request, body: dict):
         guard(request, origin)
         rate(request, "finance-write")
+        if body.get("action") == "display":
+            show = enabled and allow_display(store, engine, request.cookies.get(cookie), body.get("endpoint"))
+            return JSONResponse({"show": show}, headers={"Cache-Control": "private, no-store"})
         verified = scope(request)
         profile = str(verified.profile_id)
         if (request.headers.getlist("x-fh-expected-actor") != [verified.user_id] or
@@ -186,7 +213,7 @@ def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
             op = body.get("action")
             with store._db() as db:
                 if op == "off":
-                    db.execute("DELETE FROM fh_web_push WHERE session_hash=? AND profile=?", (sid, profile))
+                    db.execute("UPDATE fh_web_push SET active=0,pending_until=0 WHERE session_hash=? AND profile=?", (sid, profile))
                 elif op == "on":
                     endpoint, zone, hour = body.get("endpoint"), body.get("zone"), body.get("hour")
                     if (not isinstance(endpoint, str) or not TARGET.fullmatch(endpoint)
@@ -198,16 +225,23 @@ def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
                     except (ZoneInfoNotFoundError, ValueError):
                         raise HTTPException(422) from None
                     db.execute("BEGIN IMMEDIATE")
+                    db.execute("""DELETE FROM fh_web_push WHERE endpoint=? AND NOT EXISTS (
+                        SELECT 1 FROM sessions WHERE hash=fh_web_push.session_hash
+                        AND revoked_at IS NULL AND expires_at>?)""", (endpoint, int(store.now())))
+                    if db.execute("""SELECT 1 FROM fh_web_push WHERE endpoint=? AND active=1
+                        AND (session_hash<>? OR profile<>?)""", (endpoint, sid, profile)).fetchone():
+                        raise HTTPException(409)
                     db.execute("DELETE FROM fh_web_push WHERE session_hash=? AND profile=? AND endpoint<>?",
                                (sid, profile, endpoint))
                     db.execute("""INSERT INTO fh_web_push(endpoint,session_hash,profile,zone,hour)
                         VALUES(?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET
                         session_hash=excluded.session_hash,profile=excluded.profile,
-                        zone=excluded.zone,hour=excluded.hour""", (endpoint, sid, profile, zone, hour))
+                        zone=excluded.zone,hour=excluded.hour,active=1,pending_until=0,
+                        last_day=CASE WHEN profile=excluded.profile THEN last_day ELSE '' END""", (endpoint, sid, profile, zone, hour))
                     db.commit()
                 elif op != "status":
                     raise HTTPException(422)
-                row = db.execute("SELECT zone,hour,endpoint FROM fh_web_push WHERE session_hash=? AND profile=?",
+                row = db.execute("SELECT zone,hour,endpoint FROM fh_web_push WHERE active=1 AND session_hash=? AND profile=?",
                                  (sid, profile)).fetchone()
                 if row and row[2] == body.get("endpoint"):
                     result.update(enabled=True, zone=row[0], hour=row[1])

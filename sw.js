@@ -26,9 +26,16 @@ self.addEventListener('fetch',event=>{
 });
 
 self.addEventListener('push',event=>{
- event.waitUntil(self.registration.showNotification('Financial Horizon',{
+ event.waitUntil((async()=>{
+  const subscription=await self.registration.pushManager.getSubscription();
+  if(!subscription)return;
+  const response=await fetch('/api/finance/v2/reminders',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'display',endpoint:subscription.endpoint})});
+  if(!response.ok||(await response.json()).show!==true)return;
+  await self.registration.showNotification('Financial Horizon',{
   body:'Проверьте предстоящие платежи.',tag:'fh-payments',icon:'./assets/brand/pwa-192.png'
- }));
+ });
+ })());
 });
 self.addEventListener('notificationclick',event=>{
  event.notification.close();
