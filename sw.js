@@ -24,3 +24,13 @@ self.addEventListener('fetch',event=>{
  }
  event.respondWith(caches.open(ACTIVE_CACHE).then(cache=>cache.match(request)).then(cached=>cached||fetch(request)));
 });
+
+self.addEventListener('push',event=>{
+ event.waitUntil(self.registration.showNotification('Financial Horizon',{
+  body:'Проверьте предстоящие платежи.',tag:'fh-payments',icon:'./assets/brand/pwa-192.png'
+ }));
+});
+self.addEventListener('notificationclick',event=>{
+ event.notification.close();
+ event.waitUntil(self.clients.openWindow(new URL('./?reminder=payments',self.registration.scope).href));
+});

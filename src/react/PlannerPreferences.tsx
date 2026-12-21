@@ -1,3 +1,4 @@
+import { PushSettings } from './PushSettings';
 import { useState, useRef, type FormEvent } from 'react';
 import { getReminderMonthEvents } from '../../finance.js';
 import {
@@ -172,22 +173,13 @@ export function PlannerPreferences({
   return (
     <section className="surface" aria-label="Настройки бюджета аккаунта">
       <h2>Категории и напоминания</h2>
-      <aside className="info-card">
-        <strong>Системные уведомления</strong>
-        <p>
-          {typeof Notification === 'undefined' ||
-          typeof PushManager === 'undefined' ||
-          !('serviceWorker' in navigator)
-            ? 'Браузер не предоставляет Web Push. На iPhone откройте приложение с экрана «Домой».'
-            : Notification.permission === 'denied'
-              ? 'Уведомления запрещены в настройках устройства.'
-              : 'Фоновая доставка пока не подключена.'}
-        </p>
-        <p>
-          Эти настройки действуют внутри приложения. При закрытом приложении напоминание не
-          появится.
-        </p>
-      </aside>
+      {accountOnly && (
+        <PushSettings
+          actor={actor}
+          profile={profileId}
+          reminders={confirmed.data.payment_reminders.enabled}
+        />
+      )}
       <p className="small-hint">
         Подтверждённые категории и настройки напоминаний общие для подключённых устройств.
       </p>

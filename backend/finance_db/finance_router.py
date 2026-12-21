@@ -134,6 +134,7 @@ def mount_finance_routes(
     enable_family_candidate: bool = False,
     family_email_resolver: Callable[[str], str | None] | None = None,
     family_code_resolver: Callable[[str], str | None] | None = None,
+    push_store=None,
     family_code_issuer: Callable[[str], str] | None = None,
 ) -> None:
     """Explicit application wiring only; create_app() default does not call it.
@@ -836,6 +837,10 @@ def mount_finance_routes(
         v2 = APIRouter(prefix="/api/finance/v2", include_in_schema=False)
 
         if account_online_enabled or sync_test_allow_all:
+            if push_store is not None:
+                from .web_push import mount
+                mount(app, v2, push_store, engine, public_origin, scope, _guard_origin, rate, FINANCE_COOKIE)
+
             def daily_response(request, change=None):
                 from fastapi.encoders import jsonable_encoder
                 from .daily import daily_data

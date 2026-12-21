@@ -2221,6 +2221,11 @@ async function init(){
   }
   state=accountOnlyMode?emptyState():await readState();
   ui.overviewSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
+  if(accountOnlyMode&&activeUserId&&url.searchParams.get('reminder')==='payments'){
+   url.searchParams.delete('reminder');
+   history.replaceState(null,'',url.pathname+url.search+url.hash);
+   ui.view='obligations';
+  }
   render();
   if(!guestMode&&activeUserId){
    try{
