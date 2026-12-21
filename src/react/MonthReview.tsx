@@ -104,8 +104,27 @@ export function MonthReview({
             {open.filter((x) => !x.paidCents).length}
           </p>
           {loans.missing && <p>Нет полного графика кредитов.</p>}
+          {open.map((x, i) => (
+            <button
+              type="button"
+              className="button-text"
+              key={i}
+              onClick={(e) => {
+                const el = e.currentTarget
+                  .closest('details')
+                  ?.querySelectorAll('details[data-payment]')[i] as HTMLDetailsElement | undefined;
+                if (el) {
+                  el.open = true;
+                  el.querySelector('summary')?.focus();
+                  el.scrollIntoView({ block: 'center' });
+                }
+              }}
+            >
+              Открыть · {x.title} · {x.date}
+            </button>
+          ))}
           {open.map((x) => (
-            <details key={x.source + x.id + x.date}>
+            <details data-payment="" key={x.source + x.id + x.date}>
               <summary>
                 {x.date} · {x.title} · осталось {money(x.plannedCents - x.paidCents)}
               </summary>

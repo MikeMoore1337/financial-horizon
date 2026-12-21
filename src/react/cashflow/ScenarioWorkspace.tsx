@@ -182,6 +182,7 @@ function metricTotal(r:CashflowResult,kind:'income'|'expense'){
 }
 export function ScenarioWorkspace({basis,visible,archive}:{archive?:Archive;basis:ScenarioBasis|null;visible:boolean}){
   const next=useRef(1);
+  const [invalid,setInvalid]=useState('');
   const [items,setItems]=useState<Item[]>([]);
   const [active,setActive]=useState(0);
   const [editIndex,setEditIndex]=useState<number|null>(null);
@@ -200,7 +201,7 @@ export function ScenarioWorkspace({basis,visible,archive}:{archive?:Archive;basi
   const c=comparison;
   const saved=item?.saved;
   function restore(row:Saved){
-    const id=next.current++;setItems(list=>[...list,{id,name:row.name,edits:row.edits,saved:row}]);archive?.setHorizon(row.horizon);choose(id);
+    if(!basis)return;try{compareScenario(basis,row.edits)}catch{setInvalid(row.name);return}setInvalid("");const id=next.current++;setItems(list=>[...list,{id,name:row.name,edits:row.edits,saved:row}]);archive?.setHorizon(row.horizon);choose(id);
   }
   async function persist(copy:boolean){
     if(!archive?.write||!item||!comparison||!item.name.trim())return;
@@ -227,6 +228,7 @@ export function ScenarioWorkspace({basis,visible,archive}:{archive?:Archive;basi
   return <div className="fh-sc-workspace">
     <div className="surface fh-sc-notice"><strong>Режим моделирования</strong><p>Изменения не затрагивают реальный бюджет, счета, историю платежей или резервные копии. {archive?'Сохраняются только выбранные параметры. Несохранённые изменения пропадут при выходе.':'Сценарии временные: при выходе из раздела или перезапуске они удаляются.'}</p></div>
     {archive&&<section className="surface"><h2>Сохранённые сценарии</h2>
+{invalid&&<p role="alert">{invalid} · Параметры несовместимы с текущим планом. Проверьте даты и доступность исходных записей.</p>}
 {archive.daily.error&&<p role="alert">{archive.daily.error} <button type="button" className="button-secondary" onClick={()=>void archive.daily.load()}>Обновить</button></p>}
 {archive.daily.busy&&<p role="status">Обновляем данные…</p>}
 {archive.daily.value&&!archive.daily.value.scenarios?.length&&<p>Пока нет сохранённых сценариев.</p>}
@@ -234,7 +236,7 @@ export function ScenarioWorkspace({basis,visible,archive}:{archive?:Archive;basi
 <button type="button" className="button-secondary" disabled={items.length>=20} onClick={()=>restore(row)}>{row.revision!==archive.revision||row.baseline_date!==archive.day?'План изменился · открыть и пересчитать':'Открыть'}</button>
 {archive.write&&!row.archived&&<button type="button" className="button-secondary" disabled={archive.daily.busy} onClick={()=>void archive.daily.load({...row,kind:'scenario',archived:true})}>В архив</button>}</div>)}
 {saved&&(saved.revision!==archive.revision||saved.baseline_date!==archive.day)&&<p role="status">Исходный план устарел. Сравнение использует текущий прогноз. Проверьте параметры.</p>}
-{!archive.write?<p>Только просмотр</p>:item&&<div className="fh-sc-tabs"><button type="button" className="button-primary" disabled={!!saved?.archived||!c||archive.daily.busy||!item.name.trim()||editIndex!==null} onClick={()=>void persist(false)}>Сохранить сценарий</button><button type="button" className="button-secondary" disabled={!c||archive.daily.busy||!item.name.trim()||editIndex!==null} onClick={()=>void persist(true)}>Создать копию</button></div>}</section>}
+{!archive.write?<p>Только просмотр</p>:item&&<div className="fh-sc-tabs"><button type="button" className="button-primary" disabled={!!saved?.archived||!c||!item.edits.length||archive.daily.busy||!item.name.trim()||editIndex!==null} onClick={()=>void persist(false)}>Сохранить сценарий</button><button type="button" className="button-secondary" disabled={!c||!item.edits.length||archive.daily.busy||!item.name.trim()||editIndex!==null} onClick={()=>void persist(true)}>Создать копию</button></div>}</section>}
 <div className="surface fh-sc-tabs" role="group" aria-label="Сценарии">
       <button type="button" className="button-secondary" aria-pressed={active===0} onClick={()=>choose(0)}>Базовый план</button>
       {items.map(i=><button type="button" className="button-secondary" key={i.id} aria-pressed={active===i.id} onClick={()=>choose(i.id)}>{i.name.trim()||'Без названия'}</button>)}

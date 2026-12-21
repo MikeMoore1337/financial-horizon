@@ -1,11 +1,11 @@
 """Account-only journal display metadata and non-posting form presets."""
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 
 from .db import finance_transaction
@@ -79,7 +79,66 @@ class Scenario(Planning):
     archived: bool = Field(strict=True)
 
 
+    @field_validator("edits")
+    @classmethod
+    def validate_edits(cls, edits):
+        def require(ok):
+            if not ok:
+                raise ValueError("Invalid scenario assumption")
+
+        def amount(n):
+            return type(n) is int and 0 < n < 2**53
+
+        def day(value):
+            require(isinstance(value, str) and date.fromisoformat(value).isoformat() == value)
+
+        for e in edits:
+            kind = e.get("kind")
+            if kind in ("reserve", "add-flow"):
+                require(amount(e.get("amountCents")) and isinstance(e.get("monthly"), bool))
+                day(e.get("date"))
+                if kind == "add-flow":
+                    require(e.get("direction") in ("income", "expense"))
+            elif kind == "change-flow":
+                require(isinstance(e.get("sourceId"), str) and isinstance(e.get("series"), bool))
+                day(e.get("anchor"))
+                require(e.get("cancelled") is True or "amountCents" in e or "date" in e)
+                if "date" in e:
+                    day(e["date"])
+                if "amountCents" in e:
+                    require(amount(e["amountCents"]))
+            elif kind == "goal":
+                require(isinstance(e.get("goalId"), str) and isinstance(e.get("changes"), dict))
+                require(e["changes"] or amount(e.get("savedDeltaCents")))
+                for key, value in e["changes"].items():
+                    if key == "targetDate":
+                        day(value)
+                    else:
+                        require(key in ("targetCents", "monthlyCents") and amount(value))
+            elif kind == "loan":
+                t, c = e.get("terms"), e.get("change")
+                require(isinstance(t, dict) and isinstance(c, dict) and e.get("confirmed") is True)
+                require(all(isinstance(e.get(k), str) and e[k] for k in ("loanId", "sourceSignature")))
+                require(amount(t.get("principalCents")) and amount(t.get("termMonths")) and t["termMonths"] <= 1200)
+                day(t.get("startDate"))
+                day(t.get("firstDueDate"))
+                require(all(isinstance(t.get(k), str) for k in ("scheduleType", "dayCount", "rounding")))
+                require(type(t.get("annualRateMicroPercent")) is int and amount(t.get("dueDayAnchor")))
+                if c.get("kind") in ("extra", "payment"):
+                    require(amount(c.get("amountCents")))
+                elif c.get("kind") == "date":
+                    day(c.get("firstDueDate"))
+                    require(amount(c.get("dueDayAnchor")) and c["dueDayAnchor"] <= 31)
+                else:
+                    require(c.get("kind") == "rate" and type(c.get("annualRateMicroPercent")) is int)
+            else:
+                raise ValueError("Unknown assumption")
+        return edits
+
+
 def save_planning(session, p, edit):
+    if isinstance(edit, Review) and edit.month >= datetime.now(timezone.utc).strftime("%Y-%m"):
+        raise HTTPException(422)
     current = session.execute(text('SELECT revision FROM finance_profiles WHERE id=:p'), {'p': p}).scalar_one()
     if edit.revision > current or (isinstance(edit, Review) and edit.revision != current):
         raise HTTPException(409)

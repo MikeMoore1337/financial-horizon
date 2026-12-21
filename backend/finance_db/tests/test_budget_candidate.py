@@ -357,7 +357,12 @@ def test_p4_plans_scoped_versioned_no_postings(scoped):
     scenario = Scenario(id=uuid4(), version=0, kind="scenario", name="Trip", horizon=3,
                         baseline_date=date(2026, 12, 21), archived=False, revision=revision,
                         edits=[dict(kind="reserve", date="2027-01-03", amountCents=900, monthly=False)])
-    review = Review(month="2026-11", version=0, revision=revision, kind="review")
+    review = Review(month="2020-11", version=0, revision=revision, kind="review")
+    with pytest.raises(ValueError):
+        Scenario.model_validate({**scenario.model_dump(), "edits": [{"kind": "loan"}]})
+    with pytest.raises(HTTPException) as future:
+        daily_data(engine, owner, review.model_copy(update={"month": "9999-12"}))
+    assert future.value.status_code == 422
     assert daily_data(engine, owner, scenario)["scenarios"][0]["version"] == 1
     assert daily_data(engine, owner, review)["reviews"][0]["reviewed_at"]
     foreign = daily_data(engine, other)

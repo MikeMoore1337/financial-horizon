@@ -104,7 +104,7 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
   const ids = Array.from(
     new Set(reports.flatMap((r) => r.report.categories.map((c) => c.categoryId))),
   );
-  function row(title: string, [first, last]: (number | null)[], link = false) {
+  function row(title: string, [first, last]: (number | null)[], link = '') {
     return (
       <div className="list-row" style={{ flexWrap: 'wrap', overflowWrap: 'anywhere' }}>
         <div className="list-row-main">
@@ -113,7 +113,7 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
               type="button"
               className="button-text"
               style={{ whiteSpace: 'normal' }}
-              onClick={() => C(title)}
+              onClick={() => C(link)}
             >
               {title}
             </button>
@@ -191,8 +191,20 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
             {row(
               c.name,
               cats.map((t) => (t?.hasActual ? t.expenseMinor : null)),
-              !!cats[1]?.hasActual && !!id,
+              cats[1]?.hasActual && id ? id : '',
             )}
+            {!partial &&
+              id &&
+              reports
+                .map((r) =>
+                  r.budgetComparison.months[0]?.categoryBudgets.find((q) => q.categoryId === id),
+                )
+                .map((q, i) => (
+                  <small key={i} style={{ display: 'block' }}>
+                    {i ? b : a} ·{' '}
+                    {q ? money(q.spentMinor) + ' из ' + money(q.limitMinor) : 'Нет лимита'}
+                  </small>
+                ))}
             {c.archived && 'Архив'}
           </div>
         );
@@ -222,7 +234,11 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
           </button>
           <DailyJournal
             key={category}
-            initial={{ start: right.report.period.from, end: right.report.period.to, category }}
+            initial={{
+              start: right.report.period.from,
+              end: right.report.period.to,
+              categoryId: category,
+            }}
             entities={[...s.entities]}
             authors={{}}
             canReverse={new Set()}

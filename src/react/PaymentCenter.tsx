@@ -586,22 +586,6 @@ function ReminderSettingsControl({
       </div>
       {showSettings && (
         <div id={settingsId}>
-          <aside className="info-card">
-            <strong>Системные уведомления</strong>
-            <p>
-              {typeof Notification === 'undefined' ||
-              typeof PushManager === 'undefined' ||
-              !('serviceWorker' in navigator)
-                ? 'Браузер не предоставляет Web Push. На iPhone откройте приложение с экрана «Домой».'
-                : Notification.permission === 'denied'
-                  ? 'Уведомления запрещены в настройках устройства.'
-                  : 'Фоновая доставка пока не подключена.'}
-            </p>
-            <p>
-              Эти настройки действуют внутри приложения. При закрытом приложении напоминание не
-              появится.
-            </p>
-          </aside>
           <SettingsPanel value={settings} onChange={onSettingsChange} />
         </div>
       )}
