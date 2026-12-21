@@ -195,6 +195,7 @@ test('#240 one-time owner transfer retains source until explicit removal',async(
  expect(await scopedState(page,otherKey)).toEqual(unrelated);
  expect((await ledger(context)).revision).toBe(after.revision);
  await page.reload();
+ await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
  await view(page,'obligations');
  await expect((await records(page)).getByText(title,{exact:true})).toBeVisible();
  expect(await scopedState(page,key)).toBeNull();
@@ -248,6 +249,7 @@ test('#240 reconcile one pre-existing encrypted queued operation explicitly',asy
  await expect(card).toHaveCount(0,{timeout:30000});
  expect((await ledger(context)).revision).toBe(after.revision);
  await onlinePage.reload();
+ await expect(onlinePage.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
  await view(onlinePage,'obligations');
  await expect((await records(onlinePage)).getByText(title,{exact:true})).toBeVisible();
  await onlinePage.close();
@@ -343,7 +345,9 @@ test('#244 XLSX import directly into the account, append and repeat without loca
   payment_minor:500000,apr_basis_points:1200});
  expect(first.entities).toHaveLength(5);
  await assertNoFinancialDatabase(page);
+ await expect(page.locator('[data-p3-receipt]')).toBeVisible();
  await preview(file);
+ await expect(page.locator('[data-p3-receipt]')).toHaveCount(0);
  await expect(page.locator('#excel-import-summary')).toContainText('Пропущено повторов: 5');
  await expect(page.locator('#excel-import-confirm')).toBeDisabled();
  await cancel();
@@ -636,4 +640,105 @@ test('#254 #255 #257 scoped template fills cash form and journal without automat
   }
  }
  await assertNoFinancialDatabase(page);
+});
+
+test('#258 #259 #260 mapped plan, scope, cancellation and safe export',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(150000);
+ const {workbook}=await import('../../src/excel/workbook.mjs');
+ const sheet=[['Название','Сумма','Тип','Дата','Категория','Повтор','Период'],['=Дом',1250.50,'Расход','03/04/26','Дом','Ежемесячно','Аванс']];
+ const buffer=Buffer.from(await workbook({'Лист 1':[['Нет данных']],'План':sheet}).arrayBuffer());
+ expect((await context.request.post('/__e2e__/personal-session?new_account=true')).status()).toBe(200);
+ await page.goto('/');
+ const open=async()=>{
+  await view(page,'settings');
+  const file=page.waitForEvent('filechooser');
+  await page.locator('[data-action="map-excel"]').click();
+  await (await file).setFiles({name:'plan.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer});
+  const d=page.locator('.p3-dialog');
+  await d.getByLabel('Лист',{exact:true}).selectOption('1');
+  await d.getByText('Продолжить',{exact:true}).click();
+  const selects=d.locator('.p3-grid select');
+  for(const [i,n] of [1,2,3,4,5,6,7].entries())await selects.nth(i).selectOption(String(n));
+  await d.getByText('Проверить строки').click();
+  await expect(d.getByText(/Уточните дату/)).toBeVisible();
+  await d.locator('details').getByLabel('Дата',{exact:true}).fill('2026-01-01');
+  return d;
+ };
+ await expect(page.getByText('С чего начнём?',{exact:true})).toBeVisible();
+ const d=await open();
+ for(const theme of ['light','dark']){
+  await page.evaluate(t=>document.body.dataset.theme=t,theme);
+  for(const width of [320,393,768,1440]){
+   await page.setViewportSize({width,height:852});
+   expect(await d.evaluate(x=>x.scrollWidth<=x.clientWidth+1)).toBeTruthy();
+   if(width===393||width===1440){
+    const report=await new AxeBuilder({page}).include('.p3-dialog').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+    expect(report.violations).toEqual([]);
+   }
+  }
+ }
+ await d.getByText('Отмена',{exact:true}).click();
+ expect((await ledger(context)).entities).toEqual([]);
+ await (await open()).getByText('Сверить с бюджетом').click();
+ await expect(page.locator('#excel-import-dialog')).toBeVisible();
+ await page.locator('#excel-import-confirm').click();
+ await expect(page.locator('[data-p3-receipt]')).toBeVisible({timeout:30000});
+ const state=await ledger(context);
+ expect(state.entities).toHaveLength(1);
+ expect(state.entities[0].data).toMatchObject({title:'=Дом',amount_minor:125050,direction:'expense'});
+ await page.locator('[data-p3-receipt] button').click();
+ await view(page,'accounts-connected');
+ await page.getByText('Экспорт в Excel',{exact:true}).click();
+ const panel=page.locator('.p3-panel').filter({hasText:'Скачать XLSX'});
+ await panel.locator('input[type=date]').first().fill('2026-01-01');
+ await panel.locator('input[type=date]').last().fill('2026-12-31');
+ const download=page.waitForEvent('download');
+ await panel.getByText('Скачать XLSX').click();
+ const {readFileSync}=await import('node:fs');
+ const content=readFileSync(await (await download).path()).toString();
+ expect(content).toContain('=Дом');
+ expect(content).toContain('<v>1250.5</v>');
+ expect(content).not.toContain('<f>');
+ expect(content).not.toContain(state.profile_id);
+});
+
+test('#261 confirmed category survives bank import and reload',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(90000);
+ page.setDefaultTimeout(10000);
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ const actor=(await session.json()).user;
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+ const id=randomUUID();
+ for(const [action,payload] of [['account.create',{id:randomUUID(),name:'Основной',kind:'cash',currency:'RUB',opening_minor:50000}],['budget.category.create',{id,name:'Еда'}]]){
+  const read=await context.request.get('/api/finance/v1/state');
+  const snapshot=await read.json(),mutation=randomUUID();
+  const response=await context.request.post('/api/finance/v2/commands',{headers:{Origin:ORIGIN,'If-Match':read.headers().etag,'Idempotency-Key':mutation,'X-FH-Offline-Sync':'1','X-FH-Expected-Actor':actor.id,'X-FH-Expected-Profile':snapshot.profile_id},data:{schema_version:2,client_mutation_id:mutation,base_revision:snapshot.revision,action,expected_entity_revisions:{},payload}});
+  expect(response.status(),await response.text()).toBe(201);
+ }
+ await page.goto('/');
+ await view(page,'bank-import');
+ await page.getByText(/Правила категорий ·/).click();
+ await page.getByText('Новое правило',{exact:true}).click();
+ await page.getByLabel('Текст',{exact:true}).fill('Пекарня');
+ await page.locator('.fh-bank-screen').getByRole('combobox',{name:'Категория',exact:true}).selectOption(id);
+ await page.getByText('Сохранить правило').click();
+ await expect(page.getByText('Изменить',{exact:true})).toBeVisible();
+ const csv={name:'statement.csv',mimeType:'text/csv',buffer:Buffer.from('Дата;Сумма;Описание;Счёт;Тип;ID\n07.11.2026;-100,50;Пекарня;Основной;;SYN-1\n')};
+ await page.locator('.fh-bank-file input').setInputFiles(csv);
+ await expect(page.locator('.fh-bank-table')).toContainText('Совпадение');
+ const select=page.getByLabel(/Категория строки/);
+ await select.selectOption('reject');
+ await select.selectOption(id);
+ const before=await ledger(context);
+ expect(before.entities.some(e=>e.kind==='budget_assignment')).toBe(false);
+ await page.locator('.fh-bank-submit').click();
+ await expect(page.locator('.fh-bank-notice')).toContainText('Импорт подтверждён');
+ await page.reload();
+ const after=await ledger(context);
+ expect(after.revision).toBe(before.revision+1);
+ expect(after.entities.filter(e=>e.kind==='budget_assignment').map(e=>e.data.category_id)).toEqual([id]);
+ expect(after.entities.find(e=>e.kind==='account').data.balance_minor).toBe(39950);
 });

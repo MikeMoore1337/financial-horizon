@@ -7,6 +7,7 @@ export interface BankCommitContext {
   revision: number;
   etag: string;
   /** Entity revisions from the authenticated finance snapshot, not IndexedDB. */
+  categoryIds?: Readonly<Record<string,string>>;
   accountEntityRevisions: Readonly<Record<string, number>>;
   /** Persist across retry of the SAME intent. Never generate again on timeout. */
   clientMutationId: string;
@@ -23,6 +24,7 @@ export interface BankCommitRow {
   kind: 'income' | 'expense' | 'transfer';
   description: string;
   category: string | null;
+  category_id?: string;
   currency: 'RUB';
   reviewed_transaction_ids: string[];
 }
@@ -152,7 +154,10 @@ export function buildBankCommitRequest(
     if (reviewed.some(id => !UUID.test(id)) || new Set(reviewed).size !== reviewed.length) {
       invalid('Невозможно проверить связанные операции сервера');
     }
+    const categoryId=context.categoryIds?.[op.sourceKey];
+    if(categoryId && (!UUID.test(categoryId)||op.kind!=='expense'||!op.category))invalid();
     operations.push({
+      ...(categoryId?{category_id:categoryId}:{}),
       source_key: op.sourceKey, fingerprint: op.fingerprint,
       external_id: op.externalId, account_id: op.accountId,
       target_account_id: op.targetAccountId, occurred_on: op.date,

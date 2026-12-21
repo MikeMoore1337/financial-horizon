@@ -115,7 +115,13 @@ export function PlannerRecords(props: Props) {
       editor
     )
       return;
-    if (intent.kind !== 'loan' && intent.kind !== 'planned' && intent.kind !== 'recurring') return;
+    if (
+      intent.kind !== 'loan' &&
+      intent.kind !== 'planned' &&
+      intent.kind !== 'recurring' &&
+      intent.kind !== 'monthly-expense'
+    )
+      return;
     const kind = intent.kind === 'loan' ? 'loan' : 'obligation';
     if (onlyKind && onlyKind !== kind) return;
     consumedAdd.current = intent.token;
@@ -125,7 +131,10 @@ export function PlannerRecords(props: Props) {
       undefined,
       intent.kind === 'recurring'
         ? { direction: 'income', recurrence_unit: 'month' }
-        : { direction: 'expense', recurrence_unit: 'none' },
+        : {
+            direction: 'expense',
+            recurrence_unit: intent.kind === 'monthly-expense' ? 'month' : 'none',
+          },
     );
   }, [props.accountOnly, props.addIntent, writable, busy, editor, onlyKind]);
 

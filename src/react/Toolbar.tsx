@@ -3,7 +3,8 @@ import { Icon } from './Calendar';
 import type { AccountNavigationOptions } from './Navigation';
 import { FamilySpaces, type Space, type FinanceBootstrap } from './FamilySpaces';
 
-export type AddIntentKind = 'expense' | 'income' | 'transfer' | 'planned' | 'recurring' | 'loan';
+export type AddIntentKind =
+  'expense' | 'income' | 'transfer' | 'planned' | 'recurring' | 'loan' | 'monthly-expense';
 export type AddIntent = { kind: AddIntentKind; token: number };
 const addGroups: readonly {
   label: string;

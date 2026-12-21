@@ -216,7 +216,7 @@ def test_full_family_finance_matrix_and_personal_reset(family_world):
     shared = viewer.get(daily, headers=header["viewer"]).json()
     assert shared["authors"][expense] == "Владелец семьи"
     assert shared["templates"][0]["id"] == template["id"]
-    assert owner.get(daily, headers=other_header).json() == {"templates": [], "authors": {}}
+    assert owner.get(daily, headers=other_header).json() == {"templates": [], "authors": {}, "rules": [], "categories": []}
     unchanged(baseline, snapshot(owner, header["owner"]))
     act("editor", "account.transfer", {"from_account_id": a, "to_account_id": b,
         "amount_minor": 5000, "occurred_on": "2026-11-08"}, [a, b], replay=True)
@@ -238,6 +238,14 @@ def test_full_family_finance_matrix_and_personal_reset(family_world):
         "amount_minor": 5000, "paid_on": "2026-11-16", "strategy": "term"}, [a, loan], replay=True)
     category, rule = ident(), ident()
     act("owner", "budget.category.create", {"id": category, "name": "Shared food"})
+    daily_path = "/api/finance/v2/daily"
+    change = {"id": ident(), "version": 0, "category_id": category,
+              "pattern": "Synthetic", "match_type": "contains"}
+    for role, expected in (("viewer", 403), ("editor", 200)):
+        response = clients[role].post(daily_path, headers={**ORIGIN_HEADER, **header[role]}, json=change)
+        assert response.status_code == expected, response.text
+    assert owner.get(daily_path, headers=header["owner"]).json()["rules"][0]["pattern"] == "Synthetic"
+    assert not owner.get(daily_path, headers=other_header).json()["rules"]
     act("editor", "budget.create", {"id": rule, "category_id": category,
         "from_month": "2026-11", "limit_minor": 20000, "recurrence": "monthly"})
     act("owner", "budget.category.assign", {"transaction_id": expense, "category_id": category}, [expense])

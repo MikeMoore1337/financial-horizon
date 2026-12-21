@@ -1,4 +1,7 @@
 import {useEffect,useMemo,useRef,useState,type ChangeEvent} from 'react';
+import {useDaily} from '../../react/DailyTemplates';
+import {BankRules} from '../../react/BankRules';
+import {suggestions} from '../../excel/suggestions.mjs';
 import {Icon} from '../../react/Calendar';
 import {formatRubMinor,parseRubMinor} from '../../react/accounts-view-model';
 import {readBankStatementFile,suggestColumnMapping,normalizeBankStatement,
@@ -103,9 +106,27 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     }).catch(()=>{if(active)setError('Не удалось распознать строки');});
     return ()=>{active=false;};
   },[table,mapping,accounts,defaultAccount,order,numberFormat,transferDirection]);
-  const compared:ReconciliationResult|null=useMemo(()=>
+  const daily=useDaily(verifiedActorUserId||'',mode==='account'?server?.profileId||'':'',server?.revision||0);
+  const [picked,pick]=useState<Record<string,string>>({});
+  useEffect(()=>pick({}),[preview,server?.revision,daily.value]);
+  const original:ReconciliationResult|null=useMemo(()=>
     preview?reconcileBankStatement(preview,existing):null,[preview,existing]);
-  useEffect(()=>setDecisions({}),[compared]);
+  const compared=useMemo(()=>{
+    if(!original||!preview||mode!=='account')return original;
+    const updated=reconcileBankStatement({...preview,rows:preview.rows.map(row=>{
+      const op=row.operation;
+      if(!op||op.kind!=='expense')return row;
+      const category=daily.value?.categories?.find(c=>c.id===picked[op.sourceKey]);
+      return category?{...row,operation:{...op,category:category.name}}:row;
+    })},existing);
+    return {...updated,rows:updated.rows.map((row,i)=>{
+      const before=original.rows[i]!;
+      if(before.status==='duplicate'||before.status==='invalid')return before;
+      if(before.status==='possible-duplicate'&&row.status==='ready')return {...row,status:before.status,warnings:before.warnings};
+      return row;
+    })};
+  },[original,preview,picked,daily.value,existing,mode]);
+  useEffect(()=>setDecisions({}),[original]);
   const allRows=compared?.rows||[];
   const selected=allRows.filter(row=>row.operation&&(
     row.status==='ready'&&decisions[row.operation.sourceKey]!=='skip'||
@@ -121,7 +142,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     return acc;
   },{income:0,expense:0,transfer:0});
   const canSave=scope?.writable!==false&&!!table&&!!compared&&selected.length>0&&selected.length<=1000&&
-    !busy&&!serverBusy&&(mode==='guest'||!!server);
+    !busy&&!daily.busy&&!serverBusy&&(mode==='guest'||!!server);
 
   async function parse(options:{sheet?:string;header?:number;codec?:string;separator?:string;name?:string}={}){
     if(!bytes.current)return;
@@ -162,6 +183,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
         if(!server)throw Error('Нет серверного подтверждения');
         const request=buildBankCommitRequest(plan,compared,table.fileDigest,{
           revision:server.revision,etag:server.etag,clientMutationId:crypto.randomUUID(),
+          categoryIds:Object.fromEntries(Object.entries(picked).filter(([,id])=>daily.value?.categories?.some(c=>c.id===id))),
           accountEntityRevisions:Object.fromEntries(server.accounts.map(a=>[a.id,a.entityRevision])),
         });
         await commitConfirmedBankBatch(request,server.etag,transport);
@@ -255,6 +277,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     </nav>
     {error&&<p className="fh-bank-error" role="alert">{error}</p>}
     {notice&&<p className="fh-bank-notice" role="status">{notice}</p>}
+    {mode==='account'&&server?.profileId&&scope?.writable!==false&&<BankRules key={server.profileId} daily={daily} blocked={busy||serverBusy}/>}
     <div className="fh-bank-columns"><div className="fh-bank-main">
       <section className="surface fh-bank-panel">
         <h2>Выбранная выписка</h2>
@@ -366,11 +389,21 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
             <th>Сумма</th><th>Решение</th></tr></thead>
           <tbody>{allRows.map((row,index)=>{
             const op=row.operation;
+            const hints=suggestions(op,daily.value?.rules,daily.value?.categories);
             const choice=op?decisions[op.sourceKey]||
               (row.status==='ready'?'include':'skip'):'skip';
             return <tr key={op?.sourceKey||'invalid-'+index}>
               <td>{op?.date||'Строка '+row.rowNumber}</td>
               <td><b>{op?.description||'Некорректная строка'}</b>
+                {mode==='account'&&op?.kind==='expense'&&['ready','possible-duplicate'].includes(row.status)&&daily.value?.categories&&<>
+                {new Set(hints.map(h=>h.name)).size>1&&<small>Несколько совпадений. Выберите категорию вручную.</small>}
+                {hints.map((h,i)=><small key={i}>{h.name} · {h.reason}</small>)}
+                <select aria-label={'Категория строки '+row.rowNumber} disabled={busy||daily.busy||scope?.writable===false}
+                 value={picked[op.sourceKey]||''} onChange={e=>pick({...picked,[op.sourceKey]:e.target.value})}>
+                 <option value="">Из файла · {original?.rows[index]?.operation?.category||'без категории'}</option>
+                 <option value="reject">Отклонить подсказку</option>
+                 {daily.value.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+                </select></>}
                 {row.warnings.length>0&&<small>{row.warnings[0]?.message}</small>}</td>
               <td>{accounts.find(a=>a.id===op?.accountId)?.name||'—'}</td>
               <td className="fh-bank-money">{op?formatAmount(op.amountCents,op.kind):'—'}</td>

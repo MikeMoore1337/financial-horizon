@@ -1,3 +1,4 @@
+import { ExcelPanel } from './ExcelPanel';
 import { DailyTemplates, useDaily } from './DailyTemplates';
 import { DailyJournal } from './DailyJournal';
 import { DailyPayments } from './DailyPayments';
@@ -2308,6 +2309,24 @@ export function OfflineSyncAccounts({
       {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <>
           {accountOnly && <strong>{spaceName}</strong>}
+          {accountOnly &&
+            !plannerMode &&
+            state.onlineVerified &&
+            online &&
+            !needsVerification &&
+            !busy &&
+            !state.onlinePending &&
+            state.status !== 'CONFLICT' && (
+              <ExcelPanel
+                key={actor + state.cloud.profileId + state.cloud.revision}
+                actor={actor}
+                cloud={state.cloud}
+                space={spaceName}
+                today={localCalendarDate(new Date())}
+                writable={!state.readOnly && !accountWriteBlocked}
+                canBudget={!!state.canBudget}
+              />
+            )}
           {daily.error && !plannerMode && (
             <p role="alert">
               {daily.error}{' '}

@@ -96,7 +96,7 @@ export function previewAccountExcelChanges(parsed,entities){
 }
 
 export async function prepareAccountExcelImportCandidate({
-  parsed,fileBytes,verifiedActorUserId,profileId,origin,fetchImpl,signal,
+  parsed,fileBytes,sheetIndex=0,verifiedActorUserId,profileId,origin,fetchImpl,signal,
 }){
   active(signal);
   if(!USER.test(verifiedActorUserId||'')||!UUID.test(profileId||'')||
@@ -104,7 +104,9 @@ export async function prepareAccountExcelImportCandidate({
      typeof fetchImpl!=='function')throw Error('Не подтверждён аккаунт или файл XLSX');
   const pinned=structuredClone(parsed);
   if(pinned.reviewRows?.length||pinned.paymentReviewRows?.length)throw Error('Подтвердите неоднозначные строки и оплаты Excel до подготовки импорта');
-  const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',fileBytes))]
+  if(!Number.isSafeInteger(sheetIndex)||sheetIndex<0)throw Error('Некорректный лист');
+  const sourceBytes=sheetIndex?await new Blob([fileBytes,'#sheet='+sheetIndex]).arrayBuffer():fileBytes;
+  const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',sourceBytes))]
     .map(x=>x.toString(16).padStart(2,'0')).join('');
   active(signal);
   const controller=new AccountOnlineController({verifiedActorUserId,origin,fetchImpl});

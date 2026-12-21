@@ -1,0 +1,93 @@
+.p3-dialog {
+  background: var(--surface, Canvas);
+  color: inherit;
+  width: min(42rem, 94vw);
+  max-height: 88dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid currentColor;
+  border-radius: 16px;
+  padding: clamp(12px, 3vw, 24px);
+}
+.p3-dialog::backdrop {
+  background: #08162780;
+}
+.p3-dialog button,
+.p3-panel button {
+  margin: 4px;
+  min-height: 44px;
+  white-space: normal;
+}
+.p3-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 12px;
+}
+.p3-dialog details,
+.p3-panel details {
+  padding-block: 12px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+.p3-dialog summary,
+.p3-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 8px 0;
+}
+.p3-dialog :is(label, select, input),
+.p3-panel :is(label, select, input) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.p3-panel {
+  padding: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.p3-dialog label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.p3-dialog label input[type='checkbox'] {
+  width: 20px;
+  min-height: 20px;
+  height: 20px;
+  margin: 0;
+  order: -1;
+}
+.p3-dialog .p3-credit {
+  border: 0;
+  padding: 4px 0;
+}
+.p3-dialog .p3-warning {
+  font-weight: 600;
+  color: #a12e46;
+}
+body[data-theme='dark'] .p3-dialog .p3-warning {
+  color: #ffaeb8;
+}
+.p3-dialog[data-p3-receipt] {
+  position: fixed;
+  inset: auto 0 6rem;
+  z-index: 30;
+  max-height: 45dvh;
+}
+body:has(.bottom-nav .p1-nav-destinations) [data-p3-receipt] {
+  display: none;
+}
+.p3-dialog input[aria-invalid='true'] {
+  border: 2px solid #a12e46;
+}
+body[data-theme='dark'] .p3-dialog input[aria-invalid='true'] {
+  border-color: #ffaeb8;
+}
+.p3-dialog .p3-grid > div {
+  min-width: 0;
+}

@@ -376,6 +376,11 @@ export function Settings({
                 <button className="button-secondary" data-action="excel-import">
                   <Icon name="upload" /> Выбрать файл
                 </button>
+                {accountOnly && showAccountExcelImport && (
+                  <button className="button-secondary" data-action="map-excel">
+                    Выбрать лист и колонки
+                  </button>
+                )}
               </div>
               <p className="small-hint settings-footnote">
                 Поддерживается шаблон с доходами и кредитами. Перед импортом проверьте суммы, даты и

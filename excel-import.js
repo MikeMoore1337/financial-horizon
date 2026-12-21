@@ -45,7 +45,7 @@ function zipEntries(bytes){
  }
  return entries;
 }
-function crc32(bytes){
+export function crc32(bytes){
  let crc=0xffffffff;
  for(const x of bytes){crc^=x;for(let i=0;i<8;i++)crc=(crc>>>1)^(crc&1?0xedb88320:0);}
  return (crc^0xffffffff)>>>0;
@@ -113,7 +113,7 @@ function parseCells(sheet,strings){
  }
  return rows;
 }
-export async function readXlsxRows(arrayBuffer){
+export async function readXlsxRows(arrayBuffer,index=null,listOnly=false){
  const bytes=arrayBuffer instanceof Uint8Array?arrayBuffer:new Uint8Array(arrayBuffer);
  if(bytes.byteLength>MAX_FILE)bad('Файл Excel больше 4 МБ');
  const entries=zipEntries(bytes);
@@ -121,8 +121,10 @@ export async function readXlsxRows(arrayBuffer){
  const relations=await readXml(entries,'xl/_rels/workbook.xml.rels');
  if(!workbook||!relations)bad('В XLSX не найдена структура книги');
  const sheets=tags(workbook,'sheet');
- const selected=sheets.find(s=>key(s.getAttribute('name'))==='расходы')||sheets[0];
+ const selected=index!==null?sheets[index]:sheets.find(s=>key(s.getAttribute('name'))==='расходы')||sheets[0];
  if(!selected)bad('В книге нет листов');
+ const names=sheets.map(s=>s.getAttribute('name'))
+ if(listOnly)return {sheets:names,index:sheets.indexOf(selected)}
  const id=selected.getAttribute('r:id')||selected.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
  const rel=tags(relations,'Relationship').find(r=>r.getAttribute('Id')===id);
  if(!rel||rel.getAttribute('TargetMode')==='External')bad('Неподдерживаемая ссылка на лист');
@@ -132,7 +134,8 @@ export async function readXlsxRows(arrayBuffer){
  const strings=sharedStrings(await readXml(entries,'xl/sharedStrings.xml'));
  const sheet=await readXml(entries,target);
  if(!sheet)bad('Лист XLSX не найден');
- return {sheetName:selected.getAttribute('name')||'Лист',rows:parseCells(sheet,strings)};
+ const epoch1904=['1','true'].includes(tag(workbook,'workbookPr')?.getAttribute('date1904'))
+ return {...(index===null?{}:{epoch1904}),sheetName:selected.getAttribute('name')||'Лист',rows:parseCells(sheet,strings)};
 }
 function sumCents(raw){
  if(raw===null||raw===undefined||raw==='')return null;

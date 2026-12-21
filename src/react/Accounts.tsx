@@ -444,6 +444,7 @@ export function Accounts({
           <button
             type="button"
             className="button-primary"
+            id="p3-account-create"
             onClick={startCreate}
             disabled={!canCreate}
           >

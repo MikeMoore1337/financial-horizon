@@ -74,11 +74,16 @@ def _day(value: object) -> date:
 
 
 def _validate_operation(raw: object) -> dict:
-    op = _keys(raw, {
+    optional = {"category_id"} if isinstance(raw, dict) and "category_id" in raw else set()
+    op = _keys(raw, optional | {
         "source_key","fingerprint","external_id","account_id","target_account_id",
         "occurred_on","amount_minor","kind","description","category","currency",
         "reviewed_transaction_ids",
     })
+    if optional:
+        _uuid(op["category_id"])
+        if op["kind"] != "expense" or not op["category"]:
+            _invalid()
     _hash(op["source_key"])
     _hash(op["fingerprint"])
     op["account_id"] = _uuid(op["account_id"])
@@ -284,10 +289,12 @@ def _preflight_row(session, scope, op):
 
 def commit_bank_import_candidate(
     engine: Engine, *, scope: VerifiedFinanceScope, request: object,
-    if_match: str, idempotency_key: str,
+    if_match: str, idempotency_key: str, allow_categories: bool = False,
 ) -> FinanceResult:
     """Commit the whole confirmed batch or nothing. Never call from an unverified session."""
     body, operations, versions, payload_hash = _validate_commit(request)
+    if not allow_categories and any("category_id" in op for op in operations):
+        _invalid()
     mutation = _uuid(body["client_mutation_id"])
     if idempotency_key != body["client_mutation_id"] or type(if_match) is not str:
         raise FinanceCommandError("precondition_required","Требуется If-Match и Idempotency-Key",428)
@@ -344,6 +351,17 @@ def commit_bank_import_candidate(
                              else -op["amount_minor"])]
             _post(session,scope.profile_id,txid,op["kind"],scope.user_id,
                   op["occurred_on"],postings,note=op["description"])
+            if "category_id" in op:
+                from .budget_service import apply_budget_candidate
+                label = session.scalar(text("""
+                    SELECT name FROM budget_categories WHERE profile_id=:p AND id=:id AND NOT archived
+                """), {"p": scope.profile_id, "id": _uuid(op["category_id"])})
+                if label != op["category"]:
+                    _conflict()
+                apply_budget_candidate(session, scope, {
+                    "action": "budget.category.assign",
+                    "payload": {"transaction_id": str(txid), "category_id": op["category_id"]},
+                }, {str(txid): 1})
             session.execute(text("""
                 INSERT INTO bank_import_rows
                  (profile_id,batch_id,source_key,fingerprint,external_id,
