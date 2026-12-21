@@ -129,6 +129,13 @@ export function MonthReview({
                 {x.date} · {x.title} · осталось {money(x.plannedCents - x.paidCents)}
               </summary>
               Оплачено {money(x.paidCents)} из {money(x.plannedCents)}
+              <button
+                type="button"
+                className="button-secondary"
+                data-view={x.source === 'loan' ? 'loans' : 'obligations'}
+              >
+                {x.source === 'loan' ? 'Открыть кредиты' : 'К платежам'}
+              </button>
             </details>
           ))}
           <p role="status">

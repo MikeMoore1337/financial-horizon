@@ -360,6 +360,10 @@ def test_p4_plans_scoped_versioned_no_postings(scoped):
     review = Review(month="2020-11", version=0, revision=revision, kind="review")
     with pytest.raises(ValueError):
         Scenario.model_validate({**scenario.model_dump(), "edits": [{"kind": "loan"}]})
+    goal = dict(kind="goal", goalId="test", changes={"monthlyCents": None})
+    Scenario.model_validate({**scenario.model_dump(), "edits": [goal]})
+    with pytest.raises(ValueError):
+        Scenario.model_validate({**scenario.model_dump(), "edits": [dict(goal, savedDeltaCents=True)]})
     with pytest.raises(HTTPException) as future:
         daily_data(engine, owner, review.model_copy(update={"month": "9999-12"}))
     assert future.value.status_code == 422

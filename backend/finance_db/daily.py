@@ -109,8 +109,13 @@ class Scenario(Planning):
                     require(amount(e["amountCents"]))
             elif kind == "goal":
                 require(isinstance(e.get("goalId"), str) and isinstance(e.get("changes"), dict))
-                require(e["changes"] or amount(e.get("savedDeltaCents")))
+                require(e["changes"] or "savedDeltaCents" in e)
+                if "savedDeltaCents" in e:
+                    delta = e["savedDeltaCents"]
+                    require(type(delta) is int and 0 < abs(delta) < 2**53)
                 for key, value in e["changes"].items():
+                    if key == "monthlyCents" and value is None:
+                        continue
                     if key == "targetDate":
                         day(value)
                     else:
