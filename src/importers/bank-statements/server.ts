@@ -29,6 +29,7 @@ export interface BankHistoryEntry {
   operation_count: number;
 }
 export interface SignedBankSnapshot {
+  profileId?: string;
   accounts: ReadonlyArray<{ id: string; name: string; entityRevision: number; balanceMinor: number }>;
   movements: ExistingBankMovement[];
   batches: BankHistoryEntry[];
@@ -285,6 +286,7 @@ export async function loadSignedBankSnapshot(
     history.payload, history.revisionTag, server.ledger.revision, snapshot.revisionTag,
   );
   return {
+    profileId: scope?.profileId ?? session.payload.profile_id,
     accounts: server.ledger.accounts.filter(a => a.archivedAt === null).map(account => ({
       id: account.id, name: account.name, entityRevision: account.entityRevision,
       balanceMinor: stateBalance(server, account.id),

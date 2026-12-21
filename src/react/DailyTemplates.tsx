@@ -13,14 +13,27 @@ type Preset = {
   note: string;
   archived?: boolean;
 };
-type Directory = { templates: Preset[]; authors: Record<string, string> };
+export type Rule = {
+  id: string;
+  version: number;
+  pattern: string;
+  match_type: 'exact' | 'contains';
+  category_id: string;
+  archived?: boolean;
+};
+type Directory = {
+  rules?: Rule[];
+  categories?: { id: string; name: string }[];
+  templates: Preset[];
+  authors: Record<string, string>;
+};
 export function useDaily(actor: string, profile: string, revision: number) {
   const [state, set] = useState<{ key: string; value?: Directory; error?: string; busy?: boolean }>(
     { key: '' },
   );
   const key = [actor, profile, revision].join(':');
   const active = useRef<AbortController | null>(null);
-  async function load(edit?: Preset) {
+  async function load(edit?: Preset | Rule) {
     if (!profile || (active.current && edit)) return;
     active.current?.abort();
     const controller = new AbortController();
