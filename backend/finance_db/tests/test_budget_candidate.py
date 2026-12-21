@@ -312,3 +312,35 @@ def test_p3_category_rules_scoped_versioned_no_postings(scoped):
     current = get_budget_candidate_snapshot(engine, scope=owner).body
     assert initial["revision"] == current["revision"]
     assert current["entities"] == initial["entities"]
+
+
+def test_p3_bank_category_part_of_atomic_commit(scoped):
+    from backend.finance_db.bank_import_candidate import commit_bank_import_candidate
+    from backend.finance_db.tests.test_bank_import_candidate import request_for
+    engine, owner, other = scoped
+    account = create_account(engine, owner)
+    good = create_category(engine, owner)
+    foreign = create_category(engine, other)
+    snap = get_budget_candidate_snapshot(engine, scope=owner)
+    from backend.finance_db.ledger_service import get_account_snapshot
+    snap = get_account_snapshot(engine, scope=owner)
+    version = next(x["entity_revision"] for x in snap.body["entities"] if x["id"] == account)
+    payload = request_for(owner, (account, {account: version}), snap.body["revision"])
+    op = payload["operations"][0]
+    op.update(kind="expense", category_id=foreign, category="Еда")
+
+    def commit(enabled):
+        return commit_bank_import_candidate(engine, scope=owner, request=payload, if_match=snap.etag,
+            idempotency_key=payload["client_mutation_id"], allow_categories=enabled)
+
+    with pytest.raises(FinanceCommandError):
+        commit(True)
+    op["category_id"] = good
+    with pytest.raises(FinanceCommandError):
+        commit(False)
+    assert not entities(engine, owner, "budget_assignment")
+    assert commit(True).status == 201
+    assert commit(True).status == 200
+    assignments = list(entities(engine, owner, "budget_assignment").values())
+    assert len(assignments) == 1
+    assert assignments[0]["data"]["category_id"] == good

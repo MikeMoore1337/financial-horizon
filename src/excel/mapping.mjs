@@ -58,6 +58,10 @@ export function mapPlan(row, index, epoch1904 = false) {
   if (kind === 'loan') {
     if (v.amount || v.repeat)
       throw Error('Для кредита очистите общую сумму и повтор, укажите отдельные условия');
+    if (typeof row.rate === 'number')
+      throw Error(
+        'Подтвердите ставку вручную в процентах. Для 12% введите 12, даже если Excel хранит 0,12.',
+      );
     const apr = minor(v.rate, true) / 100;
     if (apr > 100) throw Error('Проверьте ставку');
     return {

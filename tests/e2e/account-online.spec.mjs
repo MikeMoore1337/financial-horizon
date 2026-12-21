@@ -195,6 +195,7 @@ test('#240 one-time owner transfer retains source until explicit removal',async(
  expect(await scopedState(page,otherKey)).toEqual(unrelated);
  expect((await ledger(context)).revision).toBe(after.revision);
  await page.reload();
+ await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
  await view(page,'obligations');
  await expect((await records(page)).getByText(title,{exact:true})).toBeVisible();
  expect(await scopedState(page,key)).toBeNull();
@@ -248,6 +249,7 @@ test('#240 reconcile one pre-existing encrypted queued operation explicitly',asy
  await expect(card).toHaveCount(0,{timeout:30000});
  expect((await ledger(context)).revision).toBe(after.revision);
  await onlinePage.reload();
+ await expect(onlinePage.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
  await view(onlinePage,'obligations');
  await expect((await records(onlinePage)).getByText(title,{exact:true})).toBeVisible();
  await onlinePage.close();

@@ -30,3 +30,20 @@ test('#261 appears only for eligible expenses and retains competing reasons',()=
  assert.deepEqual(suggestions(op,rules,categories).map(x=>x.name),['Дом','Еда'])
  for(const patch of [{kind:'transfer'},{kind:'income'},{description:'Возврат Дом'},{description:'Кафе'}])assert.deepEqual(suggestions({...op,...patch},rules,categories),[])
 })
+
+test('#259 numeric percentage requires explicit confirmation',()=>{
+ const loan={title:'Кредит',kind:'кредит',date:'2026-01-01',payment:'1000',principal:'12000',rate:0.12,months:'12',day:2}
+ assert.throws(()=>mapPlan(loan,4),/процентах/)
+ assert.equal(mapPlan({...loan,rate:'12'},4).apr,12)
+})
+test('#260 actual due dates and deleted plans',async()=>{
+ const {inPeriod}=await import('../src/excel/export.mjs')
+ const d={recurrence_unit:'month',recurrence_every:1,starts_on:'2026-01-25'}
+ const july=patch=>inPeriod({...d,...patch},'2026-07-01','2026-07-31')
+ assert.equal(july({}),true)
+ assert.equal(july({recurrence_unit:'year'}),false)
+ assert.equal(july({recurrence_every:4}),false)
+ assert.equal(july({deleted_at:'2026-06-01'}),false)
+ assert.equal(inPeriod(d,'2026-07-01','2026-07-10'),false)
+ assert.equal(inPeriod(d,'2026-07-26','2026-08-25'),true)
+})

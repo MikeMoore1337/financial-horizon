@@ -183,6 +183,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
         if(!server)throw Error('Нет серверного подтверждения');
         const request=buildBankCommitRequest(plan,compared,table.fileDigest,{
           revision:server.revision,etag:server.etag,clientMutationId:crypto.randomUUID(),
+          categoryIds:Object.fromEntries(Object.entries(picked).filter(([,id])=>daily.value?.categories?.some(c=>c.id===id))),
           accountEntityRevisions:Object.fromEntries(server.accounts.map(a=>[a.id,a.entityRevision])),
         });
         await commitConfirmedBankBatch(request,server.etag,transport);

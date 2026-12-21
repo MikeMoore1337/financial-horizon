@@ -1,3 +1,25 @@
+import { entryDueDate, shiftMonth } from '../../finance.js';
+export function inPeriod(d, from, to) {
+  if (d.deleted_at || d.starts_on > to) return false;
+  const entry = {
+    date: d.starts_on,
+    recurrence: { month: 'monthly', year: 'yearly', none: 'once' }[d.recurrence_unit],
+    recurrenceEvery: d.recurrence_every,
+  };
+  if (entry.recurrence === 'once') return d.starts_on >= from;
+  const start = (d.starts_on > from ? d.starts_on : from).slice(0, 7);
+  const stride = d.recurrence_every * (entry.recurrence === 'yearly' ? 12 : 1);
+  const months =
+    (Number(start.slice(0, 4)) - Number(d.starts_on.slice(0, 4))) * 12 +
+    Number(start.slice(5)) -
+    Number(d.starts_on.slice(5, 7));
+  const first = shiftMonth(start, (stride - (months % stride)) % stride);
+  for (const m of [first, shiftMonth(first, stride)]) {
+    const due = entryDueDate(entry, m);
+    if (due && due >= from && due <= to) return true;
+  }
+  return false;
+}
 import { workbook } from './workbook.mjs';
 import { calculateGoal } from '../domain/goals/engine.ts';
 import { decodeGoalEntity } from '../domain/goals/server-goals.ts';
@@ -10,7 +32,8 @@ const rub = (n) => {
 export function exportBudget(entities, journal, from, to, asOf) {
   if (!from || !to || from > to) throw Error('Проверьте период');
   const byId = new Map(entities.map((e) => [e.id, e.data]));
-  const rows = (kind, fn) => entities.filter((e) => e.kind === kind).map((e) => fn(e.data, e));
+  const rows = (kind, fn) =>
+    entities.filter((e) => e.kind === kind && !e.data.deleted_at).map((e) => fn(e.data, e));
   const accounts = rows('account', (a) => [
     a.name,
     rub(a.balance_minor),
@@ -33,12 +56,7 @@ export function exportBudget(entities, journal, from, to, asOf) {
       ]),
     );
   const plans = rows('obligation', (d) => d)
-    .filter(
-      (d) =>
-        d.starts_on <= to &&
-        (d.recurrence_unit !== 'none' || d.starts_on >= from) &&
-        (!d.ends_on || d.ends_on >= from),
-    )
+    .filter((d) => inPeriod(d, from, to))
     .map((d) => [
       d.title,
       d.direction === 'income' ? 'Доход' : 'Расход',

@@ -364,7 +364,7 @@ let addIntentSequence=0;
 function canOpenGlobalAdd(){return accountOnlyMode&&!familyUnavailable&&canLinkAccount()&&selectedFamily()?.writable!==false&&!busy&&!excelImportSubmitting&&!legacyReviewBusy&&!backgroundSyncRoot?.hasPending?.()&&!captureFinanceSpace()?.hasPendingWrite();}
 function openGlobalAdd(kind){
  if(!canOpenGlobalAdd()||navigator.onLine===false)return;
- const target=['expense','income','transfer'].includes(kind)?'accounts-connected':kind==='loan'?'loans':['planned','recurring'].includes(kind)?'obligations':null;
+ const target=['expense','income','transfer'].includes(kind)?'accounts-connected':kind==='loan'?'loans':['planned','recurring','monthly-expense'].includes(kind)?'obligations':null;
  if(target)navigation(target,{kind,token:++addIntentSequence});
 }
 function navigation(view,addIntent=null){
@@ -1065,7 +1065,7 @@ async function handleAction(button){
  if(type==='prepare-cloud-merge'){await prepareCloudMergeReview();return;}
  if(type==='confirm-cloud-import'){await confirmCloudImport();return;}
  if(['setup-loan','setup-income','setup-expense'].includes(type)){
-  openGlobalAdd(type==='setup-loan'?'loan':type==='setup-income'?'recurring':'planned');return;
+  openGlobalAdd(type==='setup-loan'?'loan':type==='setup-income'?'recurring':'monthly-expense');return;
  }
  if(type==='map-excel'){
   if(!canImportExcelToAccount()||busy)return;
@@ -1334,7 +1334,7 @@ async function previewExcelImport(file,review=null,plan=review?.plan){
  const itemsList=document.createElement('ul');
  for(const record of [...diff.entries,...diff.loans].slice(0,onlineImport?diff.entries.length+diff.loans.length:50)){
   const li=document.createElement('li');
-  li.textContent=(record.source||'')+' · '+record.title+' · '+rubles(record.amountCents??record.openingCents)+' · '+(record.kind?((record.kind==='income'?'доход':'расход')+' · '+record.date+' · '+(record.recurrence==='once'?'однократно':record.recurrence==='yearly'?(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' г.':'ежегодно'):(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' мес.':'ежемесячно'))+' · '+record.category):('кредит · платёж '+record.dueDay+'-го числа · приблизительно '+record.termMonths+' мес.'));
+  li.textContent=(record.source||'')+' · '+record.title+' · '+rubles(record.amountCents??record.openingCents)+' · '+(record.kind?((record.kind==='income'?'доход':'расход')+' · '+record.date+' · '+(record.recurrence==='once'?'однократно':record.recurrence==='yearly'?(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' г.':'ежегодно'):(record.recurrenceEvery>1?'каждые '+record.recurrenceEvery+' мес.':'ежемесячно'))+' · '+record.category):('кредит · остаток на '+record.asOfDate+' · '+record.apr+'% годовых · '+rubles(record.paymentCents)+' · платёж '+record.dueDay+'-го числа · приблизительно '+record.termMonths+' мес.'));
   if(record.category==='Кредитные лимиты'&&record.amountCents===0)li.textContent=record.source+' · '+record.title+' · справочная запись (не долг и не расход)';
   if(record.note){const details=document.createElement('p');details.className='small-hint';details.textContent=record.note;li.append(details);}
   itemsList.append(li);

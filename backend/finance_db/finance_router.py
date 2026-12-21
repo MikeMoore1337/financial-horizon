@@ -967,6 +967,7 @@ def mount_finance_routes(
                     action = undo_bank_import_candidate if undo else commit_bank_import_candidate
                     return action(
                         engine, scope=current, request=body,
+                        **({} if undo else {"allow_categories": enable_budget_candidate}),
                         if_match=request.headers.get("if-match", ""),
                         idempotency_key=request.headers.get("idempotency-key", ""),
                     )

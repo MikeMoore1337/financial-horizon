@@ -77,7 +77,10 @@ export function ExcelPanel({
       client.close();
     }
   }
-  const entries = cloud.entities;
+  const entries = cloud.entities.filter((e) => {
+    const d = e.data as { deleted_at?: string; archived_at?: string; archived?: boolean };
+    return !d.deleted_at && !d.archived_at && !d.archived;
+  });
   const count = (kind: string, direction?: string) =>
     entries.filter(
       (x) =>
