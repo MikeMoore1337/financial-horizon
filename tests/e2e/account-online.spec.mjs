@@ -592,7 +592,7 @@ test('#251 compact forecast uses the confirmed checkpoint in the current revisio
 });
 
 
-test('#254 #255 #257 scoped template fills cash form and journal without automatic spending',async({page,context})=>{
+test('#254 #255 #257 #276 #277 scoped template fills cash form and journal without automatic spending',async({page,context})=>{
  test.skip(!enabled,'requires account-only real PostgreSQL fixture');
  test.setTimeout(120000);
  const session=await context.request.post('/__e2e__/personal-session?new_account=true');
@@ -639,6 +639,23 @@ test('#254 #255 #257 scoped template fills cash form and journal without automat
    expect(await journal.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
   }
  }
+ await journal.getByLabel('Точная сумма, ₽').fill('12,01');
+ await expect(journal.locator('.daily-row')).toHaveCount(0);
+ await journal.getByLabel('Точная сумма, ₽').fill('12,00');
+ await journal.getByLabel('От, ₽',{exact:true}).fill('12');
+ await journal.getByLabel('До, ₽',{exact:true}).fill('11');
+ await expect(journal.getByRole('alert')).toBeVisible();
+ await journal.getByLabel('До, ₽',{exact:true}).fill('12');
+ await expect(journal.locator('.daily-row')).toHaveCount(1);
+ await journal.locator('.daily-row').click();
+ await journal.getByRole('button',{name:'Исправить',exact:true}).click();
+ await journal.getByLabel('Новая сумма, ₽').fill('1,01');
+ await journal.getByText('Подтвердить исправление').click();
+ await expect.poll(async()=> (await ledger(context)).entities.filter(e=>e.kind==='transaction').length).toBe(3);
+ await expect(page.getByText('Операция подтверждена сервером.',{exact:true}).first()).toBeVisible();
+ await journal.getByText('Сбросить фильтры').click();
+ await journal.getByRole('combobox',{name:'История',exact:true}).selectOption({label:'Исправленные'});
+ await expect(journal.locator('.daily-row')).toHaveCount(3);
  await assertNoFinancialDatabase(page);
 });
 
@@ -772,4 +789,70 @@ test('Desktop v1 keeps the active section isolated across repeated navigation',a
  await expect(main.locator('#account-journal[open]')).toBeVisible();
  await expect(main.locator('#account-journal > summary')).toBeFocused();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test('#272 #273 #274 #275 confirmed account review, batch and partial instalment',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ page.setDefaultTimeout(8000);
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ const actor=(await session.json()).user;
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+ const now=new Date(await page.evaluate(()=>Date.now()));
+ const month=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
+ const items=['Интернет','Телефон'].map(title=>['planner.obligation.create',{id:randomUUID(),title,direction:'expense',amount_minor:15000,starts_on:month+'-01',timezone:'UTC',recurrence_unit:'none',recurrence_every:1,category:null}]);
+ for(const [action,payload] of [
+   ['account.create',{id:randomUUID(),name:'Основной',kind:'cash',currency:'RUB',opening_minor:500000}],
+   ['account.create',{id:randomUUID(),name:'Мелочь',kind:'cash',currency:'RUB',opening_minor:1}],
+   ...items,
+   ['planner.loan.create',{id:randomUUID(),title:'Автомобиль',opening_minor:100000,payment_minor:10000,apr_basis_points:900,term_months:12,due_day:15,as_of_date:month+'-01'}]
+ ]){
+  const read=await context.request.get('/api/finance/v1/state');
+  const snapshot=await read.json(),mutation=randomUUID();
+  const response=await context.request.post('/api/finance/v2/commands',{headers:{Origin:ORIGIN,'If-Match':read.headers().etag,'Idempotency-Key':mutation,'X-FH-Offline-Sync':'1','X-FH-Expected-Actor':actor.id,'X-FH-Expected-Profile':snapshot.profile_id},data:{schema_version:2,client_mutation_id:mutation,base_revision:snapshot.revision,action,expected_entity_revisions:{},payload}});
+  expect(response.status(),await response.text()).toBe(201);
+ }
+
+ await page.goto('/');
+ await view(page,'analytics');
+ const review=page.locator('#offline-sync-main details.daily').filter({hasText:'Сверка месяца'}).first();
+ await review.locator('summary').first().click();
+ const monthInput=review.locator('input[type=month]').first();
+ const last=new Date(now.getFullYear(),now.getMonth()-1,1);
+ await monthInput.fill(last.getFullYear()+'-'+String(last.getMonth()+1).padStart(2,'0'));
+ const fact=review.getByLabel('Факт · Основной');
+ await fact.fill('4999,99');
+ await expect(review.getByText('Отметить как сверенный')).toBeDisabled();
+ await fact.fill('5000');
+ await review.getByText('Отметить как сверенный').click();
+ await expect(review.getByText(/Сверено /)).toBeVisible();
+ await view(page,'obligations');
+ const center=page.locator('section.daily[aria-label="Платежи"]');
+ await center.getByLabel(/Выбрать Интернет/).check();
+ await center.getByLabel(/Выбрать Телефон/).check();
+ await center.getByText('Проверить и оплатить').click();
+ const confirm=center.locator('section[aria-label="Подтверждение оплаты"]');
+ await confirm.getByRole('combobox').selectOption({label:'Мелочь'});
+ await expect(confirm.getByText(/Не хватает/)).toBeVisible();
+ await confirm.getByRole('button',{name:'Отмена'}).click();
+ const before=await ledger(context);
+ await center.getByText('Проверить и оплатить').click();
+ await confirm.getByRole('combobox').selectOption({label:'Основной'});
+ await confirm.getByRole('button',{name:/Оплатить/}).click();
+ await expect.poll(async()=> (await ledger(context)).revision).toBe(before.revision+1);
+ await expect(center.getByLabel(/Выбрать Интернет/)).toHaveCount(0);
+ await center.getByText('Оплатить кредит').first().click();
+ await confirm.getByRole('combobox').selectOption({label:'Основной'});
+ await confirm.getByLabel('Сумма взноса, ₽').fill('40');
+ await confirm.getByRole('button',{name:/Оплатить/}).click();
+ await expect.poll(async()=> (await ledger(context)).revision).toBe(before.revision+2);
+ await expect(confirm).toHaveCount(0);
+ const after=await ledger(context);
+ expect(after.entities.filter(e=>e.kind==='settlement')).toHaveLength(2);
+ expect(after.entities.find(e=>e.kind==='account'&&e.data.name==='Основной').data.balance_minor).toBe(466000);
+ await view(page,'analytics');
+ await review.locator('summary').first().click();
+ await monthInput.fill(last.getFullYear()+'-'+String(last.getMonth()+1).padStart(2,'0'));
+ await expect(review.getByText(/Сверено /)).toBeVisible();
+ await expect(review.getByText(/Повторите сверку/)).toHaveCount(0);
 });

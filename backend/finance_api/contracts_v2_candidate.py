@@ -24,7 +24,7 @@ from .contracts import (
 ACCOUNT_KINDS = ("bank", "card", "cash", "savings", "other")
 ACTIONS = (
     "account.create", "account.update", "account.archive",
-    "account.unarchive", "transaction.record",
+    "account.unarchive", "transaction.record", "transaction.correct", "settlement.batch",
     "settlement.payment.record", "loan.payment.record",
     "settlement.payment.void", "loan.payment.void",
     "reserve.create", "reserve.update", "reserve.archive", "reserve.allocate",
@@ -99,6 +99,40 @@ class TransactionRecordV2(Wire):
             or (self.kind == "expense" and self.signed_minor > 0)
         ):
             raise ValueError("Posted cash movement does not match the action")
+        return self
+
+
+class CorrectionV2(Wire):
+    transaction_id: str = Field(pattern=UUID_PATTERN)
+    account_id: str = Field(pattern=UUID_PATTERN)
+    amount_minor: StrictInt = Field(ge=1, le=MAX_MINOR)
+
+
+class BatchItemV2(Wire):
+    obligation_id: str = Field(pattern=UUID_PATTERN)
+    occurrence_on: str
+    amount_minor: StrictInt = Field(ge=1, le=MAX_MINOR)
+
+    @field_validator("occurrence_on")
+    @classmethod
+    def iso_date(cls, value: str) -> str:
+        return _date(value)
+
+
+class SettlementBatchV2(Wire):
+    account_id: str = Field(pattern=UUID_PATTERN)
+    paid_on: str
+    items: list[BatchItemV2] = Field(min_length=2, max_length=25)
+
+    @field_validator("paid_on")
+    @classmethod
+    def iso_date(cls, value: str) -> str:
+        return _date(value)
+
+    @model_validator(mode="after")
+    def unique_periods(self):
+        if len({(i.obligation_id, i.occurrence_on[:7]) for i in self.items}) != len(self.items):
+            raise ValueError("Duplicate obligation period")
         return self
 
 
@@ -294,6 +328,8 @@ _PAYLOADS = {
     "account.archive": AccountArchiveV2,
     "account.unarchive": AccountArchiveV2,
     "transaction.record": TransactionRecordV2,
+    "transaction.correct": CorrectionV2,
+    "settlement.batch": SettlementBatchV2,
     "settlement.payment.record": SettlementPaymentRecordV2,
     "loan.payment.record": LoanPaymentRecordV2,
     "settlement.payment.void": PaymentVoidV2,
@@ -315,7 +351,7 @@ class AccountV2Candidate(Wire):
     base_revision: StrictInt = Field(ge=0, le=MAX_JS_INT)
     action: Literal[
         "account.create", "account.update", "account.archive",
-        "account.unarchive", "transaction.record",
+        "account.unarchive", "transaction.record", "transaction.correct", "settlement.batch",
         "settlement.payment.record", "loan.payment.record",
         "settlement.payment.void", "loan.payment.void",
         "reserve.create", "reserve.update", "reserve.archive", "reserve.allocate",
@@ -518,6 +554,10 @@ def validate_v2_account_candidate(
                                    "reserve.skip", "reserve.cycle.close",
                                    "reserve.cycle.void"):
         required = {payload.reserve_id}
+    elif candidate.action == "settlement.batch":
+        required = {payload.account_id, *(item.obligation_id for item in payload.items)}
+    elif candidate.action == "transaction.correct":
+        required = {payload.account_id, payload.transaction_id}
     elif candidate.action == "settlement.payment.record":
         required = {payload.account_id, payload.obligation_id}
         if payload.reserve_id is not None:

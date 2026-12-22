@@ -164,6 +164,19 @@ export function operationLabel(command: Command, state: Pick<SyncState, 'cloud'>
       return `Восстановить счёт «${accountName(p.account_id)}»`;
     case 'account.transfer':
       return `Перевести ${amount(p.amount_minor)}: «${accountName(p.from_account_id)}» → «${accountName(p.to_account_id)}»`;
+    case 'settlement.batch': {
+      const items = p.items as { amount_minor: number }[];
+      return (
+        'Оплата обязательств (' +
+        items.length +
+        ') · ' +
+        amount(items.reduce((sum, row) => sum + row.amount_minor, 0)) +
+        ' · ' +
+        accountName(p.account_id)
+      );
+    }
+    case 'transaction.correct':
+      return 'Исправление суммы до ' + amount(p.amount_minor) + ' · ' + accountName(p.account_id);
     case 'transaction.record':
       return `${p.kind === 'income' ? 'Доход' : 'Расход'} ${amount(Math.abs(Number(p.signed_minor)))}: «${accountName(p.account_id)}»`;
     case 'transaction.reverse': {
@@ -2024,6 +2037,32 @@ export function OfflineSyncAccounts({
       needsVerification ||
       !state.onlineVerified ||
       Boolean(state.onlinePending));
+  const submitDaily = async (action: string, payload: Record<string, unknown>, ids: string[]) => {
+    if (!accountOnly || accountWriteBlocked || busy || state.status === 'CONFLICT') return false;
+    const versions: Record<string, number> = {};
+    for (const id of ids) {
+      const entity = state.cloud.entities.find((x) => x.id === id);
+      if (!entity) return false;
+      versions[id] = entity.entity_revision;
+    }
+    setBusy(true);
+    try {
+      await enqueue({
+        schema_version: 2,
+        client_mutation_id: crypto.randomUUID(),
+        base_revision: state.cloud.revision,
+        action,
+        payload,
+        expected_entity_revisions: versions,
+      });
+      return true;
+    } catch (error) {
+      showError(error);
+      return false;
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
   const canCompareServerLoan =
     online &&
     !offlineOnly &&
@@ -2378,6 +2417,8 @@ export function OfflineSyncAccounts({
             !needsVerification &&
             plannerMode === 'obligations' && (
               <DailyPayments
+                key={[actor, state.cloud.profileId, state.cloud.revision].join(':')}
+                submit={state.readOnly ? undefined : submitDaily}
                 canPlan={!!state.canPlanner}
                 entities={state.cloud.entities}
                 today={localCalendarDate(new Date())}
@@ -2403,6 +2444,17 @@ export function OfflineSyncAccounts({
               key={actor + state.cloud.profileId}
               entities={state.cloud.entities}
               authors={daily.value?.authors || {}}
+              corrections={daily.value?.corrections}
+              correct={
+                busy || accountWriteBlocked || state.status === 'CONFLICT'
+                  ? undefined
+                  : (id, account, amount) =>
+                      void submitDaily(
+                        'transaction.correct',
+                        { transaction_id: id, account_id: account, amount_minor: amount },
+                        [account, id],
+                      )
+              }
               canReverse={new Set(reversible.map((r) => r.id))}
               reverse={
                 busy || accountWriteBlocked

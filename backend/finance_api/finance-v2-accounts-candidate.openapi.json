@@ -17,22 +17,89 @@
         "summary": "Explicitly fence an exact uncommitted v2 request without reversing a committed operation",
         "x-feature-off": true,
         "x-verified-session-required": true,
-        "security": [{"financeV2Cookie":[]}],
-        "parameters": [
-          {"name":"If-Match","in":"header","required":true,"schema":{"type":"string"},"description":"Original strong ETag, not the current snapshot tag"},
-          {"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
-          {"name":"X-FH-Expected-Profile","in":"header","required":false,"schema":{"type":"string","format":"uuid"}}
+        "security": [
+          {
+            "financeV2Cookie": []
+          }
         ],
-        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AccountV2Candidate"}}}},
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Original strong ETag, not the current snapshot tag"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-FH-Expected-Profile",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountV2Candidate"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {"description":"A durable tombstone fences the exact request without a financial revision", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/CommandCancellation"}}}},
-          "401": {"description":"Session missing or expired"},
-          "403": {"description":"Origin or profile mismatch"},
-          "409": {"description":"Command already committed or UUID belongs to a different request", "content":{"application/json":{"schema":{"$ref":"#/components/schemas/FinanceError"}}}},
-          "422": {"description":"Invalid command"},
-          "428": {"description":"Original write precondition missing"},
-          "429": {"description":"Rate limited"},
-          "503": {"description":"Cancellation outcome unavailable; preserve the original queue"}
+          "200": {
+            "description": "A durable tombstone fences the exact request without a financial revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandCancellation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session missing or expired"
+          },
+          "403": {
+            "description": "Origin or profile mismatch"
+          },
+          "409": {
+            "description": "Command already committed or UUID belongs to a different request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid command"
+          },
+          "428": {
+            "description": "Original write precondition missing"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Cancellation outcome unavailable; preserve the original queue"
+          }
         }
       }
     },
@@ -77,7 +144,10 @@
             "name": "X-FH-Offline-Sync",
             "in": "header",
             "required": false,
-            "schema": {"type": "string", "const": "1"},
+            "schema": {
+              "type": "string",
+              "const": "1"
+            },
             "description": "Marks an offline queue write; the verified actor must be enabled for sync."
           }
         ],
@@ -406,7 +476,9 @@
               "reserve.skip",
               "reserve.cycle.close",
               "reserve.event.void",
-              "reserve.cycle.void"
+              "reserve.cycle.void",
+              "transaction.correct",
+              "settlement.batch"
             ]
           },
           "expected_entity_revisions": {
@@ -698,6 +770,38 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "transaction.correct"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "payload": {
+                  "$ref": "#/components/schemas/CorrectionV2"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "settlement.batch"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "payload": {
+                  "$ref": "#/components/schemas/SettlementBatchV2"
+                }
+              }
+            }
           }
         ]
       },
@@ -736,13 +840,29 @@
         }
       },
       "CommandCancellation": {
-        "type":"object", "additionalProperties":false,
-        "required":["code","schema_version","client_mutation_id","base_revision"],
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "schema_version",
+          "client_mutation_id",
+          "base_revision"
+        ],
         "properties": {
-          "code":{"const":"command_cancelled"},
-          "schema_version":{"const":2},
-          "client_mutation_id":{"type":"string","format":"uuid"},
-          "base_revision":{"type":"integer","minimum":0}
+          "code": {
+            "const": "command_cancelled"
+          },
+          "schema_version": {
+            "const": 2
+          },
+          "client_mutation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "base_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       },
       "FinanceError": {
@@ -1233,6 +1353,91 @@
             "pattern": "\\S"
           }
         }
+      },
+      "CorrectionV2": {
+        "additionalProperties": false,
+        "properties": {
+          "transaction_id": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "title": "Transaction Id",
+            "type": "string"
+          },
+          "account_id": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "amount_minor": {
+            "maximum": 1000000000000,
+            "minimum": 1,
+            "title": "Amount Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "transaction_id",
+          "account_id",
+          "amount_minor"
+        ],
+        "title": "CorrectionV2",
+        "type": "object"
+      },
+      "BatchItemV2": {
+        "additionalProperties": false,
+        "properties": {
+          "obligation_id": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "title": "Obligation Id",
+            "type": "string"
+          },
+          "occurrence_on": {
+            "title": "Occurrence On",
+            "type": "string"
+          },
+          "amount_minor": {
+            "maximum": 1000000000000,
+            "minimum": 1,
+            "title": "Amount Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "obligation_id",
+          "occurrence_on",
+          "amount_minor"
+        ],
+        "title": "BatchItemV2",
+        "type": "object"
+      },
+      "SettlementBatchV2": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "paid_on": {
+            "title": "Paid On",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BatchItemV2"
+            },
+            "maxItems": 25,
+            "minItems": 2,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account_id",
+          "paid_on",
+          "items"
+        ],
+        "title": "SettlementBatchV2",
+        "type": "object"
       }
     }
   },

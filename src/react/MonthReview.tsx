@@ -1,4 +1,3 @@
-import { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
 import { useState } from 'react';
 import type { SyncState } from './OfflineSyncAccounts';
 import type { useDaily } from './DailyTemplates';
@@ -27,6 +26,7 @@ export function MonthReview({
   const { profileId, revision, entities } = state.cloud;
   const review = daily.value?.reviews?.find((x) => x.month === month);
   const pending = state.outbox.length + state.conflicts.length + Number(!!state.onlinePending);
+  const [values, setValues] = useState<Record<string, string>>({});
   function renderReport() {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > current)
       return <p>Выберите прошедший или текущий месяц.</p>;
@@ -37,6 +37,180 @@ export function MonthReview({
         end = new Date(from + 'T00:00:00Z');
       end.setUTCMonth(end.getUTCMonth() + 1, 0);
       const to = month === current ? today : end.toISOString().slice(0, 10);
+      const key = [actor, profileId, revision, month].join(':');
+      const accounts = reviewBalances(entities, from, to);
+      const unlinked = missingFacts(entities, to);
+      const historical = unlinked.filter((e) => e.kind === 'settlement');
+      const missingLoan = unlinked.length > historical.length;
+      const accepted = values[key + 'historical'] === 'yes';
+      const differences = accounts
+        .map((row) => {
+          const old = review?.balances?.[row.id] ?? [0, 0, 0];
+          if (old[0] !== row.start)
+            return (
+              row.name +
+              ' · изменился начальный остаток ' +
+              money(old[0]) +
+              ' → ' +
+              money(row.start)
+            );
+          if (old[1] !== row.end)
+            return (
+              row.name + ' · изменился конечный остаток ' + money(old[1]) + ' → ' + money(row.end)
+            );
+          if (old[2] !== row.count) return row.name + ' · изменились операции за месяц';
+          return '';
+        })
+        .filter(Boolean);
+      if (review?.balances && (review.historical_count ?? 0) !== historical.length)
+        differences.push('Изменились исторические оплаты');
+      const stale = review?.balances ? differences.length > 0 : review?.revision !== revision;
+      const checks = accounts.map((row) => {
+        const opening = values[key + 'opening' + row.id] ?? '';
+        const raw = values[key + row.id] ?? (row.complete ? decimalBalance(row.end) : '');
+        let delta: number | null = null;
+        try {
+          const value = balanceMinor(raw) - row.end;
+          if (Number.isSafeInteger(value)) delta = value;
+        } catch {
+          delta = null;
+        }
+        let entered: number | null = null;
+        if (!row.complete) {
+          try {
+            entered = balanceMinor(opening);
+          } catch {
+            entered = null;
+          }
+        }
+        const end = entered === null ? row.end : entered + row.movement;
+        if (!row.complete) {
+          delta = null;
+          try {
+            const diff = balanceMinor(raw) - end;
+            if (entered !== null && Number.isSafeInteger(end) && Number.isSafeInteger(diff))
+              delta = diff;
+          } catch {
+            delta = null;
+          }
+        }
+        return { ...row, raw, delta, opening, entered, end };
+      });
+      const invalid =
+        missingLoan ||
+        (historical.length > 0 && stale && !accepted) ||
+        checks.some((x) => x.delta !== 0 || !x.complete);
+      const total = checks.reduce((a, x) => a + BigInt(x.delta ?? 0), 0n);
+      const balances = (
+        <section aria-label="Остатки на начало и конец">
+          <h3>Остатки на начало и конец</h3>
+          {missingLoan && (
+            <p role="alert">
+              У кредитной оплаты нет проводки. Проверьте историю кредита до сверки.
+            </p>
+          )}
+          {historical.length > 0 && (
+            <details>
+              <summary>Оплаты из импорта без проводок · {historical.length}</summary>
+              {historical.map((x) => {
+                const d = x.data as {
+                  paid_on: string;
+                  amount_minor: number;
+                  obligation_id: string;
+                };
+                const plan = entities.find(
+                  (e) => e.kind === 'obligation' && e.id === d.obligation_id,
+                );
+                return (
+                  <p key={x.id}>
+                    {d.paid_on} · {(plan?.data as { title?: string })?.title || 'Оплата'} ·{' '}
+                    {money(d.amount_minor)}
+                  </p>
+                );
+              })}
+              <p>
+                Эти оплаты не изменяют остатки счетов. Подтвердите, что они уже учтены или прошли
+                вне этих счетов.
+              </p>
+              {stale && !state.readOnly && (
+                <label>
+                  <input
+                    className="batch-check"
+                    type="checkbox"
+                    checked={accepted}
+                    disabled={blocked}
+                    onChange={(e) =>
+                      setValues({ ...values, [key + 'historical']: e.target.checked ? 'yes' : '' })
+                    }
+                  />
+                  Подтверждаю исторические оплаты
+                </label>
+              )}
+            </details>
+          )}
+          {checks.map((x) => (
+            <div key={x.id} className="daily-filters">
+              <strong>
+                {x.name}
+                {x.archived ? ' · архив' : ''}
+              </strong>
+              {x.complete ? (
+                <span>На начало {money(x.start)}</span>
+              ) : (
+                <label>
+                  Начальный остаток, ₽
+                  <input
+                    inputMode="decimal"
+                    maxLength={22}
+                    disabled={state.readOnly || blocked}
+                    value={x.opening}
+                    onChange={(e) =>
+                      setValues({ ...values, [key + 'opening' + x.id]: e.target.value })
+                    }
+                  />
+                </label>
+              )}
+              <span>
+                На конец{' '}
+                {(!x.complete && x.entered === null) || !Number.isSafeInteger(x.end)
+                  ? 'нет данных'
+                  : money(x.end)}
+              </span>
+              <label>
+                По выписке, ₽
+                <input
+                  aria-label={'Факт · ' + x.name}
+                  inputMode="decimal"
+                  maxLength={22}
+                  disabled={state.readOnly || blocked}
+                  value={x.raw}
+                  onChange={(e) => setValues({ ...values, [key + x.id]: e.target.value })}
+                />
+              </label>
+              <strong className={x.delta ? 'neg' : ''}>
+                {!x.complete
+                  ? 'Неполная история. Предварительная разница · ' +
+                    (x.delta === null ? 'нет данных' : money(x.delta)) +
+                    '. Обновите данные счёта.'
+                  : x.delta === null
+                    ? 'Проверьте сумму'
+                    : x.delta === 0
+                      ? 'Совпадает'
+                      : money(x.delta)}
+              </strong>
+            </div>
+          ))}
+          <p role="status">
+            Факт минус расчёт ·{' '}
+            {checks.some((x) => x.delta === null || !x.complete) ||
+            !Number.isSafeInteger(Number(total))
+              ? 'нет данных'
+              : money(Number(total))}
+          </p>
+          {invalid && <p>Проверьте расхождения в журнале. Автоматических проводок не будет.</p>}
+        </section>
+      );
+      if (checks.some((x) => !x.complete)) return balances;
       const data = buildServerAnalyticsReport({
         expectedProfileId: profileId,
         verifiedActorUserId: actor,
@@ -83,14 +257,7 @@ export function MonthReview({
                 money(totals.netMinor)
               : 'Нет подтверждённых операций'}
           </p>
-          <Balances
-            key={JSON.stringify([actor, profileId, revision, from, to])}
-            actor={actor}
-            state={state}
-            today={today}
-            from={from}
-            to={to}
-          />
+          {balances}
           <p>Резерв на конец периода · {reserve ? money(reserve.balanceMinor) : 'нет данных'}</p>
           <p>
             Лимит ·{' '}
@@ -144,7 +311,10 @@ export function MonthReview({
                 new Date(review.reviewed_at).toLocaleString('ru-RU') +
                 ' · версия ' +
                 review.revision +
-                (revision !== review.revision ? ' · Бюджет изменился, повторите сверку.' : '')
+                (stale
+                  ? ' · Повторите сверку. ' +
+                    (review.balances ? differences.join('; ') : 'Старая отметка без детализации.')
+                  : '')
               : daily.error
                 ? 'Статус сверки недоступен'
                 : daily.value?.reviews
@@ -161,14 +331,17 @@ export function MonthReview({
             <p>Только просмотр</p>
           ) : (
             month < current &&
-            review?.revision !== revision && (
+            stale && (
               <button
                 type="button"
                 className="button-primary"
-                disabled={blocked || daily.busy || !daily.value?.reviews || !!loans.missing}
+                disabled={
+                  invalid || blocked || daily.busy || !daily.value?.reviews || !!loans.missing
+                }
                 onClick={() =>
                   void daily.load({
                     kind: 'review',
+                    historical_count: historical.length,
                     month,
                     revision,
                     version: review?.version ?? 0,
@@ -200,83 +373,92 @@ export function MonthReview({
   );
 }
 
-function Balances({
-  actor,
-  state,
-  today,
-  from,
-  to,
-}: {
-  actor: string;
-  state: SyncState;
-  today: string;
-  from: string;
-  to: string;
-}) {
-  const { profileId, revision, entities } = state.cloud;
-  const [result, set] = useState('Нет подтверждённых остатков за период.');
-  const rows = entities.filter((x) => x.kind === 'account');
-  return (
-    <details>
-      <summary>Остатки на начало и конец</summary>
-      <p role="status">{result}</p>
-      {!!rows.length && (
-        <form
-          onInput={() => set('Подтвердите исходные суммы.')}
-          onSubmit={(e) => {
-            e.preventDefault();
-            try {
-              const fields = new FormData(e.currentTarget);
-              const accounts = rows.map(({ id }) => {
-                const parts = /^(-?)(\d{1,15})(?:[,.](\d{1,2}))?$/.exec(
-                  String(fields.get(id)).trim(),
-                );
-                if (!parts) throw Error();
-                const openingBalanceCents =
-                  Number(BigInt(parts[2]!) * 100n + BigInt((parts[3] || '').padEnd(2, '0'))) *
-                  (parts[1] ? -1 : 1);
-                return { id, currency: 'RUB' as const, openingBalanceCents };
-              });
-              const { result: projection } = projectAuthorizedCashflow(
-                {
-                  schema_version: 1,
-                  profile_id: profileId,
-                  currency: 'RUB',
-                  revision,
-                  entities,
-                  next_cursor: null,
-                },
-                profileId,
-                actor,
-                { profileId, revision, openingDate: from, accounts },
-                today,
-                1,
-              );
-              const closing = projection.days.find((day) => day.date === to)?.confirmedBalanceCents;
-              const opening = Number(
-                accounts.reduce((acc, row) => acc + BigInt(row.openingBalanceCents), 0n),
-              );
-              if (closing == null || !Number.isSafeInteger(opening)) throw Error();
-              set('На начало ' + money(opening) + ' · На конец ' + money(closing));
-            } catch {
-              set(
-                'Суммы не сходятся с журналом или не хватает подтверждённых данных. Проверьте счета и импортированные оплаты.',
-              );
-            }
-          }}
-        >
-          <p>Остатки до первой операции {from}. Проверка не создаёт проводок.</p>
-          {rows.map((x) => (
-            <label key={x.id}>
-              {String((x.data as { name: string }).name)}
-              <input name={x.id} inputMode="decimal" required maxLength={20} />
-            </label>
-          ))}
-          <button type="submit" className="button-secondary">
-            Подтвердить суммы и проверить
-          </button>
-        </form>
-      )}
-    </details>
+export function reviewBalances(entities: SyncState['cloud']['entities'], from: string, to: string) {
+  const accounts = new Map(
+    entities
+      .filter((e) => e.kind === 'account')
+      .map((e) => {
+        const d = e.data as {
+          name: string;
+          opening_minor: number;
+          balance_minor: number;
+          archived_at?: string | null;
+        };
+        const initial = Number.isSafeInteger(d.opening_minor) ? BigInt(d.opening_minor) : 0n;
+        return [
+          e.id,
+          {
+            id: e.id,
+            name: d.name,
+            archived: !!d.archived_at,
+            known: Number.isSafeInteger(d.opening_minor),
+            start: initial,
+            end: initial,
+            all: initial,
+            balance: d.balance_minor,
+            count: 0,
+          },
+        ];
+      }),
   );
+  for (const e of entities) {
+    if (e.kind !== 'transaction') continue;
+    const t = e.data as {
+      occurred_on: string;
+      postings: { account_id: string; signed_minor: number }[];
+    };
+    for (const entry of t.postings) {
+      const a = accounts.get(entry.account_id);
+      if (!a || !Number.isSafeInteger(entry.signed_minor)) throw Error();
+      const value = BigInt(entry.signed_minor);
+      a.all += value;
+      if (t.occurred_on < from) a.start += value;
+      if (t.occurred_on <= to) {
+        a.end += value;
+        if (t.occurred_on >= from) a.count++;
+      }
+    }
+  }
+  return [...accounts.values()].map((a) => {
+    const start = Number(a.start),
+      end = Number(a.end);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) throw Error();
+    return {
+      id: a.id,
+      name: a.name,
+      archived: a.archived,
+      start,
+      end,
+      count: a.count,
+      movement: end - start,
+      complete: a.known && Number.isSafeInteger(a.balance) && a.all === BigInt(a.balance),
+    };
+  });
+}
+
+function decimalBalance(n: number) {
+  const value = BigInt(Math.abs(n));
+  return (n < 0 ? '-' : '') + String(value / 100n) + ',' + String(value % 100n).padStart(2, '0');
+}
+export function balanceMinor(raw: string) {
+  const parts = /^(-?)(\d{1,15})(?:[,.](\d{1,2}))?$/.exec(raw.trim());
+  if (!parts) throw Error();
+  const n = Number(BigInt(parts[2]!) * 100n + BigInt((parts[3] || '').padEnd(2, '0')));
+  if (!Number.isSafeInteger(n)) throw Error();
+  return parts[1] ? -n : n;
+}
+export function missingFacts(entities: SyncState['cloud']['entities'], to: string) {
+  const linked = new Set<string>();
+  for (const e of entities) {
+    if (e.kind !== 'transaction') continue;
+    const link = (e.data as { payment_link?: { settlement_id?: string; loan_payment_id?: string } })
+      .payment_link;
+    if (link?.settlement_id) linked.add('settlement:' + link.settlement_id);
+    if (link?.loan_payment_id) linked.add('loan_payment:' + link.loan_payment_id);
+  }
+  return entities.filter((e) => {
+    if (e.kind !== 'settlement' && e.kind !== 'loan_payment') return false;
+    const d = e.data as { voided_at?: string | null; paid_on: string };
+    return !d.voided_at && d.paid_on <= to && !linked.has(e.kind + ':' + e.id);
+  });
 }
