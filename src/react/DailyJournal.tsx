@@ -169,7 +169,6 @@ export function DailyJournal({
     !!(filters.start && filters.end && filters.start > filters.end);
   const links = new Map<string, string>();
   for (const [old, next] of Object.entries(corrections)) {
-    links.set(old, next);
     links.set(next, old);
   }
   function period(days: number) {
@@ -194,7 +193,10 @@ export function DailyJournal({
       (min === null || Math.abs(r.amount) >= min) &&
       (max === null || Math.abs(r.amount) <= max) &&
       (!filters.author || authors[r.id] === filters.author) &&
-      (!filters.history || links.has(r.id) || (r.original && links.has(r.related || ''))) &&
+      (!filters.history ||
+        corrections[r.id] ||
+        links.has(r.id) ||
+        (r.original && corrections[r.related || ''])) &&
       (!initial || initial.categoryId === r.categoryId) &&
       (!filters.start || r.date >= filters.start) &&
       (!filters.end || r.date <= filters.end) &&
@@ -419,13 +421,22 @@ export function DailyJournal({
                 </button>
               </details>
             )}
+            {corrections[item.id] && (
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={() => select(corrections[item.id]!)}
+              >
+                История · замена
+              </button>
+            )}
             {links.has(item.id) && (
               <button
                 type="button"
                 className="button-secondary"
                 onClick={() => select(links.get(item.id)!)}
               >
-                {corrections[item.id] ? 'История · замена' : 'История · оригинал'}
+                История · оригинал
               </button>
             )}
             {correct &&

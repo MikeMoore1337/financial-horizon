@@ -152,6 +152,19 @@ def save_planning(session, p, edit):
     try:
         values = edit.model_dump(mode='json', exclude={'version','kind'})
         if isinstance(edit, Review):
+            if session.execute(text("""
+                SELECT 1 FROM settlements s WHERE s.profile_id=:p AND s.voided_at IS NULL
+                    AND s.paid_on < CAST(:start AS date)+interval '1 month'
+                    AND NOT EXISTS (SELECT 1 FROM ledger_payment_links l
+                        WHERE l.profile_id=s.profile_id AND l.settlement_id=s.id)
+                UNION ALL
+                SELECT 1 FROM loan_payments s WHERE s.profile_id=:p AND s.voided_at IS NULL
+                    AND s.paid_on < CAST(:start AS date)+interval '1 month'
+                    AND NOT EXISTS (SELECT 1 FROM ledger_payment_links l
+                        WHERE l.profile_id=s.profile_id AND l.loan_payment_id=s.id)
+                LIMIT 1
+            """), {"p":p, "start":edit.month+"-01"}).first():
+                raise HTTPException(409)
             values["balances"] = {str(key): [int(start), int(end), count] for key, start, end, count in
                 session.execute(text("""
                     SELECT a.id, a.opening_minor + COALESCE(sum(j.signed_minor)

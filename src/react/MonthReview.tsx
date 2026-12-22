@@ -6,7 +6,7 @@ import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.m
 import { projectServerPaymentPlanner } from './reserves-finance-gateway';
 import { buildServerAnalyticsReport } from '../domain/analytics/server-report';
 import { summarizeAnalyticsBudgets } from './analytics/analytics-view-model';
-import { parseRubMinor, formatRubMinor as money } from './accounts-view-model';
+import { formatRubMinor as money } from './accounts-view-model';
 export function MonthReview({
   actor,
   state,
@@ -37,8 +37,9 @@ export function MonthReview({
         end = new Date(from + 'T00:00:00Z');
       end.setUTCMonth(end.getUTCMonth() + 1, 0);
       const to = month === current ? today : end.toISOString().slice(0, 10);
-      const accounts = reviewBalances(entities, from, to);
       const key = [actor, profileId, revision, month].join(':');
+      const accounts = reviewBalances(entities, from, to);
+      const unlinked = missingFacts(entities, to);
       const differences = accounts
         .map((row) => {
           const old = review?.balances?.[row.id] ?? [0, 0, 0];
@@ -60,16 +61,37 @@ export function MonthReview({
         .filter(Boolean);
       const stale = review?.balances ? differences.length > 0 : review?.revision !== revision;
       const checks = accounts.map((row) => {
-        const raw = values[key + row.id] ?? String(row.end / 100).replace('.', ',');
+        const opening = values[key + 'opening' + row.id] ?? '';
+        const raw = values[key + row.id] ?? (row.complete ? decimalBalance(row.end) : '');
         let delta: number | null = null;
         try {
-          delta = parseRubMinor(raw, true) - row.end;
+          const value = balanceMinor(raw) - row.end;
+          if (Number.isSafeInteger(value)) delta = value;
         } catch {
           delta = null;
         }
-        return { ...row, raw, delta };
+        let entered: number | null = null;
+        if (!row.complete) {
+          try {
+            entered = balanceMinor(opening);
+          } catch {
+            entered = null;
+          }
+        }
+        const end = entered === null ? row.end : entered + row.movement;
+        if (!row.complete) {
+          delta = null;
+          try {
+            const diff = balanceMinor(raw) - end;
+            if (entered !== null && Number.isSafeInteger(end) && Number.isSafeInteger(diff))
+              delta = diff;
+          } catch {
+            delta = null;
+          }
+        }
+        return { ...row, raw, delta, opening, entered, end };
       });
-      const invalid = checks.some((x) => x.delta !== 0 || !x.complete);
+      const invalid = unlinked.length > 0 || checks.some((x) => x.delta !== 0 || !x.complete);
       const total = checks.reduce((a, x) => a + BigInt(x.delta ?? 0), 0n);
       const data = buildServerAnalyticsReport({
         expectedProfileId: profileId,
@@ -119,14 +141,40 @@ export function MonthReview({
           </p>
           <section aria-label="Остатки на начало и конец">
             <h3>Остатки на начало и конец</h3>
+            {unlinked.length > 0 && (
+              <p role="alert">
+                Оплаты без подтверждённых проводок · {unlinked.length}. Проверьте импорт и привязку
+                к счетам до сверки.
+              </p>
+            )}
             {checks.map((x) => (
               <div key={x.id} className="daily-filters">
                 <strong>
                   {x.name}
                   {x.archived ? ' · архив' : ''}
                 </strong>
-                <span>На начало {money(x.start)}</span>
-                <span>На конец {money(x.end)}</span>
+                {x.complete ? (
+                  <span>На начало {money(x.start)}</span>
+                ) : (
+                  <label>
+                    Начальный остаток, ₽
+                    <input
+                      inputMode="decimal"
+                      maxLength={22}
+                      disabled={state.readOnly || blocked}
+                      value={x.opening}
+                      onChange={(e) =>
+                        setValues({ ...values, [key + 'opening' + x.id]: e.target.value })
+                      }
+                    />
+                  </label>
+                )}
+                <span>
+                  На конец{' '}
+                  {(!x.complete && x.entered === null) || !Number.isSafeInteger(x.end)
+                    ? 'нет данных'
+                    : money(x.end)}
+                </span>
                 <label>
                   По выписке, ₽
                   <input
@@ -140,7 +188,9 @@ export function MonthReview({
                 </label>
                 <strong className={x.delta ? 'neg' : ''}>
                   {!x.complete
-                    ? 'История неполная. Обновите данные счёта.'
+                    ? 'Неполная история. Предварительная разница · ' +
+                      (x.delta === null ? 'нет данных' : money(x.delta)) +
+                      '. Обновите данные счёта.'
                     : x.delta === null
                       ? 'Проверьте сумму'
                       : x.delta === 0
@@ -283,13 +333,14 @@ export function reviewBalances(entities: SyncState['cloud']['entities'], from: s
           balance_minor: number;
           archived_at?: string | null;
         };
-        const initial = BigInt(d.opening_minor);
+        const initial = Number.isSafeInteger(d.opening_minor) ? BigInt(d.opening_minor) : 0n;
         return [
           e.id,
           {
             id: e.id,
             name: d.name,
             archived: !!d.archived_at,
+            known: Number.isSafeInteger(d.opening_minor),
             start: initial,
             end: initial,
             all: initial,
@@ -328,7 +379,35 @@ export function reviewBalances(entities: SyncState['cloud']['entities'], from: s
       start,
       end,
       count: a.count,
-      complete: a.all === BigInt(a.balance),
+      movement: end - start,
+      complete: a.known && Number.isSafeInteger(a.balance) && a.all === BigInt(a.balance),
     };
+  });
+}
+
+function decimalBalance(n: number) {
+  const value = BigInt(Math.abs(n));
+  return (n < 0 ? '-' : '') + String(value / 100n) + ',' + String(value % 100n).padStart(2, '0');
+}
+export function balanceMinor(raw: string) {
+  const parts = /^(-?)(\d{1,15})(?:[,.](\d{1,2}))?$/.exec(raw.trim());
+  if (!parts) throw Error();
+  const n = Number(BigInt(parts[2]!) * 100n + BigInt((parts[3] || '').padEnd(2, '0')));
+  if (!Number.isSafeInteger(n)) throw Error();
+  return parts[1] ? -n : n;
+}
+export function missingFacts(entities: SyncState['cloud']['entities'], to: string) {
+  const linked = new Set<string>();
+  for (const e of entities) {
+    if (e.kind !== 'transaction') continue;
+    const link = (e.data as { payment_link?: { settlement_id?: string; loan_payment_id?: string } })
+      .payment_link;
+    if (link?.settlement_id) linked.add('settlement:' + link.settlement_id);
+    if (link?.loan_payment_id) linked.add('loan_payment:' + link.loan_payment_id);
+  }
+  return entities.filter((e) => {
+    if (e.kind !== 'settlement' && e.kind !== 'loan_payment') return false;
+    const d = e.data as { voided_at?: string | null; paid_on: string };
+    return !d.voided_at && d.paid_on <= to && !linked.has(e.kind + ':' + e.id);
   });
 }

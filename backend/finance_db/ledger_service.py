@@ -760,8 +760,8 @@ def _compound(session, scope, cmd, versions, revision):
         SELECT category_id FROM budget_assignments WHERE profile_id=:p AND transaction_id=:id
     """), {"p": p, "id": old}).scalar()
     if category:
-        locked[str(new)] = 1
-        append("budget.category.assign", {"transaction_id": str(new), "category_id": str(category)})
+        from .budget_service import copy_correction_assignment
+        changes.append(copy_correction_assignment(session, p, new, category))
     return changes
 
 
@@ -1919,7 +1919,11 @@ def _apply(session, scope, cmd, versions, new_revision):
     # A single profile revision may contain multiple logically coupled changes
     # (payment fact + signed ledger transaction). Never paginate half a revision.
     if not action.startswith(("budget.", "goal.", "planner.preferences.")):
-        _reject_budget_id_collision(session, p, (change[1] for change in changes))
+        _reject_budget_id_collision(session, p, (
+            change[1] for change in changes if not (
+                action == "transaction.correct" and change[3]["entity"]["kind"] == "budget_assignment"
+            )
+        ))
     for ordinal, (kind, entity_id, entity_revision, event_payload) in enumerate(changes):
         audit_payload = {**event_payload, "_entity_revision": entity_revision}
         session.execute(text("""

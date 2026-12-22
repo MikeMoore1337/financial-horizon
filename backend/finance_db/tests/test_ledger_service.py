@@ -572,21 +572,35 @@ def test_batch_atomic_replay_and_insufficient_funds(context):
     assert get_account_snapshot(engine, scope=scope).body["entities"][0]["data"]["balance_minor"] == 0
 
 
-def test_correction_preserves_history_and_month(context):
+@pytest.mark.parametrize("archived", [None, False, True])
+def test_correction_preserves_history_and_month(context, archived):
     from backend.finance_db.daily import Review, daily_data
     engine, scope = context
     a, reply = add_account(engine, scope, opening=600000)
     tx = str(uuid4())
     posted = call(engine, scope, make_command(1, "transaction.record", dict(
         id=tx, account_id=a, kind="expense", signed_minor=-500000, occurred_on="2024-01-31"), {a: 1}), reply.etag)
+    category = uuid4()
+    if archived is not None:
+        with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
+            session.execute(text("""
+                INSERT INTO budget_categories(profile_id,id,name,archived) VALUES (:p,:id,'Food',:archived)
+            """), dict(p=scope.profile_id, id=category, archived=archived))
+            session.execute(text("""
+                INSERT INTO budget_assignments(profile_id,id,transaction_id,category_id) VALUES (:p,:id,:tx,:cat)
+            """), dict(p=scope.profile_id, id=uuid4(), tx=tx, cat=category))
     review = daily_data(engine, scope, Review(kind="review", month="2024-01", revision=2, version=0))
     assert review["reviews"][0]["balances"][a] == [600000, 100000, 1]
     command = make_command(2, "transaction.correct", dict(transaction_id=tx, account_id=a,
                                                          amount_minor=50000), {a: 2, tx: 1})
     result = submit_daily(engine, scope, command, posted.etag)
     changes = result.body["changes"]
-    assert len(changes) == 2
-    assert [c["payload"]["entity"]["data"]["occurred_on"] for c in changes] == ["2024-01-31"] * 2
+    assert len(changes) == (2 if archived is None else 3)
+    if archived is not None:
+        link = changes[2]["payload"]["entity"]["data"]
+        assert link["transaction_id"] == changes[1]["entity_id"]
+        assert link["category_id"] == str(category)
+    assert [c["payload"]["entity"]["data"]["occurred_on"] for c in changes[:2]] == ["2024-01-31"] * 2
     assert changes[0]["payload"]["reversed_transaction_id"] == tx
     assert daily_data(engine, scope)["corrections"][tx] == changes[1]["entity_id"]
     assert submit_daily(engine, scope, command, posted.etag).body["replayed"]

@@ -164,6 +164,19 @@ export function operationLabel(command: Command, state: Pick<SyncState, 'cloud'>
       return `Восстановить счёт «${accountName(p.account_id)}»`;
     case 'account.transfer':
       return `Перевести ${amount(p.amount_minor)}: «${accountName(p.from_account_id)}» → «${accountName(p.to_account_id)}»`;
+    case 'settlement.batch': {
+      const items = p.items as { amount_minor: number }[];
+      return (
+        'Оплата обязательств (' +
+        items.length +
+        ') · ' +
+        amount(items.reduce((sum, row) => sum + row.amount_minor, 0)) +
+        ' · ' +
+        accountName(p.account_id)
+      );
+    }
+    case 'transaction.correct':
+      return 'Исправление суммы до ' + amount(p.amount_minor) + ' · ' + accountName(p.account_id);
     case 'transaction.record':
       return `${p.kind === 'income' ? 'Доход' : 'Расход'} ${amount(Math.abs(Number(p.signed_minor)))}: «${accountName(p.account_id)}»`;
     case 'transaction.reverse': {
