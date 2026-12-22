@@ -40,11 +40,13 @@ export function Icon({ name }: { name: string }) {
 }
 
 export function EventRow({
+  canEdit = false,
   event,
   rubles,
   formatDate,
   serverView = false,
 }: {
+  canEdit?: boolean;
   event: CalendarEvent;
   rubles: CalendarProps['rubles'];
   formatDate: CalendarProps['formatDate'];
@@ -64,6 +66,17 @@ export function EventRow({
           {formatDate(event.date)} · {event.category}{' '}
           {event.paidCents ? '· факт ' + rubles(event.paidCents) : ''}
         </small>
+        {canEdit && event.source === 'entry' && (
+          <button
+            type="button"
+            className="button-text"
+            data-action="edit-obligation"
+            data-date={event.date}
+            data-id={event.id}
+          >
+            Изменить запись
+          </button>
+        )}
       </div>
       <div className="list-row-right">
         <strong className={isIncome ? 'pos' : ''}>
@@ -237,6 +250,7 @@ export function Calendar({
                 selectedEvents.map((event, index) => (
                   <EventRow
                     key={event.source + '-' + event.id + '-' + index}
+                    canEdit={serverView && !spaceReadOnly}
                     event={event}
                     rubles={rubles}
                     formatDate={formatDate}

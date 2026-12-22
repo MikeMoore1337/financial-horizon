@@ -171,7 +171,7 @@ test('#240 stale ETag never silently rebases or retries another mutation',async 
   await a.submit(command());
   const stale=command(0,{client_mutation_id:'33333333-3333-4333-8333-333333333333',
     payload:{id:'44444444-4444-4444-8444-444444444444',name:'Stale form',kind:'cash',currency:'RUB',opening_minor:5}});
-  await assert.rejects(b.submit(stale),error=>error.code==='ACCOUNT_CONFLICT');
+  await assert.rejects(b.submit(stale),error=>error.code==='ACCOUNT_CONFLICT'&&error.staleRevision===true);
   assert.equal(b.read().pendingMutationId,null);
   assert.equal(b.read().onlineVerified,false);
   assert.equal(m.revision,1);

@@ -5,7 +5,9 @@ import { journalRows } from './DailyJournal';
 import type { SyncState } from './OfflineSyncAccounts';
 import { formatRubMinor } from './accounts-view-model';
 
+import { displayPrefs, preferenceKey, saveDisplay } from './DisplayOptions';
 export function ExcelPanel({
+  openSetup = false,
   actor,
   cloud,
   space,
@@ -13,6 +15,7 @@ export function ExcelPanel({
   writable,
   canBudget,
 }: {
+  openSetup?: boolean;
   actor: string;
   cloud: SyncState['cloud'];
   space: string;
@@ -77,6 +80,25 @@ export function ExcelPanel({
       client.close();
     }
   }
+  const scope = preferenceKey(actor, cloud.profileId);
+  const [setup, setSetup] = useState(() => displayPrefs(scope).setup);
+  const [failed, fail] = useState(false);
+  const wizard = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (openSetup && wizard.current) {
+      wizard.current.open = true;
+      wizard.current.querySelector('summary')?.focus();
+    }
+  }, [openSetup]);
+  function finish(mode: 'done' | 'skip') {
+    if (!saveDisplay(scope, { setup: mode })) {
+      fail(true);
+      return false;
+    }
+    fail(false);
+    setSetup(mode);
+    return true;
+  }
   const entries = cloud.entities.filter((e) => {
     const d = e.data as { deleted_at?: string; archived_at?: string; archived?: boolean };
     return !d.deleted_at && !d.archived_at && !d.archived;
@@ -93,84 +115,103 @@ export function ExcelPanel({
       <h2>Бюджет и Excel</h2>
       {writable && (
         <>
-          {empty && (
+          {empty && setup === 'start' && (
             <p>Начните с таблицы Excel или настройте бюджет вручную. Любой шаг можно пропустить.</p>
           )}
           <button type="button" className="button-secondary" data-action="map-excel">
             Импортировать XLSX
           </button>
-          <details>
-            <summary>Настроить вручную</summary>
-            <p>
-              Подтверждайте каждый шаг отдельно. Вернитесь в «Счета», чтобы продолжить. Пропущенные
-              шаги ничего не создают.
-            </p>
-            <ol>
-              <li>
-                <button
-                  type="button"
-                  className="button-secondary"
-                  onClick={() => document.getElementById('p3-account-create')?.click()}
-                >
-                  Счета и начальные остатки · {count('account')}
-                </button>
-              </li>
-              <li>
-                <button type="button" className="button-secondary" data-action="setup-income">
-                  Доходы · {count('obligation', 'income')}
-                </button>
-              </li>
-              <li>
-                <button type="button" className="button-secondary" data-action="setup-expense">
-                  Регулярные расходы · {count('obligation', 'expense')}
-                </button>
-              </li>
-              <li>
-                <button type="button" className="button-secondary" data-action="setup-loan">
-                  Кредиты · {count('loan')}
-                </button>
-              </li>
-              {canBudget && (
+          {setup !== 'done' && (
+            <details ref={wizard}>
+              <summary>{setup === 'skip' ? 'Продолжить настройку' : 'Настроить вручную'}</summary>
+              <p>
+                Подтверждайте каждый шаг отдельно. Вернитесь в «Счета», чтобы продолжить.
+                Пропущенные шаги ничего не создают.
+              </p>
+              <ol>
                 <li>
-                  <button type="button" className="button-secondary" data-view="budgets">
-                    Категории · {count('budget_category')}
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={() => document.getElementById('p3-account-create')?.click()}
+                  >
+                    Счета и начальные остатки · {count('account')}
                   </button>
                 </li>
-              )}
-            </ol>
-            <h3>Проверка бюджета</h3>
-            {!count('account') && <p>Фактический остаток не указан.</p>}
-            {entries
-              .filter((x) => ['account', 'obligation', 'loan'].includes(x.kind))
-              .map((e) => {
-                const d = e.data as {
-                  name: string;
-                  title: string;
-                  balance_minor: number;
-                  amount_minor: number;
-                  opening_minor: number;
-                  starts_on: string;
-                  direction: string;
-                };
-                return (
-                  <p key={e.id}>
-                    {e.kind === 'account'
-                      ? 'Остаток'
-                      : e.kind === 'loan'
-                        ? 'Исходный долг'
-                        : d.direction === 'income'
-                          ? 'План дохода'
-                          : 'План расхода'}{' '}
-                    · {d.name || d.title} ·{' '}
-                    {formatRubMinor(d.balance_minor ?? d.amount_minor ?? d.opening_minor)}{' '}
-                    {d.starts_on}
-                  </p>
-                );
-              })}
-            <button className="button-secondary" data-view="overview">
-              Завершить и открыть обзор
-            </button>
-          </details>
+                <li>
+                  <button type="button" className="button-secondary" data-action="setup-income">
+                    Доходы · {count('obligation', 'income')}
+                  </button>
+                </li>
+                <li>
+                  <button type="button" className="button-secondary" data-action="setup-expense">
+                    Регулярные расходы · {count('obligation', 'expense')}
+                  </button>
+                </li>
+                <li>
+                  <button type="button" className="button-secondary" data-action="setup-loan">
+                    Кредиты · {count('loan')}
+                  </button>
+                </li>
+                {canBudget && (
+                  <li>
+                    <button type="button" className="button-secondary" data-view="budgets">
+                      Категории · {count('budget_category')}
+                    </button>
+                  </li>
+                )}
+              </ol>
+              <h3>Проверка бюджета</h3>
+              {!count('account') && <p>Фактический остаток не указан.</p>}
+              {entries
+                .filter((x) => ['account', 'obligation', 'loan'].includes(x.kind))
+                .map((e) => {
+                  const d = e.data as {
+                    name: string;
+                    title: string;
+                    balance_minor: number;
+                    amount_minor: number;
+                    opening_minor: number;
+                    starts_on: string;
+                    direction: string;
+                  };
+                  return (
+                    <p key={e.id}>
+                      {e.kind === 'account'
+                        ? 'Остаток'
+                        : e.kind === 'loan'
+                          ? 'Исходный долг'
+                          : d.direction === 'income'
+                            ? 'План дохода'
+                            : 'План расхода'}{' '}
+                      · {d.name || d.title} ·{' '}
+                      {formatRubMinor(d.balance_minor ?? d.amount_minor ?? d.opening_minor)}{' '}
+                      {d.starts_on}
+                    </p>
+                  );
+                })}
+              <button
+                className="button-secondary"
+                data-view="overview"
+                onClick={(e) => {
+                  if (!finish('done')) e.stopPropagation();
+                }}
+              >
+                Завершить и открыть обзор
+              </button>
+              <button
+                type="button"
+                className="button-text"
+                onClick={() => {
+                  finish('skip');
+                  if (wizard.current) wizard.current.open = false;
+                }}
+              >
+                Пропустить
+              </button>
+            </details>
+          )}
+          {failed && <p role="alert">Не удалось сохранить выбор на этом устройстве.</p>}
         </>
       )}
       <details>

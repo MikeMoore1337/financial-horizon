@@ -328,3 +328,8 @@ body[data-theme=light] .bottom-nav button:not(.active){color:#41536c}
   .bottom-nav .mobile-menu-mark { flex:none; font-size:21px; color:var(--sub); }
   .bottom-nav [aria-current=page] .mobile-menu-mark { color:var(--accent-deep); font-size:16px; }
 }
+
+.p5-options{margin:12px 0;padding:12px;background:var(--surface);border-radius:14px}
+.p5-options summary{cursor:pointer;font-weight:650;padding:8px 0}
+.p5-options label{display:flex;align-items:center;gap:12px;min-height:44px}
+.p5-options input[type=checkbox]{width:20px;height:20px;flex:none}

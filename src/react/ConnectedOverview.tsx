@@ -110,6 +110,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           rubles={formatRubMinor}
           hasData={planner.entries.some((item) => !item.deletedAt) || planner.loans.length > 0}
           totals={totals}
+          paidForMonth={monthTotals(events).expensePaidCents}
           payPeriods={projectPayPeriods(events, planner.entries, planner.loans)}
           categories={projectOverviewCategories(events)}
           upcoming={events

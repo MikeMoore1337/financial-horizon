@@ -37,6 +37,7 @@ type Props = {
   archivedPaymentSources?: readonly ArchivedPaymentSource[];
   writable: boolean;
   accountOnly?: boolean;
+  recoveredMutation?: string;
   addIntent?: AddIntent | null;
   onCommand: (command: Command) => Promise<void>;
 };
@@ -111,6 +112,7 @@ export function PlannerRecords(props: Props) {
   ) {
     if (!writable || busy) return;
     setError('');
+    submitted.current = null;
     setEditor({
       kind,
       operation,
@@ -122,6 +124,14 @@ export function PlannerRecords(props: Props) {
     });
   }
 
+  const submitted = useRef<string | null>(null);
+  useEffect(() => {
+    if (props.recoveredMutation && submitted.current === props.recoveredMutation) {
+      submitted.current = null;
+      setError('');
+      setEditor(null);
+    }
+  }, [props.recoveredMutation]);
   const consumedAdd = useRef<number | null>(null);
   useEffect(() => {
     const intent = props.addIntent;
@@ -131,9 +141,32 @@ export function PlannerRecords(props: Props) {
       consumedAdd.current === intent.token ||
       !writable ||
       busy ||
-      editor
+      (editor && intent.kind !== 'edit-obligation')
     )
       return;
+    if (intent.kind === 'edit-obligation') {
+      consumedAdd.current = intent.token;
+      const entity = entities.find(
+        (e) =>
+          e.id === intent.recordId && e.kind === 'obligation' && record(e.data).deleted_at === null,
+      );
+      if (entity && onlyKind === 'obligation') {
+        if (editor) {
+          if (editor.id === entity.id && editor.operation === 'update') return;
+          if (
+            !window.confirm(
+              'Открыть другую запись? Несохранённые изменения текущей формы будут потеряны.',
+            )
+          ) {
+            setError('Переход отменён. Открыта прежняя запись.');
+            formRef.current?.querySelector('input')?.focus();
+            return;
+          }
+        }
+        open('obligation', 'update', entity);
+      } else setError('Запись недоступна. Обновите данные.');
+      return;
+    }
     if (
       intent.kind !== 'loan' &&
       intent.kind !== 'planned' &&
@@ -157,6 +190,13 @@ export function PlannerRecords(props: Props) {
     );
   }, [props.accountOnly, props.addIntent, writable, busy, editor, onlyKind]);
 
+  const contextual = props.addIntent?.kind === 'edit-obligation' ? props.addIntent : null;
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (editor && contextual && editor.id === contextual.recordId) {
+      formRef.current?.querySelector('input')?.focus();
+    }
+  }, [editor, contextual?.token]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editor || !writable || stale || inFlight.current) return;
@@ -218,9 +258,10 @@ export function PlannerRecords(props: Props) {
         latest.current.revision !== captured.revision
       )
         throw Error('Данные изменились. Откройте запись повторно.');
+      submitted.current = crypto.randomUUID();
       await onCommand({
         schema_version: 2,
-        client_mutation_id: crypto.randomUUID(),
+        client_mutation_id: submitted.current,
         base_revision: captured.revision,
         action: 'planner.' + captured.kind + '.' + captured.operation,
         expected_entity_revisions:
@@ -271,6 +312,16 @@ export function PlannerRecords(props: Props) {
           Новый кредит
         </button>
       </div>
+      {contextual && !editor && (
+        <button
+          type="button"
+          disabled={busy}
+          className="button-secondary"
+          data-view={contextual.fromCalendar ? 'calendar' : 'obligations'}
+        >
+          {contextual.fromCalendar ? 'Вернуться в календарь' : 'К платежам'}
+        </button>
+      )}
       <div className={onlyKind === 'loan' ? 'plan-list credit-list' : 'plan-list'}>
         {onlyKind === 'loan' && !entities.some((e) => e.kind === 'loan') && (
           <p className="empty-panel">
@@ -375,7 +426,19 @@ export function PlannerRecords(props: Props) {
           })}
       </div>
       {editor && (
-        <form className="fh-accounts-form" aria-label="Редактор планировщика" onSubmit={submit}>
+        <form
+          key={editor.id}
+          ref={formRef}
+          className="fh-accounts-form"
+          aria-label="Редактор планировщика"
+          onSubmit={submit}
+        >
+          {contextual && editor.id === contextual.recordId && (
+            <p>
+              Выбрано событие {contextual.date}. Изменения относятся к записи целиком. Проведённые
+              оплаты сохраняются.
+            </p>
+          )}
           {editing && (
             <>
               <label className="field">
@@ -557,7 +620,11 @@ export function PlannerRecords(props: Props) {
               type="button"
               className="button-secondary"
               disabled={busy}
-              onClick={() => setEditor(null)}
+              onClick={() => {
+                submitted.current = null;
+                setError('');
+                setEditor(null);
+              }}
             >
               Отмена
             </button>

@@ -3485,7 +3485,7 @@ test('#36 authenticated forecast uses the encrypted snapshot and recalculates af
     await page.getByRole('button',{name:'Обновить с сервера'}).click();
     await expect(screen.getByRole('heading',{name:/Кассовый разрыв: 4.000,00 ₽/})).toBeVisible({timeout:20000});
     await context.setOffline(true);
-    await expect(screen.getByText(/Используется последняя подтверждённая локальная ревизия/)).toBeVisible();
+    await expect(screen.getByText(/Показаны последние подтверждённые данные.*изменения на сервере могут быть не учтены/)).toBeVisible();
     await screen.getByRole('button',{name:'12 мес.',exact:true}).click();
     await expect(screen.getByRole('heading',{name:/Кассовый разрыв: 4.000,00 ₽/})).toBeVisible();
     await context.setOffline(false);
@@ -3543,7 +3543,7 @@ test('#36 real reserve, partial payment, reversal and goal update recalculate wi
     const refresh=async()=>{
       const revision=(await state(context)).revision;
       await page.getByRole('button',{name:'Обновить с сервера'}).click();
-      await expect(screen.locator('.subtitle')).toContainText('ревизия '+revision,{timeout:20000});
+      await expect(screen.locator('details:has(> summary:text-is("Диагностика"))')).toHaveText(new RegExp('Версия состояния: '+revision+'$'),{timeout:20000});
     };
     await gap(5);
     await value('Зарезервировано',/2.000,00 ₽/);
@@ -3730,7 +3730,7 @@ test('#42 authenticated what-if leaves the verified SQL revision and command que
   const updated=await state(context);
   expect(updated.revision).toBe(after.revision+1);
   await page.getByRole('button',{name:'Обновить с сервера'}).click();
-  await expect(screen.locator('.subtitle')).toContainText('ревизия '+updated.revision,{timeout:20000});
+  await expect(screen.locator('details:has(> summary:text-is("Диагностика"))')).toHaveText(new RegExp('Версия состояния: '+updated.revision+'$'),{timeout:20000});
   await expect(min.locator('td').nth(0)).toHaveText(/−4[\s.]000,00 ₽/);
   await expect(min.locator('td').nth(1)).toHaveText(/21[\s.]000,00 ₽/);
   await expect(page.getByText(/В очереди: 0/)).toBeVisible();

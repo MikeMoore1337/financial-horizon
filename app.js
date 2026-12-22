@@ -1,3 +1,4 @@
+import {preferenceKey,saveDisplay} from './src/react/DisplayOptions.tsx';
 import {cents,rubles,numberInput,monthKey,shiftMonth,monthLabel,dayInMonth,loanLedger,previewLoanPayment,getMonthEvents,getReminderMonthEvents,monthTotals,createSampleState,isActive,emptyState,payoffMonths,MAX_QR_BYTES,validQrData,safePaymentUrl,upsertPaymentMethod,deletePaymentMethod,choosePrimaryPaymentMethod} from './finance.js';
 import {readState,updateState,replaceState,withStableImportSnapshot,askPersistentStorage,storageStatus,selectStateScope,revokeStateScope,captureStateScope,readAccountSyncLink,confirmAccountSyncLink} from './storage.js?rev=auth-scopes-v18';
 import {encryptBackup,decryptBackup} from './backup.js';
@@ -367,6 +368,7 @@ function openGlobalAdd(kind){
  const target=['expense','income','transfer'].includes(kind)?'accounts-connected':kind==='loan'?'loans':['planned','recurring','monthly-expense'].includes(kind)?'obligations':null;
  if(target)navigation(target,{kind,token:++addIntentSequence});
 }
+function displayScope(){return accountOnlyMode&&canLinkAccount()?preferenceKey(activeUserId,selectedFamily()?.profileId??accountResetStatus?.profileId):'';}
 function navigation(view,addIntent=null){
  if(accountOnlyMode&&view!==ui.view&&(excelImportSubmitting||legacyReviewBusy||backgroundSyncRoot?.hasPending?.())){toast('Сначала проверьте результат предыдущей операции','error');return;}
  if(view==='analytics'&&(!financeAnalyticsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
@@ -404,7 +406,7 @@ function render(){
  if(accountSyncLink&&ui.view!=='settings'&&!linkedAccountReady()){
   if(screenRoot){screenRoot.unmount();screenRoot=null;}
   const message=document.createElement('p');message.setAttribute('role','alert');
-  message.textContent='Подключение к бюджету аккаунта не подтверждено. Прежние записи остаются в архиве; локальные изменения запрещены.';
+  message.textContent='Не удалось подтвердить доступ к бюджету. Проверьте подключение и войдите снова.';
   const link=document.createElement('button');link.className='button-secondary';link.dataset.view='settings';link.textContent='Настройки';
   main.replaceChildren(message,link);syncAccountControls();return;
  }
@@ -461,6 +463,8 @@ function render(){
   action(account,'Выйти из аккаунта',{action:'account-logout'});
   const preferences=addCard('preferences','Предпочтения','Отображение приложения на этом устройстве.');
   action(preferences,'Светлая тема',{action:'theme',theme:'light'});action(preferences,'Тёмная тема',{action:'theme',theme:'dark'});
+  action(preferences,'Вид обзора',{view:'overview'});
+  if(space.writable)action(preferences,'Первоначальная настройка',{action:'p5-setup'});
   const data=addCard('family-data','Данные семейного бюджета',space.writable?'Импорт и данные относятся к выбранному пространству.':'Только чтение. Импорт и изменение данных недоступны.');
   if(space.writable&&bankImportEnabled)action(data,'Банковские выписки',{view:'bank-import'});
   if(canImportExcelToAccount()){action(data,'Импорт Excel',{action:'excel-import'});action(data,'Выбрать лист и колонки',{action:'map-excel'});}
@@ -505,7 +509,7 @@ function render(){
    const loan=state.loans.find(isActive)||null;
    const snapshot=loan?loanLedger(loan,state.loanPayments):null;
    const loanSummary=projectOverviewLoan(loan,snapshot);
-   screenRoot.render({view:'overview',props:{spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,cashflowEnabled:financeCashflowEnabled&&financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
+   screenRoot.render({view:'overview',props:{goalsEnabled:financeGoalsEnabled,displayScope:displayScope(),spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,cashflowEnabled:financeCashflowEnabled&&financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
   }else if(ui.view==='obligations'){
    const rows=projectObligationRows(state.entries,state.settlements,ui.month,ui.filter,dayInMonth);
    const totals=monthTotals(monthEvents()),currentDate=today();
@@ -571,7 +575,7 @@ function render(){
    const audit=state.audit.slice(-8).reverse().map((item,index)=>({
     id:item.id||item.date+'-'+index,description:item.description,date:item.date.slice(0,10),
    }));
-   screenRoot.render({view:'settings',props:{
+   screenRoot.render({view:'settings',props:{displayScope:displayScope(),
     currentDate:today(),categories:state.categories,archived,audit,storageMessage:storageStatusMessage,
     formatDate,showFinanceAccounts:financeAccountsEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId,
     showFinanceImport:canTransferLocalFinance(),showAccountLink:!accountOnlyMode&&canLinkAccount(),accountLinked:usingAccountBudget(),accountLinkReady:accountOnlyMode?canLinkAccount():linkedAccountReady(),
@@ -1378,7 +1382,7 @@ async function confirmAccountExcelImport(data){
   document.querySelector('[data-p3-receipt]')?.remove();const receipt=document.createElement('dialog');receipt.dataset.p3Receipt='';receipt.className='p3-dialog';
   const heading=document.createElement('h2');heading.textContent='Квитанция импорта Excel';
   const info=document.createElement('p'),diff=data.account.diff;
-  info.textContent=(selectedFamily()?.name??'Личный бюджет')+' · Версия '+result.revision+' · Записей на сервере в партии: '+result.recordCount+
+  info.textContent=(selectedFamily()?.name??'Личный бюджет')+' · Записей на сервере в партии: '+result.recordCount+
    '. Доходы по плану: '+rubles(diff.incomeCents)+'. Расходы по плану без кредитов: '+rubles(diff.expenseCents)+'. Кредитов: '+diff.loans.length+'. Повторов: '+diff.duplicates+'.';
   const close=document.createElement('button');close.className='button-secondary';close.textContent='Готово';close.onclick=()=>receipt.close();
   receipt.append(heading,info,close);document.body.append(receipt);receipt.onclose=()=>receipt.remove();receipt.show();
@@ -2020,6 +2024,14 @@ function bindEvents(){
   const nav=event.target.closest('[data-view]');if(nav){event.preventDefault();navigation(nav.dataset.view);return;}
   const actionEl=event.target.closest('[data-action]');if(actionEl){
    event.preventDefault();
+   if(accountOnlyMode&&actionEl.dataset.action==='p5-setup'){
+     if(selectedFamily()?.writable===false||!saveDisplay(displayScope(),{setup:'start'})){toast('Не удалось открыть настройку','error');return;}
+     navigation('accounts-connected',{kind:'setup',token:++addIntentSequence});return;
+   }
+   if(accountOnlyMode&&actionEl.dataset.action==='edit-obligation'){
+     if(selectedFamily()?.writable===false||!actionEl.dataset.id||!canLinkAccount())return;
+     navigation('obligations',{kind:'edit-obligation',recordId:actionEl.dataset.id,token:++addIntentSequence,fromCalendar:ui.view==='calendar',date:actionEl.dataset.date});return;
+   }
    if(accountOnlyMode&&actionEl.dataset.action==='show-journal'){
      navigation('accounts-connected',{kind:'journal',token:++addIntentSequence});
      return;

@@ -211,6 +211,7 @@ export interface ReserveViewRow {
   readonly history: readonly ReserveHistoryEntry[];
 }
 export interface ReservesServerView {
+  readonly goals?: AccountServerView['goals'];
   readonly profileId: string;
   readonly revision: number;
   readonly accounts: readonly AccountViewRow[];
@@ -317,7 +318,7 @@ function decodeReserves(
   try { loanPlanner = readServerBudgetLoanInputs(raw.entities); }
   catch { loanPlanner = {loans: [], loanPayments: [], missing: true}; }
   return {
-    profileId, revision: accountState.ledger.revision, accounts: totals.rows,
+    profileId, revision: accountState.ledger.revision, accounts: totals.rows, goals: accountState.goals,
     obligations, planner: projectServerPaymentPlanner(raw.entities), loanPlanner, ledger: accountState.ledger,
     reserves, totalMinor: totals.totalMinor,
     reservedMinor: totals.reservedMinor, availableMinor: totals.availableMinor,

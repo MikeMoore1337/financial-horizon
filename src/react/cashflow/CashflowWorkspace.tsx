@@ -305,14 +305,14 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
   return <section className="fh-cashflow" aria-label="Прогноз денежных потоков">
     <header className="page-header">
       <div><div className="eyebrow">Планирование</div><h1>{scenarioMode?'Что будет, если?':'Прогноз денежных потоков'}</h1>
-        <p className="subtitle">Расчёт на {dateLabel(props.asOfDate)} · RUB · ревизия {m.revision}</p></div>
+        <p className="subtitle">Расчёт на {dateLabel(props.asOfDate)} · RUB</p><details><summary>Диагностика</summary>Версия состояния: {m.revision}</details></div>
       <button type="button" className="button-secondary" aria-pressed={scenarioMode} onClick={()=>setScenarioMode(v=>!v)}>{scenarioMode?'К реальному прогнозу':'Что будет, если?'}</button>
       <div className="fh-cf-horizons" role="group" aria-label="Горизонт прогноза">
         {horizons.map(h=><button type="button" key={h} aria-pressed={h===horizon} onClick={()=>setHorizon(h)}>{h} мес.</button>)}
       </div>
     </header>
     {props.mode==='account'&&props.stale&&<p className="small-hint" role="status">
-      Офлайн или без актуальной проверки сессии. Используется последняя подтверждённая локальная ревизия; дата получения снимка не сохранена, изменения на сервере могут быть не учтены. Дата расчёта не является датой актуальности банковского остатка.
+      Офлайн или без актуальной проверки сессии. Показаны последние подтверждённые данные; дата получения снимка не сохранена, изменения на сервере могут быть не учтены. Дата расчёта не является датой актуальности банковского остатка.
     </p>}
     {blocked?<div className="surface" role="status"><h2>Прогноз временно недоступен</h2>
       <p>Сначала завершите проверку сессии, обновление снимка или сверку ожидающих операций.</p></div>:
@@ -322,7 +322,7 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
       </div>:
       editing||invalid||!r?<form className="surface fh-cf-checkpoint" aria-label="Подтверждение начального остатка" onSubmit={submit}>
         <h2>Подтвердите начальные остатки</h2>
-        <p className="small-hint">Укажите остаток каждого счёта в начале выбранного дня по известным вам данным. Он будет сверен с проводками этой ревизии. Значения и связи действуют только в открытом разделе и не записываются в базу.</p>
+        <p className="small-hint">Укажите остаток каждого счёта в начале выбранного дня по известным вам данным. Он будет сверен с текущими проводками. Значения и связи действуют только в открытом разделе и не записываются в базу.</p>
         {invalid&&<p role="alert" className="neg">Снимок изменился или содержит неподдерживаемую историю. Проверьте начальные остатки и связи. Предыдущий прогноз скрыт.</p>}
         <label className="field"><span>Дата начального остатка</span><input type="date" required max={props.asOfDate}
           value={date} onChange={e=>{setDate(e.target.value);setChecked(false);}}/></label>
@@ -355,9 +355,9 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
       <div className="fh-cf-confirmed"><span className="small-hint">Начальные остатки подтверждены на {dateLabel(r.openingDate)}</span>
         <button type="button" className="button-secondary" onClick={()=>{setEditing(true);setChecked(false);setHistoricalConfirmed(false);setError(false);}}>Изменить остатки</button></div>
       <div className="fh-cf-summary">
-        <Metric label="Подтверждённый остаток" value={money(r.confirmedAsOfBalanceCents)} note={props.mode==='account'&&props.stale?'Последняя подтверждённая ревизия; дата снимка неизвестна':'По журналу на '+dateLabel(r.asOfDate)}/>
-        <Metric label="Ожидаемый остаток" value={money(r.expectedClosingBalanceCents)} note={'На '+dateLabel(r.endDate)} negative={r.expectedClosingBalanceCents<0}/>
-        <Metric label="Доступно без резервов" value={money(r.expectedClosingAvailableCents)} note={'Зарезервировано '+money(r.expectedClosingReservedCents)} negative={r.expectedClosingAvailableCents<0}/>
+        <Metric label="Подтверждённый остаток" value={money(r.confirmedAsOfBalanceCents)} note={props.mode==='account'&&props.stale?'Последние подтверждённые данные; дата снимка неизвестна':'По журналу на '+dateLabel(r.asOfDate)}/>
+        <Metric label="На счетах к концу периода" value={money(r.expectedClosingBalanceCents)} note={'На '+dateLabel(r.endDate)} negative={r.expectedClosingBalanceCents<0}/>
+        <Metric label="Прогнозируемый остаток" value={money(r.expectedClosingAvailableCents)} note={'Зарезервировано '+money(r.expectedClosingReservedCents)} negative={r.expectedClosingAvailableCents<0}/>
         <Metric label="Минимум доступных средств" value={money(r.minimumExpectedAvailableCents)} note="За выбранный горизонт" negative={r.minimumExpectedAvailableCents<0}/>
       </div>
       {r.firstCashGap?<div className="fh-cf-warning" role="status"><div>
