@@ -1,3 +1,4 @@
+import { metrics } from '../../domain/metric-labels.mjs';
 /** Owner-approved #36 read-only screen. Checkpoint and reconciliation choices
  * stay in the mounted, scoped component; no writes, network, or vault changes.
  */
@@ -201,7 +202,7 @@ function DailyCalendar({result,selected,select,titles}:{result:CashflowResult;se
   const amounts:readonly [string,number][]=[
     ['Доходы · факт',row.actualIncomeCents],['Расходы · факт',row.actualExpenseCents],
     ['Корректировка остатка · факт',row.actualAdjustmentCents],
-    ['Доходы · ожидается',row.projectedIncomeCents],['Расходы · ожидается',row.projectedExpenseCents],
+    ['Доходы · ожидается',row.projectedIncomeCents],[metrics.expenses,row.projectedExpenseCents],
     ['Резервирование · факт',row.actualReserveDeltaCents],['Резервирование · план',row.projectedReserveDeltaCents],
   ];
   const occurrences=result.occurrences.filter(o=>o.date===selected||
@@ -241,8 +242,8 @@ function DailyCalendar({result,selected,select,titles}:{result:CashflowResult;se
       <dl className="fh-cf-values">
         {row.confirmedBalanceCents!==null&&<><dt>Подтверждённый остаток</dt><dd>{money(row.confirmedBalanceCents)}</dd></>}
         <dt>{row.confirmedBalanceCents!==null&&selected<result.asOfDate?'Остаток на счетах':'Ожидаемый остаток'}</dt><dd>{money(row.expectedBalanceCents)}</dd>
-        <dt>Зарезервировано</dt><dd>{money(row.expectedReservedCents)}</dd>
-        <dt>Доступно</dt><dd className={row.expectedAvailableCents<0?'neg':''}>{money(row.expectedAvailableCents)}</dd>
+        <dt>{metrics.reserved}</dt><dd>{money(row.expectedReservedCents)}</dd>
+        <dt>{selected<result.asOfDate?'Было доступно':metrics.closing}</dt><dd className={row.expectedAvailableCents<0?'neg':''}>{money(row.expectedAvailableCents)}</dd>
       </dl>
     </div>
   </article>;
@@ -355,9 +356,9 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
       <div className="fh-cf-confirmed"><span className="small-hint">Начальные остатки подтверждены на {dateLabel(r.openingDate)}</span>
         <button type="button" className="button-secondary" onClick={()=>{setEditing(true);setChecked(false);setHistoricalConfirmed(false);setError(false);}}>Изменить остатки</button></div>
       <div className="fh-cf-summary">
-        <Metric label="Подтверждённый остаток" value={money(r.confirmedAsOfBalanceCents)} note={props.mode==='account'&&props.stale?'Последние подтверждённые данные; дата снимка неизвестна':'По журналу на '+dateLabel(r.asOfDate)}/>
+        <Metric label={metrics.balance} value={money(r.confirmedAsOfBalanceCents)} note={props.mode==='account'&&props.stale?'Последние подтверждённые данные; дата снимка неизвестна':'По журналу на '+dateLabel(r.asOfDate)}/>
         <Metric label="На счетах к концу периода" value={money(r.expectedClosingBalanceCents)} note={'На '+dateLabel(r.endDate)} negative={r.expectedClosingBalanceCents<0}/>
-        <Metric label="Прогнозируемый остаток" value={money(r.expectedClosingAvailableCents)} note={'Зарезервировано '+money(r.expectedClosingReservedCents)} negative={r.expectedClosingAvailableCents<0}/>
+        <Metric label={metrics.closing} value={money(r.expectedClosingAvailableCents)} note={'Зарезервировано '+money(r.expectedClosingReservedCents)} negative={r.expectedClosingAvailableCents<0}/>
         <Metric label="Минимум доступных средств" value={money(r.minimumExpectedAvailableCents)} note="За выбранный горизонт" negative={r.minimumExpectedAvailableCents<0}/>
       </div>
       {r.firstCashGap?<div className="fh-cf-warning" role="status"><div>

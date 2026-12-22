@@ -1,3 +1,4 @@
+import { metrics } from '../domain/metric-labels.mjs';
 import { useMemo, useState } from 'react';
 import { getReminderMonthEvents, previewLoanPayment, loanLedger } from '../../finance.js';
 import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.mjs';
@@ -237,8 +238,8 @@ export function DailyPayments({
               )}
               {source && (
                 <p role="status">
-                  Доступно {formatRubMinor(source.available_minor)} · После оплаты{' '}
-                  {formatRubMinor(source.balance_minor - amount)}{' '}
+                  {metrics.available} {formatRubMinor(source.available_minor)} · Остаток на счёте
+                  после оплаты {formatRubMinor(source.balance_minor - amount)}{' '}
                   {amount > source.available_minor && (
                     <strong className="neg">
                       Не хватает {formatRubMinor(amount - source.available_minor)}

@@ -2098,8 +2098,8 @@ test('#68 true FH SQLite + PostgreSQL: two browser devices converge on money and
 
     await openAccounts(page);
     await openAccounts(p2);
-    await expect(page.locator('.fh-accounts-total')).toContainText('Всего на счетах');
-    await expect(p2.locator('.fh-accounts-total')).toContainText('Всего на счетах');
+    await expect(page.locator('.fh-accounts-total')).toContainText('Остаток на счетах');
+    await expect(p2.locator('.fh-accounts-total')).toContainText('Остаток на счетах');
     const initial = await state(context);
     expect(initial.revision).toBe(0);
     expect(initial.body.entities).toEqual([]);

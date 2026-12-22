@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AccountOnlineController } from '../cloud/account-online-controller.mjs';
-import { exportBudget } from '../excel/export.mjs';
+import { AccountSnapshotError, exportBudget } from '../excel/export.mjs';
 import { journalRows } from './DailyJournal';
 import type { SyncState } from './OfflineSyncAccounts';
 import { formatRubMinor } from './accounts-view-model';
@@ -69,9 +69,13 @@ export function ExcelPanel({
       } finally {
         setTimeout(() => URL.revokeObjectURL(url), 60000);
       }
-    } catch {
+    } catch (error) {
       if (current.current === client)
-        say('Выгрузка не выполнена. Проверьте сеть и обновите данные бюджета.');
+        say(
+          error instanceof AccountSnapshotError
+            ? error.message
+            : 'Выгрузка не выполнена. Проверьте сеть и обновите данные бюджета.',
+        );
     } finally {
       if (current.current === client) {
         current.current = null;

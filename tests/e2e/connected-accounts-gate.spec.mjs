@@ -66,7 +66,7 @@ test('#33 reviewed production entry uses existing FH session and reads only auth
   await expect(page.locator('#storage-context-title')).toHaveText('Счета в аккаунте');
   await expect(page.locator('#storage-context-footnote')).toContainText('Счета хранятся на сервере');
   await expect(page.locator('#top-add')).toBeHidden();
-  await expect(page.locator('.fh-accounts-total')).toContainText('Всего на счетах');
+  await expect(page.locator('.fh-accounts-total')).toContainText('Остаток на счетах');
   await expect(page.locator('.fh-accounts-total')).toContainText('0');
   // Assertions come from the synthetic localhost backend itself rather
   // than Playwright interception (WebKit service workers bypass page.route).

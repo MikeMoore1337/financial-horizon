@@ -1,3 +1,4 @@
+import { metrics } from '../domain/metric-labels.mjs';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Icon } from './Calendar';
 import type { AddIntent } from './Toolbar';
@@ -87,7 +88,7 @@ const statusText: Record<AccountsProps['status'], string> = {
 };
 
 function availableText(row: AccountViewRow) {
-  return 'Доступно ' + formatRubMinor(row.availableMinor);
+  return metrics.available + ' ' + formatRubMinor(row.availableMinor);
 }
 
 export function Accounts({
@@ -477,7 +478,7 @@ export function Accounts({
         <>
           <div className="account-totals">
             <div className="surface fh-accounts-total">
-              <div className="hero-label">Всего на счетах</div>
+              <div className="hero-label">{metrics.balance}</div>
               <strong className="fh-accounts-amount">{formatRubMinor(model.totalMinor)}</strong>
               <p className="small-hint">
                 Начальные остатки + подтверждённые проводки. Это не прогноз.
@@ -485,11 +486,11 @@ export function Accounts({
             </div>
             <div className="fh-accounts-summary">
               <div className="surface fh-accounts-summary-item">
-                <div className="kpi-label">Зарезервировано</div>
+                <div className="kpi-label">{metrics.reserved}</div>
                 <strong>{formatRubMinor(model.reservedMinor)}</strong>
               </div>
               <div className="surface fh-accounts-summary-item">
-                <div className="kpi-label">Доступно</div>
+                <div className="kpi-label">{metrics.available}</div>
                 <strong className="pos">{formatRubMinor(model.availableMinor)}</strong>
               </div>
             </div>

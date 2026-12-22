@@ -1,3 +1,4 @@
+import { metrics } from '../domain/metric-labels.mjs';
 import { displayPrefs, DisplayOptions } from './DisplayOptions';
 import { calculateGoal } from '../domain/goals/engine';
 
@@ -108,17 +109,17 @@ export function ConfirmedBalances({
       {hasAccounts ? (
         <>
           <div className="p1-balance-available">
-            <div className="hero-label">Доступно сейчас</div>
+            <div className="hero-label">{metrics.available}</div>
             <div className="p1-balance-amount">{rubles(view.availableMinor)}</div>
             <p className="small-hint">Подтверждённые остатки за вычетом резервов.</p>
           </div>
           <div className="kpi-grid">
             <div className="kpi">
-              <div className="kpi-label">На счетах</div>
+              <div className="kpi-label">{metrics.balance}</div>
               <strong>{rubles(view.totalMinor)}</strong>
             </div>
             <div className="kpi">
-              <div className="kpi-label">Зарезервировано</div>
+              <div className="kpi-label">{metrics.reserved}</div>
               <strong>{rubles(view.reservedMinor)}</strong>
             </div>
           </div>
@@ -149,7 +150,9 @@ function ForecastAvailability({
       </div>
       {preview ? (
         <>
-          <p className="small-hint">Прогнозируемый остаток на {formatDate(preview.endDate)}</p>
+          <p className="small-hint">
+            {metrics.closing} на {formatDate(preview.endDate)}
+          </p>
           <div className="kpi-num">{rubles(preview.closingAvailableMinor)}</div>
           <p className="small-hint">Минимум за месяц: {rubles(preview.minimumAvailableMinor)}</p>
           {preview.firstGap ? (
