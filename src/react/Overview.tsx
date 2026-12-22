@@ -370,7 +370,16 @@ export function Overview({
           <Icon name="chevron" />
         </button>
       </PageHeader>
-      {!serverView && planSummary}
+      {serverView ? (
+        <section aria-labelledby="month-plan-title">
+          <div className="section-title" style={{ marginTop: 0 }}>
+            <h2 id="month-plan-title">План месяца и доходы</h2>
+          </div>
+          {planSummary}
+        </section>
+      ) : (
+        planSummary
+      )}
       <div className="overview-grid">
         <div className="overview-column">
           {serverView && serverReserveView && (
@@ -566,12 +575,6 @@ export function Overview({
           )}
         </div>
       </div>
-      {serverView && (
-        <details className="surface p5-options">
-          <summary>План месяца и доходы</summary>
-          {planSummary}
-        </details>
-      )}
       {options}
       {financeEnabled && verifiedActorUserId ? (
         <ReserveHighlights

@@ -264,3 +264,13 @@ it('separates the paid occurrence from the posting month', () => {
   expect(screen.getByText('Оплачено').parentElement?.textContent).toContain('100.00');
   expect(screen.getByText(/Платежи по дате оплаты/).textContent).toContain('0.00');
 });
+
+it('keeps the expanded monthly plan above the overview columns', () => {
+  const { container } = render(<Overview {...empty} hasData serverView />);
+  const plan = screen.getByRole('region', { name: 'План месяца и доходы' });
+  expect(plan.nextElementSibling).toBe(container.querySelector('.overview-grid'));
+  expect(plan.querySelector('details')).toBeNull();
+  expect(plan.closest('details')).toBeNull();
+  expect(plan.querySelectorAll('.surface')).toHaveLength(3);
+  expect(screen.getAllByText('Плановые доходы')).toHaveLength(1);
+});
