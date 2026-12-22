@@ -264,7 +264,7 @@ export class AccountOnlineController {
       // exact refusal is not an ambiguous write. Require fresh form input.
       this.#pending = null;
       this.#onlineVerified = false;
-      hold('Данные изменились. Обновите бюджет и проверьте действие заново','ACCOUNT_CONFLICT');
+      throw Object.assign(Error('Данные изменились. Обновите бюджет и проверьте действие заново'),{code:'ACCOUNT_CONFLICT',staleRevision:true});
     }
     if ((response.status === 409 && ['command_cancelled','semantic_conflict'].includes(response.body?.code)) ||
         (response.status === 422 && response.body?.code === 'invalid_command')) {

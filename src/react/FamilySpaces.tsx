@@ -321,23 +321,27 @@ export function FamilySpaces({
   const current = spaces.find((space) => space.profile_id === selected);
   return (
     <div className="fh-family-toolbar">
-      <select
-        aria-label="Финансовое пространство"
-        value={selected}
-        disabled={busy}
-        onChange={(event) => {
-          const space = spaces.find((item) => item.profile_id === event.target.value);
-          if (space) choose(space);
-        }}
-      >
-        {!selected && <option value="">Выберите бюджет</option>}
-        {spaces.map((space) => (
-          <option key={space.profile_id} value={space.profile_id}>
-            {space.type === 'personal' ? 'Личный бюджет' : space.name}
-            {space.archived_at ? ' · Архив' : ''}
-          </option>
-        ))}
-      </select>
+      {spaces.some((s) => s.type === 'family') || !selected ? (
+        <select
+          aria-label="Финансовое пространство"
+          value={selected}
+          disabled={busy}
+          onChange={(event) => {
+            const space = spaces.find((item) => item.profile_id === event.target.value);
+            if (space) choose(space);
+          }}
+        >
+          {!selected && <option value="">Выберите бюджет</option>}
+          {spaces.map((space) => (
+            <option key={space.profile_id} value={space.profile_id}>
+              {space.type === 'personal' ? 'Личный бюджет' : space.name}
+              {space.archived_at ? ' · Архив' : ''}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <span className="fh-family-role">Личный бюджет</span>
+      )}
       {current?.type === 'family' && (
         <span className="fh-family-role">
           {roleName[current.role]}

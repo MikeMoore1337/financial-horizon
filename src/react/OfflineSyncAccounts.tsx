@@ -280,6 +280,7 @@ export function OfflineSyncAccounts({
     (initialBudgetMode || (offlineOnly && allowOfflineBudgets && localBudgetMode));
   const [view, setView] = useState<AccountServerView | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(
     accountOnly ? 'Загрузка бюджета аккаунта…' : 'Для доступа нужна отдельная парольная фраза.',
   );
@@ -501,6 +502,24 @@ export function OfflineSyncAccounts({
       setMessage('Доступ к аккаунту отозван. Войдите снова.');
       return;
     }
+    if (onlineController.current) {
+      if ((error as { code?: string } | null)?.code === 'DISPLAY_WRITE_ERROR') return;
+      if (submittingOnline.current) {
+        setMessage('Проверьте результат перед следующим действием.');
+        return;
+      }
+      const code = (error as { code?: string } | null)?.code;
+      if (code === 'ACCOUNT_CONFLICT') {
+        setMessage(
+          (error as { staleRevision?: boolean }).staleRevision
+            ? 'Данные изменены на другом устройстве. Обновите данные и сравните изменения.'
+            : 'Не удалось сохранить. Обновите данные и проверьте ввод.',
+        );
+        return;
+      }
+      setMessage('Не удалось выполнить действие. Проверьте ввод и подключение.');
+      return;
+    }
     setMessage(
       error instanceof Error ? error.message.replace(/^SYNC_HOLD: /, '') : 'Ошибка синхронизации',
     );
@@ -685,7 +704,7 @@ export function OfflineSyncAccounts({
       if (mounted.current && onlineController.current === current) {
         onlineController.current = null;
         current.close();
-        setMessage(error instanceof Error ? error.message : 'Не удалось открыть бюджет аккаунта.');
+        setMessage('Не удалось открыть бюджет аккаунта. Проверьте подключение и доступ.');
       }
     } finally {
       if (mounted.current && (!onlineController.current || onlineController.current === current))
@@ -957,16 +976,29 @@ export function OfflineSyncAccounts({
       )
         throw Error('Нет подтверждённого доступа к записи. Обновите данные аккаунта.');
       submittingOnline.current = true;
+      setSaving(true);
+      setMessage('');
       onPendingChange?.(true);
       try {
         await current.submit(command);
         setMessage('Операция подтверждена сервером.');
       } catch (error) {
-        showError(error);
-        throw error;
+        const failed = current === onlineController.current ? current.read() : null;
+        const code = (error as { code?: string } | null)?.code;
+        const notice = failed?.pendingMutationId
+          ? 'Результат операции требует проверки. Не повторяйте операцию.'
+          : code === 'ACCOUNT_CONFLICT' && (error as { staleRevision?: boolean }).staleRevision
+            ? 'Данные изменены на другом устройстве. Обновите данные и сравните изменения.'
+            : 'Не удалось сохранить. Обновите данные и проверьте ввод.';
+        if (failed && mounted.current) setMessage(notice);
+        throw Object.assign(new Error(notice), { code: 'DISPLAY_WRITE_ERROR' });
       } finally {
         submittingOnline.current = false;
-        await read();
+        try {
+          await read();
+        } finally {
+          if (mounted.current) setSaving(false);
+        }
       }
       window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
       return;
@@ -1911,7 +1943,9 @@ export function OfflineSyncAccounts({
   if (accountOnly && (!state || !view))
     return (
       <section className="fh-sync" aria-label="Бюджет аккаунта">
-        <p role="status">{online ? message : 'Нет сети. Для работы с бюджетом нужен интернет.'}</p>
+        <p role="status">
+          {online ? message : 'Нет подключения. Проверьте сеть и обновите данные.'}
+        </p>
         <button
           type="button"
           className="button-secondary"
@@ -2147,13 +2181,19 @@ export function OfflineSyncAccounts({
       <div className="sync-status" role="status" aria-live="polite">
         <strong>
           {accountOnly
-            ? state.onlinePending
-              ? 'Результат операции не подтверждён'
-              : state.readOnly
-                ? 'Доступно только чтение'
-                : accountWriteBlocked
-                  ? 'Данные требуют обновления'
-                  : 'Данные аккаунта'
+            ? saving
+              ? 'Сохраняем'
+              : state.onlinePending
+                ? 'Результат операции требует проверки'
+                : !online
+                  ? 'Нет подключения'
+                  : message === 'Операция подтверждена сервером.'
+                    ? 'Сохранено'
+                    : state.readOnly
+                      ? 'Доступно только чтение'
+                      : accountWriteBlocked
+                        ? 'Данные требуют обновления'
+                        : 'Данные аккаунта'
             : online && needsVerification
               ? 'Проверяем доступ'
               : state.status === 'CONFLICT'
@@ -2164,9 +2204,22 @@ export function OfflineSyncAccounts({
                     ? 'Синхронизировано'
                     : 'Локально'}
         </strong>
-        {!online && ' · Нет сети'} · Подтверждённые сервером остатки
+        {!online && ' · Проверьте сеть и обновите данные.'}
+        {accountOnly &&
+          state.onlinePending &&
+          ' Не повторяйте операцию. Нажмите «Проверить результат» после подключения.'}
+        {!accountOnly && ' · Подтверждённые сервером остатки'}
         {!accountOnly && <> · В очереди: {state.outbox.length}</>}
-        {state.confirmedServerAt && (
+        {accountOnly && (
+          <details>
+            <summary>Диагностика</summary>
+            <p>
+              {online ? 'Есть подключение' : 'Нет подключения'} · Версия состояния:{' '}
+              {state.cloud.revision}
+            </p>
+          </details>
+        )}
+        {!accountOnly && state.confirmedServerAt && (
           <p>
             Последняя подтверждённая сверка:{' '}
             {new Date(state.confirmedServerAt).toLocaleString('ru-RU')}
@@ -2638,7 +2691,13 @@ export function OfflineSyncAccounts({
             !state.onlinePending &&
             state.status !== 'CONFLICT' && (
               <ExcelPanel
-                key={actor + state.cloud.profileId + state.cloud.revision}
+                openSetup={addIntent?.kind === 'setup'}
+                key={[
+                  actor,
+                  state.cloud.profileId,
+                  state.cloud.revision,
+                  addIntent?.kind === 'setup' ? addIntent.token : 0,
+                ].join(':')}
                 actor={actor}
                 cloud={state.cloud}
                 space={spaceName}

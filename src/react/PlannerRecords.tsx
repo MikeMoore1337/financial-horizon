@@ -134,6 +134,16 @@ export function PlannerRecords(props: Props) {
       editor
     )
       return;
+    if (intent.kind === 'edit-obligation') {
+      consumedAdd.current = intent.token;
+      const entity = entities.find(
+        (e) =>
+          e.id === intent.recordId && e.kind === 'obligation' && record(e.data).deleted_at === null,
+      );
+      if (entity && onlyKind === 'obligation') open('obligation', 'update', entity);
+      else setError('Запись недоступна. Обновите данные.');
+      return;
+    }
     if (
       intent.kind !== 'loan' &&
       intent.kind !== 'planned' &&
@@ -157,6 +167,13 @@ export function PlannerRecords(props: Props) {
     );
   }, [props.accountOnly, props.addIntent, writable, busy, editor, onlyKind]);
 
+  const contextual = props.addIntent?.kind === 'edit-obligation' ? props.addIntent : null;
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (editor && contextual && editor.id === contextual.recordId) {
+      formRef.current?.querySelector('input')?.focus();
+    }
+  }, [editor, contextual?.token]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editor || !writable || stale || inFlight.current) return;
@@ -271,6 +288,16 @@ export function PlannerRecords(props: Props) {
           Новый кредит
         </button>
       </div>
+      {contextual && !editor && (
+        <button
+          type="button"
+          disabled={busy}
+          className="button-secondary"
+          data-view={contextual.fromCalendar ? 'calendar' : 'obligations'}
+        >
+          {contextual.fromCalendar ? 'Вернуться в календарь' : 'К платежам'}
+        </button>
+      )}
       <div className={onlyKind === 'loan' ? 'plan-list credit-list' : 'plan-list'}>
         {onlyKind === 'loan' && !entities.some((e) => e.kind === 'loan') && (
           <p className="empty-panel">
@@ -375,7 +402,18 @@ export function PlannerRecords(props: Props) {
           })}
       </div>
       {editor && (
-        <form className="fh-accounts-form" aria-label="Редактор планировщика" onSubmit={submit}>
+        <form
+          ref={formRef}
+          className="fh-accounts-form"
+          aria-label="Редактор планировщика"
+          onSubmit={submit}
+        >
+          {contextual && editor.id === contextual.recordId && (
+            <p>
+              Выбрано событие {contextual.date}. Изменения относятся к записи целиком. Проведённые
+              оплаты сохраняются.
+            </p>
+          )}
           {editing && (
             <>
               <label className="field">

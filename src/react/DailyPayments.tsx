@@ -300,6 +300,18 @@ export function DailyPayments({
                     />
                   ))}
                 {e.title}
+                {submit && canPlan && e.source === 'entry' && (
+                  <button
+                    type="button"
+                    className="button-text"
+                    disabled={disabled || confirming || !!loan || selected.length > 0}
+                    data-action="edit-obligation"
+                    data-id={e.id}
+                    data-date={e.date}
+                  >
+                    Изменить запись
+                  </button>
+                )}
                 {e.paidCents > 0 && <small>Внесено {formatRubMinor(e.paidCents)}</small>}
               </span>
               <time dateTime={e.date}>{e.date.split('-').reverse().join('.')}</time>

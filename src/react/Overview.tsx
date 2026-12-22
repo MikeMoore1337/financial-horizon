@@ -1,4 +1,7 @@
-import type { ReactNode } from 'react';
+import { displayPrefs, DisplayOptions } from './DisplayOptions';
+import { calculateGoal } from '../domain/goals/engine';
+
+import { useState, type ReactNode } from 'react';
 import { EventRow, Icon, type CalendarEvent, type CalendarProps } from './Calendar';
 import { ReserveHighlights } from './ReserveHighlights';
 import type { ReservesServerView } from './reserves-finance-gateway';
@@ -25,6 +28,8 @@ export interface OverviewLoan {
   percent: number;
 }
 export interface OverviewProps {
+  displayScope?: string;
+  goalsEnabled?: boolean;
   currentDate: string;
   monthTitle: string;
   hasData: boolean;
@@ -143,7 +148,7 @@ function ForecastAvailability({
       </div>
       {preview ? (
         <>
-          <p className="small-hint">Ожидаемо доступно на {formatDate(preview.endDate)}</p>
+          <p className="small-hint">Прогнозируемый остаток на {formatDate(preview.endDate)}</p>
           <div className="kpi-num">{rubles(preview.closingAvailableMinor)}</div>
           <p className="small-hint">Минимум за месяц: {rubles(preview.minimumAvailableMinor)}</p>
           {preview.firstGap ? (
@@ -187,7 +192,32 @@ export function Overview({
   accountLinked = false,
   spaceName,
   spaceReadOnly = false,
+  displayScope = '',
+  goalsEnabled = false,
 }: OverviewProps) {
+  const [, refresh] = useState(0);
+  const { hidden, setup } = displayPrefs(serverView ? displayScope : '');
+  const options =
+    serverView && displayScope ? (
+      <DisplayOptions
+        scope={displayScope}
+        writable={false}
+        onUpdate={() => refresh((i) => i + 1)}
+      />
+    ) : null;
+  const showForecast =
+    cashflowEnabled && (!hidden.includes('forecast') || !!forecastPreview?.firstGap);
+  const goals =
+    goalsEnabled && !hidden.includes('goals')
+      ? (serverReserveView?.goals?.flatMap((g) => {
+          try {
+            const item = calculateGoal(g.record, currentDate);
+            return item.status === 'active' ? [item] : [];
+          } catch {
+            return [];
+          }
+        }) ?? [])
+      : [];
   const overdue = serverView
     ? upcoming.filter((event) => event.date < currentDate && event.plannedCents > event.paidCents)
     : [];
@@ -210,19 +240,20 @@ export function Overview({
         {serverView && serverReserveView && (
           <ConfirmedBalances view={serverReserveView} rubles={rubles} />
         )}
-        {serverView && cashflowEnabled && (
+        {serverView && showForecast && (
           <ForecastAvailability preview={forecastPreview} rubles={rubles} formatDate={formatDate} />
         )}
         {serverView &&
           accountLinked &&
           !spaceReadOnly &&
+          setup === 'start' &&
           serverReserveView?.accounts.length === 0 && (
             <section className="surface p3-panel">
               <h2>С чего начнём?</h2>
               <button className="button-primary" data-action="map-excel">
                 Импортировать XLSX
               </button>
-              <button className="button-secondary" data-view="accounts-connected">
+              <button className="button-secondary" data-action="p5-setup">
                 Настроить вручную
               </button>
               <p>Можно вернуться позже в раздел «Счета».</p>
@@ -269,7 +300,8 @@ export function Overview({
             </div>
           )}
         </div>
-        {financeEnabled && verifiedActorUserId ? (
+        {options}
+        {!hidden.includes('reserves') && financeEnabled && verifiedActorUserId ? (
           <ReserveHighlights
             verifiedActorUserId={verifiedActorUserId}
             currentDate={currentDate}
@@ -279,6 +311,29 @@ export function Overview({
       </>
     );
   }
+  const planSummary = (
+    <div className="plan-totals">
+      <div className={serverView ? 'surface p1-plan-summary' : 'surface hero-money'}>
+        <div className="hero-label">Плановый остаток после обязательств</div>
+        <div className="hero-amount">{rubles(totals.netPlanCents)}</div>
+        <div className="hero-foot">
+          Доходы за месяц минус обязательные платежи. Это не остаток на банковском счёте.
+        </div>
+      </div>
+      <div className="kpi-grid">
+        <div className="surface kpi">
+          <div className="kpi-label">Плановые доходы</div>
+          <div className="kpi-num pos">{rubles(totals.incomeCents)}</div>
+          <div className="small-hint">Получено: {rubles(totals.incomePaidCents)}</div>
+        </div>
+        <div className="surface kpi">
+          <div className="kpi-label">{serverView ? 'Запланировано к оплате' : 'Обязательства'}</div>
+          <div className="kpi-num">{rubles(totals.expenseCents)}</div>
+          <div className="small-hint">Оплачено: {rubles(totals.expensePaidCents)}</div>
+        </div>
+      </div>
+    </div>
+  );
   return (
     <>
       <PageHeader
@@ -295,27 +350,7 @@ export function Overview({
           <Icon name="chevron" />
         </button>
       </PageHeader>
-      <div className="plan-totals">
-        <div className={serverView ? 'surface p1-plan-summary' : 'surface hero-money'}>
-          <div className="hero-label">Плановый остаток после обязательств</div>
-          <div className="hero-amount">{rubles(totals.netPlanCents)}</div>
-          <div className="hero-foot">
-            Доходы за месяц минус обязательные платежи. Это не остаток на банковском счёте.
-          </div>
-        </div>
-        <div className="kpi-grid">
-          <div className="surface kpi">
-            <div className="kpi-label">Плановые доходы</div>
-            <div className="kpi-num pos">{rubles(totals.incomeCents)}</div>
-            <div className="small-hint">Получено: {rubles(totals.incomePaidCents)}</div>
-          </div>
-          <div className="surface kpi">
-            <div className="kpi-label">Обязательства</div>
-            <div className="kpi-num">{rubles(totals.expenseCents)}</div>
-            <div className="small-hint">Оплачено: {rubles(totals.expensePaidCents)}</div>
-          </div>
-        </div>
-      </div>
+      {!serverView && planSummary}
       <div className="overview-grid">
         <div className="overview-column">
           {serverView && serverReserveView && (
@@ -324,7 +359,7 @@ export function Overview({
           {overdue.length > 0 && (
             <div className="surface p1-urgent" role="status">
               <span className="neg">
-                К оплате с истёкшим сроком:{' '}
+                Просрочено:{' '}
                 {rubles(
                   overdue.reduce((sum, event) => sum + event.plannedCents - event.paidCents, 0),
                 )}
@@ -353,33 +388,50 @@ export function Overview({
               </p>
             </section>
           )}
-          <div className="section-title">
-            <h2>Распределение платежей</h2>
-            <button
-              className="button-text"
-              data-view={serverView ? undefined : 'obligations'}
-              data-action={serverView ? 'open-server-payments' : undefined}
-            >
-              Все записи <Icon name="chevron" />
-            </button>
-          </div>
-          <div className="surface">
-            {categories.length ? (
-              categories.map((category) => (
-                <div className="allocation-row" key={category.name}>
-                  <div className="allocation-label">
-                    <span>{category.name}</span>
-                    <strong>{rubles(category.amountCents)}</strong>
-                  </div>
-                  <div className="progress-track">
-                    <div className="progress-fill" style={{ width: category.percent + '%' }} />
-                  </div>
-                </div>
-              ))
-            ) : (
-              <p className="small-hint">Добавьте расходы для построения распределения.</p>
-            )}
-          </div>
+          {!!goals.length && (
+            <section className="surface">
+              <h2>Финансовые цели</h2>
+              {goals.slice(0, 3).map((g) => (
+                <p key={g.id}>
+                  {g.title} · {rubles(g.savedCents)} из {rubles(g.targetCents)}
+                </p>
+              ))}
+              <button className="button-text" data-view="goals">
+                Все цели
+              </button>
+            </section>
+          )}
+          {!hidden.includes('distribution') && (
+            <>
+              <div className="section-title">
+                <h2>Распределение платежей</h2>
+                <button
+                  className="button-text"
+                  data-view={serverView ? undefined : 'obligations'}
+                  data-action={serverView ? 'open-server-payments' : undefined}
+                >
+                  Все записи <Icon name="chevron" />
+                </button>
+              </div>
+              <div className="surface">
+                {categories.length ? (
+                  categories.map((category) => (
+                    <div className="allocation-row" key={category.name}>
+                      <div className="allocation-label">
+                        <span>{category.name}</span>
+                        <strong>{rubles(category.amountCents)}</strong>
+                      </div>
+                      <div className="progress-track">
+                        <div className="progress-fill" style={{ width: category.percent + '%' }} />
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <p className="small-hint">Добавьте расходы для построения распределения.</p>
+                )}
+              </div>
+            </>
+          )}
         </div>
         <div className="overview-column">
           <div className="section-title" style={{ marginTop: 0 }}>
@@ -391,6 +443,14 @@ export function Overview({
           <div className="surface plain-list">
             {serverView ? (
               <>
+                <div className="allocation-label">
+                  <span>Запланировано</span>
+                  <strong>{rubles(totals.expenseCents)}</strong>
+                </div>
+                <div className="allocation-label">
+                  <span>Оплачено</span>
+                  <strong>{rubles(totals.expensePaidCents)}</strong>
+                </div>
                 <p className="small-hint">Осталось оплатить в выбранном месяце</p>
                 <div className="kpi-num">
                   {rubles(
@@ -443,54 +503,67 @@ export function Overview({
               <div className="empty-mini">В этом месяце больше нет запланированных событий.</div>
             )}
           </div>
-          {serverView && cashflowEnabled && (
+          {serverView && showForecast && (
             <ForecastAvailability
               preview={forecastPreview}
               rubles={rubles}
               formatDate={formatDate}
             />
           )}
-          <div className="section-title">
-            <h2>{loan ? 'Кредитный горизонт' : 'Кредиты'}</h2>
-            <button className="button-text" data-view="loans">
-              Подробнее <Icon name="chevron" />
-            </button>
-          </div>
-          <div className="surface loan-spotlight">
-            {loan ? (
-              <>
-                <div className="small-hint">Осталось выплатить · {loan.title}</div>
-                <div className="loan-balance">{rubles(loan.outstandingCents)}</div>
-                <div className="progress-track">
-                  <div className="progress-fill" style={{ width: loan.percent + '%' }} />
-                </div>
-                <p className="small-hint" style={{ margin: '10px 0' }}>
-                  Ориентировочный срок:{' '}
-                  {loan.months === null ? 'не рассчитывается' : loan.months + ' мес.'}. Платёж:{' '}
-                  {rubles(loan.monthlyCents)}
-                </p>
-                <button className="button-primary" data-action="pay" data-id={loan.id}>
-                  <Icon name="plus" /> Внести платёж
+          {!hidden.includes('loans') && (!serverView || loan || !spaceReadOnly) && (
+            <>
+              <div className="section-title">
+                <h2>{loan ? 'Кредитный горизонт' : 'Кредиты'}</h2>
+                <button className="button-text" data-view="loans">
+                  Подробнее <Icon name="chevron" />
                 </button>
-              </>
-            ) : (
-              <>
-                <p className="small-hint">
-                  {serverView && !accountLinked
-                    ? 'Кредиты доступны в локальном разделе.'
-                    : 'Нет кредитов с доступным расчётом.'}
-                </p>
-                {(!serverView || accountLinked) && (
-                  <button className="button-primary" data-action="new-loan">
-                    Добавить кредит
-                  </button>
+              </div>
+              <div className="surface loan-spotlight">
+                {loan ? (
+                  <>
+                    <div className="small-hint">Остаток долга · {loan.title}</div>
+                    <div className="loan-balance">{rubles(loan.outstandingCents)}</div>
+                    <div className="progress-track">
+                      <div className="progress-fill" style={{ width: loan.percent + '%' }} />
+                    </div>
+                    <p className="small-hint" style={{ margin: '10px 0' }}>
+                      Ориентировочный срок:{' '}
+                      {loan.months === null ? 'не рассчитывается' : loan.months + ' мес.'}. Платёж:{' '}
+                      {rubles(loan.monthlyCents)}
+                    </p>
+                    {!spaceReadOnly && (
+                      <button className="button-primary" data-action="pay" data-id={loan.id}>
+                        <Icon name="plus" /> Внести платёж
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <p className="small-hint">
+                      {serverView && !accountLinked
+                        ? 'Кредиты доступны в локальном разделе.'
+                        : 'Нет кредитов с доступным расчётом.'}
+                    </p>
+                    {(!serverView || accountLinked) && (
+                      <button className="button-primary" data-action="new-loan">
+                        Добавить кредит
+                      </button>
+                    )}
+                  </>
                 )}
-              </>
-            )}
-          </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
-      {financeEnabled && verifiedActorUserId ? (
+      {serverView && (
+        <details className="surface p5-options">
+          <summary>План месяца и доходы</summary>
+          {planSummary}
+        </details>
+      )}
+      {options}
+      {!hidden.includes('reserves') && financeEnabled && verifiedActorUserId ? (
         <ReserveHighlights
           verifiedActorUserId={verifiedActorUserId}
           currentDate={currentDate}

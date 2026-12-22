@@ -98,6 +98,7 @@ test('#240 account-only login, direct writes and reload across two devices',asyn
  try{
   await form.getByRole('button',{name:'Сохранить',exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>window.__heldCommand===true)).toBe(true);
+  await expect(page.locator('.sync-status strong')).toHaveText('Сохраняем');
   expect(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
  }finally{await page.evaluate(()=>window.__releaseCommand?.());}
  await expect(page.getByText('Операция подтверждена сервером.',{exact:true})).toBeVisible({timeout:30000});
@@ -169,6 +170,7 @@ test('#240 one-time owner transfer retains source until explicit removal',async(
  await page.reload();
  await view(page,'settings');
  await expect(page.getByRole('heading',{name:'Прежние данные устройства'})).toBeVisible();
+ await page.getByText('Восстановление данных',{exact:true}).click();
  await page.locator('[data-action="direct-account-import"]').click();
  await page.locator('#confirm-yes').click();
  await expect(page.locator('#cloud-import-heading')).toHaveText('Проверка профилей');
@@ -233,6 +235,7 @@ test('#240 reconcile one pre-existing encrypted queued operation explicitly',asy
  await expect(onlinePage.getByText('Подтверждённый бюджет аккаунта.',{exact:true})).toBeVisible({timeout:30000});
  await view(onlinePage,'settings');
  const card=onlinePage.locator('[data-settings-card="previous-device-data"]');
+ await card.getByText('Восстановление данных',{exact:true}).click();
  await card.getByText('Проверить прежние зашифрованные операции',{exact:true}).click();
  await card.getByLabel('Прежняя парольная фраза',{exact:true}).fill(password);
  await card.getByRole('button',{name:'Прочитать прежние операции'}).click();
@@ -580,7 +583,7 @@ test('#251 compact forecast uses the confirmed checkpoint in the current revisio
  await expect(form).toBeHidden();
  await view(page,'overview');
  const forecast=page.getByRole('region',{name:'Прогноз',exact:true});
- await expect(forecast).toContainText('Ожидаемо доступно на');
+ await expect(forecast).toContainText('Прогнозируемый остаток на');
  await expect(forecast).toContainText(/20\s*000/);
  await expect(forecast).not.toContainText('Прогноз пока недоступен');
  const after=await ledger(context);
@@ -855,4 +858,115 @@ test('#272 #273 #274 #275 confirmed account review, batch and partial instalment
  await monthInput.fill(last.getFullYear()+'-'+String(last.getMonth()+1).padStart(2,'0'));
  await expect(review.getByText(/Сверено /)).toBeVisible();
  await expect(review.getByText(/Повторите сверку/)).toHaveCount(0);
+});
+
+test('P5 setup, overview preferences and contextual editor stay in one account',async({page,context},testInfo)=>{
+ test.skip(!enabled,'requires account-only PostgreSQL');
+ test.setTimeout(150000);
+ page.setDefaultTimeout(12000);
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ const actor=(await session.json()).user;
+ await page.goto('/');
+ const main=page.locator('#main'),budget=page.locator('#offline-sync-main');
+ await main.getByText('Настроить вручную',{exact:true}).click();
+ await budget.getByRole('button',{name:'Пропустить',exact:true}).click();
+ await page.reload();
+ await expect(main.getByText('Средства сейчас')).toBeVisible();
+ await expect(main.getByText('С чего начнём?')).toHaveCount(0);
+ await view(page,'accounts-connected');
+ await budget.getByText('Продолжить настройку',{exact:true}).click();
+ await budget.getByText('Завершить и открыть обзор').click();
+ await expect(main.getByText('Средства сейчас')).toBeVisible();
+ await view(page,'accounts-connected');
+ await expect(budget.getByText('Экспорт в Excel',{exact:true})).toBeVisible();
+ await expect(budget.getByText('Настроить вручную',{exact:true})).toHaveCount(0);
+ await view(page,'settings');
+ await main.getByText('Первоначальная настройка',{exact:true}).click();
+ await expect(budget.getByText('Завершить и открыть обзор')).toBeVisible();
+ await budget.getByText('Завершить и открыть обзор').click();
+ await expect(main.getByText('Средства сейчас')).toBeVisible();
+ const month=await page.evaluate(()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')});
+ const id=randomUUID(),mutation=randomUUID();
+ const read=await context.request.get('/api/finance/v1/state');
+ const snapshot=await read.json();
+ const response=await context.request.post('/api/finance/v2/commands',{headers:{Origin:ORIGIN,'If-Match':read.headers().etag,'Idempotency-Key':mutation,'X-FH-Offline-Sync':'1','X-FH-Expected-Actor':actor.id,'X-FH-Expected-Profile':snapshot.profile_id},data:{schema_version:2,client_mutation_id:mutation,base_revision:snapshot.revision,action:'planner.obligation.create',expected_entity_revisions:{},payload:{id,title:'Телефон',direction:'expense',amount_minor:110000,starts_on:month+'-01',timezone:'UTC',recurrence_unit:'month',recurrence_every:1,category:null}}});
+ expect(response.status(),await response.text()).toBe(201);
+ await page.reload();
+ await main.getByText('Вид обзора',{exact:true}).click();
+ await main.getByLabel('Кредиты',{exact:true}).uncheck();
+ await page.reload();
+ await expect(main.getByText('Ближайшие платежи')).toBeVisible();
+ await expect(main.locator('.loan-spotlight')).toHaveCount(0);
+ await main.getByText('Вид обзора',{exact:true}).click();
+ await main.getByText('Вернуть стандартный вид').click();
+ await expect(main.locator('.loan-spotlight')).toBeVisible();
+ await main.getByText('Вид обзора',{exact:true}).click();
+ for(const theme of ['light','dark'])for(const width of [360,390,430,768,1280,1440,1920]){
+  await page.setViewportSize({width,height:900});
+  await page.evaluate(t=>{document.body.dataset.theme=t;document.documentElement.dataset.theme=t},theme);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),theme+' '+width).toBe(true);
+  if([390,1440,1920].includes(width))await page.screenshot({path:testInfo.outputPath('overview-'+theme+'-'+width+'.png'),fullPage:true,animations:'disabled'});
+ }
+ await view(page,'calendar');
+ const day=main.locator('[data-action="select-day"][data-date="'+month+'-01"]');
+ await day.click();
+ await main.locator('[data-action="edit-obligation"]').click();
+ const form=budget.getByRole('form',{name:'Редактор планировщика'});
+ await expect(form.locator('[name=title]')).toHaveValue('Телефон');
+ await form.getByText('Отмена',{exact:true}).click();
+ await budget.getByText('Вернуться в календарь').click();
+ await expect(main.locator('[data-action="edit-obligation"]')).toBeVisible();
+ await view(page,'obligations');
+ await budget.locator('.payment-line [data-action="edit-obligation"]').first().click();
+ await expect(form.locator('[name=title]')).toHaveValue('Телефон');
+ expect((await ledger(context)).revision).toBe(snapshot.revision+1);
+});
+
+test('P5 distinguishes a rejected command, a stale version and a lost acknowledgement', async ({page,context})=>{
+ test.skip(!enabled,'requires account-only PostgreSQL');
+ test.setTimeout(90000);
+ await page.addInitScript(()=>{
+  const actual=window.fetch.bind(window);
+  window.__sends=0;
+  window.fetch=async (input,init)=>{
+   if(init?.method==='POST'&&new URL(typeof input==='string'?input:input.url,location.origin).pathname==='/api/finance/v2/commands'){
+    window.__sends++;
+    const mode=window.__mode;
+    if(mode===412||mode===422)return new Response(JSON.stringify({code:mode===412?'stale_revision':'invalid_command'}),{status:mode,headers:{'Content-Type':'application/json'}});
+    if(mode===503){
+     const result=await actual(input,init);
+     if(!result.ok)throw Error('Fixture command failed');
+     return new Response('private-test-marker',{status:503});
+    }
+   }
+   return actual(input,init);
+  };
+ });
+ expect((await context.request.post('/__e2e__/personal-session?new_account=true')).status()).toBe(200);
+ for(const [mode,label] of [[422,'Не удалось сохранить'],[412,'Данные изменены на другом устройстве'],[503,'Результат операции требует проверки']]){
+  await page.goto('/');
+  await view(page,'obligations');
+  const section=await records(page);
+  await section.getByRole('button',{name:'Новое обязательство'}).click();
+  const form=section.getByRole('form',{name:'Редактор планировщика'});
+  await form.locator('[name=title]').fill('Проверка ответа');
+  await form.locator('[name=amount]').fill('105');
+  await page.evaluate(m=>window.__mode=m,mode);
+  await form.getByRole('button',{name:'Сохранить',exact:true}).click();
+  const status=page.locator('.sync-status');
+  await expect(status).toContainText(label);
+  await expect(status).not.toContainText('Сохранено');
+  await expect(page.locator('body')).not.toContainText('private-test-marker');
+  await expect.poll(()=>page.evaluate(()=>window.__sends)).toBe(1);
+  if(mode===503){
+   await expect(page.getByRole('button',{name:'Проверить результат',exact:true})).toBeEnabled();
+   const entries=(await ledger(context)).entities.filter(e=>e.kind==='obligation');
+   expect(entries).toHaveLength(1);
+   await page.evaluate(()=>window.__mode=null);
+   await page.getByRole('button',{name:'Проверить результат',exact:true}).click();
+   await expect(status.locator('strong')).toHaveText('Сохранено');
+   expect((await ledger(context)).entities.filter(e=>e.kind==='obligation')).toHaveLength(1);
+  }
+ }
 });

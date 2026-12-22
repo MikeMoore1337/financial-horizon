@@ -13,6 +13,7 @@ export interface SettingsAuditItem {
   date: string;
 }
 export interface SettingsProps {
+  displayScope?: string;
   currentDate: string;
   categories: readonly string[];
   archived: readonly SettingsArchiveItem[];
@@ -72,7 +73,9 @@ function SettingsCard({
   );
 }
 
+import { DisplayOptions } from './DisplayOptions';
 export function Settings({
+  displayScope,
   currentDate,
   categories,
   archived,
@@ -131,6 +134,7 @@ export function Settings({
           <SettingsCard id="preferences" icon="settings">
             <h2>Предпочтения</h2>
             <p>Отображение приложения на этом устройстве.</p>
+            {displayScope && <DisplayOptions scope={displayScope} />}
             <div className="setting-actions">
               <button className="button-secondary" data-action="theme" data-theme="light">
                 Светлая тема
@@ -196,63 +200,67 @@ export function Settings({
         {accountOnly && (legacyTransition || legacyInspectionFailed) && (
           <SettingsCard id="previous-device-data" icon="database">
             <h2>Прежние данные устройства</h2>
-            {legacyInspectionFailed ? (
-              <>
-                <p>
-                  Не удалось проверить прежние данные. Бюджет аккаунта доступен; ничего не удалено.
-                </p>
-                <button className="button-secondary" data-action="inspect-account-local">
-                  Проверить ещё раз
-                </button>
-              </>
-            ) : (
-              <>
-                <p>
-                  На устройстве остались данные прежней версии. Перенос или удаление нужны только
-                  один раз; новые записи сохраняются только в аккаунте.
-                </p>
-                {(legacyTransition?.pendingPayment ||
-                  legacyTransition?.encrypted ||
-                  legacyTransition?.staging) && (
+            <details open={legacyInspectionFailed || undefined}>
+              <summary>Восстановление данных</summary>
+              {legacyInspectionFailed ? (
+                <>
                   <p>
-                    Старое хранилище может содержать неподтверждённые операции. Проверьте бюджет
-                    аккаунта перед удалением.
+                    Не удалось проверить прежние данные. Бюджет аккаунта доступен; ничего не
+                    удалено.
                   </p>
-                )}
-                {legacyTransition?.pendingPayment && (
-                  <button className="button-secondary" data-action="review-account-local-payment">
-                    Сверить прежнюю оплату
+                  <button className="button-secondary" data-action="inspect-account-local">
+                    Проверить ещё раз
                   </button>
-                )}
-                {legacyTransition?.encrypted && legacyQueueIdentity && (
-                  <LegacyQueueReview
-                    key={legacyQueueIdentity.actor + ':' + legacyQueueIdentity.profileId}
-                    {...legacyQueueIdentity}
-                  />
-                )}
-                <div className="setting-actions">
-                  {legacyTransition?.canTransfer && showFinanceImport && (
-                    <button className="button-primary" data-action="direct-account-import">
-                      Перенести прежние записи
+                </>
+              ) : (
+                <>
+                  <p>
+                    На устройстве остались данные прежней версии. Перенос или удаление нужны только
+                    один раз; новые записи сохраняются только в аккаунте.
+                  </p>
+                  {(legacyTransition?.pendingPayment ||
+                    legacyTransition?.encrypted ||
+                    legacyTransition?.staging) && (
+                    <p>
+                      Старое хранилище может содержать неподтверждённые операции. Проверьте бюджет
+                      аккаунта перед удалением.
+                    </p>
+                  )}
+                  {legacyTransition?.pendingPayment && (
+                    <button className="button-secondary" data-action="review-account-local-payment">
+                      Сверить прежнюю оплату
                     </button>
                   )}
-                  {legacyTransition?.canTransfer && showFinanceImport && (
+                  {legacyTransition?.encrypted && legacyQueueIdentity && (
+                    <LegacyQueueReview
+                      key={legacyQueueIdentity.actor + ':' + legacyQueueIdentity.profileId}
+                      {...legacyQueueIdentity}
+                    />
+                  )}
+                  <div className="setting-actions">
+                    {legacyTransition?.canTransfer && showFinanceImport && (
+                      <button className="button-primary" data-action="direct-account-import">
+                        Перенести прежние записи
+                      </button>
+                    )}
+                    {legacyTransition?.canTransfer && showFinanceImport && (
+                      <button
+                        className="button-secondary"
+                        data-action="review-account-local-preferences"
+                      >
+                        Проверить прежние настройки и способы оплаты
+                      </button>
+                    )}
                     <button
-                      className="button-secondary"
-                      data-action="review-account-local-preferences"
+                      className="button-secondary danger-zone"
+                      data-action="retire-account-local"
                     >
-                      Проверить прежние настройки и способы оплаты
+                      Удалить прежние данные устройства
                     </button>
-                  )}
-                  <button
-                    className="button-secondary danger-zone"
-                    data-action="retire-account-local"
-                  >
-                    Удалить прежние данные устройства
-                  </button>
-                </div>
-              </>
-            )}
+                  </div>
+                </>
+              )}
+            </details>
           </SettingsCard>
         )}
         {!accountOnly && (showAccountLink || accountLinked) && (
@@ -512,8 +520,7 @@ export function Settings({
           <SettingsCard id="family" icon="layers">
             <h2>Семья</h2>
             <p>
-              Семейные бюджеты, приглашения и участники доступны через переключатель пространства на
-              верхней панели.
+              Создайте общий бюджет или примите приглашение через кнопку «Семья» на верхней панели.
             </p>
           </SettingsCard>
         )}

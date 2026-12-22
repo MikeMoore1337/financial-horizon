@@ -77,7 +77,7 @@ describe('React Overview screen', () => {
     );
     expect(screen.getByText('900.00')).toBeTruthy();
     expect(screen.getAllByText('300.00')).toHaveLength(3);
-    expect(screen.getByText(/Просрочено/)).toBeTruthy();
+    expect(screen.getAllByText(/Просрочено/)).toHaveLength(2);
     expect(screen.getByText(/Сегодня/)).toBeTruthy();
     expect(screen.getByText(/Скоро/)).toBeTruthy();
   });

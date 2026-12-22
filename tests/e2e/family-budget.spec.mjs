@@ -52,7 +52,7 @@ test('family UI: personal isolation, invitation, viewer read-only and revocation
     const title='Общая оплата '+randomUUID().slice(0,8);
     await page.goto('/');
     const selector=page.getByRole('combobox',{name:'Финансовое пространство'});
-    await expect(selector).toBeVisible({timeout:30000});
+    await expect(page.locator(".fh-family-toolbar").getByText("Личный бюджет",{exact:true})).toBeVisible({timeout:30000});await expect(selector).toHaveCount(0);
     const personal=(await (await context.request.get(prefix+'/spaces')).json()).spaces[0].profile_id;
     const dialog=await openFamily(page);
     await dialog.getByLabel('Название семьи').fill(name);
@@ -101,7 +101,7 @@ test('family UI: personal isolation, invitation, viewer read-only and revocation
     await expect(page.getByText(title,{exact:true})).toHaveCount(0);
 
     await viewerPage.goto('/');
-    await expect(viewerPage.getByRole('combobox',{name:'Финансовое пространство'})).toBeVisible({timeout:30000});
+    await expect(viewerPage.locator(".fh-family-toolbar").getByText("Личный бюджет",{exact:true})).toBeVisible({timeout:30000});await expect(viewerPage.getByRole('combobox',{name:'Финансовое пространство'})).toHaveCount(0);
     const inbox=await openFamily(viewerPage);
     await expect(inbox.getByText(name,{exact:false})).toBeVisible();
     await inbox.getByRole('button',{name:'Принять',exact:true}).click();
@@ -168,7 +168,7 @@ test('family UI: editor XLSX target, duplicate prevention, role change, archive 
     expect(invite.status()).toBe(202);
     const editorPage=await editorContext.newPage();
     await editorPage.goto('/');
-    await expect(editorPage.getByRole('combobox',{name:'Финансовое пространство'})).toBeVisible({timeout:30000});
+    await expect(editorPage.locator(".fh-family-toolbar").getByText("Личный бюджет",{exact:true})).toBeVisible({timeout:30000});await expect(editorPage.getByRole('combobox',{name:'Финансовое пространство'})).toHaveCount(0);
     const inbox=await openFamily(editorPage);
     await inbox.getByRole('button',{name:'Принять',exact:true}).click();
     await expect(inbox.getByRole('status')).toContainText('обновлено');
@@ -280,7 +280,7 @@ test('family UI: invitation cancellation, decline, re-invitation, ownership tran
     await invite(member.email);
     const memberPage=await memberContext.newPage();
     await memberPage.goto('/');
-    await expect(memberPage.getByRole('combobox',{name:'Финансовое пространство'})).toBeVisible({timeout:30000});
+    await expect(memberPage.locator(".fh-family-toolbar").getByText("Личный бюджет",{exact:true})).toBeVisible({timeout:30000});await expect(memberPage.getByRole('combobox',{name:'Финансовое пространство'})).toHaveCount(0);
     const inbox=await openFamily(memberPage);
     await inbox.getByRole('button',{name:'Отклонить',exact:true}).click();
     await expect(inbox.getByRole('status')).toContainText('обновлено');

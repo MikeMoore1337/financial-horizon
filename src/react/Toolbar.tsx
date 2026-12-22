@@ -6,7 +6,9 @@ import { FamilySpaces, type Space, type FinanceBootstrap } from './FamilySpaces'
 export type AddIntentKind =
   'expense' | 'income' | 'transfer' | 'planned' | 'recurring' | 'loan' | 'monthly-expense';
 export type AddIntent = {
-  kind: AddIntentKind | 'journal' | 'record';
+  kind: AddIntentKind | 'journal' | 'record' | 'setup' | 'edit-obligation';
+  fromCalendar?: boolean;
+  date?: string;
   token: number;
   recordId?: string;
 };
