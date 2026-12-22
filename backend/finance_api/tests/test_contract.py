@@ -64,7 +64,9 @@ def test_candidate_action_enumeration_and_payload_fields_match_strict_pydantic()
     for action, (payload_name, wire_model) in PAYLOAD_TYPES.items():
         payload = schema[payload_name]
         assert set(payload["properties"]) == set(wire_model.model_fields)
-        assert set(payload["required"]) == set(wire_model.model_fields)
+        assert set(payload["required"]) == {k for k, field in wire_model.model_fields.items() if field.is_required()}
+        assert set(payload["properties"]) - set(payload["required"]) == (
+            {"planning_version"} if action == "account.transfer" else set())
         assert payload["additionalProperties"] is False
         assert any(
             case.get("if", {}).get("properties", {}).get("action", {}).get("const") == action

@@ -9,11 +9,10 @@ export function source(id: string): string {
 export function boundaries(r: CashflowResult, b: ScenarioBasis, selected: string[]) {
   const chosen = new Set(selected);
   const dates = new Set<string>(),
-    paid = new Set<string>();
+    paid = new Map<string, string>();
   for (const a of b.cashflow.actuals) {
     if (a.kind === 'income' && !a.voided && a.planId && chosen.has(source(a.planId))) {
-      dates.add(a.date);
-      paid.add(a.planId);
+      if (a.date < (paid.get(a.planId) ?? '9999-12-31')) paid.set(a.planId, a.date);
     }
   }
   for (const o of r.occurrences)
@@ -25,7 +24,7 @@ export function boundaries(r: CashflowResult, b: ScenarioBasis, selected: string
       o.date >= r.asOfDate
     )
       dates.add(o.date);
-  return [...dates].sort();
+  return [...new Set([...dates, ...paid.values()])].sort();
 }
 export const before = (date: string) => isoDay(dayNumber(date) - 1);
 export function bands(dates: string[]) {
@@ -33,6 +32,20 @@ export function bands(dates: string[]) {
 }
 const low = (d: CashflowDay) => add(d.expectedAvailableCents, -d.projectedIncomeCents);
 export function allowance(r: CashflowResult, b: ScenarioBasis, selected: string[], floor: number) {
+  const received = new Set(
+    b.cashflow.actuals.filter((a) => a.kind === 'income' && !a.voided).map((a) => a.planId),
+  );
+  if (
+    r.occurrences.some(
+      (o) =>
+        o.kind === 'income' &&
+        o.date === r.asOfDate &&
+        o.remainingCents &&
+        !received.has(o.planId) &&
+        selected.includes(source(o.planId)),
+    )
+  )
+    return null;
   const next = boundaries(r, b, selected).find((d) => d > r.asOfDate);
   if (!next || next > r.endDate) return null;
   const days = dayNumber(next) - dayNumber(r.asOfDate);
@@ -102,6 +115,12 @@ export function period(r: CashflowResult, from: string, to: string, floor: numbe
     available: last.expectedAvailableCents,
     margin: to < r.asOfDate ? null : add(min, -floor),
   };
+}
+export function slots(first: string, due: string, frequency: number) {
+  if (!Number.isSafeInteger(frequency) || frequency < 1) throw RangeError();
+  let count = 0;
+  while (count < 60 && addMonthsAnchored(first, count * frequency) < due) count++;
+  return count;
 }
 export function contribution(remaining: number, saved: number, count: number) {
   const need = Math.max(0, add(remaining, -saved));
@@ -242,6 +261,14 @@ export function purchase(
       account = wallet.timeline.get(d.date) ?? account;
       balances.set(d.date, account);
     }
+  const firstBase = c.baseline.days.find(
+    (d) =>
+      d.date >= today &&
+      (low(d) < floor || (wallet && (wallet.lows.get(d.date) ?? balances.get(d.date)!) < 0)),
+  )?.date;
+  let firstNew = '',
+    increased = '',
+    growth = 0;
   let suffix = Infinity;
   for (let i = rows.length - 1; i >= 0; i--) {
     const d = rows[i]!,
@@ -256,6 +283,11 @@ export function purchase(
     const gap = Math.max(0, add(floor, -add(point, -price)), wallet ? add(price, -cash) : 0);
     const prior = Math.max(0, add(floor, -point), wallet ? -cash : 0);
     if (prior) base = d.date;
+    if (gap && !prior) firstNew = d.date;
+    if (prior && gap > prior) {
+      increased = d.date;
+      growth = gap - prior;
+    }
     if (gap) {
       first = d.date;
       deficit = gap;
@@ -277,5 +309,19 @@ export function purchase(
     c.scenario.days.find((d) => d.date === date)?.expectedAvailableCents !== immediate
   )
     throw RangeError();
-  return { immediate, first, base, deficit, increase, minimum, original, safe, goals: c.goals };
+  return {
+    immediate,
+    firstBase,
+    firstNew,
+    increased,
+    growth,
+    first,
+    base,
+    deficit,
+    increase,
+    minimum,
+    original,
+    safe,
+    goals: c.goals,
+  };
 }

@@ -1,3 +1,6 @@
+import { useDaily } from './DailyTemplates';
+import { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
+import { allowance, risk } from '../domain/cashflow/planning';
 import { formatRubMinor } from './accounts-view-model';
 import { useEffect, useMemo, useState } from 'react';
 import { getMonthEvents, monthTotals, loanLedger } from '../../finance.js';
@@ -77,6 +80,81 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       window.removeEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     };
   }, [gateway, props.actor, props.currentDate]);
+  const settings = useDaily(
+    props.actor,
+    view && props.cashflowEnabled && !offline ? view.profileId : '',
+    view?.revision ?? 0,
+  );
+  const rules = settings.value?.ruleset;
+  const planning = useMemo(() => {
+    if (
+      !view ||
+      !rules?.opening ||
+      !rules.balances ||
+      !rules.incomes.length ||
+      !view.planningSnapshot ||
+      settings.error
+    )
+      return null;
+    try {
+      const data = view.planningSnapshot() as {
+        entities: {
+          id: string;
+          kind: string;
+          entity_revision: number;
+          data: Record<string, unknown>;
+        }[];
+      };
+      const proof = {
+        profileId: view.profileId,
+        revision: view.revision,
+        openingDate: rules.opening,
+        accounts: Object.entries(rules.balances).map(([id, openingBalanceCents]) => ({
+          id,
+          currency: 'RUB' as const,
+          openingBalanceCents,
+        })),
+      };
+      const p = projectAuthorizedCashflow(
+        data,
+        view.profileId,
+        props.actor,
+        proof,
+        props.currentDate,
+        1,
+      );
+      const r = p.result;
+      const wallets = data.entities.flatMap((e) =>
+        e.kind === 'account' && e.data.archived_at === null
+          ? [
+              {
+                id: e.id,
+                name: String(e.data.name),
+                available: Number(e.data.available_minor),
+                revision: e.entity_revision,
+              },
+            ]
+          : [],
+      );
+      const check = risk(r, wallets, rules.accounts, p.allocations);
+      const warning = check.rows
+        .filter((w) => w.first)
+        .sort((a, b) => a.first.localeCompare(b.first))[0];
+      return {
+        endDate: r.endDate,
+        closingAvailableMinor: r.expectedClosingAvailableCents,
+        minimumAvailableMinor: r.minimumExpectedAvailableCents,
+        firstGap: r.firstCashGap,
+        loanEstimated: p.loanProjection !== 'none',
+        spending: allowance(r, p.scenarioBasis, rules.incomes, rules.floor),
+        warning: warning
+          ? { name: warning.name, date: warning.first, amount: -warning.minimum }
+          : undefined,
+      };
+    } catch {
+      return null;
+    }
+  }, [view, rules, settings.error, props.actor, props.currentDate]);
   if (offline) return <p role="alert">Нет подключения. Финансовые данные недоступны.</p>;
   if (error) return <p role="alert">Не удалось загрузить обзор аккаунта. Проверьте подключение.</p>;
   if (!view) return <p role="status">Загрузка обзора аккаунта…</p>;
@@ -121,14 +199,17 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           serverReserveView={view}
           forecastPreview={
             props.cashflowEnabled
-              ? readForecastPreview({
-                  actor: props.actor,
-                  profileId: view.profileId,
-                  revision: view.revision,
-                  asOfDate: props.currentDate,
-                  totalMinor: view.totalMinor,
-                  reservedMinor: view.reservedMinor,
-                })
+              ? (planning ??
+                (settings.error || rules?.incomes.length
+                  ? null
+                  : readForecastPreview({
+                      actor: props.actor,
+                      profileId: view.profileId,
+                      revision: view.revision,
+                      asOfDate: props.currentDate,
+                      totalMinor: view.totalMinor,
+                      reservedMinor: view.reservedMinor,
+                    })))
               : null
           }
         />

@@ -68,6 +68,7 @@ const ACTION_FIELDS = Object.freeze({
   'loan.payment.void': ['transaction_id', 'fact_id', 'account_id', 'reason'],
 });
 const OPTIONAL_FIELDS = Object.freeze({
+  'account.transfer': ['planning_version'],
   'planner.obligation.create': ['note'],
   'planner.obligation.update': ['note'],
   'planner.loan.create': ['note'],
@@ -1153,6 +1154,7 @@ function validateCommand(command) {
   } else if (['reserve.cycle.close', 'reserve.cycle.void'].includes(dto.action)) {
     requiredRevisions = [dto.payload.reserve_id];
   } else if (dto.action === 'account.transfer') {
+    if (Object.hasOwn(dto.payload,'planning_version') && !integer(dto.payload.planning_version,1)) hold('Неверная версия правил');
     requiredRevisions = [dto.payload.from_account_id, dto.payload.to_account_id];
   } else if (dto.action === 'transaction.reverse') {
     // The exact account IDs are checked against the encrypted authoritative

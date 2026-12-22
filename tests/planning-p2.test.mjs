@@ -68,3 +68,26 @@ test('283: complete months, no transfers, reversed spending or technical correct
  b.cashflow.actuals=[]
  assert.equal(runway(b,1,3,new Set()).normal,null)
 })
+
+test('salary today, partial receipts, first slot, pressure on payday and earlier gap',async()=>{
+ const {slots}=await import('../src/domain/cashflow/planning.ts')
+ assert.equal(slots('2027-01-26','2027-07-15',1),6)
+ const b=base()
+ const r=forecast(b)
+ const unpaid={...r,occurrences:[...r.occurrences,{planId:'now',date:today,kind:'income',remainingCents:100}]}
+ assert.equal(allowance(unpaid,b,['pay','now'],0),null)
+ const actuals=[today,'2027-01-09'].map(date=>({date,kind:'income',planId:'now'}))
+ assert.deepEqual(boundaries(unpaid,base({actuals}),['now','pay']),['2027-01-09',salary])
+ b.cashflow.plans.push(event('utility','obligation',salary,2000000))
+ assert.equal(allowance(forecast(b),b,['pay'],1000000).margin,1500000)
+ const c=base({plans:[event('new','obligation',salary,6000000),event('old','obligation','2027-01-26',3000000)]})
+ const v=purchase(c,today,3000000,0)
+ assert.equal(v.firstNew,salary);assert.equal(v.firstBase,'2027-01-26');assert.equal(v.growth,3000000)
+ assert.equal(purchase(c,'2027-01-27',1,0).firstBase,'2027-01-26')
+})
+test('year horizon: 4000 obligations and no budget mutation',()=>{
+ const plans=Array.from({length:4000},(_,i)=>event('o'+i,'obligation','2027-12-01',100))
+ const b=base({plans,horizonMonths:12})
+ const p=purchase(b,today,7600000,0)
+ assert.equal(p.minimum,0);assert.equal(p.first,'');assert.equal(b.cashflow.plans.length,4000)
+})

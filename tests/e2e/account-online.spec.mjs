@@ -590,6 +590,17 @@ test('#251 compact forecast uses the confirmed checkpoint in the current revisio
  await expect(plan.getByRole('status')).toContainText('По выбранным данным хватает');
  await plan.getByText('Финансовая подушка',{exact:true}).click();
  await expect(plan).toContainText('Не хватает полных месяцев');
+ if(process.env.FH_P2_VISUAL){
+   for(const width of [360,390,430,768,1280,1440,1920]){
+     await page.setViewportSize({width,height:900});
+     for(const theme of ['light','dark']){
+       await page.evaluate(t=>{document.documentElement.dataset.theme=t;document.body.dataset.theme=t},theme);
+       await plan.evaluate(el=>el.querySelectorAll('details').forEach(d=>d.open=true));
+       await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+       await plan.screenshot({path:process.env.FH_P2_VISUAL+'/'+page.context().browser().browserType().name()+'-'+width+'-'+theme+'.png'});
+     }
+   }
+ }
  await plan.getByLabel('Страховой остаток, ₽').fill('10');
  await plan.getByRole('button',{name:'Сохранить настройки бюджета'}).click();
  await expect(plan.getByRole('button',{name:'Сохранить настройки бюджета'})).toHaveCount(0);

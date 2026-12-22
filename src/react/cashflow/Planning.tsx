@@ -1,4 +1,4 @@
-import { useState, useMemo, Component, type ReactNode } from 'react';
+import { useEffect, useState, useMemo, Component, type ReactNode } from 'react';
 import { formatRubMinor as money, parseRubMinor } from '../accounts-view-model';
 import type { Ruleset, useDaily } from '../DailyTemplates';
 import type { AccountTransfer } from '../Accounts';
@@ -8,6 +8,7 @@ import {
   before,
   boundaries,
   contribution,
+  slots,
   period,
   purchase,
   risk,
@@ -21,6 +22,7 @@ import { addCents } from '../../domain/cashflow/adapters.ts';
 import type { CashflowResult } from '../../domain/cashflow/types.ts';
 import type { ScenarioBasis } from '../../domain/cashflow/scenarios.ts';
 import './planning.css';
+import { planningIntent, clearIntent } from './intent';
 
 type Props = {
   r: CashflowResult;
@@ -78,6 +80,10 @@ export function Planning({
   saved,
 }: Props) {
   const today = r.asOfDate;
+  useEffect(() => {
+    clearIntent();
+    if (intent) document.getElementById('fh-p2-' + intent)?.scrollIntoView({ block: 'center' });
+  }, []);
   const [rules, set] = useState<Ruleset>(
     () =>
       saved ?? {
@@ -90,7 +96,11 @@ export function Planning({
         revision,
       },
   );
-  const [floorText, changeFloor] = useState(String(rules.floor / 100));
+  const [floorText, changeFloor] = useState(
+    () =>
+      Math.floor(rules.floor / 100) +
+      (rules.floor % 100 ? '.' + String(rules.floor % 100).padStart(2, '0') : ''),
+  );
   const [mode, choose] = useState('month'),
     [pair, select] = useState(''),
     [start, begin] = useState(today),
@@ -100,6 +110,9 @@ export function Planning({
     [card, pay] = useState('');
   const [draft, prepare] = useState(''),
     [sent, send] = useState(false);
+  const [firstSlot, setFirstSlot] = useState(today);
+  const [intent] = useState(() => planningIntent());
+  const [transferError, failed] = useState(false);
   const [target, pick] = useState(''),
     [frequency, every] = useState(1);
   const [month, showMonth] = useState(today.slice(0, 7));
@@ -135,7 +148,7 @@ export function Planning({
   const item = expenses.find((o) => o.planId === target) ?? expenses[0];
   const savedMinor = item ? (funded[item.planId.slice(4)] ?? 0) : 0;
   let count = 0;
-  if (item) while (count < 60 && addMonthsAnchored(today, count * frequency) < item.date) count++;
+  if (item && firstSlot >= today) count = slots(firstSlot, item.date, frequency);
   const plan = contribution(item?.remainingCents ?? 0, savedMinor, count);
   const sum = wallets
     .filter((w) => rules.liquid.includes(w.id))
@@ -172,13 +185,15 @@ export function Planning({
     mark(true);
     prepare('');
   }
+  if (daily.error || !daily.value)
+    return <p role="status">{daily.error || 'Загружаем настройки планирования…'}</p>;
   const enabled = write && !daily.busy && !daily.error && Boolean(daily.value) && floor !== null;
   return (
     <section className="surface fh-plan" aria-label="Финансовое планирование">
       <h2>Можно потратить до дохода</h2>
       {floor === null ? (
         <p role="alert">
-          Исправьте страховой остаток. Пока используется последнее корректное значение.
+          Исправьте страховой остаток. Для предварительного расчёта используется сохранённый порог.
         </p>
       ) : null}
       {cap ? (
@@ -208,8 +223,8 @@ export function Planning({
         </>
       ) : (
         <p>
-          Следующее поступление не определено. Выберите источник в настройках или увеличьте
-          горизонт.
+          Следующее поступление не определено или ожидается сегодня. Подтвердите доход, выберите
+          источник в настройках или увеличьте горизонт.
         </p>
       )}
       <details open={!saved && !rules.incomes.length}>
@@ -253,6 +268,18 @@ export function Planning({
         ))}
       </details>
 
+      {transferError && (
+        <p role="alert">Перевод не подтверждён. Обновите данные и проверьте журнал.</p>
+      )}
+      <details>
+        <summary>Прогноз по счетам</summary>
+        {check.rows.map((w) => (
+          <div key={w.id}>
+            {row(w.name + ' · доступно сейчас', w.available)}
+            {row('Минимум до ' + label(r.endDate), w.minimum)}
+          </div>
+        ))}
+      </details>
       {check.unknown.length > 0 && (
         <p className="small-hint">
           Без привязки к счёту: {check.unknown.map(title).join(', ')}. Оценка по картам неполная.
@@ -290,18 +317,26 @@ export function Planning({
                     </button>
                     <button
                       type="button"
-                      disabled={!enabled || dirty || sent || !transfer}
-                      onClick={() => {
+                      disabled={!enabled || dirty || sent || !transfer || !rules.version}
+                      onClick={async () => {
                         send(true);
                         prepare('');
-                        void transfer?.({
-                          fromAccountId: from.id,
-                          toAccountId: w.id,
-                          amountMinor: -w.minimum,
-                          occurredOn: today,
-                          baseRevision: revision,
-                          expectedEntityRevisions: { [from.id]: from.revision, [w.id]: w.revision },
-                        });
+                        try {
+                          await transfer?.({
+                            planningVersion: rules.version,
+                            fromAccountId: from.id,
+                            toAccountId: w.id,
+                            amountMinor: -w.minimum,
+                            occurredOn: today,
+                            baseRevision: revision,
+                            expectedEntityRevisions: {
+                              [from.id]: from.revision,
+                              [w.id]: w.revision,
+                            },
+                          });
+                        } catch {
+                          failed(true);
+                        }
                       }}
                     >
                       Подтвердить перевод
@@ -312,7 +347,7 @@ export function Planning({
                     <button
                       type="button"
                       key={d.id}
-                      disabled={!enabled || dirty || sent || !transfer}
+                      disabled={!enabled || dirty || sent || !transfer || !rules.version}
                       onClick={() => prepare(d.id + w.id)}
                     >
                       Подготовить перевод · {d.name}
@@ -390,7 +425,14 @@ export function Planning({
             {row('В конце', stats.closing)}
             {row('Зарезервировано', stats.reserved)}
             {row('Будет доступно', stats.available)}
-            {stats.margin !== null && row('Свободно сверх запаса', stats.margin)}
+            {stats.margin !== null &&
+              row('Свободно сверх запаса', mode === 'next' && cap ? cap.margin : stats.margin)}
+            {mode === 'next' && cap && stats.margin !== cap.margin && (
+              <p>
+                Лимит учитывает также списания до поступления {label(cap.next)}. Они относятся к
+                следующему календарному интервалу.
+              </p>
+            )}
             {expenses
               .filter((o) => {
                 const d = o.date < today ? today : o.date;
@@ -409,7 +451,7 @@ export function Planning({
           </p>
         )}
       </details>
-      <details>
+      <details id="fh-p2-buy" open={intent === 'buy'}>
         <summary>Могу ли я это купить?</summary>
         <label>
           Стоимость, ₽
@@ -436,12 +478,26 @@ export function Planning({
         {result ? (
           <div role="status">
             <h3>
-              {result.base
-                ? 'Уже есть дефицит'
-                : result.first
-                  ? 'Покупка создаст дефицит'
-                  : 'По выбранным данным хватает'}
+              {result.firstNew && result.firstNew === result.first
+                ? 'Покупка создаст дефицит'
+                : result.base
+                  ? 'Уже есть дефицит'
+                  : result.first
+                    ? 'Покупка создаст дефицит'
+                    : 'По выбранным данным хватает'}
             </h3>
+            {result.firstBase && (
+              <p>
+                Первый риск без покупки · {label(result.firstBase)}
+                {result.firstBase < date ? ' (до покупки)' : ''}
+              </p>
+            )}
+            {result.firstNew && <p>Новый дефицит · {label(result.firstNew)}</p>}
+            {result.increased && (
+              <p>
+                Усиление дефицита · {label(result.increased)} на {money(result.growth)}
+              </p>
+            )}
             {row('Доступно сразу после', result.immediate)}
             {row('Минимум без покупки', result.original)}
             {row('Минимум с покупкой', result.minimum)}
@@ -452,7 +508,6 @@ export function Planning({
                   .filter((o) => o.date === result.first)
                   .map((o) => title(source(o.planId)))
                   .join(', ') || 'покупка или резерв'}
-                {result.base ? ' · рост нехватки на эту дату ' + money(result.increase) : ''}
               </p>
             )}
             <p>
@@ -473,7 +528,7 @@ export function Planning({
         )}
       </details>
 
-      <details>
+      <details id="fh-p2-calendar" open={intent === 'calendar'}>
         <summary>Календарь крупных расходов</summary>
         {item ? (
           <>
@@ -497,7 +552,18 @@ export function Planning({
               value={Math.min(item.amountCents, item.settledCents + savedMinor)}
             />
             <label>
-              Пополнять с сегодняшнего дня
+              Первый взнос
+              <input
+                type="date"
+                min={today}
+                value={firstSlot}
+                onChange={(e) => {
+                  if (e.target.value >= today) setFirstSlot(e.target.value);
+                }}
+              />
+            </label>
+            <label>
+              Периодичность
               <select value={frequency} onChange={(e) => every(Number(e.target.value))}>
                 {[1, 2, 3, 6].map((n) => (
                   <option key={n} value={n}>
@@ -523,7 +589,7 @@ export function Planning({
           <p>Нет предстоящих расходов в выбранном горизонте.</p>
         )}
       </details>
-      <details>
+      <details id="fh-p2-cushion" open={intent === 'cushion'}>
         <summary>Финансовая подушка</summary>
         <p>
           Выберите доступные собственные средства без кредитных лимитов. Защищённые суммы исключены.
@@ -591,6 +657,10 @@ export function Planning({
               ...rules,
               revision,
               kind: 'rules',
+              opening: b.cashflow.openingDate,
+              balances: Object.fromEntries(
+                b.cashflow.accounts.map((a) => [a.id, a.openingBalanceCents]),
+              ),
               floor: threshold,
               incomes: rules.incomes.filter((id) => titles.has(id)),
               accounts: Object.fromEntries(
@@ -602,7 +672,7 @@ export function Planning({
             })
           }
         >
-          Сохранить настройки бюджета
+          Сохранить настройки бюджета и сверенные остатки
         </button>
       )}
       {daily.error && <p role="alert">{daily.error}</p>}

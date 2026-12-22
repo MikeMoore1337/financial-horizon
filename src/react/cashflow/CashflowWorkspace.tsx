@@ -265,6 +265,12 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
   const [error,setError]=useState(false);
   const [selected,setSelected]=useState(props.asOfDate);
   const blocked=props.mode==='account'&&props.blocked;
+  const savedRules=props.daily?.value?.ruleset
+  useEffect(()=>{
+    if(props.mode!=='account'||blocked||props.stale||confirmed||!savedRules?.opening||!savedRules.balances||!savedRules.incomes.length||m.historical?.length)return
+    const proof:Confirmation={revision:savedRules.revision,date:savedRules.opening,links:[],accounts:Object.entries(savedRules.balances).map(([id,openingBalanceCents])=>({id,currency:'RUB',openingBalanceCents}))}
+    try{calculate(props,m,proof,horizon);setConfirmed(proof);setEditing(false)}catch{ /* Require a new explicit confirmation. */ }
+  },[savedRules,blocked,props,confirmed,m,horizon])
   const {projection,invalid}=useMemo(()=>{
     if(!confirmed||editing||blocked) return {projection:null,invalid:false};
     try { return {projection:calculate(props,m,confirmed,horizon),invalid:false}; }
@@ -277,7 +283,7 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
     try {
       const one=horizon===1?projection:calculate(props,m,confirmed,1);
       publishForecastPreview({actor:props.actor,profileId:props.profileId,revision:props.revision,asOfDate:props.asOfDate},one.result,one.loanEstimated,
-      props.daily?.value?.ruleset?allowance(one.result,one.scenarioBasis,props.daily.value.ruleset.incomes,props.daily.value.ruleset.floor):null);
+      !props.daily?.error&&props.daily?.value?.ruleset?allowance(one.result,one.scenarioBasis,props.daily.value.ruleset.incomes,props.daily.value.ruleset.floor):null);
     } catch { clearForecastPreview(); }
   },[props,m,blocked,editing,confirmed,projection,horizon]);
   const submit=(e:FormEvent<HTMLFormElement>)=>{
@@ -361,7 +367,10 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
       {props.mode==='account'&&!props.stale&&!blocked&&projection&&props.daily&&
       <PlanBoundary key={[props.revision,props.asOfDate,horizon,props.daily.value?.ruleset?.version??0].join(':')}>
       <Planning r={r} b={projection.scenarioBasis} moves={projection.allocations??[]} funded={projection.funded??{}}
-      titles={m.titles} revision={props.revision} daily={props.daily} saved={props.daily.value?.ruleset}
+      titles={new Map(props.entities.flatMap(e=>{
+        const d=e.data as {deleted_at?:string|null;title?:string}
+        return (e.kind==='obligation'||e.kind==='loan')&&d.deleted_at===null&&d.title?[[e.kind==='loan'?'loan:'+e.id:e.id,d.title] as const]:[]
+      }))} revision={props.revision} daily={props.daily} saved={props.daily.value?.ruleset}
       write={!!props.writable} transfer={props.transfer}
       wallets={props.entities.flatMap(e=>{
         if(e.kind!=='account')return []

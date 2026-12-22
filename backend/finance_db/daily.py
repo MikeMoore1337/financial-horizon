@@ -71,6 +71,15 @@ class Rules(Planning):
     accounts: dict[str, UUID] = Field(max_length=64)
     liquid: list[UUID] = Field(max_length=32)
     months: Literal[3, 6, 12]
+    opening: date | None = None
+    balances: dict[UUID, int] = Field(default_factory=dict, max_length=64)
+
+    @field_validator("balances", mode="before")
+    @classmethod
+    def validate_checkpoint(cls, value):
+        if not isinstance(value, dict) or any(type(n) is not int or abs(n) >= 2**53 for n in value.values()):
+            raise ValueError("Invalid opening balances")
+        return value
 
 
 def save_rules(session, p, edit):
@@ -90,6 +99,18 @@ def save_rules(session, p, edit):
             or len(set(edit.liquid)) != len(edit.liquid)
             or len(set(edit.incomes)) != len(edit.incomes)):
         raise HTTPException(422)
+    if edit.balances or edit.opening:
+        if not edit.opening or not edit.balances:
+            raise HTTPException(422)
+        expected = dict(session.execute(text("""
+            SELECT a.id, a.opening_minor + COALESCE(sum(j.signed_minor)
+                FILTER (WHERE t.occurred_on < :opening),0)
+            FROM accounts a LEFT JOIN ledger_postings j ON j.profile_id=a.profile_id AND j.account_id=a.id
+            LEFT JOIN ledger_transactions t ON t.profile_id=j.profile_id AND t.id=j.transaction_id
+            WHERE a.profile_id=:p GROUP BY a.id,a.opening_minor
+        """), {"p": p, "opening": edit.opening}).all())
+        if expected != edit.balances:
+            raise HTTPException(409)
     payload = edit.model_dump_json(exclude={'kind', 'version'})
     args = dict(p=p, payload=payload, version=edit.version)
     if edit.version:

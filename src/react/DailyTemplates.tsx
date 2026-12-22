@@ -41,6 +41,8 @@ type Review = {
   reviewed_at: string;
 };
 export type Ruleset = {
+  opening?: string | null;
+  balances?: Record<string, number>;
   version: number;
   revision: number;
   floor: number;

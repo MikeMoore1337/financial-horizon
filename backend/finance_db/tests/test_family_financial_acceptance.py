@@ -221,6 +221,7 @@ def test_full_family_finance_matrix_and_personal_reset(family_world):
     assert save("viewer") == 403
     assert save("editor", floor=-1) == 422
     assert save("editor", liquid=[ident()]) == 422
+    assert save("editor", opening="2026-11-01", balances={a: 1}) == 409
     assert save("editor") == 200
     assert save("owner") == 409
     assert save("owner", version=1, revision=0) == 409
@@ -232,7 +233,12 @@ def test_full_family_finance_matrix_and_personal_reset(family_world):
     assert shared["templates"][0]["id"] == template["id"]
     assert owner.get(daily, headers=other_header).json() == {"templates": [], "authors": {}, "rules": [], "categories": [], "scenarios": [], "reviews": []}
     unchanged(baseline, snapshot(owner, header["owner"]))
-    act("editor", "account.transfer", {"from_account_id": a, "to_account_id": b,
+    stale = command(baseline, header["editor"], "account.transfer",
+                    dict(from_account_id=a, to_account_id=b, amount_minor=5000,
+                         planning_version=1, occurred_on="2026-11-08"), [a,b])
+    assert send(editor, stale).status_code == 409
+    unchanged(baseline, snapshot(owner, header["owner"]))
+    act("editor", "account.transfer", {"from_account_id": a, "to_account_id": b, "planning_version": 2,
         "amount_minor": 5000, "occurred_on": "2026-11-08"}, [a, b], replay=True)
     bill, loan, reserve = ident(), ident(), ident()
     act("owner", "planner.obligation.create", {"id": bill, "title": "Shared plan",

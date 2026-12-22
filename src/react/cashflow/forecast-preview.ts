@@ -8,6 +8,7 @@ type Scope = {
 };
 type Current = Scope & { totalMinor: number; reservedMinor: number };
 export type ForecastPreview = {
+  warning?:{name:string;date:string;amount:number};
   spending?: ReturnType<typeof import('../../domain/cashflow/planning').allowance>;
   endDate: string;
   closingAvailableMinor: number;

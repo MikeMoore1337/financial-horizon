@@ -1822,8 +1822,15 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
             {"entity": _account_sync_entity(session, p, account_id)},
         ))
     elif action == "account.transfer":
-        _shape(payload, {"from_account_id", "to_account_id", "amount_minor", "occurred_on"},
+        _shape(payload, {"from_account_id", "to_account_id", "amount_minor", "occurred_on", "planning_version"},
                {"from_account_id", "to_account_id", "amount_minor", "occurred_on"})
+        if "planning_version" in payload:
+            expected_rules = _integer(payload["planning_version"], 1, 2**53-1)
+            actual_rules = session.execute(text(
+                "SELECT version FROM planning_rules WHERE profile_id=:p FOR UPDATE"
+            ), {"p": p}).scalar_one_or_none()
+            if actual_rules != expected_rules:
+                raise FinanceCommandError("semantic_conflict", "Правила планирования изменились", 409)
         from_acc, to_acc = _uuid(payload["from_account_id"]), _uuid(payload["to_account_id"])
         if from_acc == to_acc:
             raise _reject("Перевод между одинаковыми счетами запрещён")
