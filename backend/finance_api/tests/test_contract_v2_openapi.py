@@ -7,6 +7,7 @@ from typing import get_args
 
 from backend.finance_api.contracts import V1Command
 from backend.finance_api.contracts_v2_candidate import (
+    CorrectionV2, SettlementBatchV2,
     ACTIONS, ACCOUNT_KINDS, AccountV2Candidate, AccountCreateV2,
     AccountUpdateV2, AccountArchiveV2, TransactionRecordV2,
     SettlementPaymentRecordV2, LoanPaymentRecordV2, PaymentVoidV2,
@@ -19,6 +20,8 @@ CANDIDATE = ROOT / "backend/finance_api/finance-v2-accounts-candidate.openapi.js
 ACCEPTED = ROOT / "docs/architecture/finance-sync-v1.openapi.json"
 
 PAYLOADS = {
+    "transaction.correct": ("CorrectionV2", CorrectionV2),
+    "settlement.batch": ("SettlementBatchV2", SettlementBatchV2),
     "account.create": ("AccountCreateV2", AccountCreateV2),
     "account.update": ("AccountUpdateV2", AccountUpdateV2),
     "account.archive": ("AccountArchiveV2", AccountArchiveV2),

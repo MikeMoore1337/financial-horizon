@@ -38,6 +38,7 @@ _PUBLIC_V1_ACTIONS = frozenset(("obligation.create", "account.transfer", "reserv
 # The proposed v2 transport has a deliberately narrower whitelist than internal
 # commands. The v2 HTTP route is disabled by default; v1 remains the default.
 _PUBLIC_V2_ACCOUNT_ACTIONS = frozenset((
+    "transaction.correct", "settlement.batch",
     "account.create", "account.update", "account.archive", "account.unarchive",
     "transaction.record", "settlement.payment.record", "loan.payment.record",
     "settlement.payment.void", "loan.payment.void",
@@ -708,8 +709,64 @@ def _is_obligation_occurrence(starts: date, unit: str, every: int, occurrence: d
                 occurrence.day == min(starts.day, monthrange(occurrence.year, occurrence.month)[1]))
 
 
-def _apply(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any],
-           versions: Mapping[str, int], new_revision: int) -> dict[str, Any]:
+def _compound(session, scope, cmd, versions, revision):
+    """Expand only server-selected operations under the existing profile lock."""
+    p = scope.profile_id
+    data = cmd["payload"]
+    account = _uuid(data["account_id"])
+    _account(session, p, account, versions)
+    changes = []
+    locked = dict(versions)
+
+    def append(action, payload, **flags):
+        child = {"action": action, "payload": payload}
+        changes.extend(_stage(session, scope, child, locked, revision, **flags))
+        locked[str(account)] = _account_sync_entity(session, p, account)["entity_revision"]
+
+    if cmd["action"] == "settlement.batch":
+        items = data["items"]
+        if not 2 <= len(items) <= 25:
+            raise _reject("Выберите от 2 до 25 платежей")
+        total = sum(_integer(item["amount_minor"], 1, MAX_MINOR) for item in items)
+        if total > _account_sync_entity(session, p, account)["data"]["available_minor"]:
+            raise FinanceCommandError("semantic_conflict", "Недостаточно доступных средств", 409)
+        for item in items:
+            append("settlement.payment.record", {
+                **item, "account_id": str(account), "paid_on": data["paid_on"],
+                "transaction_id": str(uuid4()), "fact_id": str(uuid4()),
+            }, batch=True)
+        return changes
+
+    old = _uuid(data["transaction_id"])
+    original = _transaction_sync_entity(session, p, old)["data"] if session.execute(
+        text("SELECT 1 FROM ledger_transactions WHERE profile_id=:p AND id=:id"),
+        {"p": p, "id": old}).first() else None
+    if (not original or original["kind"] not in ("expense", "income")
+            or len(original["postings"]) != 1 or "payment_link" in original
+            or original["postings"][0]["account_id"] != str(account)):
+        raise FinanceCommandError("semantic_conflict", "Операция недоступна для исправления", 409)
+    amount = _integer(data["amount_minor"], 1, MAX_MINOR)
+    if amount == abs(original["postings"][0]["signed_minor"]):
+        raise _reject("Сумма не изменилась")
+    new = uuid4()
+    append("transaction.reverse", {"transaction_id": str(old), "reason": "Исправление суммы"},
+           correction_date=_date(original["occurred_on"]))
+    append("transaction.record", {"id": str(new), "account_id": str(account),
+           "kind": original["kind"], "occurred_on": original["occurred_on"],
+           "signed_minor": -amount if original["kind"] == "expense" else amount,
+           "note": original["note"]})
+    changes[1][3]["corrects_transaction_id"] = str(old)
+    category = session.execute(text("""
+        SELECT category_id FROM budget_assignments WHERE profile_id=:p AND transaction_id=:id
+    """), {"p": p, "id": old}).scalar()
+    if category:
+        locked[str(new)] = 1
+        append("budget.category.assign", {"transaction_id": str(new), "category_id": str(category)})
+    return changes
+
+
+def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any],
+           versions: Mapping[str, int], new_revision: int, *, batch=False, correction_date=None):
     p = scope.profile_id
     payload = cmd["payload"]
     action = cmd["action"]
@@ -911,6 +968,8 @@ def _apply(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
                       AND occurrence_on >= date_trunc('month', CAST(:occurrence AS date))
                       AND occurrence_on < date_trunc('month', CAST(:occurrence AS date)) + INTERVAL '1 month'
                 """), {"p": p, "obligation": fact_source, "occurrence": occurrence}).scalar_one())
+                if batch and (source["direction"] != "expense" or paid + amount != int(source["amount_minor"])):
+                    raise FinanceCommandError("semantic_conflict", "Проверьте состав и остатки платежей", 409)
                 if paid + amount > int(source["amount_minor"]):
                     raise FinanceCommandError(
                         "semantic_conflict", "Оплата превышает остаток обязательства", 409,
@@ -1814,7 +1873,7 @@ def _apply(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
             _account(session, p, row.account_id, versions, archived=True)
         target = uuid4()
         _post(session, p, target, "reversal", scope.user_id,
-              datetime.now(timezone.utc).date(),
+              correction_date or datetime.now(timezone.utc).date(),
               [(row.account_id, -row.signed_minor) for row in rows],
               reversed_id=original_id, note=reason.strip())
         affected_revision = 1
@@ -1844,12 +1903,21 @@ def _apply(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
             "entity": _account_sync_entity(session, p, target),
         }
 
+    return [(change_kind, target, affected_revision, change_payload), *extra_changes]
+
+
+def _apply(session, scope, cmd, versions, new_revision):
+    p = scope.profile_id
+    action = cmd["action"]
+    if action in ("transaction.correct", "settlement.batch"):
+        changes = _compound(session, scope, cmd, versions, new_revision)
+    else:
+        changes = _stage(session, scope, cmd, versions, new_revision)
     session.execute(text("""
         UPDATE finance_profiles SET revision=:r,updated_at=now() WHERE id=:p
     """), {"r": new_revision, "p": p})
     # A single profile revision may contain multiple logically coupled changes
     # (payment fact + signed ledger transaction). Never paginate half a revision.
-    changes = [(change_kind, target, affected_revision, change_payload), *extra_changes]
     if not action.startswith(("budget.", "goal.", "planner.preferences.")):
         _reject_budget_id_collision(session, p, (change[1] for change in changes))
     for ordinal, (kind, entity_id, entity_revision, event_payload) in enumerate(changes):

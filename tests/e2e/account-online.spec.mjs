@@ -639,6 +639,23 @@ test('#254 #255 #257 scoped template fills cash form and journal without automat
    expect(await journal.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
   }
  }
+ await journal.getByLabel('Точная сумма, ₽').fill('12,01');
+ await expect(journal.locator('.daily-row')).toHaveCount(0);
+ await journal.getByLabel('Точная сумма, ₽').fill('12,00');
+ await journal.getByLabel('От, ₽',{exact:true}).fill('12');
+ await journal.getByLabel('До, ₽',{exact:true}).fill('11');
+ await expect(journal.getByRole('alert')).toBeVisible();
+ await journal.getByLabel('До, ₽',{exact:true}).fill('12');
+ await expect(journal.locator('.daily-row')).toHaveCount(1);
+ await journal.locator('.daily-row').click();
+ await journal.getByRole('button',{name:'Исправить',exact:true}).click();
+ await journal.getByLabel('Новая сумма, ₽').fill('1,01');
+ await journal.getByText('Подтвердить исправление').click();
+ await expect.poll(async()=> (await ledger(context)).entities.filter(e=>e.kind==='transaction').length).toBe(3);
+ await expect(page.getByText('Операция подтверждена сервером.',{exact:true}).first()).toBeVisible();
+ await journal.getByText('Сбросить фильтры').click();
+ await journal.getByLabel('История',{exact:true}).selectOption({label:'Исправленные'});
+ await expect(journal.locator('.daily-row')).toHaveCount(3);
  await assertNoFinancialDatabase(page);
 });
 

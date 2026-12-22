@@ -1745,8 +1745,77 @@ function verifyCommandReceiptFacts(command, changes, entities, previouslyApplied
 /** #240: validate the exact server-bound intent without creating any local
  * vault, IndexedDB record or durable queue. Both transports share the same
  * domain and receipt rules. The authenticated online controller owns I/O. */
+// Composite mutations are online-only. Validate the same signed effects as
+// individual commands, advancing the account image after each posting.
+function composite(command, entities, changes) {
+  const dto = safeJson(command);
+  keysExactly(dto,['schema_version','client_mutation_id','base_revision','action','payload','expected_entity_revisions']);
+  const p = dto.payload, versions = dto.expected_entity_revisions;
+  if (dto.schema_version !== 2 || !plain(p) || !plain(versions) || !Array.isArray(entities) ||
+      !UUID.test(p.account_id)) hold('Некорректная составная операция');
+  const account = entities.find(x=>x.kind==='account' && x.id===p.account_id);
+  if (!account || account.data.archived_at !== null) hold('Счёт недоступен');
+  const id = account.id;
+  const advance = event => entities.map(x=>x.id===id ? event.payload.accounts[0] : x);
+  if (dto.action === 'settlement.batch') {
+    keysExactly(p,['account_id','paid_on','items']);
+    if (!Array.isArray(p.items) || p.items.length<2 || p.items.length>25 ||
+        (changes && changes.length!==2*p.items.length)) hold('Проверьте количество платежей');
+    const seen = new Set(), ids = new Set([id]);
+    let total = 0;
+    for (const [index,item] of p.items.entries()) {
+      keysExactly(item,['obligation_id','occurrence_on','amount_minor']);
+      const oid=item.obligation_id, key=oid+':'+String(item.occurrence_on).slice(0,7);
+      if (seen.has(key) || !entities.some(x=>x.id===oid && x.kind==='obligation' && x.data.direction==='expense'))
+        hold('Повтор или неподдерживаемое обязательство');
+      seen.add(key); ids.add(oid);
+      const child=validateCommand({...dto,action:'settlement.payment.record',
+        payload:{...item,paid_on:p.paid_on,account_id:id},
+        expected_entity_revisions:{[id]:versions[id]+index,[oid]:versions[oid]}});
+      total+=item.amount_minor;
+      if (changes) {
+        const pair=changes.slice(index*2,index*2+2);
+        verifySettlementReceipt(child,pair,entities,false);
+        entities=advance(pair[0]);
+      } else {
+        verifySettlementDependencies({...child,expected_entity_revisions:versions},entities);
+      }
+    }
+    keysExactly(versions,[...ids]);
+    if (total>account.data.available_minor || !integer(versions[id],1)) hold('Недостаточно доступных средств');
+  } else {
+    keysExactly(p,['account_id','transaction_id','amount_minor']);
+    const reverse=validateCommand({...dto,schema_version:1,action:'transaction.reverse',
+      payload:{transaction_id:p.transaction_id,reason:'Исправление суммы'}});
+    verifyReversalDependencies(reverse,entities);
+    const original=reversalOriginal(reverse,entities).data;
+    if (!['income','expense'].includes(original.kind) || original.postings.length!==1 ||
+        original.postings[0].account_id!==id || !integer(p.amount_minor,1,1_000_000_000_000) ||
+        Math.abs(original.postings[0].signed_minor)===p.amount_minor) hold('Недоступное исправление');
+    if (changes) {
+      const assignment=entities.find(x=>x.kind==='budget_assignment' && x.data.transaction_id===p.transaction_id);
+      if (changes.length!==(assignment?3:2) || changes[1].payload?.corrects_transaction_id!==p.transaction_id ||
+          changes[0].payload?.entity?.data?.occurred_on!==original.occurred_on) hold('Неполное исправление');
+      verifyReversalReceipt(reverse,[changes[0]],entities,false);
+      entities=advance(changes[0]);
+      const next=changes[1].entity_id;
+      verifyCashMovementReceipt({...dto,action:'transaction.record',expected_entity_revisions:{[id]:versions[id]+1},
+        payload:{id:next,account_id:id,kind:original.kind,occurred_on:original.occurred_on,note:original.note,
+          signed_minor:original.kind==='income'?p.amount_minor:-p.amount_minor}},[changes[1]],entities,false);
+      if (assignment) {
+        const link=changes[2].payload?.entity;
+        if (link?.kind!=='budget_assignment' || link.data.transaction_id!==next ||
+            link.data.category_id!==assignment.data.category_id) hold('Категория не подтверждена');
+      }
+    }
+  }
+  return dto;
+}
+
+const isComposite = cmd => ['settlement.batch','transaction.correct'].includes(cmd?.action);
+
 export function prepareOnlineFinanceCommandCandidate(command, cloud, identity) {
-  const pinned = validateCommand(command);
+  const pinned = isComposite(command) ? composite(command,cloud?.entities) : validateCommand(command);
   if (!plain(cloud) || cloud.profileId !== identity.profileId ||
       cloud.scope !== identity.scope || cloud.epoch !== identity.epoch ||
       cloud.generation !== identity.generation || identity.signal?.aborted ||
@@ -1782,7 +1851,8 @@ export function verifyOnlineFinanceReceiptCandidate({command, cloud, identity, r
       canonical(ack.changes) !== canonical(delta.changes)) {
     hold('Квитанция не совпадает с независимым серверным журналом');
   }
-  verifyCommandReceiptFacts(pinned, ack.changes, cloud.entities, false, identity.profileId);
+  if (isComposite(pinned)) composite(pinned,cloud.entities,ack.changes);
+  else verifyCommandReceiptFacts(pinned, ack.changes, cloud.entities, false, identity.profileId);
   const checked = applyFinanceDeltaCandidate({...cloud, pending:[], conflicts:[]}, delta, identity);
   if (checked.revision !== ack.revision) hold('Не подтверждена серверная ревизия');
   return checked;

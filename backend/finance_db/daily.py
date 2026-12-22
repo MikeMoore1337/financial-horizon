@@ -150,7 +150,21 @@ def save_planning(session, p, edit):
     if isinstance(edit, Scenario) and any(e.get('kind') not in ('change-flow','add-flow','reserve','goal','loan') for e in edit.edits):
         raise HTTPException(422)
     try:
-        payload = json.dumps(edit.model_dump(mode='json', exclude={'version','kind'}), allow_nan=False)
+        values = edit.model_dump(mode='json', exclude={'version','kind'})
+        if isinstance(edit, Review):
+            values["balances"] = {str(key): [int(start), int(end), count] for key, start, end, count in
+                session.execute(text("""
+                    SELECT a.id, a.opening_minor + COALESCE(sum(j.signed_minor)
+                        FILTER (WHERE t.occurred_on < CAST(:start AS date)),0),
+                        a.opening_minor + COALESCE(sum(j.signed_minor)
+                        FILTER (WHERE t.occurred_on < CAST(:start AS date)+interval '1 month'),0),
+                        count(t.id) FILTER (WHERE t.occurred_on >= CAST(:start AS date)
+                         AND t.occurred_on < CAST(:start AS date)+interval '1 month')
+                    FROM accounts a LEFT JOIN ledger_postings j ON j.profile_id=a.profile_id AND j.account_id=a.id
+                    LEFT JOIN ledger_transactions t ON t.profile_id=j.profile_id AND t.id=j.transaction_id
+                    WHERE a.profile_id=:p GROUP BY a.id,a.opening_minor
+                """), {"p":p, "start":edit.month+"-01"})}
+        payload = json.dumps(values, allow_nan=False)
     except ValueError:
         raise HTTPException(422) from None
     if r'\u0000' in payload:
@@ -218,6 +232,10 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
                 raise HTTPException(409)
         if not session.execute(text("SELECT finance.lock_financial_read()")).scalar():
             raise HTTPException(403)
+        corrections = {str(old): str(new) for old, new in session.execute(text("""
+            SELECT payload->>'corrects_transaction_id',entity_id FROM change_log
+            WHERE profile_id=:p AND kind='ledger_posted' AND payload ? 'corrects_transaction_id'
+        """), {"p": p})}
         authors = {}
         if session.execute(text("SELECT finance.family_role()")).scalar():
             members = session.execute(text("SELECT finance.family_metadata()")).scalar_one()["members"]
@@ -247,5 +265,7 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             if kind == 'review':
                 payload['reviewed_at'] = stamp
             plans[kind+'s'].append(dict(payload, version=version))
+        if corrections:
+            plans["corrections"] = corrections
         return {**plans, "authors": authors, "templates": [dict(row) for row in rows],
                 "rules": [dict(row) for row in rules], "categories": [dict(row) for row in categories]}

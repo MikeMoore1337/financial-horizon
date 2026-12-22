@@ -32,8 +32,15 @@ export type SavedScenario = {
   archived: boolean;
   horizon: 1 | 3 | 6 | 12;
 };
-type Review = { month: string; revision: number; version: number; reviewed_at: string };
+type Review = {
+  balances?: Record<string, [number, number, number]>;
+  month: string;
+  revision: number;
+  version: number;
+  reviewed_at: string;
+};
 type Directory = {
+  corrections?: Record<string, string>;
   reviews?: Review[];
   scenarios?: SavedScenario[];
   rules?: Rule[];
