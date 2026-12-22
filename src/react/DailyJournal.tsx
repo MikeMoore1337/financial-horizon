@@ -1,5 +1,5 @@
 import { useRef, useState, useMemo } from 'react';
-import { formatRubMinor } from './accounts-view-model';
+import { formatRubMinor, parseRubMinor } from './accounts-view-model';
 import type { SyncState } from './OfflineSyncAccounts';
 import './daily.css';
 type Entities = SyncState['cloud']['entities'];
@@ -114,12 +114,16 @@ export function journalCSV(rows: Row[]) {
 }
 export function DailyJournal({
   initial,
+  corrections = {},
+  correct,
   entities,
   authors,
   canReverse,
   canPlan,
   reverse,
 }: {
+  corrections?: Record<string, string>;
+  correct?: (id: string, account: string, amount: number) => void;
   initial?: { start: string; end: string; categoryId: string };
   entities: Entities;
   authors: Record<string, string>;
@@ -130,7 +134,14 @@ export function DailyJournal({
   const previous = useRef<HTMLButtonElement | null>(null);
   const detail = useRef<HTMLElement | null>(null);
   const all = useMemo(() => journalRows(entities), [entities]);
-  const [filters, set] = useState({
+  const [editing, edit] = useState('');
+  const [value, change] = useState('');
+  const defaults = {
+    exact: '',
+    min: '',
+    max: '',
+    author: '',
+    history: '',
     query: '',
     start: '',
     end: '',
@@ -139,7 +150,8 @@ export function DailyJournal({
     kind: '',
     order: '',
     ...initial,
-  });
+  };
+  const [filters, set] = useState(defaults);
   const [index, move] = useState(0),
     [selected, select] = useState('');
   const update = (key: string, value: string) => {
@@ -148,8 +160,43 @@ export function DailyJournal({
     select('');
   };
   const q = filters.query.trim().toLocaleLowerCase('ru');
+  const exact = minor(filters.exact),
+    min = minor(filters.min),
+    max = minor(filters.max);
+  const invalid =
+    [exact, min, max].some(Number.isNaN) ||
+    (min !== null && max !== null && min > max) ||
+    !!(filters.start && filters.end && filters.start > filters.end);
+  const links = new Map<string, string>();
+  for (const [old, next] of Object.entries(corrections)) {
+    links.set(next, old);
+  }
+  function period(days: number) {
+    const now = new Date(),
+      start = new Date(now);
+    if (days === 7) start.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+    if (days === 31) start.setDate(1);
+    const iso = (d: Date) =>
+      [
+        d.getFullYear(),
+        String(d.getMonth() + 1).padStart(2, '0'),
+        String(d.getDate()).padStart(2, '0'),
+      ].join('-');
+    set({ ...filters, start: iso(start), end: iso(now) });
+    move(0);
+    select('');
+  }
   const rows = all.filter(
     (r) =>
+      !invalid &&
+      (exact === null || Math.abs(r.amount) === exact) &&
+      (min === null || Math.abs(r.amount) >= min) &&
+      (max === null || Math.abs(r.amount) <= max) &&
+      (!filters.author || authors[r.id] === filters.author) &&
+      (!filters.history ||
+        corrections[r.id] ||
+        links.has(r.id) ||
+        (r.original && corrections[r.related || ''])) &&
       (!initial || initial.categoryId === r.categoryId) &&
       (!filters.start || r.date >= filters.start) &&
       (!filters.end || r.date <= filters.end) &&
@@ -166,6 +213,7 @@ export function DailyJournal({
   const start = Math.min(index, Math.max(0, Math.floor((rows.length - 1) / 25) * 25));
   const page = rows.slice(start, start + 25);
   const item = all.find((r) => r.id === selected) || page[0];
+  const proposed = minor(value);
   function download() {
     const link = document.createElement('a');
     link.download = 'operations.csv';
@@ -191,7 +239,47 @@ export function DailyJournal({
     <details className="daily" id="account-journal">
       <summary>Журнал операций</summary>
       <p>Только подтверждённые движения. Перевод показан один раз.</p>
+      <div className="setting-actions">
+        {['Сегодня', 'Неделя', 'Месяц'].map((t, k) => (
+          <button
+            type="button"
+            className="button-secondary"
+            key={t}
+            onClick={() => period([1, 7, 31][k]!)}
+          >
+            {t}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="button-secondary"
+          onClick={() => {
+            set(defaults);
+            move(0);
+            select('');
+            edit('');
+          }}
+        >
+          Сбросить фильтры
+        </button>
+      </div>
+      {invalid && (
+        <p role="alert">Проверьте суммы и даты. Нижняя граница не должна превышать верхнюю.</p>
+      )}
       <div className="daily-filters">
+        {(['exact', 'min', 'max'] as const).map((k, n) => (
+          <label key={k}>
+            {['Точная сумма, ₽', 'От, ₽', 'До, ₽'][n]}
+            <input
+              maxLength={22}
+              inputMode="decimal"
+              value={filters[k]}
+              onChange={(e) => update(k, e.target.value)}
+            />
+          </label>
+        ))}
+        {Object.keys(authors).length > 0 && field('author', 'Участник', Object.values(authors))}
+        {field('history', 'История', ['Исправленные'])}
         <label>
           Поиск
           <input
@@ -333,6 +421,76 @@ export function DailyJournal({
                 </button>
               </details>
             )}
+            {corrections[item.id] && (
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={() => select(corrections[item.id]!)}
+              >
+                История · замена
+              </button>
+            )}
+            {links.has(item.id) && (
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={() => select(links.get(item.id)!)}
+              >
+                История · оригинал
+              </button>
+            )}
+            {correct &&
+              canReverse.has(item.id) &&
+              !item.related &&
+              item.parts.length === 1 &&
+              ['Расход', 'Доход'].includes(item.kind) &&
+              (editing !== item.id ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    edit(item.id);
+                    change('');
+                  }}
+                >
+                  Исправить
+                </button>
+              ) : (
+                <div className="daily-filters">
+                  <label>
+                    Новая сумма, ₽
+                    <input
+                      inputMode="decimal"
+                      maxLength={22}
+                      value={value}
+                      onChange={(e) => change(e.target.value)}
+                    />
+                  </label>
+                  {proposed && proposed > 0 && proposed !== Math.abs(item.amount) ? (
+                    <>
+                      <p>
+                        {amount(item)} → {formatRubMinor(Math.sign(item.amount) * proposed)} ·
+                        Изменение баланса{' '}
+                        {formatRubMinor(Math.sign(item.amount) * proposed - item.amount)}. Оригинал
+                        сохранится вместе с компенсацией и заменой.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          correct(item.id, item.parts[0]!.account_id, proposed);
+                          edit('');
+                        }}
+                      >
+                        Подтвердить исправление
+                      </button>
+                    </>
+                  ) : (
+                    <span>Введите другую положительную сумму</span>
+                  )}
+                  <button type="button" className="button-secondary" onClick={() => edit('')}>
+                    Отмена
+                  </button>
+                </div>
+              ))}
             {item.related ? (
               <button className="button-secondary" onClick={() => select(item.related!)}>
                 {item.original ? 'Исходная операция' : 'Показать компенсацию'}
@@ -350,4 +508,13 @@ export function DailyJournal({
       )}
     </details>
   );
+}
+
+function minor(value: string) {
+  if (!value.trim()) return null;
+  try {
+    return parseRubMinor(value);
+  } catch {
+    return NaN;
+  }
 }

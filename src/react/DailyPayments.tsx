@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { getReminderMonthEvents } from '../../finance.js';
+import { getReminderMonthEvents, previewLoanPayment, loanLedger } from '../../finance.js';
 import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.mjs';
 import { projectServerPaymentPlanner } from './reserves-finance-gateway';
-import { formatRubMinor } from './accounts-view-model';
+import { formatRubMinor, parseRubMinor, isValidLedgerDate } from './accounts-view-model';
 import type { SyncState } from './OfflineSyncAccounts';
 type Event = {
   id: string;
@@ -18,13 +18,21 @@ export function DailyPayments({
   disabled,
   canPlan,
   pay,
+  submit,
 }: {
   entities: SyncState['cloud']['entities'];
   today: string;
   disabled: boolean;
   canPlan: boolean;
+  submit?: (action: string, payload: Record<string, unknown>, ids: string[]) => Promise<boolean>;
   pay: (id: string, date: string, amount: string) => void;
 }) {
+  const [selected, choose] = useState<string[]>([]);
+  const [confirming, confirm] = useState(false);
+  const [loan, openLoan] = useState<Event | null>(null);
+  const [date, setDate] = useState(today);
+  const [value, setValue] = useState('');
+  const [account, setAccount] = useState('');
   const [repeat, toggle] = useState(false);
   const result = useMemo(() => {
     try {
@@ -37,13 +45,83 @@ export function DailyPayments({
       );
       return {
         missing: loans.missing,
-        events: events.filter((e) => e.plannedCents > e.paidCents),
+        loans,
+        events: events
+          .map((e) =>
+            e.source !== 'loan'
+              ? e
+              : { ...e, plannedCents: e.paidCents + instalmentLimit(loans, e, e.date) },
+          )
+          .filter((e) => e.plannedCents > e.paidCents),
         entries: planner.entries.filter((e) => !e.deletedAt && e.recurrence !== 'once'),
       };
     } catch {
       return null;
     }
   }, [entities, today]);
+  const accounts = entities.filter(
+    (x) => x.kind === 'account' && (x.data as { archived_at?: string | null }).archived_at === null,
+  );
+  const source = accounts.find((a) => a.id === account)?.data as
+    { available_minor: number; balance_minor: number } | undefined;
+  const reserved = (id: string) =>
+    entities.some((x) => {
+      const d = x.data as { obligation_id?: string; period_months?: number; archived_at?: string };
+      return (
+        x.kind === 'reserve' && d.obligation_id === id && d.period_months != null && !d.archived_at
+      );
+    });
+  const chosen = (result?.events || []).filter(
+    (e) => e.source === 'entry' && selected.includes(e.id + e.date),
+  );
+  const total = chosen.reduce((n, e) => n + e.plannedCents - e.paidCents, 0);
+  let amount = total;
+  if (loan) {
+    try {
+      amount = parseRubMinor(value);
+    } catch {
+      amount = 0;
+    }
+  }
+  const valid =
+    !!source &&
+    isValidLedgerDate(date) &&
+    amount > 0 &&
+    Number.isSafeInteger(amount) &&
+    amount <= source.available_minor &&
+    (loan
+      ? date.slice(0, 7) === loan.date.slice(0, 7) &&
+        amount <= loan.plannedCents - loan.paidCents &&
+        !!result &&
+        amount <= instalmentLimit(result.loans, loan, date)
+      : chosen.length >= 2 && chosen.length <= 25);
+  async function send() {
+    if (!valid || disabled || !submit) return;
+    const shared = { account_id: account, paid_on: date };
+    const ok = loan
+      ? await submit(
+          'loan.payment.record',
+          { ...shared, loan_id: loan.id, amount_minor: amount, strategy: 'term' },
+          [account, loan.id],
+        )
+      : await submit(
+          'settlement.batch',
+          {
+            ...shared,
+            items: chosen.map((e) => ({
+              obligation_id: e.id,
+              occurrence_on: e.date,
+              amount_minor: e.plannedCents - e.paidCents,
+            })),
+          },
+          [account, ...chosen.map((e) => e.id)],
+        );
+    if (ok) {
+      choose([]);
+      confirm(false);
+      openLoan(null);
+    }
+  }
   return (
     <section className="daily surface" aria-label="Платежи">
       <div className="setting-actions">
@@ -85,6 +163,111 @@ export function DailyPayments({
           {!result.missing && !result.events.length && (
             <p>В этом периоде нет неоплаченных платежей.</p>
           )}
+          {!!selected.length && !loan && !confirming && (
+            <div className="setting-actions">
+              <strong>
+                Выбрано · {chosen.length} на {formatRubMinor(total)}
+              </strong>
+              <button
+                type="button"
+                className="button-primary"
+                disabled={disabled || chosen.length < 2 || chosen.length > 25}
+                onClick={() => {
+                  confirm(true);
+                  requestAnimationFrame(() =>
+                    document
+                      .querySelector<HTMLElement>('[aria-label="Подтверждение оплаты"] select')
+                      ?.focus(),
+                  );
+                  setDate(today);
+                  setAccount('');
+                }}
+              >
+                Проверить и оплатить
+              </button>
+              <button type="button" className="button-secondary" onClick={() => choose([])}>
+                Снять выбор
+              </button>
+              <small>Выберите от 2 до 25 обязательств.</small>
+            </div>
+          )}
+          {(confirming || loan) && (
+            <section className="surface" aria-label="Подтверждение оплаты">
+              <h3>{loan ? 'Оплата кредита' : 'Подтверждение оплаты'}</h3>
+              {(loan ? [loan] : chosen).map((e) => (
+                <p key={e.id + e.date}>
+                  {e.title} · {e.date} · осталось {formatRubMinor(e.plannedCents - e.paidCents)}
+                </p>
+              ))}
+              <div className="daily-filters">
+                <label>
+                  Счёт списания
+                  <select value={account} onChange={(e) => setAccount(e.target.value)}>
+                    <option value="">Выберите счёт</option>
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {(a.data as { name: string }).name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Дата оплаты
+                  <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+                </label>
+                {loan && (
+                  <label>
+                    Сумма взноса, ₽
+                    <input
+                      inputMode="decimal"
+                      maxLength={22}
+                      value={value}
+                      onChange={(e) => setValue(e.target.value)}
+                    />
+                  </label>
+                )}
+              </div>
+              {loan ? (
+                <p>
+                  Укажите дату в месяце взноса и сумму в пределах остатка. Досрочное погашение
+                  доступно в кредитах.
+                </p>
+              ) : (
+                <p>Платежи сохранятся отдельными записями. При ошибке не спишется ничего.</p>
+              )}
+              {source && (
+                <p role="status">
+                  Доступно {formatRubMinor(source.available_minor)} · После оплаты{' '}
+                  {formatRubMinor(source.balance_minor - amount)}{' '}
+                  {amount > source.available_minor && (
+                    <strong className="neg">
+                      Не хватает {formatRubMinor(amount - source.available_minor)}
+                    </strong>
+                  )}
+                </p>
+              )}
+              <div className="setting-actions">
+                <button
+                  type="button"
+                  className="button-primary"
+                  disabled={disabled || !valid}
+                  onClick={() => void send()}
+                >
+                  Оплатить {formatRubMinor(amount)}
+                </button>
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => {
+                    openLoan(null);
+                    confirm(false);
+                  }}
+                >
+                  Отмена
+                </button>
+              </div>
+            </section>
+          )}
           {!!result.events.length && (
             <div className="payment-head" aria-hidden="true">
               <span>Платёж</span>
@@ -96,6 +279,26 @@ export function DailyPayments({
           {result.events.map((e) => (
             <div className="daily-row payment-line" key={e.source + e.id + e.date}>
               <span>
+                {submit &&
+                  e.source === 'entry' &&
+                  (reserved(e.id) ? (
+                    <small>Оплата через резерв</small>
+                  ) : (
+                    <input
+                      type="checkbox"
+                      className="batch-check"
+                      aria-label={'Выбрать ' + e.title + ' ' + e.date}
+                      checked={selected.includes(e.id + e.date)}
+                      disabled={disabled || confirming || !!loan}
+                      onChange={(ev) =>
+                        choose(
+                          ev.target.checked
+                            ? [...selected, e.id + e.date]
+                            : selected.filter((k) => k !== e.id + e.date),
+                        )
+                      }
+                    />
+                  ))}
                 {e.title}
                 {e.paidCents > 0 && <small>Внесено {formatRubMinor(e.paidCents)}</small>}
               </span>
@@ -105,11 +308,33 @@ export function DailyPayments({
               </span>
               <strong>{formatRubMinor(e.plannedCents - e.paidCents)}</strong>
               {e.source === 'loan' ? (
-                <button className="button-secondary" data-view="loans">
-                  К кредитам
-                </button>
+                submit ? (
+                  <button
+                    className="button-secondary"
+                    disabled={disabled || confirming || !!loan}
+                    onClick={() => {
+                      openLoan(e);
+                      setValue(((e.plannedCents - e.paidCents) / 100).toFixed(2));
+                      setDate(today.slice(0, 7) === e.date.slice(0, 7) ? today : e.date);
+                      setAccount('');
+                      requestAnimationFrame(() =>
+                        document
+                          .querySelector<HTMLElement>('[aria-label="Подтверждение оплаты"] select')
+                          ?.focus(),
+                      );
+                    }}
+                  >
+                    Оплатить кредит
+                  </button>
+                ) : (
+                  <button className="button-secondary" data-view="loans">
+                    К кредитам
+                  </button>
+                )
               ) : (
-                !disabled && (
+                !disabled &&
+                !confirming &&
+                !loan && (
                   <button
                     className="button-secondary"
                     onClick={() =>
@@ -126,4 +351,34 @@ export function DailyPayments({
       )}
     </section>
   );
+}
+
+export function instalmentLimit(
+  inputs: ReturnType<typeof readServerBudgetLoanInputs>,
+  event: Event,
+  date: string,
+) {
+  const credit = inputs.loans.find((x: { id: string }) => x.id === event.id);
+  if (!credit) return 0;
+  const payments = inputs.loanPayments;
+  const outstanding = loanLedger(credit, payments);
+  if (!outstanding.outstandingCents) return 0;
+  const remaining = event.plannedCents - event.paidCents;
+  if (remaining <= 0) return 0;
+  const preview = previewLoanPayment(credit, payments, remaining, date);
+  const applied = preview.principalPaidCents + preview.interestPaidCents;
+  const cap =
+    outstanding.outstandingCents +
+    outstanding.unpaidInterestCents +
+    Math.round((outstanding.outstandingCents * credit.apr) / 1200);
+  const limit = Math.min(applied, cap, remaining);
+  if (limit <= 0) return 0;
+  const result = previewLoanPayment(credit, payments, limit, date);
+  return result.canApply &&
+    result.history.every(
+      (row: { amountCents: number; interestPaidCents: number; principalPaidCents: number }) =>
+        row.amountCents === row.interestPaidCents + row.principalPaidCents,
+    )
+    ? limit
+    : 0;
 }

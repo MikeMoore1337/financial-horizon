@@ -1,3 +1,5 @@
+import { instalmentLimit } from '../../src/react/DailyPayments';
+import { balanceMinor, missingFacts, reviewBalances } from '../../src/react/MonthReview';
 import { describe, it, expect } from 'vitest';
 import { journalCSV, journalRows } from '../../src/react/DailyJournal';
 import { getReminderMonthEvents } from '../../finance.js';
@@ -67,4 +69,88 @@ describe('Daily finance', () => {
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ paidCents: 4000, plannedCents: 10000 });
   });
+});
+
+it('reconciles archived accounts, transfers, reversals and excludes future activity', () => {
+  const rows = reviewBalances(
+    [
+      { id: 'a', kind: 'account', data: { name: 'A', opening_minor: 500, balance_minor: 399 } },
+      {
+        id: 'b',
+        kind: 'account',
+        data: { name: 'B', opening_minor: 0, balance_minor: 100, archived_at: '2026-02-01' },
+      },
+      ...[
+        ['2025-12-31', -1],
+        ['2026-01-01', -500],
+        ['2026-01-31', 500],
+        ['2026-02-01', -100],
+      ].map(([occurred_on, signed_minor], k) => ({
+        id: String(k),
+        kind: 'transaction',
+        data: {
+          occurred_on,
+          postings: [
+            { account_id: 'a', signed_minor },
+            ...(k === 3 ? [{ account_id: 'b', signed_minor: 100 }] : []),
+          ],
+        },
+      })),
+    ].map((x) => ({ ...x, entity_revision: 1 })),
+    '2026-01-01',
+    '2026-01-31',
+  );
+  expect(rows[0]).toMatchObject({ start: 499, end: 499, count: 2, complete: true });
+  expect(rows[1]).toMatchObject({ start: 0, end: 0, count: 0, archived: true, complete: true });
+});
+
+it('caps a final loan instalment and excludes a debt fully paid this month', () => {
+  const loan = {
+    id: 'a',
+    title: 'Кредит',
+    openingCents: 50000,
+    paymentCents: 500000,
+    apr: 0,
+    termMonths: 1,
+    dueDay: 5,
+    asOfDate: '2026-01-01',
+  };
+  const event = {
+    id: 'a',
+    title: loan.title,
+    date: '2026-01-05',
+    source: 'loan',
+    plannedCents: 500000,
+    paidCents: 0,
+  };
+  const payment = {
+    id: 'f',
+    loanId: 'a',
+    date: event.date,
+    amountCents: 50000,
+    createdAt: '2026-01-05T00:00:00Z',
+    strategy: 'term',
+    voidedAt: null,
+  };
+  expect(
+    instalmentLimit({ loans: [loan], loanPayments: [], missing: false }, event, event.date),
+  ).toBe(50000);
+  expect(
+    instalmentLimit({ loans: [loan], loanPayments: [payment], missing: false }, event, event.date),
+  ).toBe(0);
+});
+
+it('blocks missing loan and settlement postings without including future or voided facts', () => {
+  const rows = ['settlement', 'loan_payment', 'settlement', 'loan_payment'].map((kind, i) => ({
+    kind,
+    id: String(i),
+    entity_revision: 1,
+    data: {
+      paid_on: i === 2 ? '2026-02-01' : '2026-01-31',
+      voided_at: i === 3 ? '2026-02-02' : null,
+    },
+  }));
+  expect(missingFacts(rows, '2026-01-31').map((x) => x.id)).toEqual(['0', '1']);
+  expect(balanceMinor('90071992547409,91')).toBe(Number.MAX_SAFE_INTEGER);
+  expect(() => balanceMinor('90071992547409,92')).toThrow();
 });

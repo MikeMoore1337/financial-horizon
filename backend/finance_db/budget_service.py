@@ -339,3 +339,18 @@ def get_budget_candidate_snapshot(engine: Engine, *, scope: VerifiedFinanceScope
         return FinanceResult(200, {"schema_version": 2, "profile_id": str(scope.profile_id),
                                    "revision": revision, "entities": entities},
                              _opaque_etag(scope.profile_id, revision))
+
+
+def copy_correction_assignment(session: Session, profile_id: UUID, replacement: UUID, category: UUID):
+    """Preserve historical classification even if archived since the original expense.
+
+    Only called with the existing assignment read under the profile lock. The
+    correction API cannot supply or change a category.
+    """
+    target = uuid4()
+    _new(session, profile_id, "budget_assignment", target)
+    session.execute(text("""
+        INSERT INTO budget_assignments (profile_id,id,transaction_id,category_id)
+        VALUES (:p,:id,:tx,:category)
+    """), {"p": profile_id, "id": target, "tx": replacement, "category": category})
+    return _change(session, profile_id, "budget_assignment", target, previous_category_id=None)

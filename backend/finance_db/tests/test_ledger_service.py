@@ -534,3 +534,99 @@ def test_linked_payment_commands_are_off_in_public_v1(context):
         with pytest.raises(FinanceCommandError) as exc:
             call(engine, scope, cmd, snap.etag, internal=False)
         assert exc.value.code == "invalid_command"
+
+
+def submit_daily(engine, scope, command, etag):
+    from backend.finance_api.accounts_v2_service import submit_account_v2_candidate
+    return submit_account_v2_candidate(engine, scope=scope, command={**command, "schema_version": 2},
+                                       if_match=etag, idempotency_key=command["client_mutation_id"])
+
+
+def test_batch_atomic_replay_and_insufficient_funds(context):
+    engine, scope = context
+    a, reply = add_account(engine, scope, opening=10000)
+    items = []
+    versions = {a: 1}
+    with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
+        for _ in range(2):
+            oid = str(uuid4())
+            session.execute(text("""
+                INSERT INTO obligations (profile_id,id,title,direction,amount_minor,starts_on)
+                VALUES (:p,:id,'Synthetic','expense',5000,'2026-11-08')
+            """), {"p": scope.profile_id, "id": oid})
+            items.append(dict(obligation_id=oid, occurrence_on="2026-11-08", amount_minor=5000))
+            versions[oid] = 1
+    before = ledger_counts(engine, scope)
+    for invalid in (4999, 5001):
+        items[1]["amount_minor"] = invalid
+        cmd = make_command(1, "settlement.batch", dict(account_id=a, paid_on="2026-11-08", items=items), versions)
+        with pytest.raises(FinanceCommandError) as err:
+            submit_daily(engine, scope, cmd, reply.etag)
+        assert err.value.status == 409
+        assert ledger_counts(engine, scope) == before
+    items[1]["amount_minor"] = 5000
+    cmd = make_command(1, "settlement.batch", dict(account_id=a, paid_on="2026-11-08", items=items), versions)
+    result = submit_daily(engine, scope, cmd, reply.etag)
+    assert [c["ordinal"] for c in result.body["changes"]] == [0, 1, 2, 3]
+    assert submit_daily(engine, scope, cmd, reply.etag).body["replayed"]
+    assert get_account_snapshot(engine, scope=scope).body["entities"][0]["data"]["balance_minor"] == 0
+
+
+@pytest.mark.parametrize("archived", [None, False, True])
+def test_correction_preserves_history_and_month(context, archived):
+    from backend.finance_db.daily import Review, daily_data
+    engine, scope = context
+    a, reply = add_account(engine, scope, opening=600000)
+    tx = str(uuid4())
+    posted = call(engine, scope, make_command(1, "transaction.record", dict(
+        id=tx, account_id=a, kind="expense", signed_minor=-500000, occurred_on="2024-01-31"), {a: 1}), reply.etag)
+    category = uuid4()
+    if archived is not None:
+        with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
+            session.execute(text("""
+                INSERT INTO budget_categories(profile_id,id,name,archived) VALUES (:p,:id,'Food',:archived)
+            """), dict(p=scope.profile_id, id=category, archived=archived))
+            session.execute(text("""
+                INSERT INTO budget_assignments(profile_id,id,transaction_id,category_id) VALUES (:p,:id,:tx,:cat)
+            """), dict(p=scope.profile_id, id=uuid4(), tx=tx, cat=category))
+    review = daily_data(engine, scope, Review(kind="review", month="2024-01", revision=2, version=0))
+    assert review["reviews"][0]["balances"][a] == [600000, 100000, 1]
+    command = make_command(2, "transaction.correct", dict(transaction_id=tx, account_id=a,
+                                                         amount_minor=50000), {a: 2, tx: 1})
+    result = submit_daily(engine, scope, command, posted.etag)
+    changes = result.body["changes"]
+    assert len(changes) == (2 if archived is None else 3)
+    if archived is not None:
+        link = changes[2]["payload"]["entity"]["data"]
+        assert link["transaction_id"] == changes[1]["entity_id"]
+        assert link["category_id"] == str(category)
+    assert [c["payload"]["entity"]["data"]["occurred_on"] for c in changes[:2]] == ["2024-01-31"] * 2
+    assert changes[0]["payload"]["reversed_transaction_id"] == tx
+    assert daily_data(engine, scope)["corrections"][tx] == changes[1]["entity_id"]
+    assert submit_daily(engine, scope, command, posted.etag).body["replayed"]
+    assert get_account_snapshot(engine, scope=scope).body["entities"][0]["data"]["balance_minor"] == 550000
+    with pytest.raises(FinanceCommandError):
+        submit_daily(engine, scope, make_command(3, "transaction.correct", command["payload"], {a: 4, tx: 1}), result.etag)
+
+
+def test_month_review_requires_confirmation_of_unlinked_import(context):
+    from backend.finance_db.daily import Review, daily_data
+    from fastapi import HTTPException
+    engine, scope = context
+    add_account(engine, scope, opening=1200)
+    oid = uuid4()
+    with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
+        session.execute(text("""
+            INSERT INTO obligations (profile_id,id,title,direction,amount_minor,starts_on)
+            VALUES (:p,:id,'Synthetic','expense',500,'2024-01-08')
+        """), {"p":scope.profile_id, "id":oid})
+        session.execute(text("""
+            INSERT INTO settlements (profile_id,id,obligation_id,occurrence_on,paid_on,amount_minor)
+            VALUES (:p,:id,:oid,'2024-01-08','2024-01-08',500)
+        """), {"p":scope.profile_id, "id":uuid4(), "oid":oid})
+    review = Review(kind="review", month="2024-02", revision=1, version=0)
+    with pytest.raises(HTTPException) as err:
+        daily_data(engine, scope, review)
+    assert err.value.status_code == 409
+    review.historical_count = 1
+    assert daily_data(engine, scope, review)["reviews"][0]["historical_count"] == 1
