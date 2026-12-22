@@ -581,6 +581,30 @@ test('#251 compact forecast uses the confirmed checkpoint in the current revisio
  await form.getByLabel(/Я подтверждаю/).check();
  await form.getByRole('button',{name:'Сверить и рассчитать'}).click();
  await expect(form).toBeHidden();
+ const plan=page.getByRole('region',{name:'Финансовое планирование'});
+ await expect(plan).toBeVisible();
+ await plan.getByText('Могу ли я это купить?', {exact:true}).click();
+ await plan.getByLabel('Стоимость, ₽').fill('20000.01');
+ await expect(plan.getByRole('status')).toContainText('Покупка создаст дефицит');
+ await plan.getByLabel('Стоимость, ₽').fill('20000');
+ await expect(plan.getByRole('status')).toContainText('По выбранным данным хватает');
+ await plan.getByText('Финансовая подушка',{exact:true}).click();
+ await expect(plan).toContainText('Не хватает полных месяцев');
+ if(process.env.FH_P2_VISUAL){
+   for(const width of [360,390,430,768,1280,1440,1920]){
+     await page.setViewportSize({width,height:900});
+     for(const theme of ['light','dark']){
+       await page.evaluate(t=>{document.documentElement.dataset.theme=t;document.body.dataset.theme=t},theme);
+       await plan.evaluate(el=>el.querySelectorAll('details').forEach(d=>d.open=true));
+       await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+       await plan.screenshot({path:process.env.FH_P2_VISUAL+'/'+page.context().browser().browserType().name()+'-'+width+'-'+theme+'.png'});
+     }
+   }
+ }
+ await plan.getByLabel('Страховой остаток, ₽').fill('10');
+ await plan.getByRole('button',{name:'Сохранить настройки бюджета'}).click();
+ await expect(plan.getByRole('button',{name:'Сохранить настройки бюджета'})).toHaveCount(0);
+ await expect(plan.getByLabel('Страховой остаток, ₽')).toHaveValue('10');
  await view(page,'overview');
  const forecast=page.getByRole('region',{name:'Прогноз',exact:true});
  await expect(forecast).toContainText('Будет доступно на');
@@ -1004,3 +1028,55 @@ test('P5 distinguishes a rejected command, a stale version and a lost acknowledg
  await expect(amount).toHaveValue('');
  expect((await ledger(context)).entities.filter(e=>e.kind==='transaction'&&e.data.kind==='expense')).toHaveLength(1);
 });
+
+test('P2 cross-check transfer and plan',async({page,context})=>{
+ test.skip(!enabled,'requires PostgreSQL');test.setTimeout(80000)
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ const actor=(await session.json()).user;
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+
+ const day=async n=>page.evaluate(n=>{const d=new Date();d.setDate(d.getDate()+n);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')},n)
+ const card=randomUUID(),bank=randomUUID()
+ for(const [action,payload] of [
+ ['account.create',{id:card,name:'Карта',kind:'card',currency:'RUB',opening_minor:300000}],
+ ['account.create',{id:bank,name:'Банк',kind:'bank',currency:'RUB',opening_minor:9700000}],
+ ...[['Аренда','expense',1,1500000],['Зарплата','income',14,7000000]].map(([title,direction,n,amount_minor])=>['planner.obligation.create',{id:randomUUID(),title,direction,amount_minor,starts_on:n,timezone:'UTC',recurrence_unit:'none',recurrence_every:1,category:null}])
+ ]){
+ if(payload.starts_on)payload.starts_on=await day(payload.starts_on)
+  const read=await context.request.get('/api/finance/v1/state');
+  const snapshot=await read.json(),mutation=randomUUID();
+  const response=await context.request.post('/api/finance/v2/commands',{headers:{Origin:ORIGIN,'If-Match':read.headers().etag,'Idempotency-Key':mutation,'X-FH-Offline-Sync':'1','X-FH-Expected-Actor':actor.id,'X-FH-Expected-Profile':snapshot.profile_id},data:{schema_version:2,client_mutation_id:mutation,base_revision:snapshot.revision,action,expected_entity_revisions:{},payload}});
+  expect(response.status(),await response.text()).toBe(201);
+ }
+
+
+ await page.goto('/')
+ await view(page,'cashflow')
+ const form=page.getByRole('form',{name:'Подтверждение начального остатка'})
+ await form.getByLabel('Дата начального остатка').fill(await day(0))
+ await form.getByLabel('Карта · ₽').fill('3000')
+ await form.getByLabel('Банк · ₽').fill('97000')
+ await form.getByLabel(/Я подтверждаю/).check()
+ await form.getByRole('button',{name:'Сверить и рассчитать'}).click()
+ const plan=page.locator('.fh-plan')
+ await plan.getByLabel('Страховой остаток, ₽').fill('10000')
+ await plan.getByRole('combobox',{name:'Аренда'}).selectOption(card)
+ await plan.getByRole('combobox',{name:'Зарплата'}).selectOption(bank)
+ await plan.getByRole('checkbox',{name:'Зарплата'}).check()
+ await plan.getByRole('button',{name:/Сохранить настройки/}).click()
+ await expect(plan.getByText('Подготовить перевод · Банк')).toBeEnabled()
+ await view(page,'overview')
+ await expect(page.getByRole('region',{name:'Прогноз',exact:true}).getByText('Можно потратить до дохода')).toBeVisible()
+ await expect(page.getByRole('region',{name:'Прогноз',exact:true})).toContainText(/75\s*000/)
+ await page.getByText('Проверить покупку',{exact:true}).click()
+ await expect(plan.getByLabel('Стоимость, ₽')).toBeVisible()
+ const pre=await ledger(context)
+ await plan.getByText('Подготовить перевод · Банк').click()
+ expect((await ledger(context)).revision).toBe(pre.revision)
+ await plan.getByText('Подтвердить перевод',{exact:true}).click()
+ await expect.poll(async()=>(await ledger(context)).revision).toBe(pre.revision+1)
+ const post=await ledger(context)
+ expect(post.entities.find(e=>e.id===card).data.balance_minor).toBe(1500000)
+ expect(post.entities.find(e=>e.id===bank).data.balance_minor).toBe(8500000)
+})

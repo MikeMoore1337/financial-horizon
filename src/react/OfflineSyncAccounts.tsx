@@ -1,3 +1,4 @@
+import { openSection } from './cashflow/intent';
 import { MonthReview } from './MonthReview';
 import { ExcelPanel } from './ExcelPanel';
 import { DailyTemplates, useDaily } from './DailyTemplates';
@@ -1087,6 +1088,7 @@ export function OfflineSyncAccounts({
       action: 'account.transfer',
       expected_entity_revisions: x.expectedEntityRevisions,
       payload: {
+        ...(x.planningVersion !== undefined ? { planning_version: x.planningVersion } : {}),
         from_account_id: x.fromAccountId,
         to_account_id: x.toAccountId,
         amount_minor: x.amountMinor,
@@ -2378,6 +2380,16 @@ export function OfflineSyncAccounts({
           {analyticsMode ? 'Счета и кошельки' : 'Аналитика'}
         </button>
       )}
+      {analyticsMode && accountOnly && !offlineOnly && (
+        <button
+          type="button"
+          className="button-text"
+          data-view="cashflow"
+          onClick={() => openSection('cushion')}
+        >
+          Финансовая подушка
+        </button>
+      )}
       {analyticsMode && accountOnly && (
         <MonthReview
           key={'review:' + actor + ':' + state.cloud.profileId}
@@ -2410,6 +2422,7 @@ export function OfflineSyncAccounts({
       )}
       {cashflowMode && (
         <CashflowWorkspace
+          transfer={transfer}
           daily={daily}
           writable={!state.readOnly && !accountWriteBlocked && !busy}
           key={'cashflow:' + actor + ':' + state.cloud.profileId}

@@ -62,6 +62,7 @@ class ObligationCreate(Wire):
 
 
 class AccountTransfer(Wire):
+    planning_version: StrictInt | None = Field(default=None, ge=1, le=MAX_JS_INT)
     from_account_id: str = Field(pattern=UUID_PATTERN)
     to_account_id: str = Field(pattern=UUID_PATTERN)
     amount_minor: StrictInt = Field(ge=1, le=MAX_MINOR)
@@ -177,6 +178,6 @@ async def parse_v1_command(request: Request) -> dict[str, Any]:
             "transaction.reverse": TransactionReverse,
         }[command.action]
         payload = model.model_validate(command.payload)
-        return {**command.model_dump(), "payload": payload.model_dump()}
+        return {**command.model_dump(), "payload": payload.model_dump(exclude_unset=True)}
     except (ValueError, UnicodeDecodeError, json.JSONDecodeError, ValidationError, TypeError, RecursionError):
         raise FinanceCommandError("invalid_command", "Некорректная финансовая команда", 422) from None

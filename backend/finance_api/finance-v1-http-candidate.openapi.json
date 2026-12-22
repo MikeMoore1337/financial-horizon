@@ -1109,6 +1109,11 @@
           "occurred_on"
         ],
         "properties": {
+          "planning_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
           "from_account_id": {
             "type": "string",
             "format": "uuid"

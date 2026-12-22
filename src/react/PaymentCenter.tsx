@@ -1,3 +1,4 @@
+import { openSection } from './cashflow/intent';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { safePaymentUrl, validQrData } from '../../finance.js';
 import {
@@ -727,6 +728,14 @@ export function PaymentCenter(props: PaymentCenterProps) {
       )}
       {serverAvailable && source === 'server' && props.verifiedActorUserId ? (
         <>
+          <button
+            type="button"
+            className="button-text"
+            data-view="cashflow"
+            onClick={() => openSection('calendar')}
+          >
+            Календарь крупных расходов
+          </button>
           <ServerPaymentCenter
             actor={props.verifiedActorUserId}
             currentDate={props.currentDate}

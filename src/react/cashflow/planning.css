@@ -1,0 +1,53 @@
+.fh-plan {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-block: 16px;
+}
+.fh-plan details {
+  border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  padding-top: 6px;
+  min-width: 0;
+}
+.fh-plan summary {
+  cursor: pointer;
+  font-weight: 650;
+  min-height: 44px;
+  padding-block: 12px;
+}
+.fh-plan label,
+.fh-plan-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-block: 10px;
+}
+.fh-plan-line {
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.fh-plan-line b {
+  white-space: nowrap;
+}
+.fh-plan input:not([type='checkbox']),
+.fh-plan select {
+  flex: 1 1 190px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+}
+.fh-plan input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+}
+.fh-plan progress {
+  width: 100%;
+}
+.fh-plan button {
+  min-height: 44px;
+  white-space: normal;
+  max-width: 100%;
+}

@@ -1,3 +1,4 @@
+import { openSection } from './cashflow/intent';
 import { metrics } from '../domain/metric-labels.mjs';
 import { displayPrefs, DisplayOptions } from './DisplayOptions';
 import { calculateGoal } from '../domain/goals/engine';
@@ -162,6 +163,37 @@ function ForecastAvailability({
             </p>
           ) : (
             <p className="small-hint">Кассовый разрыв не прогнозируется.</p>
+          )}
+          {preview.warning && (
+            <p className="neg">
+              {preview.warning.name} · риск с {formatDate(preview.warning.date)} · до конца периода
+              не хватает {rubles(preview.warning.amount)}
+            </p>
+          )}
+          {preview.spending && (
+            <details open>
+              <summary>Можно потратить до дохода</summary>
+              <strong className={preview.spending.margin < 0 ? 'neg' : 'kpi-num'}>
+                {preview.spending.margin < 0 ? 'Не хватает ' : ''}
+                {rubles(Math.abs(preview.spending.margin))}
+              </strong>
+              <p>
+                {rubles(preview.spending.daily)} в день · {preview.spending.days} дн. до{' '}
+                {formatDate(preview.spending.next)}
+              </p>
+              <p className="small-hint">
+                Минимум {rubles(preview.spending.minimum)} · страховой остаток{' '}
+                {rubles(preview.spending.floor)}
+              </p>
+              <button
+                type="button"
+                className="button-text"
+                data-view="cashflow"
+                onClick={() => openSection('buy')}
+              >
+                Проверить покупку
+              </button>
+            </details>
           )}
           {preview.loanEstimated && (
             <p className="small-hint">Кредитный календарь ориентировочный.</p>

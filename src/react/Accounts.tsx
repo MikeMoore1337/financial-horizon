@@ -35,6 +35,7 @@ export interface AccountModification {
   baseRevision: number;
 }
 export interface AccountTransfer {
+  planningVersion?: number;
   fromAccountId: string;
   toAccountId: string;
   amountMinor: number;
