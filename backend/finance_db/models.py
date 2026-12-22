@@ -624,3 +624,10 @@ class PlanningRecord(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
     version: Mapped[int] = mapped_column(BigInteger, server_default=text('1'))
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text('now()'))
+
+
+class PlanningRules(Base):
+    __tablename__ = 'planning_rules'
+    profile_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    version: Mapped[int] = mapped_column(BigInteger, server_default=text('1'))

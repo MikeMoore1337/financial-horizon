@@ -213,7 +213,21 @@ def test_full_family_finance_matrix_and_personal_reset(family_world):
     response = editor.post(daily, headers={**ORIGIN_HEADER, **header["editor"]}, json=template)
     assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
     assert owner.get(daily, headers=header["owner"]).json()["authors"][expense] == "Вы"
+    rules = dict(kind="rules", revision=baseline[0]["revision"], version=0,
+                 floor=1000000, incomes=[], accounts={}, liquid=[a], months=3)
+    def save(role, **changes):
+        return clients[role].post(daily, headers={**ORIGIN_HEADER, **header[role]},
+                                  json={**rules, **changes}).status_code
+    assert save("viewer") == 403
+    assert save("editor", floor=-1) == 422
+    assert save("editor", liquid=[ident()]) == 422
+    assert save("editor") == 200
+    assert save("owner") == 409
+    assert save("owner", version=1, revision=0) == 409
+    assert save("owner", version=1, floor=200000) == 200
     shared = viewer.get(daily, headers=header["viewer"]).json()
+    assert shared["ruleset"]["floor"] == 200000
+    assert shared["ruleset"]["version"] == 2
     assert shared["authors"][expense] == "Владелец семьи"
     assert shared["templates"][0]["id"] == template["id"]
     assert owner.get(daily, headers=other_header).json() == {"templates": [], "authors": {}, "rules": [], "categories": [], "scenarios": [], "reviews": []}

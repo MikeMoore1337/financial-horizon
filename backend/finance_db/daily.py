@@ -64,6 +64,45 @@ class Planning(BaseModel):
     version: int = Field(strict=True, ge=0, le=2**53-1)
 
 
+class Rules(Planning):
+    kind: Literal["rules"]
+    floor: int = Field(strict=True, ge=0, le=2**53-1)
+    incomes: list[UUID] = Field(max_length=32)
+    accounts: dict[str, UUID] = Field(max_length=64)
+    liquid: list[UUID] = Field(max_length=32)
+    months: Literal[3, 6, 12]
+
+
+def save_rules(session, p, edit):
+    current = session.execute(text('SELECT revision FROM finance_profiles WHERE id=:p'), {'p': p}).scalar_one()
+    if edit.revision != current:
+        raise HTTPException(409)
+    accounts = set(session.execute(text(
+        'SELECT id FROM accounts WHERE profile_id=:p AND archived_at IS NULL'), {'p':p}).scalars())
+    flows = dict(session.execute(text(
+        'SELECT id,direction FROM obligations WHERE profile_id=:p AND deleted_at IS NULL'), {'p':p}).all())
+    sources = {str(key) for key in flows}
+    sources.update('loan:' + str(key) for key in session.execute(text(
+        'SELECT id FROM loans WHERE profile_id=:p AND deleted_at IS NULL'), {'p':p}).scalars())
+    if (any(flows.get(key) != 'income' for key in edit.incomes)
+            or not set(edit.accounts).issubset(sources)
+            or not accounts.issuperset(edit.liquid + list(edit.accounts.values()))
+            or len(set(edit.liquid)) != len(edit.liquid)
+            or len(set(edit.incomes)) != len(edit.incomes)):
+        raise HTTPException(422)
+    payload = edit.model_dump_json(exclude={'kind', 'version'})
+    args = dict(p=p, payload=payload, version=edit.version)
+    if edit.version:
+        return session.execute(text("""
+            UPDATE planning_rules SET payload=CAST(:payload AS jsonb), version=version+1
+            WHERE profile_id=:p AND version=:version
+        """), args)
+    return session.execute(text("""
+        INSERT INTO planning_rules(profile_id,payload) VALUES (:p,CAST(:payload AS jsonb))
+        ON CONFLICT DO NOTHING
+    """), args)
+
+
 class Review(Planning):
     historical_count: int = Field(default=0, strict=True, ge=0, le=2**53-1)
     kind: Literal["review"]
@@ -197,7 +236,7 @@ def save_planning(session, p, edit):
     """), args)
 
 
-def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review | None = None):
+def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review | Rules | None = None):
     p = scope.profile_id
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=p) as session:
         if edit is not None:
@@ -208,7 +247,9 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             if not allowed:
                 raise HTTPException(403)
             values = dict(edit.model_dump(), p=p)
-            if isinstance(edit, Planning):
+            if isinstance(edit, Rules):
+                changed = save_rules(session, p, edit)
+            elif isinstance(edit, Planning):
                 changed = save_planning(session, p, edit)
             elif isinstance(edit, CategoryRule):
                 changed = save_rule(session, values)
@@ -278,6 +319,10 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             if kind == 'review':
                 payload['reviewed_at'] = stamp
             plans[kind+'s'].append(dict(payload, version=version))
+        rule_row = session.execute(text(
+            'SELECT payload,version FROM planning_rules WHERE profile_id=:p'), {'p':p}).first()
+        if rule_row:
+            plans["ruleset"] = dict(rule_row.payload, version=rule_row.version)
         if corrections:
             plans["corrections"] = corrections
         return {**plans, "authors": authors, "templates": [dict(row) for row in rows],

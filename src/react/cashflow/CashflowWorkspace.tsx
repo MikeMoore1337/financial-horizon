@@ -13,6 +13,8 @@ import type { FinanceStateV2 } from '../../types/finance.ts';
 import { formatRubMinor } from '../accounts-view-model';
 import { Icon } from '../Calendar';
 import './cashflow.css';
+import {Planning,PlanBoundary} from './Planning';
+import {allowance} from '../../domain/cashflow/planning.ts';
 import { ScenarioWorkspace } from './ScenarioWorkspace';
 import {clearForecastPreview,publishForecastPreview} from './forecast-preview';
 import type { ScenarioBasis } from '../../domain/cashflow/scenarios.ts';
@@ -25,7 +27,7 @@ type Match = { key:string; kind:GuestPaymentLink['kind']; factId:string; title:s
   date:string; amount:number; candidates:GuestMovement[] };
 export type CashflowWorkspaceProps = {asOfDate:string;daily?:ReturnType<typeof import('../DailyTemplates').useDaily>;writable?:boolean} & (
   {mode:'guest'; guestState:unknown} |
-  {mode:'account'; profileId:string; actor:string; revision:number; entities:readonly Entity[];
+  {mode:'account'; transfer?:(x:import('../Accounts').AccountTransfer)=>unknown; profileId:string; actor:string; revision:number; entities:readonly Entity[];
     accounts:readonly Account[]; stale:boolean; blocked:boolean}
 );
 type Historical = {id:string;title:string;date:string;amount:number};
@@ -111,7 +113,7 @@ function model(props:CashflowWorkspaceProps):Model {
   }
 }
 
-type Calculation = {result:CashflowResult; loanEstimated:boolean; scenarioBasis:ScenarioBasis};
+type Calculation = {allocations?:import('../../domain/cashflow/planning.ts').Allocation[];funded?:Record<string,number>;result:CashflowResult; loanEstimated:boolean; scenarioBasis:ScenarioBasis};
 function calculate(props:CashflowWorkspaceProps,m:Model,c:Confirmation,horizon:HorizonMonths):Calculation {
   if(m.reason||c.revision>m.revision||!m.accounts.length) throw Error('snapshot changed');
   // The previously owner-confirmed date and amounts may be reused ONLY if
@@ -128,7 +130,7 @@ function calculate(props:CashflowWorkspaceProps,m:Model,c:Confirmation,horizon:H
     entities:props.entities,next_cursor:null};
   const p=projectAuthorizedCashflow(raw,props.profileId,props.actor,
     {...common,profileId:props.profileId,historicalSettlementIds:c.historicalSettlementIds},props.asOfDate,horizon);
-  return {result:p.result,loanEstimated:p.loanProjection!=='none',scenarioBasis:p.scenarioBasis};
+  return {result:p.result,loanEstimated:p.loanProjection!=='none',scenarioBasis:p.scenarioBasis,allocations:p.allocations,funded:p.funded};
 }
 
 function Metric({label,value,note,negative=false}:{label:string;value:string;note:string;negative?:boolean}) {
@@ -274,7 +276,8 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
     if(props.stale||blocked||editing||!confirmed||!projection)return;
     try {
       const one=horizon===1?projection:calculate(props,m,confirmed,1);
-      publishForecastPreview({actor:props.actor,profileId:props.profileId,revision:props.revision,asOfDate:props.asOfDate},one.result,one.loanEstimated);
+      publishForecastPreview({actor:props.actor,profileId:props.profileId,revision:props.revision,asOfDate:props.asOfDate},one.result,one.loanEstimated,
+      props.daily?.value?.ruleset?allowance(one.result,one.scenarioBasis,props.daily.value.ruleset.incomes,props.daily.value.ruleset.floor):null);
     } catch { clearForecastPreview(); }
   },[props,m,blocked,editing,confirmed,projection,horizon]);
   const submit=(e:FormEvent<HTMLFormElement>)=>{
@@ -355,6 +358,18 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
       </form>:scenarioMode?null:<>
       <div className="fh-cf-confirmed"><span className="small-hint">Начальные остатки подтверждены на {dateLabel(r.openingDate)}</span>
         <button type="button" className="button-secondary" onClick={()=>{setEditing(true);setChecked(false);setHistoricalConfirmed(false);setError(false);}}>Изменить остатки</button></div>
+      {props.mode==='account'&&!props.stale&&!blocked&&projection&&props.daily&&
+      <PlanBoundary key={[props.revision,props.asOfDate,horizon,props.daily.value?.ruleset?.version??0].join(':')}>
+      <Planning r={r} b={projection.scenarioBasis} moves={projection.allocations??[]} funded={projection.funded??{}}
+      titles={m.titles} revision={props.revision} daily={props.daily} saved={props.daily.value?.ruleset}
+      write={!!props.writable} transfer={props.transfer}
+      wallets={props.entities.flatMap(e=>{
+        if(e.kind!=='account')return []
+        const a=e.data as {name:string;available_minor:number;archived_at:string|null}
+        return a.archived_at===null?[{id:e.id,name:a.name,available:a.available_minor,revision:e.entity_revision}]:[]
+      })}
+      loans={new Set(props.entities.filter(e=>e.kind==='transaction'&&(e.data as {payment_link?:{loan_payment_id?:string}}).payment_link?.loan_payment_id).map(e=>e.id))}/>
+      </PlanBoundary>}
       <div className="fh-cf-summary">
         <Metric label={metrics.balance} value={money(r.confirmedAsOfBalanceCents)} note={props.mode==='account'&&props.stale?'Последние подтверждённые данные; дата снимка неизвестна':'По журналу на '+dateLabel(r.asOfDate)}/>
         <Metric label="На счетах к концу периода" value={money(r.expectedClosingBalanceCents)} note={'На '+dateLabel(r.endDate)} negative={r.expectedClosingBalanceCents<0}/>

@@ -65,6 +65,8 @@ function deltaOf(event: ReserveEvent): number {
 
 export interface ServerCashflowProjection {
   readonly result: CashflowResult;
+  readonly allocations: import('./planning.ts').Allocation[];
+  readonly funded: Record<string,number>;
   readonly scenarioBasis: ScenarioBasis;
   readonly profileId: string;
   readonly revision: number;
@@ -103,6 +105,8 @@ export function projectAuthorizedCashflow(
   const planIds = new Map<string, string>();
   const reserves: OpeningReserve[] = [];
   const movements: ReserveMovementDto[] = [];
+  const allocations: import('./planning.ts').Allocation[] = [];
+  const funded:Record<string,number>={};
   const accountTotals = new Map(ledger.accounts.map(a => [a.id, 0]));
   const reserveStarts = new Map<string, { opened: string; firstDue: string }>();
   const reserveObligations = new Set<string>();
@@ -220,6 +224,7 @@ export function projectAuthorizedCashflow(
     }
     if (cycle !== projection.cycleNumber || target !== projection.targetCents)
       return fail('Не согласованы циклы резерва');
+    funded[occurrenceKey(obligation.id,projection.dueDate)] = locked;
     const currentPaid = paidByOccurrence.get(occurrenceKey(obligation.id, projection.dueDate)) ?? 0;
     if (currentPaid !== projection.paidThisCycleCents)
       return fail('Частичная оплата цикла требует сверки с резервом');
@@ -248,12 +253,14 @@ export function projectAuthorizedCashflow(
       for (const slot of schedule) {
         if (slot.date > end) break;
         const amount = Math.min(slot.amountCents, Math.max(0, remaining - modeledLocked));
+        if(amount) allocations.push({account:source.accountId,date:slot.date,delta:-amount});
         movement('reserve-plan:' + row.id + ':' + n + ':' + slot.date, slot.date, amount, 'planned');
         modeledLocked = addCents(modeledLocked, amount);
       }
       if (due > end) break;
       const paymentDate = due < asOfDate ? asOfDate : due;
       const release = Math.min(modeledLocked, remaining);
+      if(release) allocations.push({account:source.accountId,date:paymentDate,delta:release,series:obligation.id});
       movement('reserve-use:' + row.id + ':' + n, paymentDate, -release, 'planned');
       modeledLocked -= release;
       previousPayment = paymentDate;
@@ -300,6 +307,8 @@ export function projectAuthorizedCashflow(
     if (actual !== goal.savedMinor) return fail('История финансовой цели не сходится');
     reserves.push(...bundle.openingReserves);
     movements.push(...bundle.movements);
+    for(const e of bundle.movements) if(e.status==='planned'&&e.kind==='allocate')
+      allocations.push({account:goal.accountId,date:e.date,delta:-e.amountCents});
     addAccount(goal.accountId, actual);
   }
   for (const [id, total] of accountTotals) {
@@ -334,7 +343,7 @@ export function projectAuthorizedCashflow(
       p.kind==='loan'&&(JSON.parse(p.id.slice('occ:'.length)) as [string,string])[0]==='loan:'+loan.id).map(p=>p.id)})),
     loanFacts:normalized.loanPayments,
   };
-  return {result, scenarioBasis, profileId: ledger.profileId, revision: ledger.revision,
+  return {result, scenarioBasis, allocations, funded, profileId: ledger.profileId, revision: ledger.revision,
     loanProjection: loans.length ? 'estimated-calendar' : 'none',
     assumptions: [
       'Будущие поступления и взносы являются оценкой. Подтверждённые остатки относятся к финансовому журналу, а не к банковской выписке.',

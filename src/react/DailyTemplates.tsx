@@ -40,7 +40,17 @@ type Review = {
   version: number;
   reviewed_at: string;
 };
+export type Ruleset = {
+  version: number;
+  revision: number;
+  floor: number;
+  incomes: string[];
+  accounts: Record<string, string>;
+  liquid: string[];
+  months: 3 | 6 | 12;
+};
 type Directory = {
+  ruleset?: Ruleset;
   corrections?: Record<string, string>;
   reviews?: Review[];
   scenarios?: SavedScenario[];
@@ -56,7 +66,12 @@ export function useDaily(actor: string, profile: string, revision: number) {
   const key = [actor, profile, revision].join(':');
   const active = useRef<AbortController | null>(null);
   async function load(
-    edit?: (Omit<Review, 'reviewed_at'> & { kind: 'review' }) | SavedScenario | Preset | Rule,
+    edit?:
+      | (Omit<Review, 'reviewed_at'> & { kind: 'review' })
+      | SavedScenario
+      | Preset
+      | Rule
+      | (Ruleset & { kind: 'rules' }),
   ) {
     if (!profile || (active.current && edit)) return;
     active.current?.abort();

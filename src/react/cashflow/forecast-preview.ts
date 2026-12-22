@@ -8,6 +8,7 @@ type Scope = {
 };
 type Current = Scope & { totalMinor: number; reservedMinor: number };
 export type ForecastPreview = {
+  spending?: ReturnType<typeof import('../../domain/cashflow/planning').allowance>;
   endDate: string;
   closingAvailableMinor: number;
   minimumAvailableMinor: number;
@@ -29,11 +30,13 @@ export function publishForecastPreview(
   scope: Scope,
   result: CashflowResult,
   loanEstimated: boolean,
+  spending?:ForecastPreview["spending"],
 ) {
   clearForecastPreview();
   if (result.horizonMonths !== 1 || result.asOfDate !== scope.asOfDate) return;
   preview = {
     ...scope,
+    ...(spending?{spending}:{}),
     endDate: result.endDate,
     closingAvailableMinor: result.expectedClosingAvailableCents,
     minimumAvailableMinor: result.minimumExpectedAvailableCents,
@@ -57,6 +60,7 @@ export function readForecastPreview(current: Current): ForecastPreview | null {
     return null;
   }
   return {
+    ...(preview.spending?{spending:{...preview.spending}}:{}),
     endDate: preview.endDate,
     closingAvailableMinor: preview.closingAvailableMinor,
     minimumAvailableMinor: preview.minimumAvailableMinor,

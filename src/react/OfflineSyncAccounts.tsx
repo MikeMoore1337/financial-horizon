@@ -2410,6 +2410,7 @@ export function OfflineSyncAccounts({
       )}
       {cashflowMode && (
         <CashflowWorkspace
+          transfer={transfer}
           daily={daily}
           writable={!state.readOnly && !accountWriteBlocked && !busy}
           key={'cashflow:' + actor + ':' + state.cloud.profileId}
