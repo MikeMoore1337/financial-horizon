@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { Icon } from './Calendar';
 
@@ -166,7 +167,7 @@ function AccountNavigation({
   useEffect(() => setOpen(mobile ? null : (selectedGroup ?? null)), [view, mobile, selectedGroup]);
   useEffect(() => {
     if (mobile && open)
-      panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+      panel.current?.querySelector<HTMLButtonElement>('.nav-item:not(:disabled)')?.focus();
   }, [mobile, open]);
   const close = (id: string) => {
     setOpen(null);
@@ -174,6 +175,12 @@ function AccountNavigation({
   };
   return (
     <>
+      {mobile &&
+        open &&
+        createPortal(
+          <div className="mobile-menu-shade" aria-hidden="true" onClick={() => close(open)} />,
+          document.body,
+        )}
       {groups.map((group) => {
         const active = group.direct === view || group.children.some((item) => item.view === view);
         const expanded = open === group.id;
@@ -185,7 +192,8 @@ function AccountNavigation({
               }}
               type="button"
               className={
-                (mobile ? 'p1-nav-item' : 'nav-item p1-nav-item') + (active ? ' active' : '')
+                (mobile ? 'p1-nav-item' : 'nav-item p1-nav-item') +
+                (active && !(mobile && open) ? ' active' : '')
               }
               data-view={group.direct}
               data-nav-group={group.id}
@@ -215,6 +223,14 @@ function AccountNavigation({
                   }
                 }}
               >
+                {mobile && (
+                  <div className="mobile-menu-head">
+                    <strong>{group.label}</strong>
+                    <button type="button" aria-label="Закрыть меню" onClick={() => close(group.id)}>
+                      ×
+                    </button>
+                  </div>
+                )}
                 {group.children.map((item) => (
                   <button
                     type="button"
@@ -229,6 +245,11 @@ function AccountNavigation({
                     }}
                   >
                     <span>{item.label}</span>
+                    {mobile && item.enabled && (
+                      <span aria-hidden="true" className="mobile-menu-mark">
+                        {item.view === view ? '✓' : '›'}
+                      </span>
+                    )}
                     {!item.enabled && <small>Недоступно</small>}
                   </button>
                 ))}

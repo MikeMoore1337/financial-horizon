@@ -11,6 +11,33 @@ afterEach(() => {
 });
 
 describe('React navigation shell and auth boundary', () => {
+  it('distinguishes an expanded mobile group from the current page and restores focus', () => {
+    render(
+      <Navigation variant="bottom" view="calendar" accountNavigation={{ accountsEnabled: true }} />,
+    );
+    const payments = screen.getByRole('button', { name: 'Платежи' });
+    const accounts = screen.getByRole('button', { name: 'Счета' });
+    fireEvent.click(accounts);
+    expect(payments.getAttribute('aria-current')).toBe('page');
+    expect(payments.classList.contains('active')).toBe(false);
+    expect(screen.getByText('Счета', { selector: 'strong' })).toBeTruthy();
+    fireEvent.click(payments);
+    expect(screen.getAllByRole('group')).toHaveLength(1);
+    expect(accounts.getAttribute('aria-expanded')).toBe('false');
+    expect(
+      screen.getByRole('button', { name: 'Календарь' }).querySelector('.mobile-menu-mark')
+        ?.textContent,
+    ).toBe('✓');
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть меню' }));
+    expect(document.activeElement).toBe(payments);
+    fireEvent.click(accounts);
+    fireEvent.click(document.querySelector('.mobile-menu-shade')!);
+    expect(screen.queryByRole('group')).toBeNull();
+    expect(payments.classList.contains('active')).toBe(true);
+    fireEvent.click(accounts);
+    fireEvent.click(accounts);
+    expect(document.querySelector('.mobile-menu-shade')).toBeNull();
+  });
   it('keeps stable account-only groups and exposes valid existing routes', () => {
     const { rerender } = render(
       <Navigation

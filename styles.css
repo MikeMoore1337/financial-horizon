@@ -312,3 +312,19 @@ body[data-theme=light] .bottom-nav button:not(.active){color:#41536c}
 @media (max-width: 1100px) { .payment-head { display: none; } }
 .page .plan-section button[hidden] { display: none; }
 .page .fh-sync > :is(.fh-cashflow,.fh-analytics) { width: 100%; max-width: none; gap: var(--panel-gap); }
+
+@media (max-width:760px) {
+  .mobile-menu-shade { position:fixed; inset:0; z-index:19; background:#030a187d; touch-action:none; }
+  .bottom-nav:has(.mobile-menu-head) { background:var(--surface); }
+  .bottom-nav .p1-nav-item[aria-expanded=true] { background:var(--accent); color:var(--onaccent); font-weight:750; }
+  body[data-theme=light] .bottom-nav .p1-nav-item[aria-expanded=true] { background:var(--accent-deep); color:white; }
+  .bottom-nav .p1-nav-destinations {
+    max-height:calc(100dvh - var(--fh-dock-bottom) - 100% - 20px - env(safe-area-inset-top,0px));
+    overscroll-behavior:contain;
+  }
+  .mobile-menu-head { display:flex; align-items:center; justify-content:space-between; position:sticky; top:-8px; z-index:1; background:var(--surface); padding:2px 0 4px 12px; font-size:19px; border-bottom:1px solid var(--line); }
+  .bottom-nav .mobile-menu-head button { flex:none; width:44px; min-height:44px; font-size:24px; }
+  body .bottom-nav .p1-nav-destinations button.nav-item { min-height:50px; font-size:15px; font-weight:500; color:var(--ink); }
+  .bottom-nav .mobile-menu-mark { flex:none; font-size:21px; color:var(--sub); }
+  .bottom-nav [aria-current=page] .mobile-menu-mark { color:var(--accent-deep); font-size:16px; }
+}
