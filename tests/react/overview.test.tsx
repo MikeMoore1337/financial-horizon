@@ -49,7 +49,9 @@ describe('React Overview screen', () => {
       availableMinor: 7000000,
     };
     const { rerender } = render(<ConfirmedBalances view={view} rubles={empty.rubles} />);
-    expect(screen.getByText('70000.00')).toBeTruthy();
+    expect(screen.getByText('Доступно сейчас').parentElement?.textContent).toContain('70000.00');
+    expect(screen.getByText('Остаток на счетах').parentElement?.textContent).toContain('94500.00');
+    expect(screen.getByText('Зарезервировано').parentElement?.textContent).toContain('24500.00');
     expect(screen.getByText('94500.00')).toBeTruthy();
     expect(screen.getByText('24500.00')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Счета и операции' }).getAttribute('data-view')).toBe(

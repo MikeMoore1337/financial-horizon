@@ -583,7 +583,7 @@ test('#251 compact forecast uses the confirmed checkpoint in the current revisio
  await expect(form).toBeHidden();
  await view(page,'overview');
  const forecast=page.getByRole('region',{name:'Прогноз',exact:true});
- await expect(forecast).toContainText('Прогнозируемый остаток на');
+ await expect(forecast).toContainText('Будет доступно на');
  await expect(forecast).toContainText(/20\s*000/);
  await expect(forecast).not.toContainText('Прогноз пока недоступен');
  const after=await ledger(context);

@@ -1,3 +1,5 @@
+import { metrics } from '../domain/metric-labels.mjs';
+export class AccountSnapshotError extends Error {}
 import { entryDueDate, shiftMonth } from '../../finance.js';
 export function inPeriod(d, from, to) {
   if (d.deleted_at || d.starts_on > to) return false;
@@ -34,14 +36,21 @@ export function exportBudget(entities, journal, from, to, asOf) {
   const byId = new Map(entities.map((e) => [e.id, e.data]));
   const rows = (kind, fn) =>
     entities.filter((e) => e.kind === kind && !e.data.deleted_at).map((e) => fn(e.data, e));
-  const accounts = rows('account', (a) => [
-    a.name,
-    rub(a.balance_minor),
-    rub(a.reserved_minor),
-    rub(a.available_minor),
-    asOf,
-    a.archived_at ? 'Архив' : 'Действует',
-  ]);
+  const accounts = rows('account', (a) => {
+    const { balance_minor: balance, reserved_minor: reserved, available_minor: available } = a;
+    if (![balance, reserved, available].every(Number.isSafeInteger) ||
+        reserved < 0 || balance - reserved !== available) {
+      throw new AccountSnapshotError('Остаток и резерв не сходятся с доступной суммой. Обновите счета и повторите выгрузку.');
+    }
+    return [
+      a.name,
+      rub(balance),
+      rub(reserved),
+      rub(available),
+      asOf,
+      a.archived_at ? 'Архив' : 'Действует',
+    ];
+  });
   const facts = journal
     .filter((t) => t.date >= from && t.date <= to)
     .flatMap((t) =>
@@ -86,7 +95,7 @@ export function exportBudget(entities, journal, from, to, asOf) {
     ]);
   return workbook({
     'Счета и остатки': [
-      ['Счёт', 'Остаток, ₽', 'В резерве, ₽', 'Доступно, ₽', 'Срез на', 'Состояние'],
+      ['Счёт', 'Остаток на счёте, ₽', metrics.reserved + ', ₽', metrics.available + ', ₽', 'Срез на', 'Состояние'],
       ...accounts,
     ],
     Операции: [

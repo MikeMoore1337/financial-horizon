@@ -47,3 +47,22 @@ test('#260 actual due dates and deleted plans',async()=>{
  assert.equal(inPeriod(d,'2026-07-01','2026-07-10'),false)
  assert.equal(inPeriod(d,'2026-07-26','2026-08-25'),true)
 })
+
+test('#299 account snapshot in Excel matches the overview, including kopecks and overdrafts', async () => {
+  const {exportBudget} = await import('../src/excel/export.mjs')
+  const day = '2026-12-22'
+  const snapshot = {name:'Тест', balance_minor:9450000, reserved_minor:2450000, available_minor:7000000}
+  const book = (patch={}) => exportBudget([{kind:'account',id:'a',data:{...snapshot,...patch}}],[],day,day,day)
+  const xml = await book().text()
+  assert.ok(xml.includes(day))
+  for (const header of ['Остаток на счёте, ₽','Зарезервировано, ₽','Доступно сейчас, ₽']) assert.ok(xml.includes(header))
+  for (const [col, value] of [['B',94500],['C',24500],['D',70000]]) {
+    assert.ok(xml.includes('r="'+col+'2" s="1"><v>'+value+'</v>'))
+  }
+  const negative = await book({balance_minor:-1,reserved_minor:0,available_minor:-1}).text()
+  assert.ok(negative.includes('r="D2" s="1"><v>-0.01</v>'))
+  for (const patch of [{available_minor:7000001},{reserved_minor:null},{balance_minor:undefined},
+                       {reserved_minor:-1,available_minor:9450001}]) {
+    assert.throws(()=>book(patch),/не сходятся/)
+  }
+})
