@@ -37,6 +37,7 @@ type Props = {
   archivedPaymentSources?: readonly ArchivedPaymentSource[];
   writable: boolean;
   accountOnly?: boolean;
+  recoveredMutation?: string;
   addIntent?: AddIntent | null;
   onCommand: (command: Command) => Promise<void>;
 };
@@ -111,6 +112,7 @@ export function PlannerRecords(props: Props) {
   ) {
     if (!writable || busy) return;
     setError('');
+    submitted.current = null;
     setEditor({
       kind,
       operation,
@@ -122,6 +124,14 @@ export function PlannerRecords(props: Props) {
     });
   }
 
+  const submitted = useRef<string | null>(null);
+  useEffect(() => {
+    if (props.recoveredMutation && submitted.current === props.recoveredMutation) {
+      submitted.current = null;
+      setError('');
+      setEditor(null);
+    }
+  }, [props.recoveredMutation]);
   const consumedAdd = useRef<number | null>(null);
   useEffect(() => {
     const intent = props.addIntent;
@@ -131,7 +141,7 @@ export function PlannerRecords(props: Props) {
       consumedAdd.current === intent.token ||
       !writable ||
       busy ||
-      editor
+      (editor && intent.kind !== 'edit-obligation')
     )
       return;
     if (intent.kind === 'edit-obligation') {
@@ -140,8 +150,21 @@ export function PlannerRecords(props: Props) {
         (e) =>
           e.id === intent.recordId && e.kind === 'obligation' && record(e.data).deleted_at === null,
       );
-      if (entity && onlyKind === 'obligation') open('obligation', 'update', entity);
-      else setError('Запись недоступна. Обновите данные.');
+      if (entity && onlyKind === 'obligation') {
+        if (editor) {
+          if (editor.id === entity.id && editor.operation === 'update') return;
+          if (
+            !window.confirm(
+              'Открыть другую запись? Несохранённые изменения текущей формы будут потеряны.',
+            )
+          ) {
+            setError('Переход отменён. Открыта прежняя запись.');
+            formRef.current?.querySelector('input')?.focus();
+            return;
+          }
+        }
+        open('obligation', 'update', entity);
+      } else setError('Запись недоступна. Обновите данные.');
       return;
     }
     if (
@@ -235,9 +258,10 @@ export function PlannerRecords(props: Props) {
         latest.current.revision !== captured.revision
       )
         throw Error('Данные изменились. Откройте запись повторно.');
+      submitted.current = crypto.randomUUID();
       await onCommand({
         schema_version: 2,
-        client_mutation_id: crypto.randomUUID(),
+        client_mutation_id: submitted.current,
         base_revision: captured.revision,
         action: 'planner.' + captured.kind + '.' + captured.operation,
         expected_entity_revisions:
@@ -403,6 +427,7 @@ export function PlannerRecords(props: Props) {
       </div>
       {editor && (
         <form
+          key={editor.id}
           ref={formRef}
           className="fh-accounts-form"
           aria-label="Редактор планировщика"
@@ -595,7 +620,11 @@ export function PlannerRecords(props: Props) {
               type="button"
               className="button-secondary"
               disabled={busy}
-              onClick={() => setEditor(null)}
+              onClick={() => {
+                submitted.current = null;
+                setError('');
+                setEditor(null);
+              }}
             >
               Отмена
             </button>

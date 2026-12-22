@@ -1,3 +1,7 @@
+import { createGoal } from '../../src/domain/goals/engine';
+import { monthTotals } from '../../finance.js';
+import { saveDisplay } from '../../src/react/DisplayOptions';
+import type { ReservesServerView } from '../../src/react/reserves-finance-gateway';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
@@ -185,4 +189,78 @@ it('offers the forecast only when enabled and never substitutes an unconfirmed v
   expect(region.querySelector('button')?.dataset.view).toBe('cashflow');
   rerender(<Overview {...empty} hasData serverView />);
   expect(screen.queryByRole('region', { name: 'Прогноз' })).toBeNull();
+});
+
+it('keeps goal-only budgets and reserve risks visible without a planner', () => {
+  const goal = createGoal({
+    id: 'goal',
+    eventId: 'created',
+    on: '2026-10-01',
+    title: 'Отпуск',
+    targetCents: 10000,
+    targetDate: '2027-01-01',
+    openingCents: 1000,
+    monthlyCents: 0,
+  });
+  const reserves = Array.from({ length: 8 }, (_, i) => ({
+    id: String(i),
+    archived: false,
+    source: { definition: { title: 'Резерв ' + i } },
+    projection: {
+      overdue: i === 6,
+      projectedShortfallCents: i === 7 ? 2500 : 0,
+      dueDate: '2026-11-30',
+    },
+  }));
+  const view = {
+    accounts: [{ archived: false }],
+    availableMinor: 1000,
+    totalMinor: 1000,
+    reservedMinor: 0,
+    goals: [{ record: goal }],
+    reserves,
+  } as unknown as ReservesServerView;
+  saveDisplay('display-test', { hidden: ['reserves'] });
+  render(
+    <Overview
+      {...empty}
+      serverView
+      accountLinked
+      displayScope="display-test"
+      verifiedActorUserId="synthetic"
+      financeEnabled
+      goalsEnabled
+      serverReserveView={view}
+    />,
+  );
+  expect(screen.getByText(/Отпуск/)).toBeTruthy();
+  expect(screen.getByText(/Резерв 6.*Просрочено/)).toBeTruthy();
+  expect(screen.getByText(/Резерв 7.*Не хватит/)).toBeTruthy();
+  expect(screen.queryByText(/Резерв 0/)).toBeNull();
+  fireEvent.click(screen.getByLabelText('Финансовые цели'));
+  expect(screen.queryByText(/Отпуск/)).toBeNull();
+  localStorage.removeItem('display-test');
+});
+it('separates the paid occurrence from the posting month', () => {
+  const events = [{ kind: 'expense', plannedCents: 10000, paidCents: 10000 }];
+  const state = {
+    entries: [{ id: 'a', kind: 'expense' }],
+    settlements: [{ entryId: 'a', date: '2027-01-02', occurrence: '2026-12', amountCents: 10000 }],
+    loanPayments: [],
+    loans: [],
+  };
+  const totals = monthTotals(events, state, '2026-12');
+  expect(totals.expensePaidCents).toBe(0);
+  render(
+    <Overview
+      {...empty}
+      hasData
+      accountLinked
+      serverView
+      totals={totals}
+      paidForMonth={monthTotals(events).expensePaidCents}
+    />,
+  );
+  expect(screen.getByText('Оплачено').parentElement?.textContent).toContain('100.00');
+  expect(screen.getByText(/Платежи по дате оплаты/).textContent).toContain('0.00');
 });

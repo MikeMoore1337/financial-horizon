@@ -887,11 +887,12 @@ test('P5 setup, overview preferences and contextual editor stay in one account',
  await budget.getByText('Завершить и открыть обзор').click();
  await expect(main.getByText('Средства сейчас')).toBeVisible();
  const month=await page.evaluate(()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')});
- const id=randomUUID(),mutation=randomUUID();
+ for(const title of ['Телефон','Связь']){const id=randomUUID(),mutation=randomUUID();
  const read=await context.request.get('/api/finance/v1/state');
  const snapshot=await read.json();
- const response=await context.request.post('/api/finance/v2/commands',{headers:{Origin:ORIGIN,'If-Match':read.headers().etag,'Idempotency-Key':mutation,'X-FH-Offline-Sync':'1','X-FH-Expected-Actor':actor.id,'X-FH-Expected-Profile':snapshot.profile_id},data:{schema_version:2,client_mutation_id:mutation,base_revision:snapshot.revision,action:'planner.obligation.create',expected_entity_revisions:{},payload:{id,title:'Телефон',direction:'expense',amount_minor:110000,starts_on:month+'-01',timezone:'UTC',recurrence_unit:'month',recurrence_every:1,category:null}}});
- expect(response.status(),await response.text()).toBe(201);
+ const response=await context.request.post('/api/finance/v2/commands',{headers:{Origin:ORIGIN,'If-Match':read.headers().etag,'Idempotency-Key':mutation,'X-FH-Offline-Sync':'1','X-FH-Expected-Actor':actor.id,'X-FH-Expected-Profile':snapshot.profile_id},data:{schema_version:2,client_mutation_id:mutation,base_revision:snapshot.revision,action:'planner.obligation.create',expected_entity_revisions:{},payload:{id,title,direction:'expense',amount_minor:110000,starts_on:month+'-01',timezone:'UTC',recurrence_unit:'month',recurrence_every:1,category:null}}});
+ expect(response.status(),await response.text()).toBe(201);}
+ const before=(await ledger(context)).revision;
  await page.reload();
  await main.getByText('Вид обзора',{exact:true}).click();
  await main.getByLabel('Кредиты',{exact:true}).uncheck();
@@ -911,16 +912,25 @@ test('P5 setup, overview preferences and contextual editor stay in one account',
  await view(page,'calendar');
  const day=main.locator('[data-action="select-day"][data-date="'+month+'-01"]');
  await day.click();
- await main.locator('[data-action="edit-obligation"]').click();
+ await main.locator('.list-row').filter({hasText:'Телефон'}).locator('[data-action="edit-obligation"]').click();
  const form=budget.getByRole('form',{name:'Редактор планировщика'});
  await expect(form.locator('[name=title]')).toHaveValue('Телефон');
  await form.getByText('Отмена',{exact:true}).click();
  await budget.getByText('Вернуться в календарь').click();
- await expect(main.locator('[data-action="edit-obligation"]')).toBeVisible();
+ await expect(main.locator('.list-row').filter({hasText:'Телефон'}).locator('[data-action="edit-obligation"]')).toBeVisible();
  await view(page,'obligations');
- await budget.locator('.payment-line [data-action="edit-obligation"]').first().click();
+ const edit=title=>budget.locator('.payment-line').filter({hasText:title}).locator('[data-action="edit-obligation"][data-date="'+month+'-01"]');
+ await edit('Телефон').click();
  await expect(form.locator('[name=title]')).toHaveValue('Телефон');
- expect((await ledger(context)).revision).toBe(snapshot.revision+1);
+ await form.locator('[name=title]').fill('Черновик');
+ page.once('dialog',dialog=>dialog.dismiss());
+ await edit('Связь').click();
+ await expect(form.getByText(/Переход отменён/)).toBeVisible();
+ await expect(form.locator('[name=title]')).toHaveValue('Черновик');
+ page.once('dialog',dialog=>dialog.accept());
+ await edit('Связь').click();
+ await expect(form.locator('[name=title]')).toHaveValue('Связь');
+ expect((await ledger(context)).revision).toBe(before);
 });
 
 test('P5 distinguishes a rejected command, a stale version and a lost acknowledgement', async ({page,context})=>{
@@ -966,7 +976,31 @@ test('P5 distinguishes a rejected command, a stale version and a lost acknowledg
    await page.evaluate(()=>window.__mode=null);
    await page.getByRole('button',{name:'Проверить результат',exact:true}).click();
    await expect(status.locator('strong')).toHaveText('Сохранено');
+   await expect(form).toHaveCount(0);
+   await expect(page.getByText(/Результат операции требует проверки/)).toHaveCount(0);
    expect((await ledger(context)).entities.filter(e=>e.kind==='obligation')).toHaveLength(1);
   }
  }
+
+ await view(page,'accounts-connected');
+ await page.getByRole('button',{name:/Новый счёт/}).click();
+ const editor=page.getByRole('dialog');
+ await editor.getByLabel('Название').fill('Кошелёк');
+ await editor.getByLabel(/Начальный остаток/).fill('100');
+ await editor.getByRole('button',{name:'Сохранить'}).click();
+ await expect(page.getByRole('heading',{name:'Кошелёк',exact:true})).toBeVisible();
+ await page.getByText('Записать доход или расход',{exact:true}).click();
+ const cash=page.locator('details').filter({has:page.getByText('Записать доход или расход',{exact:true})}).last();
+ await cash.getByLabel('Счёт операции').selectOption({label:'Кошелёк'});
+ const amount=cash.getByLabel('Сумма, ₽',{exact:true});
+ await amount.fill('12');
+ await page.evaluate(()=>window.__mode=503);
+ await cash.getByText('Сохранить операцию',{exact:true}).click();
+ const check=page.getByRole('button',{name:'Проверить результат',exact:true});
+ await expect(check).toBeEnabled();
+ await expect(amount).toHaveValue('12');
+ await page.evaluate(()=>window.__mode=null);
+ await check.click();
+ await expect(amount).toHaveValue('');
+ expect((await ledger(context)).entities.filter(e=>e.kind==='transaction'&&e.data.kind==='expense')).toHaveLength(1);
 });

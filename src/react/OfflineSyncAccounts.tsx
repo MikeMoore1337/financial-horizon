@@ -280,6 +280,8 @@ export function OfflineSyncAccounts({
     (initialBudgetMode || (offlineOnly && allowOfflineBudgets && localBudgetMode));
   const [view, setView] = useState<AccountServerView | null>(null);
   const [busy, setBusy] = useState(false);
+  const pendingDraft = useRef<{ id: string; action: string; profile: string } | null>(null);
+  const [recoveredMutation, setRecoveredMutation] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(
     accountOnly ? 'Загрузка бюджета аккаунта…' : 'Для доступа нужна отдельная парольная фраза.',
@@ -783,7 +785,34 @@ export function OfflineSyncAccounts({
     setBusy(true);
     try {
       if (cancel) await current.cancelPending(true);
-      else await current.retryPending();
+      else {
+        const receipt = await current.retryPending();
+        const draft = pendingDraft.current;
+        if (!mounted.current || onlineController.current !== current) return;
+        if (draft && draft.id === receipt.mutationId && draft.profile === state.cloud.profileId) {
+          setRecoveredMutation(draft.id);
+          switch (draft.action) {
+            case 'transaction.record':
+              setCashAmount('');
+              setCashNote('');
+              bumpCash((x) => x + 1);
+              setCategory('');
+              break;
+            case 'reserve.allocate':
+              setAllocationAmount('');
+              break;
+            case 'loan.payment.record':
+              setLoanAmount('');
+              break;
+            case 'settlement.payment.record':
+              setPaymentAmount('');
+              setPaymentReserve('');
+              setPaymentReservedUsed('0');
+              break;
+          }
+        }
+      }
+      pendingDraft.current = null;
       await read();
       setNeedsVerification(false);
       setMessage(cancel ? 'Отмена подтверждена сервером.' : 'Операция подтверждена сервером.');
@@ -985,6 +1014,14 @@ export function OfflineSyncAccounts({
       } catch (error) {
         const failed = current === onlineController.current ? current.read() : null;
         const code = (error as { code?: string } | null)?.code;
+        pendingDraft.current =
+          failed?.pendingMutationId === command.client_mutation_id
+            ? {
+                id: command.client_mutation_id,
+                profile: state.cloud.profileId,
+                action: command.action,
+              }
+            : null;
         const notice = failed?.pendingMutationId
           ? 'Результат операции требует проверки. Не повторяйте операцию.'
           : code === 'ACCOUNT_CONFLICT' && (error as { staleRevision?: boolean }).staleRevision
@@ -2563,6 +2600,7 @@ export function OfflineSyncAccounts({
               <label className="field">
                 <span>Сумма, ₽</span>
                 <input
+                  readOnly={accountOnly && (busy || !!state.onlinePending)}
                   value={cashAmount}
                   onChange={(event) => setCashAmount(event.target.value)}
                   inputMode="decimal"
@@ -2642,6 +2680,7 @@ export function OfflineSyncAccounts({
                 <label className="field">
                   <span>Примечание</span>
                   <input
+                    readOnly={accountOnly && (busy || !!state.onlinePending)}
                     value={cashNote}
                     onChange={(event) => setCashNote(event.target.value)}
                     maxLength={500}
@@ -3397,6 +3436,7 @@ export function OfflineSyncAccounts({
             )}
           {state.canPlanner === true && (!accountOnly || plannerMode) && (
             <PlannerRecords
+              recoveredMutation={recoveredMutation}
               key={'PlannerRecords:' + actor + ':' + state.cloud.profileId}
               revision={state.cloud.revision}
               profileId={state.cloud.profileId}

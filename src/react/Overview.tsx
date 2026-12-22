@@ -28,6 +28,7 @@ export interface OverviewLoan {
   percent: number;
 }
 export interface OverviewProps {
+  paidForMonth?: number;
   displayScope?: string;
   goalsEnabled?: boolean;
   currentDate: string;
@@ -192,6 +193,7 @@ export function Overview({
   accountLinked = false,
   spaceName,
   spaceReadOnly = false,
+  paidForMonth,
   displayScope = '',
   goalsEnabled = false,
 }: OverviewProps) {
@@ -221,6 +223,19 @@ export function Overview({
   const overdue = serverView
     ? upcoming.filter((event) => event.date < currentDate && event.plannedCents > event.paidCents)
     : [];
+  const goalSummary = !!goals.length && (
+    <section className="surface">
+      <h2>Финансовые цели</h2>
+      {goals.slice(0, 3).map((g) => (
+        <p key={g.id}>
+          {g.title} · {rubles(g.savedCents)} из {rubles(g.targetCents)}
+        </p>
+      ))}
+      <button className="button-text" data-view="goals">
+        Все цели
+      </button>
+    </section>
+  );
   if (!hasData) {
     return (
       <>
@@ -300,9 +315,11 @@ export function Overview({
             </div>
           )}
         </div>
+        {goalSummary}
         {options}
-        {!hidden.includes('reserves') && financeEnabled && verifiedActorUserId ? (
+        {financeEnabled && verifiedActorUserId ? (
           <ReserveHighlights
+            compact={hidden.includes('reserves')}
             verifiedActorUserId={verifiedActorUserId}
             currentDate={currentDate}
             providedView={serverReserveView}
@@ -329,7 +346,10 @@ export function Overview({
         <div className="surface kpi">
           <div className="kpi-label">{serverView ? 'Запланировано к оплате' : 'Обязательства'}</div>
           <div className="kpi-num">{rubles(totals.expenseCents)}</div>
-          <div className="small-hint">Оплачено: {rubles(totals.expensePaidCents)}</div>
+          <div className="small-hint">
+            {serverView && accountLinked ? 'Платежи по дате оплаты' : 'Оплачено'}:{' '}
+            {rubles(totals.expensePaidCents)}
+          </div>
         </div>
       </div>
     </div>
@@ -388,19 +408,7 @@ export function Overview({
               </p>
             </section>
           )}
-          {!!goals.length && (
-            <section className="surface">
-              <h2>Финансовые цели</h2>
-              {goals.slice(0, 3).map((g) => (
-                <p key={g.id}>
-                  {g.title} · {rubles(g.savedCents)} из {rubles(g.targetCents)}
-                </p>
-              ))}
-              <button className="button-text" data-view="goals">
-                Все цели
-              </button>
-            </section>
-          )}
+          {goalSummary}
           {!hidden.includes('distribution') && (
             <>
               <div className="section-title">
@@ -449,7 +457,9 @@ export function Overview({
                 </div>
                 <div className="allocation-label">
                   <span>Оплачено</span>
-                  <strong>{rubles(totals.expensePaidCents)}</strong>
+                  <strong>
+                    {paidForMonth === undefined ? 'Нет данных' : rubles(paidForMonth)}
+                  </strong>
                 </div>
                 <p className="small-hint">Осталось оплатить в выбранном месяце</p>
                 <div className="kpi-num">
@@ -563,8 +573,9 @@ export function Overview({
         </details>
       )}
       {options}
-      {!hidden.includes('reserves') && financeEnabled && verifiedActorUserId ? (
+      {financeEnabled && verifiedActorUserId ? (
         <ReserveHighlights
+          compact={hidden.includes('reserves')}
           verifiedActorUserId={verifiedActorUserId}
           currentDate={currentDate}
           providedView={serverReserveView}

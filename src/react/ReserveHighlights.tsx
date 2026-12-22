@@ -11,6 +11,7 @@ import {
 } from './reserves-finance-gateway';
 
 export interface ReserveHighlightsProps {
+  compact?: boolean;
   readonly verifiedActorUserId: string;
   readonly currentDate: string;
   readonly month?: string;
@@ -35,6 +36,7 @@ function label(row: ReserveViewRow): string {
 }
 
 export function ReserveHighlights({
+  compact = false,
   verifiedActorUserId,
   currentDate,
   month,
@@ -78,12 +80,42 @@ export function ReserveHighlights({
       </div>
     );
 
+  const risks = visibleView.reserves.filter(
+    (r) =>
+      !r.archived &&
+      !r.projection.cyclePaid &&
+      (r.projection.overdue || r.projection.projectedShortfallCents > 0),
+  );
+  const warnings =
+    risks.length > 0 ? (
+      <section className="surface" role="status" aria-label="Предупреждения по резервам">
+        <strong>Проверьте резервы · {risks.length}</strong>
+        {risks.map((r) => (
+          <div key={r.id}>
+            <button
+              className="button-text"
+              type="button"
+              data-action="open-reserves"
+              data-id={r.id}
+            >
+              {r.source.definition.title}
+              {r.projection.overdue ? ' · Просрочено' : ''}
+              {r.projection.projectedShortfallCents > 0
+                ? ' · Не хватит: ' + formatRubMinor(r.projection.projectedShortfallCents)
+                : ''}
+            </button>
+          </div>
+        ))}
+      </section>
+    ) : null;
+  if (compact) return warnings;
   const entries = visibleView.reserves
     .filter((row) => !row.archived && (!month || row.projection.dueDate.startsWith(month)))
     .sort((a, b) => a.projection.dueDate.localeCompare(b.projection.dueDate))
     .slice(0, 6);
   return (
     <section className="fh-reserve-highlights" aria-label="Накопления к платежам">
+      {!month && risks.some((r) => !entries.includes(r)) && warnings}
       <div className="section-title">
         <h2>{month ? 'Накопления в этом месяце' : 'Накопления к обязательствам'}</h2>
         <button type="button" className="button-text" data-action="open-reserves">
