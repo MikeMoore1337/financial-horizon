@@ -22,7 +22,7 @@ import { addCents } from '../../domain/cashflow/adapters.ts';
 import type { CashflowResult } from '../../domain/cashflow/types.ts';
 import type { ScenarioBasis } from '../../domain/cashflow/scenarios.ts';
 import './planning.css';
-import { planningIntent, clearIntent } from './intent';
+import { revealSection } from './intent';
 
 type Props = {
   r: CashflowResult;
@@ -81,9 +81,8 @@ export function Planning({
 }: Props) {
   const today = r.asOfDate;
   useEffect(() => {
-    clearIntent();
-    if (intent) document.getElementById('fh-p2-' + intent)?.scrollIntoView({ block: 'center' });
-  }, []);
+    revealSection();
+  });
   const [rules, set] = useState<Ruleset>(
     () =>
       saved ?? {
@@ -111,7 +110,7 @@ export function Planning({
   const [draft, prepare] = useState(''),
     [sent, send] = useState(false);
   const [firstSlot, setFirstSlot] = useState(today);
-  const [intent] = useState(() => planningIntent());
+
   const [transferError, failed] = useState(false);
   const [target, pick] = useState(''),
     [frequency, every] = useState(1);
@@ -451,7 +450,7 @@ export function Planning({
           </p>
         )}
       </details>
-      <details id="fh-p2-buy" open={intent === 'buy'}>
+      <details id="fh-p2-buy">
         <summary>Могу ли я это купить?</summary>
         <label>
           Стоимость, ₽
@@ -528,7 +527,7 @@ export function Planning({
         )}
       </details>
 
-      <details id="fh-p2-calendar" open={intent === 'calendar'}>
+      <details id="fh-p2-calendar">
         <summary>Календарь крупных расходов</summary>
         {item ? (
           <>
@@ -589,7 +588,7 @@ export function Planning({
           <p>Нет предстоящих расходов в выбранном горизонте.</p>
         )}
       </details>
-      <details id="fh-p2-cushion" open={intent === 'cushion'}>
+      <details id="fh-p2-cushion">
         <summary>Финансовая подушка</summary>
         <p>
           Выберите доступные собственные средства без кредитных лимитов. Защищённые суммы исключены.
