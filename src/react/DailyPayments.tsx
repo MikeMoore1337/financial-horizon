@@ -170,9 +170,15 @@ export function DailyPayments({
               </strong>
               <button
                 type="button"
+                className="button-primary"
                 disabled={disabled || chosen.length < 2 || chosen.length > 25}
                 onClick={() => {
                   confirm(true);
+                  requestAnimationFrame(() =>
+                    document
+                      .querySelector<HTMLElement>('[aria-label="Подтверждение оплаты"] select')
+                      ?.focus(),
+                  );
                   setDate(today);
                   setAccount('');
                 }}

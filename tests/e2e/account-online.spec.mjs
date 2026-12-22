@@ -798,7 +798,7 @@ test('#272 #273 #274 #275 confirmed account review, batch and partial instalment
  expect(session.status()).toBe(200);
  const actor=(await session.json()).user;
  expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
- const now=new Date();
+ const now=new Date(await page.evaluate(()=>Date.now()));
  const month=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
  const items=['Интернет','Телефон'].map(title=>['planner.obligation.create',{id:randomUUID(),title,direction:'expense',amount_minor:15000,starts_on:month+'-01',timezone:'UTC',recurrence_unit:'none',recurrence_every:1,category:null}]);
  for(const [action,payload] of [

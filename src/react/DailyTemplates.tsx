@@ -33,6 +33,7 @@ export type SavedScenario = {
   horizon: 1 | 3 | 6 | 12;
 };
 type Review = {
+  historical_count?: number;
   balances?: Record<string, [number, number, number]>;
   month: string;
   revision: number;

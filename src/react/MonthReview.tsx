@@ -40,6 +40,9 @@ export function MonthReview({
       const key = [actor, profileId, revision, month].join(':');
       const accounts = reviewBalances(entities, from, to);
       const unlinked = missingFacts(entities, to);
+      const historical = unlinked.filter((e) => e.kind === 'settlement');
+      const missingLoan = unlinked.length > historical.length;
+      const accepted = values[key + 'historical'] === 'yes';
       const differences = accounts
         .map((row) => {
           const old = review?.balances?.[row.id] ?? [0, 0, 0];
@@ -59,6 +62,8 @@ export function MonthReview({
           return '';
         })
         .filter(Boolean);
+      if (review?.balances && (review.historical_count ?? 0) !== historical.length)
+        differences.push('Изменились исторические оплаты');
       const stale = review?.balances ? differences.length > 0 : review?.revision !== revision;
       const checks = accounts.map((row) => {
         const opening = values[key + 'opening' + row.id] ?? '';
@@ -91,8 +96,121 @@ export function MonthReview({
         }
         return { ...row, raw, delta, opening, entered, end };
       });
-      const invalid = unlinked.length > 0 || checks.some((x) => x.delta !== 0 || !x.complete);
+      const invalid =
+        missingLoan ||
+        (historical.length > 0 && stale && !accepted) ||
+        checks.some((x) => x.delta !== 0 || !x.complete);
       const total = checks.reduce((a, x) => a + BigInt(x.delta ?? 0), 0n);
+      const balances = (
+        <section aria-label="Остатки на начало и конец">
+          <h3>Остатки на начало и конец</h3>
+          {missingLoan && (
+            <p role="alert">
+              У кредитной оплаты нет проводки. Проверьте историю кредита до сверки.
+            </p>
+          )}
+          {historical.length > 0 && (
+            <details>
+              <summary>Оплаты из импорта без проводок · {historical.length}</summary>
+              {historical.map((x) => {
+                const d = x.data as {
+                  paid_on: string;
+                  amount_minor: number;
+                  obligation_id: string;
+                };
+                const plan = entities.find(
+                  (e) => e.kind === 'obligation' && e.id === d.obligation_id,
+                );
+                return (
+                  <p key={x.id}>
+                    {d.paid_on} · {(plan?.data as { title?: string })?.title || 'Оплата'} ·{' '}
+                    {money(d.amount_minor)}
+                  </p>
+                );
+              })}
+              <p>
+                Эти оплаты не изменяют остатки счетов. Подтвердите, что они уже учтены или прошли
+                вне этих счетов.
+              </p>
+              {stale && !state.readOnly && (
+                <label>
+                  <input
+                    className="batch-check"
+                    type="checkbox"
+                    checked={accepted}
+                    disabled={blocked}
+                    onChange={(e) =>
+                      setValues({ ...values, [key + 'historical']: e.target.checked ? 'yes' : '' })
+                    }
+                  />
+                  Подтверждаю исторические оплаты
+                </label>
+              )}
+            </details>
+          )}
+          {checks.map((x) => (
+            <div key={x.id} className="daily-filters">
+              <strong>
+                {x.name}
+                {x.archived ? ' · архив' : ''}
+              </strong>
+              {x.complete ? (
+                <span>На начало {money(x.start)}</span>
+              ) : (
+                <label>
+                  Начальный остаток, ₽
+                  <input
+                    inputMode="decimal"
+                    maxLength={22}
+                    disabled={state.readOnly || blocked}
+                    value={x.opening}
+                    onChange={(e) =>
+                      setValues({ ...values, [key + 'opening' + x.id]: e.target.value })
+                    }
+                  />
+                </label>
+              )}
+              <span>
+                На конец{' '}
+                {(!x.complete && x.entered === null) || !Number.isSafeInteger(x.end)
+                  ? 'нет данных'
+                  : money(x.end)}
+              </span>
+              <label>
+                По выписке, ₽
+                <input
+                  aria-label={'Факт · ' + x.name}
+                  inputMode="decimal"
+                  maxLength={22}
+                  disabled={state.readOnly || blocked}
+                  value={x.raw}
+                  onChange={(e) => setValues({ ...values, [key + x.id]: e.target.value })}
+                />
+              </label>
+              <strong className={x.delta ? 'neg' : ''}>
+                {!x.complete
+                  ? 'Неполная история. Предварительная разница · ' +
+                    (x.delta === null ? 'нет данных' : money(x.delta)) +
+                    '. Обновите данные счёта.'
+                  : x.delta === null
+                    ? 'Проверьте сумму'
+                    : x.delta === 0
+                      ? 'Совпадает'
+                      : money(x.delta)}
+              </strong>
+            </div>
+          ))}
+          <p role="status">
+            Факт минус расчёт ·{' '}
+            {checks.some((x) => x.delta === null || !x.complete) ||
+            !Number.isSafeInteger(Number(total))
+              ? 'нет данных'
+              : money(Number(total))}
+          </p>
+          {invalid && <p>Проверьте расхождения в журнале. Автоматических проводок не будет.</p>}
+        </section>
+      );
+      if (checks.some((x) => !x.complete)) return balances;
       const data = buildServerAnalyticsReport({
         expectedProfileId: profileId,
         verifiedActorUserId: actor,
@@ -139,75 +257,7 @@ export function MonthReview({
                 money(totals.netMinor)
               : 'Нет подтверждённых операций'}
           </p>
-          <section aria-label="Остатки на начало и конец">
-            <h3>Остатки на начало и конец</h3>
-            {unlinked.length > 0 && (
-              <p role="alert">
-                Оплаты без подтверждённых проводок · {unlinked.length}. Проверьте импорт и привязку
-                к счетам до сверки.
-              </p>
-            )}
-            {checks.map((x) => (
-              <div key={x.id} className="daily-filters">
-                <strong>
-                  {x.name}
-                  {x.archived ? ' · архив' : ''}
-                </strong>
-                {x.complete ? (
-                  <span>На начало {money(x.start)}</span>
-                ) : (
-                  <label>
-                    Начальный остаток, ₽
-                    <input
-                      inputMode="decimal"
-                      maxLength={22}
-                      disabled={state.readOnly || blocked}
-                      value={x.opening}
-                      onChange={(e) =>
-                        setValues({ ...values, [key + 'opening' + x.id]: e.target.value })
-                      }
-                    />
-                  </label>
-                )}
-                <span>
-                  На конец{' '}
-                  {(!x.complete && x.entered === null) || !Number.isSafeInteger(x.end)
-                    ? 'нет данных'
-                    : money(x.end)}
-                </span>
-                <label>
-                  По выписке, ₽
-                  <input
-                    aria-label={'Факт · ' + x.name}
-                    inputMode="decimal"
-                    maxLength={22}
-                    disabled={state.readOnly || blocked}
-                    value={x.raw}
-                    onChange={(e) => setValues({ ...values, [key + x.id]: e.target.value })}
-                  />
-                </label>
-                <strong className={x.delta ? 'neg' : ''}>
-                  {!x.complete
-                    ? 'Неполная история. Предварительная разница · ' +
-                      (x.delta === null ? 'нет данных' : money(x.delta)) +
-                      '. Обновите данные счёта.'
-                    : x.delta === null
-                      ? 'Проверьте сумму'
-                      : x.delta === 0
-                        ? 'Совпадает'
-                        : money(x.delta)}
-                </strong>
-              </div>
-            ))}
-            <p role="status">
-              Факт минус расчёт ·{' '}
-              {checks.some((x) => x.delta === null || !x.complete) ||
-              !Number.isSafeInteger(Number(total))
-                ? 'нет данных'
-                : money(Number(total))}
-            </p>
-            {invalid && <p>Проверьте расхождения в журнале. Автоматических проводок не будет.</p>}
-          </section>
+          {balances}
           <p>Резерв на конец периода · {reserve ? money(reserve.balanceMinor) : 'нет данных'}</p>
           <p>
             Лимит ·{' '}
@@ -291,6 +341,7 @@ export function MonthReview({
                 onClick={() =>
                   void daily.load({
                     kind: 'review',
+                    historical_count: historical.length,
                     month,
                     revision,
                     version: review?.version ?? 0,

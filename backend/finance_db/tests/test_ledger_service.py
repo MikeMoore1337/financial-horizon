@@ -607,3 +607,26 @@ def test_correction_preserves_history_and_month(context, archived):
     assert get_account_snapshot(engine, scope=scope).body["entities"][0]["data"]["balance_minor"] == 550000
     with pytest.raises(FinanceCommandError):
         submit_daily(engine, scope, make_command(3, "transaction.correct", command["payload"], {a: 4, tx: 1}), result.etag)
+
+
+def test_month_review_requires_confirmation_of_unlinked_import(context):
+    from backend.finance_db.daily import Review, daily_data
+    from fastapi import HTTPException
+    engine, scope = context
+    add_account(engine, scope, opening=1200)
+    oid = uuid4()
+    with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
+        session.execute(text("""
+            INSERT INTO obligations (profile_id,id,title,direction,amount_minor,starts_on)
+            VALUES (:p,:id,'Synthetic','expense',500,'2024-01-08')
+        """), {"p":scope.profile_id, "id":oid})
+        session.execute(text("""
+            INSERT INTO settlements (profile_id,id,obligation_id,occurrence_on,paid_on,amount_minor)
+            VALUES (:p,:id,:oid,'2024-01-08','2024-01-08',500)
+        """), {"p":scope.profile_id, "id":uuid4(), "oid":oid})
+    review = Review(kind="review", month="2024-02", revision=1, version=0)
+    with pytest.raises(HTTPException) as err:
+        daily_data(engine, scope, review)
+    assert err.value.status_code == 409
+    review.historical_count = 1
+    assert daily_data(engine, scope, review)["reviews"][0]["historical_count"] == 1
