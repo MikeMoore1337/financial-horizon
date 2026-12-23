@@ -104,6 +104,7 @@ class Batch:
                        timezone=self.entities[ident]["data"]["timezone"] if ident else "Europe/Moscow")
         self.run("planner.obligation." + ("update" if ident else "create"), payload, *([ident] if ident else []))
         self.entities[target] = dict(kind="obligation", data=payload, entity_revision=1)
+        return target
 
     def replace(self, ident, data):
         old = self.entities[ident]["data"]
@@ -310,12 +311,32 @@ def execute(engine, scope, args, decoded):
             import re
             def normalize(value):
                 return re.sub(r"[^а-яёa-z0-9]+", " ", value.lower()).strip()
+            series = args["series"]
+            source = entities[series]
+            x.require(source["kind"] == "transaction" and source["data"]["kind"] == "expense")
+            account = source["data"]["postings"][0]["account_id"]
+            merchant = normalize(source["data"].get("note") or "")
+            series_key = "accepted:" + x.digest([account,merchant])
+            x.require(merchant and not batch.get(series_key), "По этой серии уже есть план")
+            reversed_ids = {e["data"].get("reversed_transaction_id") for e in entities.values()}
+            dates = sorted((x.date.fromisoformat(d["occurred_on"]),key) for key,e in entities.items()
+                           if e["kind"] == "transaction" and key not in reversed_ids
+                           and (d:=e["data"])["kind"] == "expense"
+                           and d["postings"][0]["account_id"] == account
+                           and normalize(d.get("note") or "") == merchant)[-3:]
+            x.require(len(dates)==3 and dates[-1][1]==series, "Нужно три подтверждённых списания")
+            months = [d.year*12+d.month for d,_ in dates]
+            days = [d.day for d,_ in dates]
+            x.require(months == list(range(months[0],months[0]+3)) and max(days)-min(days)<=3)
+            x.require(args["values"][3]=="Расход" and args["values"][5:7]==["Ежемесячно",1])
             title = normalize(args["values"][0])
             x.require(title and not any(e["kind"] == "obligation" and
                       not e["data"].get("deleted_at") and e["data"]["recurrence_unit"] == "month"
-                      and e["data"]["direction"] == "expense" and normalize(e["data"]["title"]) == title
+                      and e["data"]["direction"] == "expense" and normalize(e["data"]["title"]) in (title,merchant)
                       for e in entities.values()), "Такой регулярный расход уже есть")
-            batch.plan(args["values"])
+            target = batch.plan(args["values"])
+            batch.put(series_key, {"obligation":target, "source":series})
+            batch.put("dismiss:"+series, {"obligation":target})
             result = dict(applied=1, revision=batch.rev)
         else:
             raise HTTPException(422)

@@ -84,8 +84,12 @@ def test_bank_partial(context, manual):
     engine,scope=context
     account,_=add_account(engine,scope,opening=600000)
     day="2099-01-10"
-    execute(engine,scope,dict(action="regular",revision=1,values=[
-        "Интернет",500000,day,"Расход","Связь","Ежемесячно",1,""]),None)
+    from backend.finance_db.automation import Batch
+    from backend.finance_db.db import finance_transaction
+    revision, entities = snapshot(engine,scope)
+    with finance_transaction(engine,verified_user_id=scope.user_id,profile_id=scope.profile_id) as session:
+        Batch(session,scope,revision,entities).plan([
+            "Интернет",500000,day,"Расход","Связь","Ежемесячно",1,""])
     plan=next(k for k,e in snapshot(engine,scope)[1].items() if e["kind"]=="obligation")
     for amount in ([200000,300000] if manual else [200000]):
         before=get_account_snapshot(engine,scope=scope)
@@ -174,3 +178,27 @@ def test_reorder_columns_sheets_identical_rows_formula_and_wrong_id():
     sheet["J2"]="unknown"
     with pytest.raises(ValueError):
         compare()
+
+
+def test_renamed_subscription_cannot_be_accepted_twice(context):
+    from backend.finance_db.automation import Batch
+    from backend.finance_db.daily import daily_data
+    from backend.finance_db.db import finance_transaction
+    engine, scope = context
+    add_account(engine,scope,opening=999000,name="Карта")
+    revision, entities = snapshot(engine,scope)
+    with finance_transaction(engine,verified_user_id=scope.user_id,profile_id=scope.profile_id) as session:
+        b=Batch(session,scope,revision,entities)
+        for day in ("2026-10-10","2026-11-10","2026-12-10"):
+            b.operation(dict(id=None,values=[day,"Расход","Карта",-39900,"","YM Music","","",""]))
+    revision, entities=snapshot(engine,scope)
+    series=next(k for k,e in entities.items() if e["kind"]=="transaction" and e["data"]["occurred_on"]==day)
+    args=dict(action="regular",revision=revision,series=series,
+              values=["Музыка",39900,"2099-01-10","Расход","Сервисы","Ежемесячно",1,""])
+    result=execute(engine,scope,args,None)
+    assert series in daily_data(engine,scope)["dismissed"]
+    args["revision"]=result["revision"]
+    args["values"][0]="YM Music"
+    with pytest.raises(ValueError,match="серии"):
+        execute(engine,scope,args,None)
+    assert sum(e["kind"]=="obligation" for e in snapshot(engine,scope)[1].values())==1
