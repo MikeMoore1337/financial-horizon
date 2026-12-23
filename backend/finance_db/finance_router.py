@@ -841,6 +841,31 @@ def mount_finance_routes(
                 from .web_push import mount
                 mount(app, v2, push_store, engine, public_origin, scope, _guard_origin, rate, FINANCE_COOKIE)
 
+            if enable_budget_candidate and enable_account_reset_candidate:
+                @v2.post("/automation")
+                async def automation(request: Request):
+                    from .automation import handle
+                    _guard_origin(request, public_origin)
+                    rate(request, "finance-write")
+                    verified = scope(request)
+                    require_sync(verified.user_id)
+                    if (request.headers.getlist("x-fh-expected-actor") != [verified.user_id] or
+                            request.headers.getlist("x-fh-expected-profile") != [str(verified.profile_id)]):
+                        raise HTTPException(403)
+                    if request.headers.get("content-type", "").split(";")[0] != "application/json":
+                        raise HTTPException(415)
+                    data = bytearray()
+                    async for chunk in request.stream():
+                        if len(data) + len(chunk) > 15*1024**2:
+                            raise HTTPException(413)
+                        data.extend(chunk)
+
+                    def fresh():
+                        if scope(request) != verified:
+                            raise HTTPException(403)
+                        return handle(engine, verified, bytes(data))
+                    return await run_in_threadpool(fresh)
+
             def daily_response(request, change=None):
                 from fastapi.encoders import jsonable_encoder
                 from .daily import daily_data

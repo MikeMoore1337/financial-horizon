@@ -296,6 +296,10 @@ def apply_budget_candidate(session: Session, scope: VerifiedFinanceScope,
             raise _conflict("Операция не является подтверждённым расходом")
         _versions(versions, target, tx["entity_revision"])
         category = _category(session, p, payload["category_id"])
+        if category and session.scalar(text(
+                "SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key=:k"),
+                {"p":p, "k":"parts:"+str(target)}):
+            raise _conflict("Измените распределение покупки в журнале")
         before = session.execute(text("""
             SELECT id,category_id FROM budget_assignments
             WHERE profile_id=:p AND transaction_id=:tx

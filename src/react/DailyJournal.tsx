@@ -1,3 +1,4 @@
+import { Bulk, Regular, type Context } from './Automation';
 import { useRef, useState, useMemo } from 'react';
 import { formatRubMinor, parseRubMinor } from './accounts-view-model';
 import type { SyncState } from './OfflineSyncAccounts';
@@ -114,6 +115,10 @@ export function journalCSV(rows: Row[]) {
 }
 export function DailyJournal({
   initial,
+  parts = {},
+  automation,
+  categories = [],
+  dismissed = [],
   corrections = {},
   correct,
   entities,
@@ -122,6 +127,10 @@ export function DailyJournal({
   canPlan,
   reverse,
 }: {
+  parts?: import('../domain/portions').Parts;
+  automation?: Context;
+  categories?: { id: string; name: string }[];
+  dismissed?: string[];
   corrections?: Record<string, string>;
   correct?: (id: string, account: string, amount: number) => void;
   initial?: { start: string; end: string; categoryId: string };
@@ -186,6 +195,9 @@ export function DailyJournal({
     move(0);
     select('');
   }
+  const categoryNames = new Map(categories.map((c) => [c.id, c.name]));
+  const labelsFor = (r: Row) =>
+    parts[r.id]?.map((p) => categoryNames.get(p.category) || 'Архив') || [r.category];
   const rows = all.filter(
     (r) =>
       !invalid &&
@@ -197,13 +209,15 @@ export function DailyJournal({
         corrections[r.id] ||
         links.has(r.id) ||
         (r.original && corrections[r.related || ''])) &&
-      (!initial || initial.categoryId === r.categoryId) &&
+      (!initial ||
+        initial.categoryId === r.categoryId ||
+        parts[r.id]?.some((p) => p.category === initial.categoryId)) &&
       (!filters.start || r.date >= filters.start) &&
       (!filters.end || r.date <= filters.end) &&
       (!filters.account || r.parts.some((p) => p.account_id === filters.account)) &&
-      (!filters.category || filters.category === r.category) &&
+      (!filters.category || labelsFor(r).includes(filters.category)) &&
       (!filters.kind || filters.kind === r.kind) &&
-      [r.title, r.note, r.kind, r.category, ...r.accounts, authors[r.id]]
+      [r.title, r.note, r.kind, ...labelsFor(r), ...r.accounts, authors[r.id]]
         .join(' ')
         .toLocaleLowerCase('ru')
         .includes(q),
@@ -313,11 +327,7 @@ export function DailyJournal({
               ))}
           </select>
         </label>
-        {field(
-          'category',
-          'По категории',
-          all.map((r) => r.category),
-        )}
+        {field('category', 'По категории', all.flatMap(labelsFor))}
         {field(
           'kind',
           'По виду',
@@ -328,6 +338,25 @@ export function DailyJournal({
           Скачать CSV ({rows.length})
         </button>
       </div>
+      {automation && (
+        <>
+          <Regular
+            key={automation.revision}
+            ctx={automation}
+            rows={all}
+            entities={entities}
+            dismissed={dismissed}
+          />
+          <Bulk
+            key={JSON.stringify([filters, automation.revision])}
+            ctx={automation}
+            rows={rows}
+            page={page}
+            categories={categories}
+            parts={parts}
+          />
+        </>
+      )}
       {!item ? (
         <p role="status">Нет подходящих операций</p>
       ) : (
@@ -349,6 +378,13 @@ export function DailyJournal({
                   {r.title || r.note || r.kind}
                   <small>
                     {r.date} · {r.accounts.join(' → ')}
+                    {parts[r.id]?.map((p) => (
+                      <span key={p.category}>
+                        {' '}
+                        · {categories.find((c) => c.id === p.category)?.name || 'Архив'}{' '}
+                        {formatRubMinor(p.amount)}
+                      </span>
+                    ))}
                   </small>
                 </span>
                 <strong>{amount(r)}</strong>
@@ -440,6 +476,7 @@ export function DailyJournal({
               </button>
             )}
             {correct &&
+              !parts[item.id] &&
               canReverse.has(item.id) &&
               !item.related &&
               item.parts.length === 1 &&

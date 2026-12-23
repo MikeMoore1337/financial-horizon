@@ -52,6 +52,25 @@ export type Ruleset = {
   months: 3 | 6 | 12;
 };
 type Directory = {
+  partsRevision?: number;
+  obligations?: {
+    id: string;
+    title: string;
+    starts_on: string;
+    recurrence_unit: string;
+    recurrence_every: number;
+    amount_minor: number;
+  }[];
+  payments?: {
+    obligation_id: string;
+    occurrence_on: string;
+    amount_minor: number;
+    transaction_id: string;
+    description: string | null;
+    account_id: string | null;
+  }[];
+  parts?: import('../domain/portions').Parts;
+  dismissed?: string[];
   ruleset?: Ruleset;
   corrections?: Record<string, string>;
   reviews?: Review[];

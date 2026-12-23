@@ -52,7 +52,7 @@ def test_mapping_covers_all_finance_tables():
         "change_log", "import_batches", "import_record_map",
         "bank_import_batches", "bank_import_rows",
         "budget_categories", "budget_rules", "budget_assignments", "financial_goals", "goal_events",
-        "planner_preferences", "transaction_templates", "bank_category_rules", "planning_records", "planning_rules",
+        "planner_preferences", "transaction_templates", "bank_category_rules", "planning_records", "planning_rules", "automation_records",
     }
     assert {t.name for t in Base.metadata.tables.values()} == expected
 
@@ -62,14 +62,14 @@ def test_migration_head():
     engine = create_engine(dsn, connect_args={"options": "-csearch_path=finance,pg_catalog"})
     try:
         with engine.connect() as c:
-            assert c.execute(text("SELECT version_num FROM finance.alembic_version")).scalar_one() == "0028_rules"
+            assert c.execute(text("SELECT version_num FROM finance.alembic_version")).scalar_one() == "0029_automation"
             policies = c.execute(text("""
                 SELECT count(*) FROM pg_class c
                 JOIN pg_namespace n ON n.oid=c.relnamespace
                 WHERE n.nspname='finance' AND c.relkind='r'
                   AND c.relname <> 'alembic_version' AND c.relrowsecurity AND c.relforcerowsecurity
             """)).scalar_one()
-            assert policies == 33
+            assert policies == 34
     finally:
         engine.dispose()
 

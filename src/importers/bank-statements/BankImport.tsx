@@ -107,6 +107,31 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     return ()=>{active=false;};
   },[table,mapping,accounts,defaultAccount,order,numberFormat,transferDirection]);
   const daily=useDaily(verifiedActorUserId||'',mode==='account'?server?.profileId||'':'',server?.revision||0);
+  function describePayment(id:string){
+    const paid=daily.value?.payments?.find(p=>p.transaction_id===id);
+    const plan=daily.value?.obligations?.find(p=>p.id===paid?.obligation_id);
+    return plan&&paid?plan.title+' · '+paid.occurrence_on:'Платёж · '+id.slice(-6);
+  }
+  const [bindings,bind]=useState<Record<string,string>>({});
+  const candidates=(op:import('./types').NormalizedBankOperation)=>{
+    const date=new Date(op.date+'T00:00:00Z'), month=op.date.slice(0,7);
+    const payments=daily.value?.payments||[];
+    return (daily.value?.obligations||[]).flatMap(plan=>{
+      const start=new Date(plan.starts_on+'T00:00:00Z');
+      const delta=(date.getUTCFullYear()-start.getUTCFullYear())*12+date.getUTCMonth()-start.getUTCMonth();
+      if(delta<0||(plan.recurrence_unit==='none'?delta!==0:delta%(plan.recurrence_every*(plan.recurrence_unit==='year'?12:1))!==0))return [];
+      const day=Math.min(start.getUTCDate(),new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate());
+      const due=month+'-'+String(day).padStart(2,'0');
+      const history=payments.filter(p=>p.obligation_id===plan.id);
+      const left=plan.amount_minor-history.filter(p=>p.occurrence_on.startsWith(month)).reduce((n,p)=>n+p.amount_minor,0);
+      if(left<op.amountCents)return [];
+      const reasons=[left===op.amountCents?'весь остаток':'часть платежа'];
+      if(Math.abs(day-date.getUTCDate())<=3)reasons.push('близкая дата');
+      if(op.description.toLowerCase().includes(plan.title.toLowerCase()))reasons.push('назначение');
+      if(history.some(p=>p.account_id===op.accountId&&p.description===op.description))reasons.push('ранее связывали с этим счётом');
+      return [{id:plan.id+'|'+due,title:plan.title+' · '+due+' · '+money(left)+' · '+reasons.join(', '),score:reasons.length}];
+    }).sort((a,b)=>b.score-a.score);
+  };
   const [picked,pick]=useState<Record<string,string>>({});
   useEffect(()=>pick({}),[preview,server?.revision,daily.value]);
   const original:ReconciliationResult|null=useMemo(()=>
@@ -126,7 +151,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
       return row;
     })};
   },[original,preview,picked,daily.value,existing,mode]);
-  useEffect(()=>setDecisions({}),[original]);
+  useEffect(()=>{setDecisions({});bind({})},[original]);
   const allRows=compared?.rows||[];
   const selected=allRows.filter(row=>row.operation&&(
     row.status==='ready'&&decisions[row.operation.sourceKey]!=='skip'||
@@ -137,7 +162,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
   const summary=selected.reduce((acc,row)=>{
     const op=row.operation!;
     if(op.kind==='income')acc.income+=op.amountCents;
-    else if(op.kind==='expense')acc.expense+=op.amountCents;
+    else if(op.kind==='expense'){if(!bindings[op.sourceKey]?.startsWith('paid|'))acc.expense+=op.amountCents;}
     else acc.transfer+=op.amountCents;
     return acc;
   },{income:0,expense:0,transfer:0});
@@ -186,6 +211,13 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
           categoryIds:Object.fromEntries(Object.entries(picked).filter(([,id])=>daily.value?.categories?.some(c=>c.id===id))),
           accountEntityRevisions:Object.fromEntries(server.accounts.map(a=>[a.id,a.entityRevision])),
         });
+        for(const row of request.operations){
+          const value=bindings[row.source_key];
+          if(!value)continue;
+          const [id,date]=value.split('|');
+          Object.assign(row,{match:id==='paid'?{payment:date}:{plan:id,due:date},category:null});
+          Reflect.deleteProperty(row,'category_id');
+        }
         await commitConfirmedBankBatch(request,server.etag,transport);
         setRefresh(v=>v+1);
       }
@@ -396,6 +428,19 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
               <td>{op?.date||'Строка '+row.rowNumber}</td>
               <td><b>{op?.description||'Некорректная строка'}</b>
                 {mode==='account'&&op?.kind==='expense'&&['ready','possible-duplicate'].includes(row.status)&&daily.value?.categories&&<>
+                <select aria-label={'Связать строку '+row.rowNumber} disabled={busy||daily.busy||scope?.writable===false}
+                  value={bindings[op.sourceKey]||''} onChange={e=>{
+                    const value=e.target.value;
+                    bind({...bindings,[op.sourceKey]:value});
+                    setDecisions(old=>({...old,[op.sourceKey]:row.status==='ready'?'include':value?'reviewed':'skip'}));
+                  }}>
+                  <option value="">Независимая операция</option>
+                  {row.status==='ready'&&candidates(op).map(c=><option key={c.id} value={c.id}>{c.title}</option>)}
+                  {row.existingIds.map(id=>existing.find((m:import('./types').ExistingBankMovement)=>m.id===id)).filter(m=>m?.linkedPaymentId&&!m.sourceKey).map(m=>
+                    <option key={m!.id} value={'paid|'+m!.id}>Уже оплачено · {describePayment(m!.id)} · {m!.date} · списание 0 ₽</option>)}
+                </select>
+                {bindings[op.sourceKey]&&<small>Связь будет подтверждена вместе с импортом. Отмена оплаты через журнал.</small>}
+                {!bindings[op.sourceKey]&&<>
                 {new Set(hints.map(h=>h.name)).size>1&&<small>Несколько совпадений. Выберите категорию вручную.</small>}
                 {hints.map((h,i)=><small key={i}>{h.name} · {h.reason}</small>)}
                 <select aria-label={'Категория строки '+row.rowNumber} disabled={busy||daily.busy||scope?.writable===false}
@@ -403,7 +448,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
                  <option value="">Из файла · {original?.rows[index]?.operation?.category||'без категории'}</option>
                  <option value="reject">Отклонить подсказку</option>
                  {daily.value.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
-                </select></>}
+                </select></>}</>}
                 {row.warnings.length>0&&<small>{row.warnings[0]?.message}</small>}</td>
               <td>{accounts.find(a=>a.id===op?.accountId)?.name||'—'}</td>
               <td className="fh-bank-money">{op?formatAmount(op.amountCents,op.kind):'—'}</td>
@@ -413,9 +458,9 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
                     ...old,[op.sourceKey]:e.target.value as 'include'|'skip'|'reviewed',
                   }))}>
                   <option value="skip">Исключить</option>
-                  {row.status==='ready'&&<option value="include">Новая</option>}
+                  {row.status==='ready'&&<option value="include">{bindings[op.sourceKey]?'Связать':'Новая'}</option>}
                   {row.status==='possible-duplicate'&&
-                    <option value="reviewed">Подтверждаю отдельный импорт</option>}
+                    <option value="reviewed">{bindings[op.sourceKey]?'Подтверждаю связь':'Подтверждаю отдельный импорт'}</option>}
                 </select>:<small>{row.status==='invalid'?'Ошибка':'Уже учтена'}</small>}</td>
             </tr>;
           })}</tbody></table></div>

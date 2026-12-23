@@ -107,3 +107,20 @@ test('combined CSV includes authoritative budgets and safe category names withou
   const partial=buildServerAnalyticsReport(query(raw,'2026-02-02','2026-02-20'));
   assert.match(exportAnalyticsCsv(partial.report,{budget:partial.budgetComparison}),/"неполный месяц"/);
 });
+
+test('#288 category portions preserve both monthly totals and cancellation',()=>{
+  const raw=wire(),other=id(22);
+  raw.entities.push(entity(other,'budget_category',{name:'Дом',archived:false}));
+  raw.entities.find(e=>e.id===ASSIGN2).data.category_id=null;
+  const parts={[EXP]:[{category:CAT,amount:55000},{category:other,amount:25000}]};
+  const result=buildServerAnalyticsReport({...query(raw),parts});
+  assert.equal(result.report.totals.netMinor,-80000);
+  assert.equal(result.report.categories.find(c=>c.categoryId===other).expenseMinor,25000);
+  assert.equal(result.budgetComparison.months[1].categoryBudgets[0].spentMinor,55000);
+  assert.equal(result.budgetComparison.months[1].budgetSpentMinor,80000);
+  raw.entities.push(tx(id(23),'reversal','2026-02-03',80000,EXP));
+  Object.assign(raw.entities.find(e=>e.id===A).data,{balance_minor:1000000,available_minor:1000000});
+  const reversed=buildServerAnalyticsReport({...query(raw),parts});
+  assert.equal(reversed.report.totals.netMinor,0);
+  assert.equal(reversed.budgetComparison.months[1].budgetSpentMinor,0);
+});
