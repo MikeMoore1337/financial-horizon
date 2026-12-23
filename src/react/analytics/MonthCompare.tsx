@@ -37,6 +37,7 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
       const day = [today, end(a), end(b)].map((x) => x.slice(8)).sort()[0];
       const get = (m: string) =>
         buildServerAnalyticsReport({
+          parts:s.parts,
           expectedProfileId: s.profileId,
           verifiedActorUserId: s.actor,
           from: m + '-01',
@@ -239,6 +240,8 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
               end: right.report.period.to,
               categoryId: category,
             }}
+            parts={s.parts}
+            categories={right.categories}
             entities={[...s.entities]}
             authors={{}}
             canReverse={new Set()}

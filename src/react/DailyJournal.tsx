@@ -195,6 +195,9 @@ export function DailyJournal({
     move(0);
     select('');
   }
+  const categoryNames = new Map(categories.map((c) => [c.id, c.name]));
+  const labelsFor = (r: Row) =>
+    parts[r.id]?.map((p) => categoryNames.get(p.category) || 'Архив') || [r.category];
   const rows = all.filter(
     (r) =>
       !invalid &&
@@ -206,13 +209,15 @@ export function DailyJournal({
         corrections[r.id] ||
         links.has(r.id) ||
         (r.original && corrections[r.related || ''])) &&
-      (!initial || initial.categoryId === r.categoryId) &&
+      (!initial ||
+        initial.categoryId === r.categoryId ||
+        parts[r.id]?.some((p) => p.category === initial.categoryId)) &&
       (!filters.start || r.date >= filters.start) &&
       (!filters.end || r.date <= filters.end) &&
       (!filters.account || r.parts.some((p) => p.account_id === filters.account)) &&
-      (!filters.category || filters.category === r.category) &&
+      (!filters.category || labelsFor(r).includes(filters.category)) &&
       (!filters.kind || filters.kind === r.kind) &&
-      [r.title, r.note, r.kind, r.category, ...r.accounts, authors[r.id]]
+      [r.title, r.note, r.kind, ...labelsFor(r), ...r.accounts, authors[r.id]]
         .join(' ')
         .toLocaleLowerCase('ru')
         .includes(q),
@@ -322,11 +327,7 @@ export function DailyJournal({
               ))}
           </select>
         </label>
-        {field(
-          'category',
-          'По категории',
-          all.map((r) => r.category),
-        )}
+        {field('category', 'По категории', all.flatMap(labelsFor))}
         {field(
           'kind',
           'По виду',

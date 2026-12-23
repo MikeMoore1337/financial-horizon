@@ -211,7 +211,17 @@ export function MonthReview({
         </section>
       );
       if (checks.some((x) => !x.complete)) return balances;
+      if (
+        entities.some(
+          (e) =>
+            e.kind === 'budget_assignment' &&
+            (e.data as { category_id: string | null }).category_id === null,
+        ) &&
+        daily.value?.partsRevision !== revision
+      )
+        return <p>Обновите распределение покупок перед сверкой.</p>;
       const data = buildServerAnalyticsReport({
+        parts: daily.value?.parts,
         expectedProfileId: profileId,
         verifiedActorUserId: actor,
         from,
