@@ -1117,14 +1117,16 @@ test('P4 account analytics, budgets and portfolio are read-only at one revision'
   expect((await context.request.post('/__e2e__/personal-session?new_account=true')).status()).toBe(
     200,
   );
+  const session = await context.request.post('/api/auth/email/finance/session', {
+    headers: { Origin: ORIGIN },
+    data: {},
+  });
+  expect(session.status()).toBe(200);
   await page.goto('/');
   await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
-  const snapshot = async () => {
-    const response = await context.request.get('/api/finance/v1/state?limit_entities=5000');
-    expect(response.status()).toBe(200);
-    return (await response.json()).revision;
-  };
-  const revision = await snapshot();
+  await expect(page.locator('#top-add')).toBeEnabled({ timeout: 30000 });
+  const revision = (await ledger(context)).revision;
+  expect(Number.isSafeInteger(revision)).toBe(true);
   const main = page.locator('#offline-sync-main');
   await view(page, 'analytics');
   await expect(main.getByRole('heading', { name: 'Чистый капитал', exact: true })).toBeVisible();
@@ -1138,7 +1140,7 @@ test('P4 account analytics, budgets and portfolio are read-only at one revision'
   await expect(
     main.getByRole('heading', { name: 'Сравнение стратегий', exact: true }),
   ).toBeVisible();
-  expect(await snapshot()).toBe(revision);
+  expect((await ledger(context)).revision).toBe(revision);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
