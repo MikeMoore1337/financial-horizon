@@ -1,3 +1,4 @@
+import { Amount } from './Situation';
 import { openSection } from './cashflow/intent';
 import { metrics } from '../domain/metric-labels.mjs';
 import { displayPrefs, DisplayOptions } from './DisplayOptions';
@@ -367,7 +368,14 @@ export function Overview({
     <div className="plan-totals">
       <div className={serverView ? 'surface p1-plan-summary' : 'surface hero-money'}>
         <div className="hero-label">Плановый остаток после обязательств</div>
-        <div className="hero-amount">{rubles(totals.netPlanCents)}</div>
+        {serverView ? (
+          <Amount label={monthTitle} value={rubles(totals.netPlanCents)} target="obligations">
+            <p>Доходы +{rubles(totals.incomeCents)}</p>
+            <p>Обязательства −{rubles(totals.expenseCents)}</p>
+          </Amount>
+        ) : (
+          <div className="hero-amount">{rubles(totals.netPlanCents)}</div>
+        )}
         <div className="hero-foot">
           Доходы за месяц минус обязательные платежи. Это не остаток на банковском счёте.
         </div>

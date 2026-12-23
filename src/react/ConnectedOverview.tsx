@@ -1,5 +1,6 @@
 import { useDaily } from './DailyTemplates';
 import { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
+import { Situation } from './Situation';
 import { allowance, risk } from '../domain/cashflow/planning';
 import { formatRubMinor } from './accounts-view-model';
 import { useEffect, useMemo, useState } from 'react';
@@ -14,6 +15,7 @@ import { clearForecastPreview, readForecastPreview } from './cashflow/forecast-p
 function ServerOverview(props: OverviewProps & { actor: string }) {
   const gateway = useMemo(() => new ReservesFinanceGateway(), [props.actor]);
   const [view, setView] = useState<ReservesServerView | null>(null);
+  const [received, setReceived] = useState('');
   const [error, setError] = useState(false);
   const [offline, setOffline] = useState(navigator.onLine === false);
   useEffect(() => {
@@ -24,7 +26,11 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     let retryAfterLoad = false;
     const load = async () => {
       if (controller.signal.aborted || navigator.onLine === false) return;
-      if (loading) return;
+      if (loading) {
+        generation++;
+        retryAfterLoad = true;
+        return;
+      }
       loading = true;
       const attempt = generation;
       setView(null);
@@ -35,6 +41,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           : await gateway.open(props.actor, props.currentDate, controller.signal);
         if (!controller.signal.aborted && Boolean(navigator.onLine) && attempt === generation) {
           ready = true;
+          setReceived(new Date().toLocaleString('ru-RU'));
           setView(next);
           setError(false);
         }
@@ -91,7 +98,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       !view ||
       !rules?.opening ||
       !rules.balances ||
-      !rules.incomes.length ||
+      !props.cashflowEnabled ||
       !view.planningSnapshot ||
       settings.error
     )
@@ -115,15 +122,43 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           openingBalanceCents,
         })),
       };
-      const p = projectAuthorizedCashflow(
-        data,
-        view.profileId,
-        props.actor,
-        proof,
-        props.currentDate,
-        1,
-      );
+      const project = (months: 1 | 3 | 6 | 12) =>
+        projectAuthorizedCashflow(
+          data,
+          view.profileId,
+          props.actor,
+          proof,
+          props.currentDate,
+          months,
+        );
+      const base = project(1);
+      let p = base;
+      let spending = allowance(p.result, p.scenarioBasis, rules.incomes, rules.floor);
+      if (!spending && rules.incomes.length)
+        for (const months of [3, 6, 12] as const) {
+          try {
+            const candidate = project(months);
+            const next = allowance(
+              candidate.result,
+              candidate.scenarioBasis,
+              rules.incomes,
+              rules.floor,
+            );
+            if (next) {
+              p = candidate;
+              spending = next;
+              break;
+            }
+          } catch {
+            break;
+          }
+        }
       const r = p.result;
+      if (
+        r.confirmedAsOfBalanceCents !== view.totalMinor ||
+        r.confirmedAsOfReservedCents !== view.reservedMinor
+      )
+        return null;
       const wallets = data.entities.flatMap((e) =>
         e.kind === 'account' && e.data.archived_at === null
           ? [
@@ -141,12 +176,14 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         .filter((w) => w.first)
         .sort((a, b) => a.first.localeCompare(b.first))[0];
       return {
-        endDate: r.endDate,
-        closingAvailableMinor: r.expectedClosingAvailableCents,
-        minimumAvailableMinor: r.minimumExpectedAvailableCents,
-        firstGap: r.firstCashGap,
+        p,
+        check,
+        endDate: base.result.endDate,
+        closingAvailableMinor: base.result.expectedClosingAvailableCents,
+        minimumAvailableMinor: base.result.minimumExpectedAvailableCents,
+        firstGap: base.result.firstCashGap,
         loanEstimated: p.loanProjection !== 'none',
-        spending: allowance(r, p.scenarioBasis, rules.incomes, rules.floor),
+        spending,
         warning: warning
           ? { name: warning.name, date: warning.first, amount: -warning.minimum }
           : undefined,
@@ -154,7 +191,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     } catch {
       return null;
     }
-  }, [view, rules, settings.error, props.actor, props.currentDate]);
+  }, [view, rules, props.cashflowEnabled, settings.error, props.actor, props.currentDate]);
   if (offline) return <p role="alert">Нет подключения. Финансовые данные недоступны.</p>;
   if (error) return <p role="alert">Не удалось загрузить обзор аккаунта. Проверьте подключение.</p>;
   if (!view) return <p role="status">Загрузка обзора аккаунта…</p>;
@@ -182,6 +219,20 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         )}
         {props.accountLinked && view.loanPlanner?.missing && (
           <p className="small-hint">Часть кредитных расчётов недоступна без сверки условий.</p>
+        )}
+        {props.cashflowEnabled && (
+          <Situation
+            view={view}
+            day={props.currentDate}
+            received={received}
+            opening={rules?.opening}
+            selected={rules?.incomes ?? []}
+            projection={planning?.p}
+            check={planning?.check}
+            limit={planning?.spending}
+            incomplete={!!view.loanPlanner?.missing}
+            space={props.spaceName}
+          />
         )}
         <Overview
           {...props}
@@ -265,7 +316,7 @@ export function ConnectedOverview(props: OverviewProps) {
       )}
       {available && (props.accountLinked || source === 'server') && props.verifiedActorUserId ? (
         <ServerOverview
-          key={props.verifiedActorUserId}
+          key={JSON.stringify([props.verifiedActorUserId, props.spaceName, props.currentDate])}
           {...props}
           actor={props.verifiedActorUserId}
         />
