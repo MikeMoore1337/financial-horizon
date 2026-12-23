@@ -218,11 +218,23 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         }
       }
     }
-    const fallback = planning
-      ? []
-      : getReminderMonthEvents(planner, props.currentDate.slice(0, 7), true)
-          .filter((e) => e.kind === 'expense' && e.plannedCents > e.paidCents)
-          .sort((a, b) => a.date.localeCompare(b.date));
+    let historyIncomplete = false;
+    let history: ReturnType<typeof getReminderMonthEvents> = [];
+    if (!planning && props.cashflowEnabled) {
+      try {
+        history = getReminderMonthEvents(planner, props.currentDate.slice(0, 7), true);
+      } catch {
+        historyIncomplete = true;
+        try {
+          history = getMonthEvents(planner, props.currentDate.slice(0, 7));
+        } catch {
+          history = [];
+        }
+      }
+    }
+    const fallback = history
+      .filter((e) => e.kind === 'expense' && e.plannedCents > e.paidCents)
+      .sort((a, b) => a.date.localeCompare(b.date));
     const review = settings.value?.reviews
       ?.filter((x) => x.balances)
       .sort((a, b) => Date.parse(b.reviewed_at) - Date.parse(a.reviewed_at))[0];
@@ -243,6 +255,9 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         )}
         {props.accountLinked && view.loanPlanner?.missing && (
           <p className="small-hint">Часть кредитных расчётов недоступна без сверки условий.</p>
+        )}
+        {historyIncomplete && (
+          <p role="alert">История платежей неполна. Проверьте обязательства по месяцам.</p>
         )}
         {props.cashflowEnabled && (
           <Situation
