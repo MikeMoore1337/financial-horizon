@@ -1,0 +1,104 @@
+.p4-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.p4-grid aside,
+.p4-box {
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--soft);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.p4-line {
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 0;
+  overflow-wrap: anywhere;
+}
+.p4-line small,
+.p4-bar {
+  width: 100%;
+}
+.p4-bar {
+  background: linear-gradient(
+    to right,
+    transparent 49.8%,
+    var(--sub) 49.8% 50.2%,
+    transparent 50.2%
+  );
+  height: 10px;
+}
+.p4-bar i,
+.p4-meter {
+  display: block;
+  height: 10px;
+  border-radius: 6px;
+  background: var(--accent);
+}
+.p4-box summary,
+.p4-line button {
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-height: 44px;
+}
+.p4-box label {
+  display: block;
+  margin: 10px 0;
+  min-width: 0;
+}
+.p4-box input:not([type='checkbox']),
+.p4-box select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+}
+.p4-box input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+}
+.p4-scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+.p4-scroll table {
+  width: 100%;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.p4-scroll td,
+.p4-scroll th {
+  padding: 12px 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.p4-scroll :is(td, th):first-child {
+  text-align: left;
+}
+@media (max-width: 800px) {
+  .p4-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .p4-box {
+    padding: 12px;
+  }
+  .p4-grid aside {
+    order: 2;
+  }
+}

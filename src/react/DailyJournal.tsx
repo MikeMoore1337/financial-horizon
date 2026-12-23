@@ -197,7 +197,9 @@ export function DailyJournal({
   }
   const categoryNames = new Map(categories.map((c) => [c.id, c.name]));
   const labelsFor = (r: Row) =>
-    parts[r.id]?.map((p) => categoryNames.get(p.category) || 'Архив') || [r.category];
+    parts[r.original ? r.related || r.id : r.id]?.map(
+      (p) => categoryNames.get(p.category) || 'Архив',
+    ) || [r.category];
   const rows = all.filter(
     (r) =>
       !invalid &&
@@ -210,8 +212,13 @@ export function DailyJournal({
         links.has(r.id) ||
         (r.original && corrections[r.related || ''])) &&
       (!initial ||
-        initial.categoryId === r.categoryId ||
-        parts[r.id]?.some((p) => p.category === initial.categoryId)) &&
+        ((r.original ? r.amount > 0 : r.amount < 0) &&
+          !r.transfer &&
+          ['Расход', 'Оплата', 'Компенсация'].includes(r.kind) &&
+          (parts[r.original ? r.related || r.id : r.id]?.some(
+            (p) => p.category === initial.categoryId,
+          ) ??
+            initial.categoryId === (r.categoryId || 'none')))) &&
       (!filters.start || r.date >= filters.start) &&
       (!filters.end || r.date <= filters.end) &&
       (!filters.account || r.parts.some((p) => p.account_id === filters.account)) &&
@@ -378,7 +385,7 @@ export function DailyJournal({
                   {r.title || r.note || r.kind}
                   <small>
                     {r.date} · {r.accounts.join(' → ')}
-                    {parts[r.id]?.map((p) => (
+                    {parts[r.original ? r.related || r.id : r.id]?.map((p) => (
                       <span key={p.category}>
                         {' '}
                         · {categories.find((c) => c.id === p.category)?.name || 'Архив'}{' '}

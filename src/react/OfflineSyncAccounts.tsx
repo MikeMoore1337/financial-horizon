@@ -1,3 +1,5 @@
+import { LoanStudy } from './analytics/LoanStudy';
+import { analyticsServerAsOf as snapshotDay } from '../domain/analytics/history.ts';
 import { openSection } from './cashflow/intent';
 import { MonthReview } from './MonthReview';
 import { ExcelPanel } from './ExcelPanel';
@@ -2136,6 +2138,16 @@ export function OfflineSyncAccounts({
       if (mounted.current) setBusy(false);
     }
   };
+  const studyDate = snapshotDay({ server_at: state.confirmedServerAt });
+  const studyReady =
+    online &&
+    !offlineOnly &&
+    !needsVerification &&
+    state.onlineVerified &&
+    state.status !== 'CONFLICT' &&
+    !state.outbox.length &&
+    !state.conflicts.length &&
+    !!studyDate;
   const canCompareServerLoan =
     online &&
     !offlineOnly &&
@@ -2483,6 +2495,8 @@ export function OfflineSyncAccounts({
           )}
           {budgetMode && (
             <Budgets
+              today={studyReady && daily.value ? studyDate : null}
+              key={actor + state.cloud.profileId}
               parts={daily.value?.parts}
               view={view}
               entities={state.cloud.entities}
@@ -3482,6 +3496,21 @@ export function OfflineSyncAccounts({
                 onCommand={enqueue}
               />
             )}
+          {plannerMode === 'loans' &&
+            (studyReady && studyDate ? (
+              <LoanStudy
+                key={
+                  actor + ':' + state.cloud.profileId + ':' + state.cloud.revision + ':' + studyDate
+                }
+                actor={actor}
+                profileId={state.cloud.profileId}
+                revision={state.cloud.revision}
+                entities={state.cloud.entities}
+                today={studyDate}
+              />
+            ) : (
+              <p>Сравнение стратегий доступно после синхронизации.</p>
+            ))}
           {state.canPlanner === true && (!accountOnly || plannerMode) && (
             <PlannerRecords
               recoveredMutation={recoveredMutation}
