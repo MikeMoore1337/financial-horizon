@@ -45,6 +45,8 @@ export function Amount({
 }
 const date = (d: string) => d.split('-').reverse().join('.');
 export function Situation({
+  fallback,
+  review,
   view,
   day,
   received,
@@ -56,6 +58,8 @@ export function Situation({
   incomplete,
   space,
 }: {
+  fallback: readonly { date: string; title: string; plannedCents: number; paidCents: number }[];
+  review?: { reviewed_at: string; revision: number };
   view: ReservesServerView;
   day: string;
   received: string;
@@ -108,7 +112,8 @@ export function Situation({
               ? 'Подтвердите или перенесите доход за сегодня'
               : 'Укажите дату следующего дохода';
   const danger = view.availableMinor < 0 || !!gap;
-  const attention = overdue.length || risks.length || check?.unknown.length;
+  const late = fallback.filter((e) => e.date < day);
+  const attention = late.length || overdue.length || risks.length || check?.unknown.length;
   const warning = a && a.margin < 0;
   const tone = danger ? 'red' : attention ? 'orange' : warning ? 'yellow' : a ? 'green' : 'neutral';
   const breakdown = a && (
@@ -122,7 +127,12 @@ export function Situation({
           <div key={d.date}>
             {d.projectedExpenseCents > 0 && (
               <p>
-                {date(d.date)} · Расходы {money(-d.projectedExpenseCents)}
+                {date(d.date)} ·{' '}
+                {bills
+                  .filter((o) => o.date === d.date || (d.date === day && o.overdue))
+                  .map((o) => title(o.planId))
+                  .join(', ') || 'Расходы'}{' '}
+                {money(-d.projectedExpenseCents)}
               </p>
             )}
             {d.projectedReserveDeltaCents !== 0 && (
@@ -132,7 +142,12 @@ export function Situation({
             )}
             {d.date < a.at && d.projectedIncomeCents > 0 && (
               <p>
-                {date(d.date)} · Доход +{money(d.projectedIncomeCents)}
+                {date(d.date)} ·{' '}
+                {pending
+                  .filter((o) => o.kind === 'income' && o.date === d.date)
+                  .map((o) => title(o.planId))
+                  .join(', ') || 'Доход'}{' '}
+                +{money(d.projectedIncomeCents)}
               </p>
             )}
           </div>
@@ -185,6 +200,11 @@ export function Situation({
             <button type="button" className="button-text" data-action="open-server-payments">
               {title(next.planId)} · {date(next.date)} · {money(next.remainingCents)}
             </button>
+          ) : fallback[0] ? (
+            <button type="button" className="button-text" data-action="open-server-payments">
+              {fallback[0].title} · {date(fallback[0].date)} ·{' '}
+              {money(fallback[0].plannedCents - fallback[0].paidCents)}
+            </button>
           ) : (
             <p>{r ? 'Нет платежей до ' + date(r.endDate) : 'График недоступен'}</p>
           )}
@@ -207,6 +227,11 @@ export function Situation({
                   money(gap.projectedIncomeCents - gap.expectedAvailableCents)}
           </p>
         )}
+        {late.map((e, i) => (
+          <p key={i}>
+            Просрочено · {e.title} · {date(e.date)} · {money(e.plannedCents - e.paidCents)}
+          </p>
+        ))}
         {overdue.map((o) => (
           <p key={o.planId}>
             Просрочено · {title(o.planId)} · {date(o.date)} · {money(o.remainingCents)}
@@ -256,8 +281,13 @@ export function Situation({
         </div>
       )}
       <div className="small-hint">
-        С сервера · {received} · Время последней сверки неизвестно ·{' '}
-        {opening ? 'Начальные остатки на ' + date(opening) : 'Нет начальных остатков'} ·{' '}
+        С сервера · {received} ·{' '}
+        {review
+          ? 'Сверка ' +
+            new Date(review.reviewed_at).toLocaleString('ru-RU') +
+            (review.revision !== view.revision ? ' (данные изменились)' : '')
+          : 'Нет подтверждённой сверки'}{' '}
+        · {opening ? 'Начальные остатки на ' + date(opening) : 'Нет начальных остатков'} ·{' '}
         {a ? 'Прогноз рассчитан' : 'Лимит недоступен'}
       </div>
     </section>

@@ -4,7 +4,7 @@ import { Situation } from './Situation';
 import { allowance, risk } from '../domain/cashflow/planning';
 import { formatRubMinor } from './accounts-view-model';
 import { useEffect, useMemo, useState } from 'react';
-import { getMonthEvents, monthTotals, loanLedger } from '../../finance.js';
+import { shiftMonth, getMonthEvents, monthTotals, loanLedger } from '../../finance.js';
 import { Overview, type OverviewProps } from './Overview';
 import { projectPayPeriods } from '../domain/planner/pay-periods.mjs';
 import { projectOverviewCategories, projectOverviewLoan } from './OverviewModels';
@@ -202,6 +202,15 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         ? { ...view.planner, ...view.loanPlanner }
         : view.planner;
     const events = getMonthEvents(planner, month);
+    const fallback = planning
+      ? []
+      : [-1, 0, 1]
+          .flatMap((n) => getMonthEvents(planner, shiftMonth(props.currentDate.slice(0, 7), n)))
+          .filter((e) => e.kind === 'expense' && e.plannedCents > e.paidCents)
+          .sort((a, b) => a.date.localeCompare(b.date));
+    const review = settings.value?.reviews
+      ?.filter((x) => x.balances)
+      .sort((a, b) => Date.parse(b.reviewed_at) - Date.parse(a.reviewed_at))[0];
     const totals = monthTotals(events, planner, month);
     const loan = planner.loans.find((row) => row.openingCents > 0) ?? null;
     const summary = loan ? projectOverviewLoan(loan, loanLedger(loan, planner.loanPayments)) : null;
@@ -222,6 +231,8 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         )}
         {props.cashflowEnabled && (
           <Situation
+            fallback={fallback}
+            review={review}
             view={view}
             day={props.currentDate}
             received={received}
@@ -238,6 +249,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           {...props}
           rubles={formatRubMinor}
           hasData={planner.entries.some((item) => !item.deletedAt) || planner.loans.length > 0}
+          planResult={view.loanPlanner?.missing ? undefined : planning?.p.result}
           totals={totals}
           paidForMonth={monthTotals(events).expensePaidCents}
           payPeriods={projectPayPeriods(events, planner.entries, planner.loans)}
@@ -249,7 +261,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           serverView
           serverReserveView={view}
           forecastPreview={
-            props.cashflowEnabled
+            !view.loanPlanner?.missing && props.cashflowEnabled
               ? (planning ??
                 (settings.error || rules?.incomes.length
                   ? null
@@ -272,6 +284,31 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
 }
 
 export function ConnectedOverview(props: OverviewProps) {
+  const [activeDay, setDay] = useState(props.currentDate);
+  useEffect(() => {
+    setDay(props.currentDate);
+    let timer: number;
+    function schedule() {
+      const now = new Date();
+      const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = window.setTimeout(
+        () => {
+          const d = new Date();
+          setDay(
+            [
+              d.getFullYear(),
+              String(d.getMonth() + 1).padStart(2, '0'),
+              String(d.getDate()).padStart(2, '0'),
+            ].join('-'),
+          );
+          schedule();
+        },
+        tomorrow.getTime() - now.getTime() + 10,
+      );
+    }
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, [props.currentDate]);
   const available = Boolean(props.financeEnabled && props.verifiedActorUserId);
   const [source, setSource] = useState<'server' | 'local'>(available ? 'server' : 'local');
   useEffect(() => {
@@ -316,8 +353,14 @@ export function ConnectedOverview(props: OverviewProps) {
       )}
       {available && (props.accountLinked || source === 'server') && props.verifiedActorUserId ? (
         <ServerOverview
-          key={JSON.stringify([props.verifiedActorUserId, props.spaceName, props.currentDate])}
+          key={JSON.stringify([
+            props.verifiedActorUserId,
+            props.displayScope,
+            props.spaceName,
+            activeDay,
+          ])}
           {...props}
+          currentDate={activeDay}
           actor={props.verifiedActorUserId}
         />
       ) : (
