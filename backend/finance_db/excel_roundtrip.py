@@ -102,6 +102,7 @@ def project(entities, parts, start, end, today):
                 for i, part in enumerate(parts[key]):
                     add(PART, [names[part["category"]], part["amount"], tag],
                         key not in reversed_ids, key + ":" + str(i))
+                    rows[PART][key + ":" + str(i)]["group"] = digest(parts[key])
                 category = ""
             add(OPS, [d["occurred_on"], KINDS.get(d["kind"], d["kind"]), names[p["account_id"]],
                       p["signed_minor"], category, "", d.get("note"),
@@ -195,6 +196,8 @@ def decode(raw):
                     if el.tag.endswith(("}c", "}si", "}xf")):
                         cells += 1
                         require(cells <= 350000)
+                    if el.tag.endswith("}c"):
+                        require(re.fullmatch(r"(?:[A-Z]|A[A-Z]|B[A-L])[1-9][0-9]{0,4}",el.get("r","")))
                     if el.tag.endswith("}row"):
                         require(0 < int(el.get("r", "0")) <= 50001)
                     el.clear()
@@ -208,6 +211,7 @@ def decode(raw):
     meta = dict(zip(*service))
     require(meta.get("format") == "FH/2", "Версия книги не поддерживается")
     result = []
+    expanded = 0
     for ws in book:
         if ws.title not in FIELDS:
             continue
@@ -220,6 +224,8 @@ def decode(raw):
             require(len(row) <= len(heads) and len(result) < 50000 and monotonic() < deadline)
             if all(c.value is None for c in row):
                 continue
+            expanded += sum(len(c.value) for c in row if isinstance(c.value,str))
+            require(expanded <= 6000000)
             record = dict(zip(heads, row))
             require(all(c.data_type not in ("f", "e") for c in row), f"{ws.title} · {line}: формула или ошибка")
             key = record["_id"].value if "_id" in record else None
@@ -233,6 +239,7 @@ def decode(raw):
                     error = "Проверьте поле «" + field + "»"
                     break
             result.append((ws.title, line, key, rev, values, error))
+    require(monotonic() < deadline)
     return meta, result
 
 
@@ -284,3 +291,38 @@ def compare(base, current, records, receipts):
         elif sheet in (PART, LIMIT) and (not all(values) or values[int(sheet == PART)] <= 0):
             item.update(status="error", reason="Заполните категорию и положительную сумму")
     return output
+
+
+def _read_worker(raw, output):
+    import sys
+    if sys.platform.startswith("linux"):
+        import resource
+        cap = 256 * 1024**2
+        resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+    try:
+        result = decode(raw)
+        output.send_bytes(json.dumps(result,ensure_ascii=False).encode())
+    except Exception:
+        output.send_bytes(b"null")
+    finally:
+        output.close()
+
+
+def isolated_decode(raw):
+    """Run the entire parser outside the API worker with a hard wall-clock limit."""
+    from multiprocessing import get_context
+    ctx = get_context("spawn")
+    reader, writer = ctx.Pipe(duplex=False)
+    worker = ctx.Process(target=_read_worker, args=(raw, writer), daemon=True)
+    worker.start()
+    writer.close()
+    try:
+        require(reader.poll(15))
+        result = json.loads(reader.recv_bytes(24*1024**2))
+        require(result is not None)
+        return result
+    finally:
+        reader.close()
+        if worker.is_alive():
+            worker.kill()
+        worker.join()

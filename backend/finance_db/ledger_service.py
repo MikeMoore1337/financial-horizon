@@ -709,7 +709,7 @@ def _is_obligation_occurrence(starts: date, unit: str, every: int, occurrence: d
                 occurrence.day == min(starts.day, monthrange(occurrence.year, occurrence.month)[1]))
 
 
-def _compound(session, scope, cmd, versions, revision):
+def _compound(session, scope, cmd, versions, revision, replacement=None):
     """Expand only server-selected operations under the existing profile lock."""
     p = scope.profile_id
     data = cmd["payload"]
@@ -746,12 +746,16 @@ def _compound(session, scope, cmd, versions, revision):
             or original["postings"][0]["account_id"] != str(account)):
         raise FinanceCommandError("semantic_conflict", "Операция недоступна для исправления", 409)
     amount = _integer(data["amount_minor"], 1, MAX_MINOR)
-    if amount == abs(original["postings"][0]["signed_minor"]):
+    if replacement is None and session.scalar(text(
+            "SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key=:k"),
+            {"p":p, "k":"parts:"+str(old)}):
+        raise _reject("Исправьте сумму вместе с распределением")
+    if replacement is None and amount == abs(original["postings"][0]["signed_minor"]):
         raise _reject("Сумма не изменилась")
-    new = uuid4()
+    new = uuid4() if replacement is None else _uuid(replacement["id"])
     append("transaction.reverse", {"transaction_id": str(old), "reason": "Исправление суммы"},
            correction_date=_date(original["occurred_on"]))
-    append("transaction.record", {"id": str(new), "account_id": str(account),
+    append("transaction.record", replacement or {"id": str(new), "account_id": str(account),
            "kind": original["kind"], "occurred_on": original["occurred_on"],
            "signed_minor": -amount if original["kind"] == "expense" else amount,
            "note": original["note"]})
@@ -759,7 +763,7 @@ def _compound(session, scope, cmd, versions, revision):
     category = session.execute(text("""
         SELECT category_id FROM budget_assignments WHERE profile_id=:p AND transaction_id=:id
     """), {"p": p, "id": old}).scalar()
-    if category:
+    if category and replacement is None:
         from .budget_service import copy_correction_assignment
         changes.append(copy_correction_assignment(session, p, new, category))
     return changes
@@ -1913,11 +1917,11 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
     return [(change_kind, target, affected_revision, change_payload), *extra_changes]
 
 
-def _apply(session, scope, cmd, versions, new_revision):
+def _apply(session, scope, cmd, versions, new_revision, *, replacement=None):
     p = scope.profile_id
     action = cmd["action"]
     if action in ("transaction.correct", "settlement.batch"):
-        changes = _compound(session, scope, cmd, versions, new_revision)
+        changes = _compound(session, scope, cmd, versions, new_revision, replacement)
     else:
         changes = _stage(session, scope, cmd, versions, new_revision)
     session.execute(text("""

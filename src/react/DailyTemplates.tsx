@@ -52,6 +52,7 @@ export type Ruleset = {
   months: 3 | 6 | 12;
 };
 type Directory = {
+  partsRevision?: number;
   obligations?: {
     id: string;
     title: string;

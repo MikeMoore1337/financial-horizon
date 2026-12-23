@@ -359,8 +359,15 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             WHERE s.profile_id=:p AND s.voided_at IS NULL
         """), {"p":p}).mappings()]
         plans["parts"] = portions(session, p)
+        if plans["parts"] or session.scalar(text(
+                "SELECT 1 FROM budget_assignments WHERE profile_id=:p AND category_id IS NULL LIMIT 1"), {"p":p}):
+            plans["partsRevision"] = session.scalar(text(
+                "SELECT revision FROM finance_profiles WHERE id=:p"), {"p":p})
         plans["dismissed"] = [k[8:] for k in session.scalars(text(
             "SELECT record_key FROM automation_records WHERE profile_id=:p AND record_key LIKE 'dismiss:%'"
         ), {"p":p})]
+        for name in ("obligations", "payments", "parts", "dismissed"):
+            if not plans[name]:
+                del plans[name]
         return {**plans, "authors": authors, "templates": [dict(row) for row in rows],
                 "rules": [dict(row) for row in rules], "categories": [dict(row) for row in categories]}

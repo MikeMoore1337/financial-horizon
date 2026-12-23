@@ -68,6 +68,10 @@ def test_split_and_rollback(context):
     with pytest.raises(KeyError):
         execute(engine,scope,dict(action="categories",ids=[str(uuid4())],revision=rev,category=ids[1]),None)
     assert snapshot(engine,scope)[0] == rev
+    args.update(revision=rev,correct=510000)
+    args["parts"][0]["amount"]+=10000
+    execute(engine,scope,args,None)
+    assert [e["data"]["balance_minor"] for e in snapshot(engine,scope)[1].values() if e["kind"]=="account"]==[90000]
 
 
 @pytest.mark.parametrize("manual", [True, False])
@@ -99,3 +103,35 @@ def test_bank_partial(context, manual):
                                        idempotency_key=request["client_mutation_id"])
     assert result.body["new_operations"] == int(not manual)
     assert get_account_snapshot(engine,scope=scope).body["entities"][0]["data"]["balance_minor"]==100000
+
+
+def test_correct_and_stale(context):
+    from fastapi import HTTPException
+    engine,scope=context
+    add_account(engine,scope,name="Карта",opening=100000)
+    def export():
+        return load_workbook(BytesIO(x.encode(*execute(engine,scope,
+            {"action":"export","from":"2026-01-01","to":"2027-01-01"},None))))
+    def prepare(book):
+        out=BytesIO()
+        book.save(out)
+        rows=x.decode(out.getvalue())
+        p=execute(engine,scope,dict(action="preview"),rows)
+        ids=[i for i,c in enumerate(p["changes"]) if c["status"] in ("new","edit")]
+        return dict(action="apply",revision=p["revision"],preview=p["preview"],selected=ids),rows
+    b=export()
+    b[x.OPS].append(["22.12.2026","Расход","Карта",-100,None,"Дом"])
+    execute(engine,scope,*prepare(b))
+    b=export()
+    sheet=b[x.OPS]
+    line=next(c.row for c in sheet["B"] if c.value=="Расход")
+    sheet.cell(line,4,-150)
+    selected,rows=prepare(b)
+    sheet.cell(line,4,-170)
+    other=prepare(b)
+    execute(engine,scope,selected,rows)
+    with pytest.raises(HTTPException):
+        execute(engine,scope,*other)
+    _,entities=snapshot(engine,scope)
+    assert [v["data"]["balance_minor"] for v in entities.values() if v["kind"]=="account"]==[85000]
+    assert sum(v["kind"]=="transaction" and v["data"]["kind"]=="reversal" for v in entities.values())==1

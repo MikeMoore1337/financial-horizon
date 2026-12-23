@@ -636,6 +636,7 @@ class PlanningRules(Base):
 class AutomationRecord(Base):
     __tablename__ = "automation_records"
     profile_id: Mapped[Uuid] = mapped_column(UUID, primary_key=True)
+    version: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
     record_key: Mapped[str] = mapped_column(Text, primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB)

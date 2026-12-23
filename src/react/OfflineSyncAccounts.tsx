@@ -2400,91 +2400,112 @@ export function OfflineSyncAccounts({
           today={localCalendarDate(new Date())}
         />
       )}
-      {analyticsMode && (
-        <AnalyticsWorkspace
-          parts={daily.value?.parts}
-          key={'analytics:' + actor + ':' + state.cloud.profileId}
-          mode="account"
-          asOfDate={localCalendarDate(new Date())}
-          profileId={state.cloud.profileId}
-          actor={actor}
-          revision={state.cloud.revision}
-          entities={state.cloud.entities}
-          serverAt={state.confirmedServerAt ?? null}
-          stale={offlineOnly || !online || needsVerification || !state.onlineVerified}
-          blocked={
-            state.status === 'CONFLICT' ||
-            state.outbox.length > 0 ||
-            state.conflicts.length > 0 ||
-            (online && !offlineOnly && (needsVerification || !state.onlineVerified))
-          }
-          onRefresh={() => void refresh()}
-        />
-      )}
-      {cashflowMode && (
-        <CashflowWorkspace
-          transfer={transfer}
-          daily={daily}
-          writable={!state.readOnly && !accountWriteBlocked && !busy}
-          key={'cashflow:' + actor + ':' + state.cloud.profileId}
-          mode="account"
-          asOfDate={localCalendarDate(new Date())}
-          profileId={state.cloud.profileId}
-          actor={actor}
-          revision={state.cloud.revision}
-          entities={state.cloud.entities}
-          accounts={view.ledger.accounts.map((a) => ({ id: a.id, name: a.name }))}
-          stale={offlineOnly || !online || needsVerification || !state.onlineVerified}
-          blocked={
-            state.status === 'CONFLICT' ||
-            state.outbox.length > 0 ||
-            state.conflicts.length > 0 ||
-            (online && !offlineOnly && (needsVerification || !state.onlineVerified))
-          }
-        />
-      )}
-      {goalMode && (
-        <GoalWorkspace
-          goals={view.goals}
-          accounts={view.ledger.accounts.map((a) => ({
-            id: a.id,
-            name: a.name,
-            available: (
-              state.cloud.entities.find((e) => e.kind === 'account' && e.id === a.id)?.data as {
-                available_minor: number;
+      {(analyticsMode || budgetMode) &&
+      state.cloud.entities.some(
+        (e) =>
+          e.kind === 'budget_assignment' &&
+          (e.data as { category_id: string | null }).category_id === null,
+      ) &&
+      daily.value?.partsRevision !== state.cloud.revision ? (
+        <section className="surface" role="status">
+          Нужно сверить распределение покупок.{' '}
+          <button onClick={() => void refresh()}>Обновить</button>
+        </section>
+      ) : (
+        <>
+          {analyticsMode && (
+            <AnalyticsWorkspace
+              parts={daily.value?.parts}
+              key={'analytics:' + actor + ':' + state.cloud.profileId}
+              mode="account"
+              asOfDate={localCalendarDate(new Date())}
+              profileId={state.cloud.profileId}
+              actor={actor}
+              revision={state.cloud.revision}
+              entities={state.cloud.entities}
+              serverAt={state.confirmedServerAt ?? null}
+              stale={offlineOnly || !online || needsVerification || !state.onlineVerified}
+              blocked={
+                state.status === 'CONFLICT' ||
+                state.outbox.length > 0 ||
+                state.conflicts.length > 0 ||
+                (online && !offlineOnly && (needsVerification || !state.onlineVerified))
               }
-            ).available_minor,
-            archived: a.archivedAt !== null,
-          }))}
-          entities={state.cloud.entities}
-          revision={state.cloud.revision}
-          writable={
-            state.canGoal === true && !busy && !accountWriteBlocked && state.status !== 'CONFLICT'
-          }
-          pending={state.outbox.length > 0}
-          onCommand={enqueue}
-        />
-      )}
-      {budgetMode && (
-        <Budgets
-          parts={daily.value?.parts}
-          view={view}
-          entities={state.cloud.entities}
-          writable={
-            state.canBudget === true && !busy && !accountWriteBlocked && state.status !== 'CONFLICT'
-          }
-          pending={state.outbox.length > 0}
-          onCommand={(action, payload, versions) =>
-            enqueue({
-              schema_version: 2,
-              client_mutation_id: crypto.randomUUID(),
-              base_revision: state.cloud.revision,
-              action,
-              expected_entity_revisions: versions,
-              payload,
-            })
-          }
-        />
+              onRefresh={() => void refresh()}
+            />
+          )}
+          {cashflowMode && (
+            <CashflowWorkspace
+              transfer={transfer}
+              daily={daily}
+              writable={!state.readOnly && !accountWriteBlocked && !busy}
+              key={'cashflow:' + actor + ':' + state.cloud.profileId}
+              mode="account"
+              asOfDate={localCalendarDate(new Date())}
+              profileId={state.cloud.profileId}
+              actor={actor}
+              revision={state.cloud.revision}
+              entities={state.cloud.entities}
+              accounts={view.ledger.accounts.map((a) => ({ id: a.id, name: a.name }))}
+              stale={offlineOnly || !online || needsVerification || !state.onlineVerified}
+              blocked={
+                state.status === 'CONFLICT' ||
+                state.outbox.length > 0 ||
+                state.conflicts.length > 0 ||
+                (online && !offlineOnly && (needsVerification || !state.onlineVerified))
+              }
+            />
+          )}
+          {goalMode && (
+            <GoalWorkspace
+              goals={view.goals}
+              accounts={view.ledger.accounts.map((a) => ({
+                id: a.id,
+                name: a.name,
+                available: (
+                  state.cloud.entities.find((e) => e.kind === 'account' && e.id === a.id)?.data as {
+                    available_minor: number;
+                  }
+                ).available_minor,
+                archived: a.archivedAt !== null,
+              }))}
+              entities={state.cloud.entities}
+              revision={state.cloud.revision}
+              writable={
+                state.canGoal === true &&
+                !busy &&
+                !accountWriteBlocked &&
+                state.status !== 'CONFLICT'
+              }
+              pending={state.outbox.length > 0}
+              onCommand={enqueue}
+            />
+          )}
+          {budgetMode && (
+            <Budgets
+              parts={daily.value?.parts}
+              view={view}
+              entities={state.cloud.entities}
+              writable={
+                state.canBudget === true &&
+                !busy &&
+                !accountWriteBlocked &&
+                state.status !== 'CONFLICT'
+              }
+              pending={state.outbox.length > 0}
+              onCommand={(action, payload, versions) =>
+                enqueue({
+                  schema_version: 2,
+                  client_mutation_id: crypto.randomUUID(),
+                  base_revision: state.cloud.revision,
+                  action,
+                  expected_entity_revisions: versions,
+                  payload,
+                })
+              }
+            />
+          )}
+        </>
       )}
       {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <>

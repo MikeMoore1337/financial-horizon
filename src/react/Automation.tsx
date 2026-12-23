@@ -39,6 +39,7 @@ const names = {
   error: 'Ошибка',
 };
 type Change = {
+  group?: string;
   sheet: string;
   line: number;
   status: keyof typeof names;
@@ -185,8 +186,13 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
                         checked={selected.has(i)}
                         onChange={() => {
                           const s = new Set(selected);
-                          if (s.has(i)) s.delete(i);
-                          else s.add(i);
+                          const on = !s.has(i);
+                          review.changes.forEach((v, j) => {
+                            if (j === i || (c.group && v.group === c.group)) {
+                              if (on) s.add(j);
+                              else s.delete(j);
+                            }
+                          });
                           pick(s);
                         }}
                       />
@@ -257,7 +263,16 @@ export function Bulk({
       return 0;
     }
   });
-  const amount = Math.abs(rows.find((r) => r.id === ids[0])?.amount || 0);
+  const [correction, fix] = useState('');
+  const original = Math.abs(rows.find((r) => r.id === ids[0])?.amount || 0);
+  let amount = original;
+  if (correction) {
+    try {
+      amount = parseRubMinor(correction);
+    } catch {
+      amount = 0;
+    }
+  }
   const left = amount - amounts.reduce<number>((s, n) => s + (n || 0), 0);
   const valid = draft.length
     ? left === 0 &&
@@ -266,6 +281,7 @@ export function Bulk({
       new Set(draft.map((d) => d.category)).size === draft.length
     : !!category;
   function change(next: string[]) {
+    fix('');
     pick(next);
     edit([]);
     ask(false);
@@ -289,6 +305,7 @@ export function Bulk({
         action: 'categories',
         ids,
         category,
+        correct: correction ? amount : undefined,
         parts: draft.map((d, i) => ({ category: d.category, amount: amounts[i] })),
       });
       location.reload();
@@ -344,6 +361,21 @@ export function Bulk({
           <>
             {draft.length ? (
               <>
+                <h4>Исходная покупка · {money(original)}</h4>
+                {parts[ids[0]!] && (
+                  <label>
+                    Исправить сумму покупки, ₽
+                    <input
+                      inputMode="decimal"
+                      value={correction}
+                      placeholder="Оставить прежнюю"
+                      onChange={(e) => {
+                        fix(e.target.value);
+                        ask(false);
+                      }}
+                    />
+                  </label>
+                )}
                 <h4>Осталось распределить {money(left)}</h4>
                 {draft.map((d, i) => (
                   <div key={i}>
@@ -369,8 +401,11 @@ export function Bulk({
               select(category, choose)
             )}
             <p>
-              Выбрано {ids.length}. Остатки не изменятся. Правило для будущих выписок можно добавить
-              отдельно в разделе импорта.
+              Выбрано {ids.length}.{' '}
+              {correction
+                ? 'Будут созданы компенсация и исправленная покупка.'
+                : 'Остатки не изменятся.'}{' '}
+              Правило для будущих выписок можно добавить отдельно в разделе импорта.
             </p>
             {confirm ? (
               <>

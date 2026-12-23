@@ -107,6 +107,11 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     return ()=>{active=false;};
   },[table,mapping,accounts,defaultAccount,order,numberFormat,transferDirection]);
   const daily=useDaily(verifiedActorUserId||'',mode==='account'?server?.profileId||'':'',server?.revision||0);
+  function describePayment(id:string){
+    const paid=daily.value?.payments?.find(p=>p.transaction_id===id);
+    const plan=daily.value?.obligations?.find(p=>p.id===paid?.obligation_id);
+    return plan&&paid?plan.title+' · '+paid.occurrence_on:'Платёж · '+id.slice(-6);
+  }
   const [bindings,bind]=useState<Record<string,string>>({});
   const candidates=(op:import('./types').NormalizedBankOperation)=>{
     const date=new Date(op.date+'T00:00:00Z'), month=op.date.slice(0,7);
@@ -432,7 +437,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
                   <option value="">Независимая операция</option>
                   {row.status==='ready'&&candidates(op).map(c=><option key={c.id} value={c.id}>{c.title}</option>)}
                   {row.existingIds.map(id=>existing.find((m:import('./types').ExistingBankMovement)=>m.id===id)).filter(m=>m?.linkedPaymentId&&!m.sourceKey).map(m=>
-                    <option key={m!.id} value={'paid|'+m!.id}>Уже оплачено · {m!.description||m!.date} · списание 0 ₽ · {m!.id.slice(-6)}</option>)}
+                    <option key={m!.id} value={'paid|'+m!.id}>Уже оплачено · {describePayment(m!.id)} · {m!.date} · списание 0 ₽</option>)}
                 </select>
                 {bindings[op.sourceKey]&&<small>Связь будет подтверждена вместе с импортом. Отмена оплаты через журнал.</small>}
                 {!bindings[op.sourceKey]&&<>

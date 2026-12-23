@@ -49,7 +49,7 @@ class Batch:
     def put(self, key, data):
         self.s.execute(text("""
             INSERT INTO automation_records(profile_id,record_key,payload) VALUES(:p,:k,CAST(:v AS jsonb))
-            ON CONFLICT(profile_id,record_key) DO UPDATE SET payload=EXCLUDED.payload
+            ON CONFLICT(profile_id,record_key) DO UPDATE SET payload=EXCLUDED.payload,version=automation_records.version+1
         """), dict(p=self.p, k=key, v=json.dumps(data, ensure_ascii=False)))
 
     def find(self, kind, name):
@@ -105,6 +105,20 @@ class Batch:
         self.run("planner.obligation." + ("update" if ident else "create"), payload, *([ident] if ident else []))
         self.entities[target] = dict(kind="obligation", data=payload, entity_revision=1)
 
+    def replace(self, ident, data):
+        old = self.entities[ident]["data"]
+        x.require(old["kind"] == data["kind"] and old["kind"] in ("income","expense"))
+        account = old["postings"][0]["account_id"]
+        versions = {ident:self.entities[ident]["entity_revision"]}
+        for key in {account,data["account_id"]}:
+            versions[key] = self.s.scalar(text(
+                "SELECT entity_revision FROM accounts WHERE profile_id=:p AND id=:id"),
+                dict(p=self.p,id=key))
+        self.rev += 1
+        _apply(self.s, self.scope, dict(action="transaction.correct",payload=dict(
+            transaction_id=ident,account_id=account,amount_minor=abs(data["signed_minor"]))),
+            versions,self.rev,replacement=data)
+
     def operation(self, row):
         v, ident = row["values"], row["id"]
         day, kind, account, signed, category, title, note = v[:7]
@@ -114,15 +128,62 @@ class Batch:
             return
         if ident:
             x.require(ident not in self.parts, "Сначала проверьте распределение в журнале")
-            self.run("transaction.reverse", dict(transaction_id=ident, reason="Исправление Excel"), ident)
         new = str(uuid4())
         data = dict(id=new, occurred_on=day, account_id=self.find("account", account),
                     signed_minor=signed, kind="expense" if signed < 0 else "income",
                     note=" · ".join(filter(None, [title, note])) or None)
-        self.run("transaction.record", data)
+        if ident:
+            self.replace(ident,data)
+        else:
+            self.run("transaction.record", data)
         self.entities[new] = dict(kind="transaction", data=data, entity_revision=1)
         if cat:
             self.assign(new, cat)
+
+    def validate(self, changes, meta, current):
+        from collections import Counter, defaultdict
+        names = Counter((e["kind"],e["data"].get("name")) for e in self.entities.values()
+                        if not e["data"].get("archived") and not e["data"].get("archived_at"))
+        groups = defaultdict(list)
+        members = defaultdict(dict)
+        for i, entry in current[x.PART].items():
+            members[entry["v"][2]][i] = entry["v"]
+        purchases = {e["v"][8]:-e["v"][3] for e in current[x.OPS].values() if e["write"] and e["v"][8]}
+        for index,row in enumerate(changes):
+            if row["status"] in ("same","error"):
+                continue
+            v = row["values"]
+            if row["sheet"] == x.PART:
+                row["group"] = v[2]
+                groups[v[2]].append((index,row))
+                continue
+            if row["sheet"] == x.OPS:
+                if not meta["from"] <= v[0] <= meta["to"]:
+                    row.update(status="error", reason="Дата вне периода выгрузки")
+                elif names["account",v[2]] != 1:
+                    row.update(status="error", reason="Счёт отсутствует или неоднозначен")
+                elif v[4] and names["budget_category",v[4]] != 1:
+                    row.update(status="error", reason="Категория отсутствует или неоднозначна")
+                elif len(v[5])+len(v[6])+(3 if v[5] and v[6] else 0)>500:
+                    row.update(status="error", reason="Сократите основание и комментарий до 500 символов")
+                elif v[8]:
+                    row.update(status="error", reason="Исправьте разделённую покупку вместе с долями в журнале")
+            if row["sheet"] == x.PLAN and (v[2] < self.today or v[2] > meta["to"] or len(v[0])>160 or len(v[4])>100):
+                row.update(status="error", reason="Проверьте название, категорию и будущую дату начала")
+        for group, edits in groups.items():
+            items = members[group].copy()
+            for i, row in edits:
+                items[row["id"] or i] = row["values"]
+            unique = {a[0] for a in items.values()}
+            invalid = (len(unique)!=len(items) or len(items)>64 or
+                       any(names["budget_category",k]!=1 for k in unique) or
+                       sum(a[1] for a in items.values())!=purchases.get(group))
+            conflict = any(r["status"] == "conflict" for _,r in edits)
+            for _, row in edits:
+                if invalid:
+                    row.update(status="error", reason="Проверьте категории и сумму всех долей покупки")
+                elif conflict:
+                    row["status"]="conflict"
 
     def apply_rows(self, selected, current):
         groups = {}
@@ -155,6 +216,11 @@ class Batch:
             meta = {"format":"FH/2", "space":str(self.p), "export":str(uuid4()), "revision":self.rev,
                     "utc":datetime.now(timezone.utc).isoformat(), "from":start, "to":end}
             rows = x.project(self.entities, self.parts, start, end, self.today)
+            self.s.execute(text("""
+                UPDATE automation_records SET payload='{}'::jsonb
+                WHERE profile_id=:p AND record_key LIKE 'book:%' AND payload <> '{}'::jsonb
+                AND created_at <= now()-interval '90 days'
+            """), {"p":self.p})
             self.put("book:"+meta["export"], dict(meta=meta, rows=rows))
             return meta, rows
         meta, records = decoded
@@ -166,6 +232,7 @@ class Batch:
         current = x.project(self.entities, self.parts, meta["from"], meta["to"], self.today)
         used = self.get("used:"+token) or {}
         changes = x.compare(source["rows"], current, records, used)
+        self.validate(changes, meta, current)
         preview = x.digest([self.scope.user_id, meta, self.rev, changes])
         if "preview" not in params:
             return dict(preview=preview, revision=self.rev, changes=changes)
@@ -175,6 +242,9 @@ class Batch:
                   and all(type(i) is int and 0 <= i < len(changes) for i in indices))
         selected = [changes[i] for i in indices]
         x.require(all(row["status"] in ("new","edit","duplicate","conflict") for row in selected))
+        groups = {r["group"] for r in selected if "group" in r}
+        chosen = set(indices)
+        x.require(all(i in chosen for i,r in enumerate(changes) if r.get("group") in groups))
         self.apply_rows(selected, current)
         used.update({r["key"]:True for r in selected if "key" in r})
         self.put("used:"+token, used)
@@ -210,12 +280,29 @@ def execute(engine, scope, args, decoded):
             else:
                 x.require(args.get("category"))
             for key in keys:
+                if args.get("correct"):
+                    x.require(key in batch.parts and args.get("parts") and type(args["correct"]) is int and args["correct"]>0)
+                    old = entities[key]["data"]
+                    data = dict(id=str(uuid4()), account_id=old["postings"][0]["account_id"],
+                                signed_minor=-args["correct"], occurred_on=old["occurred_on"],
+                                kind="expense",note=old.get("note"))
+                    batch.replace(key,data)
+                    key = data["id"]
+                    entities[key] = dict(data=dict(kind="expense",postings=[data]),entity_revision=1)
                 batch.assign(key, args.get("category"), args.get("parts"))
             result = dict(applied=len(keys), revision=batch.rev)
         elif action == "dismiss":
             batch.put("dismiss:"+str(uuid.UUID(args["series"])), {"hidden": True})
             result = dict(applied=1, revision=batch.rev)
         elif action == "regular":
+            import re
+            def normalize(value):
+                return re.sub(r"[^а-яёa-z0-9]+", " ", value.lower()).strip()
+            title = normalize(args["values"][0])
+            x.require(title and not any(e["kind"] == "obligation" and
+                      not e["data"].get("deleted_at") and e["data"]["recurrence_unit"] == "month"
+                      and e["data"]["direction"] == "expense" and normalize(e["data"]["title"]) == title
+                      for e in entities.values()), "Такой регулярный расход уже есть")
             batch.plan(args["values"])
             result = dict(applied=1, revision=batch.rev)
         else:
@@ -232,7 +319,7 @@ def handle(engine, scope, body):
         if raw:
             import base64
             try:
-                decoded = x.decode(base64.b64decode(raw, validate=True))
+                decoded = x.isolated_decode(base64.b64decode(raw, validate=True))
             except Exception:
                 raise HTTPException(422, "Проверьте структуру XLSX, даты и формулы") from None
         result = execute(engine, scope, args, decoded)

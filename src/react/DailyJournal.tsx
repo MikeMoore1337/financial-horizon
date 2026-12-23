@@ -475,6 +475,7 @@ export function DailyJournal({
               </button>
             )}
             {correct &&
+              !parts[item.id] &&
               canReverse.has(item.id) &&
               !item.related &&
               item.parts.length === 1 &&
