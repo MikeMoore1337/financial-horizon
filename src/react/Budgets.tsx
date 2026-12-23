@@ -1,3 +1,4 @@
+import { LimitStudy } from './analytics/LimitStudy';
 import { distribute, type Parts } from '../domain/portions.ts';
 import { useState, type FormEvent } from 'react';
 import { getMonthEvents } from '../../finance.js';
@@ -27,6 +28,7 @@ export type BudgetAction =
   | 'budget.category.assign';
 
 interface BudgetControls {
+  today?: string | null;
   parts?: Parts;
   writable: boolean;
   pending: boolean;
@@ -456,6 +458,21 @@ export function Budgets(props: BudgetProps) {
         </p>
       )}
       <h2>Лимиты по категориям</h2>
+      {props.mode !== 'guest' &&
+        (props.today ? (
+          month === props.today.slice(0, 7) && (
+            <LimitStudy
+              key={month + props.view.ledger.revision}
+              view={props.view}
+              entities={props.entities}
+              parts={props.parts}
+              usage={report.categories}
+              today={props.today}
+            />
+          )
+        ) : (
+          <p>Для прогноза дождитесь синхронизации данных.</p>
+        ))}
       {report.categories.length ? (
         <div className="fh-budget-grid">
           {report.categories.map((u) =>

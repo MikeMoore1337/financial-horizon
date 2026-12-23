@@ -1108,3 +1108,40 @@ test('#284 FH/2 workbook: authenticated download and unchanged reimport',async({
  expect(after.revision).toBe(before.revision);
  expect(after.entities).toEqual(before.entities);
 });
+
+test('P4 account analytics, budgets and portfolio are read-only at one revision', async ({
+  page,
+  context,
+}) => {
+  test.skip(!enabled, 'Requires isolated PostgreSQL account fixture');
+  expect((await context.request.post('/__e2e__/personal-session?new_account=true')).status()).toBe(
+    200,
+  );
+  const session = await context.request.post('/api/auth/email/finance/session', {
+    headers: { Origin: ORIGIN },
+    data: {},
+  });
+  expect(session.status()).toBe(200);
+  await page.goto('/');
+  await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
+  await expect(page.locator('#top-add')).toBeEnabled({ timeout: 30000 });
+  const revision = (await ledger(context)).revision;
+  expect(Number.isSafeInteger(revision)).toBe(true);
+  const main = page.locator('#offline-sync-main');
+  await view(page, 'analytics');
+  await expect(main.getByRole('heading', { name: 'Чистый капитал', exact: true })).toBeVisible();
+  await expect(
+    main.getByRole('heading', { name: 'Изменение расходов', exact: true }),
+  ).toBeVisible();
+  await main.locator('.p4-box select').first().selectOption('6');
+  await view(page, 'budgets');
+  await expect(main.getByRole('heading', { name: 'Прогноз до конца месяца' })).toBeVisible();
+  await view(page, 'loans');
+  await expect(
+    main.getByRole('heading', { name: 'Сравнение стратегий', exact: true }),
+  ).toBeVisible();
+  expect((await ledger(context)).revision).toBe(revision);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+});

@@ -1,3 +1,5 @@
+import { contributions } from '../../domain/analytics/insights.ts';
+import './insights.css';
 import { useState, useMemo } from 'react';
 import { DailyJournal } from '../DailyJournal';
 import { buildServerAnalyticsReport } from '../../domain/analytics/server-report.ts';
@@ -29,6 +31,7 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
     new Date(Date.parse(max + '-01') - 86400000).toISOString().slice(0, 7),
   );
   const [b, B] = useState(max);
+  const [base, setBase] = useState(false);
   const [category, C] = useState('');
   const pair = useMemo(() => {
     if (!a || !b || a >= b || b > max || s.blocked) return null;
@@ -37,7 +40,7 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
       const day = [today, end(a), end(b)].map((x) => x.slice(8)).sort()[0];
       const get = (m: string) =>
         buildServerAnalyticsReport({
-          parts:s.parts,
+          parts: s.parts,
           expectedProfileId: s.profileId,
           verifiedActorUserId: s.actor,
           from: m + '-01',
@@ -52,7 +55,9 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
             server_at: s.serverAt,
           },
         });
-      return { left: get(a), right: get(b), partial, day };
+      const left = get(a),
+        right = get(b);
+      return { left, right, partial, day, changes: contributions(left.report, right.report) };
     } catch {
       return null;
     }
@@ -102,9 +107,10 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
     reports.map((x) => (x.report.totals.hasActual ? x.report.totals[key] : null));
   const [x, y] = values('netMinor');
   const scale = Math.max(1, Math.abs(x ?? 0), Math.abs(y ?? 0));
-  const ids = Array.from(
-    new Set(reports.flatMap((r) => r.report.categories.map((c) => c.categoryId))),
-  );
+  const { rows } = pair.changes;
+  const maxChange = Math.max(1, Math.abs(rows[0]?.change ?? 0));
+  const period = (base ? left : right).report.period;
+  const facts = rows.filter((r) => r.change !== 0).slice(0, 3);
   function row(title: string, [first, last]: (number | null)[], link = '') {
     return (
       <div className="list-row" style={{ flexWrap: 'wrap', overflowWrap: 'anywhere' }}>
@@ -138,6 +144,85 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
         {partial ? 'Неполный месяц · сравниваем дни с 1 по ' + day : 'Два полных месяца'} · Только
         факт
       </p>
+      <div className="p4-grid">
+        <div>
+          <h3>Расходы по категориям</h3>
+          <p>
+            {left.report.period.from} - {left.report.period.to} → {right.report.period.from} -{' '}
+            {right.report.period.to}
+          </p>
+          {rows.map((r) => (
+            <div className="p4-line" key={r.id ?? 'none'}>
+              <button
+                type="button"
+                className="button-text"
+                onClick={() => {
+                  setBase(r.state === 'Исчезла');
+                  C(r.id ?? 'none');
+                }}
+              >
+                {r.name} ›
+              </button>
+              <b>{delta(r.left, r.right)}</b>
+              <small>
+                {money(r.left)} → {money(r.right)} {r.state} {r.archived ? ' · Архив' : ''}
+              </small>
+              <div className="p4-bar" aria-hidden="true">
+                <i
+                  style={{
+                    marginLeft:
+                      (r.change < 0 ? 50 - (49 * Math.abs(r.change)) / maxChange : 50) + '%',
+                    width: (49 * Math.abs(r.change)) / maxChange + '%',
+                    background: r.change < 0 ? 'var(--green)' : 'var(--accent)',
+                  }}
+                />
+              </div>
+              {!partial &&
+                r.id &&
+                reports.map((rep, i) => {
+                  const q = rep.budgetComparison.months[0]?.categoryBudgets.find(
+                    (v) => v.categoryId === r.id,
+                  );
+                  return (
+                    <small key={i}>
+                      {i ? b : a} ·{' '}
+                      {q ? money(q.spentMinor) + ' из ' + money(q.limitMinor) : 'Нет лимита'}
+                    </small>
+                  );
+                })}
+            </div>
+          ))}
+        </div>
+        <aside>
+          <h3>Изменение расходов</h3>
+          {!rows.length ? (
+            <p>Нет операций по расходам</p>
+          ) : (
+            <>
+              <strong className="amount-medium">{money(right.report.totals.expenseMinor)}</strong>
+              <p>{delta(left.report.totals.expenseMinor, right.report.totals.expenseMinor)}</p>
+              <p>Было {money(left.report.totals.expenseMinor)}</p>
+              <p>
+                {facts.length
+                  ? facts
+                      .map(
+                        (r) =>
+                          r.name +
+                          ' · ' +
+                          (r.change > 0 ? 'рост на ' : 'снижение на ') +
+                          money(Math.abs(r.change)),
+                      )
+                      .join('. ')
+                  : 'Расходы не изменились'}
+              </p>
+              {rows.filter((r) => r.change !== 0).length > 3 && (
+                <p>Прочее · {money(rows.slice(3).reduce((n, r) => n + r.change, 0))}</p>
+              )}
+              <small>Выберите категорию для сверки с журналом.</small>
+            </>
+          )}
+        </aside>
+      </div>
       <h3>Чистый денежный поток</h3>
       <strong className="amount-medium">{y == null ? 'Нет данных' : money(y)}</strong> ·{' '}
       {delta(x, y)}
@@ -182,34 +267,6 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
           </tbody>
         </table>
       </details>
-      <h3>Расходы по категориям</h3>
-      {ids.map((id) => {
-        const cats = reports.map((r) => r.report.categories.find((c) => c.categoryId === id));
-        const c = cats[1] ?? cats[0];
-        if (!c) return null;
-        return (
-          <div key={id ?? 'none'}>
-            {row(
-              c.name,
-              cats.map((t) => (t?.hasActual ? t.expenseMinor : null)),
-              cats[1]?.hasActual && id ? id : '',
-            )}
-            {!partial &&
-              id &&
-              reports
-                .map((r) =>
-                  r.budgetComparison.months[0]?.categoryBudgets.find((q) => q.categoryId === id),
-                )
-                .map((q, i) => (
-                  <small key={i} style={{ display: 'block' }}>
-                    {i ? b : a} ·{' '}
-                    {q ? money(q.spentMinor) + ' из ' + money(q.limitMinor) : 'Нет лимита'}
-                  </small>
-                ))}
-            {c.archived && 'Архив'}
-          </div>
-        );
-      })}
       <p>
         Возвраты учтены по дате операции. Переводы исключены. Процент доступен только при
         положительной базе.
@@ -233,11 +290,14 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
           <button type="button" className="button-secondary" onClick={() => C('')}>
             Закрыть журнал
           </button>
+          <button type="button" className="button-text" onClick={() => setBase(!base)}>
+            Показать {base ? b : a}
+          </button>
           <DailyJournal
-            key={category}
+            key={category + period.from}
             initial={{
-              start: right.report.period.from,
-              end: right.report.period.to,
+              start: period.from,
+              end: period.to,
               categoryId: category,
             }}
             parts={s.parts}
