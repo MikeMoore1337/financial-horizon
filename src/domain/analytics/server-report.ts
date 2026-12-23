@@ -1,3 +1,4 @@
+import {distribute,type Parts} from '../portions.ts';
 /** Read-only #41 projection of a complete, authenticated #33/#67 snapshot.
  * No network, persistence, commands or profile guessing. The caller must bind
  * expectedProfileId and verifiedActorUserId to the current authenticated scope,
@@ -12,6 +13,7 @@ import { compareAnalyticsToBudgets } from './budget-comparison.ts';
 import { analyticsServerAsOf, projectServerAnalyticsHistory } from './history.ts';
 
 export interface ServerAnalyticsInput {
+  parts?:Parts;
   raw: unknown;
   expectedProfileId: string;
   verifiedActorUserId: string;
@@ -29,7 +31,7 @@ export function buildServerAnalyticsReport(input: ServerAnalyticsInput) {
   );
   const {ledger,budget}=view;
   const history=projectServerAnalyticsHistory(input.raw,view,{from:input.from,to:input.to});
-  const transactions=toAuthoritativeAnalyticsTransactions(ledger,input.expectedProfileId,budget.assignments);
+  const transactions=distribute(toAuthoritativeAnalyticsTransactions(ledger,input.expectedProfileId,budget.assignments),input.parts);
   const report = buildAnalyticsReport({
     from: input.from, to: input.to,
     transactions,
@@ -37,7 +39,7 @@ export function buildServerAnalyticsReport(input: ServerAnalyticsInput) {
     savingsSnapshots: history.savings,
     reserveSnapshots: history.reserves,
   });
-  const operations = toAuthoritativeBudgetOperations(ledger, budget.assignments);
+  const operations = distribute(toAuthoritativeBudgetOperations(ledger, budget.assignments),input.parts);
   const budgets = report.monthly.map(({ month }) => calculateBudgetReport({
     profileId: ledger.profileId, month, rules: budget.rules, operations,
   }));

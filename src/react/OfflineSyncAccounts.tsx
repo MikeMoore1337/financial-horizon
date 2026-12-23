@@ -300,7 +300,7 @@ export function OfflineSyncAccounts({
   const [category, setCategory] = useState('');
   const daily = useDaily(
     actor,
-    accountOnly && online && !needsVerification && state?.onlineVerified && !budgetMode && !goalMode
+    accountOnly && online && !needsVerification && state?.onlineVerified && !goalMode
       ? state.cloud.profileId
       : '',
     state?.cloud.revision || 0,
@@ -2402,6 +2402,7 @@ export function OfflineSyncAccounts({
       )}
       {analyticsMode && (
         <AnalyticsWorkspace
+          parts={daily.value?.parts}
           key={'analytics:' + actor + ':' + state.cloud.profileId}
           mode="account"
           asOfDate={localCalendarDate(new Date())}
@@ -2466,6 +2467,7 @@ export function OfflineSyncAccounts({
       )}
       {budgetMode && (
         <Budgets
+          parts={daily.value?.parts}
           view={view}
           entities={state.cloud.entities}
           writable={
@@ -2543,10 +2545,22 @@ export function OfflineSyncAccounts({
             )}
           {accountOnly && state.onlineVerified && online && !needsVerification && !plannerMode && (
             <DailyJournal
+              parts={daily.value?.parts}
               canPlan={!!state.canPlanner}
               key={actor + state.cloud.profileId}
               entities={state.cloud.entities}
               authors={daily.value?.authors || {}}
+              automation={
+                state.canBudget &&
+                !busy &&
+                !accountWriteBlocked &&
+                state.status !== 'CONFLICT' &&
+                daily.value
+                  ? { actor, profile: state.cloud.profileId, revision: state.cloud.revision }
+                  : undefined
+              }
+              categories={daily.value?.categories || []}
+              dismissed={daily.value?.dismissed || []}
               corrections={daily.value?.corrections}
               correct={
                 busy || accountWriteBlocked || state.status === 'CONFLICT'

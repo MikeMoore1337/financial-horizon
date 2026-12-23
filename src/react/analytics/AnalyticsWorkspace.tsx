@@ -14,7 +14,7 @@ import './analytics.css';
 type Entity = {id:string; kind:string; entity_revision:number; data:unknown};
 export type AnalyticsWorkspaceProps = {asOfDate:string} & (
   {mode:'guest';guestState:unknown} |
-  {mode:'account';profileId:string;actor:string;revision:number;entities:readonly Entity[];
+  {mode:'account';parts?:import('../../domain/portions').Parts;profileId:string;actor:string;revision:number;entities:readonly Entity[];
     serverAt:string|null;stale:boolean;blocked:boolean;onRefresh:()=>void}
 );
 type ReportData = ReturnType<typeof buildServerAnalyticsReport>;
@@ -157,7 +157,7 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
       if(props.mode==='account'&&props.blocked)return {period,data:null,message:'Дождитесь подтверждения синхронизации или разрешите конфликт. Неподтверждённые операции не включены в отчёт.'};
       const data:ReportData=props.mode==='guest'
         ? buildGuestAnalyticsReport(props.guestState,period.from,period.to,props.asOfDate) as unknown as ReportData
-        : buildServerAnalyticsReport({expectedProfileId:props.profileId,verifiedActorUserId:props.actor,...period,
+        : buildServerAnalyticsReport({parts:props.parts,expectedProfileId:props.profileId,verifiedActorUserId:props.actor,...period,
             raw:{schema_version:1,profile_id:props.profileId,currency:'RUB',revision:props.revision,
               entities:props.entities,next_cursor:null,server_at:props.serverAt}});
       return {period,data,message:null};

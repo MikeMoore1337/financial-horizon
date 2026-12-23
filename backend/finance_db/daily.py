@@ -346,5 +346,21 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             plans["ruleset"] = dict(rule_row.payload, version=rule_row.version)
         if corrections:
             plans["corrections"] = corrections
+        from .automation import portions
+        plans["obligations"] = [dict(r) for r in session.execute(text("""
+            SELECT id,title,starts_on,recurrence_unit,recurrence_every,amount_minor
+            FROM obligations WHERE profile_id=:p AND deleted_at IS NULL AND direction='expense'
+        """), {"p":p}).mappings()]
+        plans["payments"] = [dict(r) for r in session.execute(text("""
+            SELECT s.obligation_id,s.occurrence_on,s.amount_minor,l.transaction_id,b.description,b.account_id
+            FROM settlements s LEFT JOIN ledger_payment_links l
+              ON l.profile_id=s.profile_id AND l.settlement_id=s.id
+            LEFT JOIN bank_import_rows b ON b.profile_id=s.profile_id AND b.transaction_id=l.transaction_id
+            WHERE s.profile_id=:p AND s.voided_at IS NULL
+        """), {"p":p}).mappings()]
+        plans["parts"] = portions(session, p)
+        plans["dismissed"] = [k[8:] for k in session.scalars(text(
+            "SELECT record_key FROM automation_records WHERE profile_id=:p AND record_key LIKE 'dismiss:%'"
+        ), {"p":p})]
         return {**plans, "authors": authors, "templates": [dict(row) for row in rows],
                 "rules": [dict(row) for row in rules], "categories": [dict(row) for row in categories]}

@@ -1,3 +1,4 @@
+import { Workbook } from './Automation';
 import { useEffect, useRef, useState } from 'react';
 import { AccountOnlineController } from '../cloud/account-online-controller.mjs';
 import { AccountSnapshotError, exportBudget } from '../excel/export.mjs';
@@ -117,6 +118,14 @@ export function ExcelPanel({
   return (
     <section className="surface p3-panel">
       <h2>Бюджет и Excel</h2>
+      {writable && canBudget && (
+        <Workbook
+          key={actor + cloud.profileId + cloud.revision}
+          ctx={{ actor, profile: cloud.profileId, revision: cloud.revision }}
+          from={from}
+          to={to}
+        />
+      )}
       {writable && (
         <>
           {empty && setup === 'start' && (

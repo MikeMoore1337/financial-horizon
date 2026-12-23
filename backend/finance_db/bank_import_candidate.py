@@ -75,12 +75,26 @@ def _day(value: object) -> date:
 
 def _validate_operation(raw: object) -> dict:
     optional = {"category_id"} if isinstance(raw, dict) and "category_id" in raw else set()
+    if isinstance(raw, dict) and "match" in raw:
+        if optional or raw.get("kind") != "expense":
+            _invalid()
+        optional.add("match")
+        match = raw["match"]
+        if not isinstance(match, dict):
+            _invalid()
+        if set(match) == {"payment"}:
+            _uuid(match["payment"])
+        elif set(match) == {"plan","due"}:
+            _uuid(match["plan"])
+            _day(match["due"])
+        else:
+            _invalid()
     op = _keys(raw, optional | {
         "source_key","fingerprint","external_id","account_id","target_account_id",
         "occurred_on","amount_minor","kind","description","category","currency",
         "reviewed_transaction_ids",
     })
-    if optional:
+    if "category_id" in optional:
         _uuid(op["category_id"])
         if op["kind"] != "expense" or not op["category"]:
             _invalid()
@@ -279,6 +293,17 @@ def _preflight_row(session, scope, op):
            "d":op["occurred_on"],"amount":sign}).mappings().all()
     if len(matches)>32:
         _conflict()
+    selected = op.get("match", {}).get("payment")
+    if selected:
+        target = _uuid(selected)
+        if not any(r["id"] == target and r["kind"] == "payment" and r["linked"] for r in matches):
+            _conflict()
+        if session.scalar(text("SELECT 1 FROM bank_import_rows WHERE profile_id=:p AND transaction_id=:i"),
+                          {"p":scope.profile_id, "i":target}):
+            _conflict()
+        return
+    if matches and op.get("match"):
+        _conflict()
     for row in matches:
         # Payments already linked to a loan/obligation must NEVER be reposted.
         if row["kind"]=="payment" or row["linked"]:
@@ -331,6 +356,9 @@ def commit_bank_import_candidate(
         _validate_accounts(session,scope,versions)
         for op in operations:
             _preflight_row(session,scope,op)
+        linked = [op["match"]["payment"] for op in operations if "payment" in op.get("match", {})]
+        if len(set(linked)) != len(linked):
+            _conflict()
         next_revision = revision+1
         session.execute(text("""
             INSERT INTO bank_import_batches
@@ -349,8 +377,28 @@ def commit_bank_import_candidate(
             else:
                 postings = [(acc,op["amount_minor"] if op["kind"]=="income"
                              else -op["amount_minor"])]
-            _post(session,scope.profile_id,txid,op["kind"],scope.user_id,
-                  op["occurred_on"],postings,note=op["description"])
+            binding = op.get("match", {})
+            if "payment" in binding:
+                txid = _uuid(binding["payment"])
+            elif "plan" in binding:
+                from .ledger_service import _stage
+                plan = binding["plan"]
+                version = session.scalar(text("""
+                    SELECT entity_revision FROM obligations WHERE profile_id=:p AND id=:id
+                    AND direction='expense' AND deleted_at IS NULL
+                """), {"p":scope.profile_id,"id":plan})
+                if version is None:
+                    _conflict()
+                current = session.scalar(text("SELECT entity_revision FROM accounts WHERE profile_id=:p AND id=:id"),
+                                         {"p":scope.profile_id,"id":acc})
+                _stage(session,scope,{"action":"settlement.payment.record","payload":{
+                    "transaction_id":str(txid),"fact_id":str(uuid5(txid,"fact")),
+                    "account_id":str(acc),"amount_minor":op["amount_minor"],
+                    "paid_on":op["occurred_on"].isoformat(),"obligation_id":plan,
+                    "occurrence_on":binding["due"]}}, {str(acc):current,plan:version},next_revision)
+            else:
+                _post(session,scope.profile_id,txid,op["kind"],scope.user_id,
+                      op["occurred_on"],postings,note=op["description"])
             if "category_id" in op:
                 from .budget_service import apply_budget_candidate
                 label = session.scalar(text("""
@@ -377,7 +425,7 @@ def commit_bank_import_candidate(
                    "minor":op["amount_minor"],"note":op["description"],
                    "category":op["category"]})
         ack = {"status":"COMMITTED","batch_id":str(batch_id),
-               "revision":next_revision,"new_operations":len(operations),
+               "revision":next_revision,"new_operations":len(operations)-len(linked),
                "replayed":False}
         _snapshot_barrier(session,scope,next_revision,batch_id,"commit",len(operations))
         _receipt(session,scope,mutation,digest,next_revision,ack)

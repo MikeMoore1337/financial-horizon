@@ -1,3 +1,4 @@
+import { distribute, type Parts } from '../domain/portions.ts';
 import { useState, type FormEvent } from 'react';
 import { getMonthEvents } from '../../finance.js';
 import { projectGuestBudget } from '../domain/budgets/guest.mjs';
@@ -26,6 +27,7 @@ export type BudgetAction =
   | 'budget.category.assign';
 
 interface BudgetControls {
+  parts?: Parts;
   writable: boolean;
   pending: boolean;
   onCommand: (
@@ -175,12 +177,18 @@ export function Budgets(props: BudgetProps) {
         }));
       operations = toAuthoritativeBudgetOperations(view.ledger, view.budget.assignments, planned);
     }
-    report = calculateBudgetReport({ profileId, month, rules, operations });
+    report = calculateBudgetReport({
+      profileId,
+      month,
+      rules,
+      operations: distribute(operations, props.parts),
+    });
     const reversed = new Set(
       operations.filter((o) => o.kind === 'reversal').map((o) => o.reversedTransactionId),
     );
     expenseOperations = operations.filter(
       (o) =>
+        !props.parts?.[o.id] &&
         o.status === 'confirmed' &&
         o.signedMinor < 0 &&
         (o.kind === 'expense' || o.kind === 'payment') &&

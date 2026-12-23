@@ -1,3 +1,4 @@
+import { Bulk, Regular, type Context } from './Automation';
 import { useRef, useState, useMemo } from 'react';
 import { formatRubMinor, parseRubMinor } from './accounts-view-model';
 import type { SyncState } from './OfflineSyncAccounts';
@@ -114,6 +115,10 @@ export function journalCSV(rows: Row[]) {
 }
 export function DailyJournal({
   initial,
+  parts = {},
+  automation,
+  categories = [],
+  dismissed = [],
   corrections = {},
   correct,
   entities,
@@ -122,6 +127,10 @@ export function DailyJournal({
   canPlan,
   reverse,
 }: {
+  parts?: import('../domain/portions').Parts;
+  automation?: Context;
+  categories?: { id: string; name: string }[];
+  dismissed?: string[];
   corrections?: Record<string, string>;
   correct?: (id: string, account: string, amount: number) => void;
   initial?: { start: string; end: string; categoryId: string };
@@ -328,6 +337,25 @@ export function DailyJournal({
           Скачать CSV ({rows.length})
         </button>
       </div>
+      {automation && (
+        <>
+          <Regular
+            key={automation.revision}
+            ctx={automation}
+            rows={all}
+            entities={entities}
+            dismissed={dismissed}
+          />
+          <Bulk
+            key={JSON.stringify([filters, automation.revision])}
+            ctx={automation}
+            rows={rows}
+            page={page}
+            categories={categories}
+            parts={parts}
+          />
+        </>
+      )}
       {!item ? (
         <p role="status">Нет подходящих операций</p>
       ) : (
@@ -349,6 +377,13 @@ export function DailyJournal({
                   {r.title || r.note || r.kind}
                   <small>
                     {r.date} · {r.accounts.join(' → ')}
+                    {parts[r.id]?.map((p) => (
+                      <span key={p.category}>
+                        {' '}
+                        · {categories.find((c) => c.id === p.category)?.name || 'Архив'}{' '}
+                        {formatRubMinor(p.amount)}
+                      </span>
+                    ))}
                   </small>
                 </span>
                 <strong>{amount(r)}</strong>
