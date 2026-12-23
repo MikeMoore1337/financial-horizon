@@ -8,6 +8,8 @@ import './automation.css';
 export type Context = { actor: string; profile: string; revision: number };
 export async function automate(c: Context, data: Record<string, unknown>) {
   const space = captureFinanceSpace();
+  if (space && (space.profileId !== c.profile || space.actor !== c.actor))
+    throw Error('Бюджет изменился');
   const response = await scopeFinanceTransport(fetch, space)('/api/finance/v2/automation', {
     method: 'POST',
     credentials: 'same-origin',
@@ -134,10 +136,13 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
       <p>
         Период {from} - {to}. Голубые поля можно менять. Пропущенные строки останутся в бюджете.
       </p>
-      <button onClick={() => send('export')}>Скачать XLSX</button>
-      <label>
+      <button className="fh-primary" onClick={() => send('export')}>
+        Скачать для редактирования
+      </button>
+      <label className="fh-upload">
         Загрузить обратно
         <input
+          aria-label="Загрузить обратно"
           type="file"
           accept=".xlsx"
           onChange={(e) => {
@@ -151,10 +156,11 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
       {review && (
         <>
           <h3>{confirm ? 'Подтверждение импорта' : 'Что изменилось · FH/2'}</h3>
-          <div>
+          <div className="fh-stats">
             {Object.entries(names).map(([k, v]) => (
               <span key={k}>
-                {v} · {review.changes.filter((c) => c.status === k).length}　
+                <strong>{review.changes.filter((c) => c.status === k).length}</strong>
+                {v}
               </span>
             ))}
           </div>
@@ -205,7 +211,7 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
               {rows.length > page + 25 && (
                 <button onClick={() => move(page + 25)}>Следующие</button>
               )}
-              <button disabled={!selected.size} onClick={() => ask(true)}>
+              <button className="fh-primary" disabled={!selected.size} onClick={() => ask(true)}>
                 Проверить выбор · {selected.size}
               </button>
             </>
@@ -215,7 +221,9 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
                 Выбрано {selected.size}. Пропущено {review.changes.length - selected.size}. Удалений
                 нет.
               </p>
-              <button onClick={() => send('apply')}>Применить выбранные</button>
+              <button className="fh-primary" onClick={() => send('apply')}>
+                Применить выбранные
+              </button>
               <button onClick={() => ask(false)}>Назад</button>
             </>
           )}
@@ -254,6 +262,8 @@ export function Bulk({
     [confirm, ask] = useState(false),
     [busy, lock] = useState(false),
     [message, say] = useState('');
+  const [done, finish] = useState(false);
+  const [rule, pattern] = useState('');
   const eligible = (r: Rows[number]) => r.kind === 'Расход' && !r.related && !parts[r.id];
   const [draft, edit] = useState<{ category: string; value: string }[]>([]);
   const amounts = draft.map((d) => {
@@ -308,12 +318,66 @@ export function Bulk({
         correct: correction ? amount : undefined,
         parts: draft.map((d, i) => ({ category: d.category, amount: amounts[i] })),
       });
-      location.reload();
+      finish(true);
+      say('Обновлено операций: ' + ids.length + '.');
+      lock(false);
     } catch (e) {
       say((e as Error).message);
       lock(false);
     }
   }
+  async function addRule() {
+    lock(true);
+    try {
+      const active = captureFinanceSpace();
+      if (active && (active.actor !== ctx.actor || active.profileId !== ctx.profile)) throw Error();
+      const response = await scopeFinanceTransport(fetch, active)('/api/finance/v2/daily', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        headers: {
+          'X-FH-Expected-Actor': ctx.actor,
+          'X-FH-Expected-Profile': ctx.profile,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          id: crypto.randomUUID(),
+          version: 0,
+          pattern: rule.trim(),
+          match_type: 'exact',
+          category_id: category,
+          archived: false,
+        }),
+      });
+      if (!response.ok) throw Error();
+      say('Правило добавлено.');
+      pattern('');
+    } catch {
+      say('Не удалось добавить правило. Категории операций сохранены.');
+    } finally {
+      lock(false);
+    }
+  }
+  if (done)
+    return (
+      <section className="fh-auto">
+        <p role="status">{message}</p>
+        {!draft.length && (
+          <details>
+            <summary>Создать правило для будущих выписок</summary>
+            <label>
+              Точное назначение платежа
+              <input value={rule} maxLength={100} onChange={(e) => pattern(e.target.value)} />
+            </label>
+            <button disabled={busy || !rule.trim()} onClick={addRule}>
+              Назначать категорию «{categories.find((c) => c.id === category)?.name}»
+            </button>
+          </details>
+        )}
+        <button onClick={() => location.reload()}>Обновить журнал</button>
+      </section>
+    );
   const blank = { category: '', value: '' };
   return (
     <details className="fh-auto">
@@ -409,6 +473,22 @@ export function Bulk({
             </p>
             {confirm ? (
               <>
+                <article>
+                  <b>
+                    {draft.length
+                      ? 'Распределение покупки'
+                      : 'Новая категория · ' + categories.find((c) => c.id === category)?.name}
+                  </b>
+                  {rows
+                    .filter((r) => ids.includes(r.id))
+                    .slice(0, 25)
+                    .map((r) => (
+                      <p key={r.id}>
+                        {r.date} · {r.note || r.kind} · {money(r.amount)} · {r.category}
+                      </p>
+                    ))}
+                  {ids.length > 25 && <p>И ещё {ids.length - 25} операций по выбранному фильтру</p>}
+                </article>
                 <button disabled={!valid} onClick={save}>
                   Подтвердить · {ids.length}
                 </button>
@@ -440,6 +520,13 @@ export function Regular({
 }) {
   const [busy, lock] = useState(false),
     [message, say] = useState('');
+  const [draft, setDraft] = useState<{
+    id: string;
+    title: string;
+    amount: string;
+    start: string;
+    category: string;
+  }>();
   const clean = (s: string) =>
     s
       .toLocaleLowerCase('ru')
@@ -450,10 +537,16 @@ export function Regular({
       .filter((e) => e.kind === 'obligation' && !(e.data as { deleted_at?: string }).deleted_at)
       .map((e) => clean((e.data as { title: string }).title)),
   );
+  const muted = new Set(
+    rows
+      .filter((r) => dismissed.includes(r.id))
+      .map((r) => r.parts[0]?.account_id + '|' + clean(r.note)),
+  );
   const groups = new Map<string, Rows>();
   for (const r of rows) {
     if (r.kind !== 'Расход' || r.related || !clean(r.note) || known.has(clean(r.note))) continue;
     const key = r.parts[0]?.account_id + '|' + clean(r.note);
+    if (muted.has(key)) continue;
     const group = groups.get(key) || [];
     if (group.length < 3) group.push(r);
     groups.set(key, group);
@@ -474,7 +567,18 @@ export function Regular({
       await automate(ctx, {
         action: skip ? 'dismiss' : 'regular',
         series: r.id,
-        values: [r.note, -r.amount, day, 'Расход', r.category, 'Ежемесячно', 1, ''],
+        values: skip
+          ? undefined
+          : [
+              draft!.title,
+              parseRubMinor(draft!.amount),
+              day,
+              'Расход',
+              draft!.category,
+              'Ежемесячно',
+              1,
+              '',
+            ],
       });
       location.reload();
     } catch (e) {
@@ -514,11 +618,66 @@ export function Regular({
             {g.some((a) => a.amount !== r.amount) && (
               <p>Цена изменилась. План рассчитан по последней сумме.</p>
             )}
-            <button disabled={busy} onClick={() => submit(r, day, false)}>
-              Добавить в план с {day}
-            </button>
+            {draft?.id === r.id ? (
+              <fieldset disabled={busy}>
+                <label>
+                  Название
+                  <input
+                    maxLength={160}
+                    value={draft.title}
+                    onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Сумма, ₽
+                  <input
+                    inputMode="decimal"
+                    value={draft.amount}
+                    onChange={(e) => setDraft({ ...draft, amount: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Первый платёж
+                  <input
+                    type="date"
+                    value={draft.start}
+                    onChange={(e) => setDraft({ ...draft, start: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Категория
+                  <input
+                    maxLength={100}
+                    value={draft.category}
+                    onChange={(e) => setDraft({ ...draft, category: e.target.value })}
+                  />
+                </label>
+                <button
+                  disabled={!draft.title.trim() || !draft.start}
+                  onClick={() => submit(r, draft.start, false)}
+                >
+                  Подтвердить ежемесячный платёж
+                </button>
+                <button onClick={() => setDraft(undefined)}>Отмена</button>
+              </fieldset>
+            ) : (
+              <button
+                disabled={busy}
+                onClick={() =>
+                  setDraft({
+                    id: r.id,
+                    title: r.note,
+                    amount: (-r.amount / 100).toFixed(2),
+                    start: day,
+                    category: r.category,
+                  })
+                }
+              >
+                Проверить план с {day}
+              </button>
+            )}
             <button disabled={busy} onClick={() => submit(r, day, true)}>
-              Отклонить
+              Больше не предлагать
             </button>
           </article>
         );

@@ -1093,7 +1093,7 @@ test('#284 FH/2 workbook: authenticated download and unchanged reimport',async({
  const workbook=page.locator('fieldset.fh-auto').filter({hasText:'Редактируемый бюджет'});
  await expect(workbook).toBeVisible();
  const before=await ledger(context);
- const [download]=await Promise.all([page.waitForEvent('download',{timeout:20000}),workbook.getByRole('button',{name:'Скачать XLSX',exact:true}).click()]);
+ const [download]=await Promise.all([page.waitForEvent('download',{timeout:20000}),workbook.getByRole('button',{name:'Скачать для редактирования',exact:true}).click()]);
  const path=info.outputPath('fh2.xlsx');
  await download.saveAs(path);
  await workbook.locator('input[type=file]').setInputFiles(path);

@@ -302,6 +302,8 @@ def execute(engine, scope, args, decoded):
                 batch.assign(key, args.get("category"), args.get("parts"))
             result = dict(applied=len(keys), revision=batch.rev)
         elif action == "dismiss":
+            series = entities[args["series"]]
+            x.require(series["kind"] == "transaction" and series["data"]["kind"] == "expense")
             batch.put("dismiss:"+str(uuid.UUID(args["series"])), {"hidden": True})
             result = dict(applied=1, revision=batch.rev)
         elif action == "regular":
