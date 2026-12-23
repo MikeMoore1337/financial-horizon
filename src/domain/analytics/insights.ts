@@ -82,8 +82,10 @@ export function forecastData(ops: BudgetOperation[], today: string) {
   const month = today.slice(0, 7),
     day = Number(today.slice(8)),
     days = Number(monthEnd(month).slice(8)) - day;
+  const observed = new Set<string>();
   const first = ops.reduce(
-    (s, o) => (o.status === 'confirmed' && o.occurredOn < s ? o.occurredOn : s),
+    (s, o) =>
+      o.status === 'confirmed' && o.kind === 'expense' && o.occurredOn < s ? o.occurredOn : s,
     today,
   );
   const byId = new Map(ops.map((o) => [o.id, o]));
@@ -97,6 +99,7 @@ export function forecastData(ops: BudgetOperation[], today: string) {
       continue;
     const id = src.categoryId ?? '';
     const m = o.occurredOn.slice(0, 7);
+    if (o.kind === 'expense') observed.add(id + ':' + m);
     if (m === month) {
       categories.add(id);
       add(id, -o.signedMinor);
@@ -116,10 +119,12 @@ export function forecastData(ops: BudgetOperation[], today: string) {
     days,
     categories,
     get(id: string) {
-      const samples = history.map(({ m, left }) => {
-        const v = (totals.get(id + ':' + m) ?? 0n) * BigInt(days);
-        return v <= 0n ? 0 : exact((v * 2n + BigInt(left)) / (2n * BigInt(left)));
-      });
+      const samples = history
+        .filter(({ m }) => observed.has(id + ':' + m))
+        .map(({ m, left }) => {
+          const v = (totals.get(id + ':' + m) ?? 0n) * BigInt(days);
+          return v <= 0n ? 0 : exact((v * 2n + BigInt(left)) / (2n * BigInt(left)));
+        });
       return { fact: exact(totals.get(id) ?? 0n), samples };
     },
   };

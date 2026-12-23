@@ -146,3 +146,18 @@ test('P4 multi-year 12000 postings stay exact', () => {
     12000,
   );
 });
+
+test('P4 old transfers and unrelated categories do not establish history', () => {
+  const rows = [
+    { id: 'a', kind: 'transfer', occurredOn: '2023-01-01', signedMinor: 0, status: 'confirmed' },
+    {
+      id: 'b',
+      kind: 'expense',
+      occurredOn: '2026-12-04',
+      categoryId: 'food',
+      signedMinor: -200,
+      status: 'confirmed',
+    },
+  ];
+  assert.deepEqual(forecastData(rows, '2026-12-15').get('food').samples, []);
+});

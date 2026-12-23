@@ -1,5 +1,5 @@
 import { calculateLoan } from './engine.ts';
-import { assertMoney, parseDate } from './math.ts';
+import { assertMoney, parseDate, monthDueDate } from './math.ts';
 import type { LoanTerms, PaymentEvent } from './types.ts';
 export type Contract = { id: string; name: string; terms: LoanTerms; events: PaymentEvent[] };
 export type Options = {
@@ -58,7 +58,7 @@ export function allocate(
     give(i, pool);
   return out;
 }
-export function comparePortfolio(input: Contract[], o: Options) {
+function* calculateSteps(input: Contract[], o: Options) {
   parseDate(o.today);
   parseDate(o.start);
   if (!input.length || new Set(input.map((c) => c.id)).size !== input.length || o.start <= o.today)
@@ -82,7 +82,7 @@ export function comparePortfolio(input: Contract[], o: Options) {
     };
   });
   const principal = sum(original.map((c) => c.principal));
-  const ceiling = sum(original.map((c) => c.minimum));
+
   const last = original
     .map((c) => c.rows.at(-1)!.date)
     .sort()
@@ -90,7 +90,8 @@ export function comparePortfolio(input: Contract[], o: Options) {
   const months = new Set(original.flatMap((c) => c.rows.map((r) => r.date.slice(0, 7))));
   const start = o.start.slice(0, 7);
   if (!months.has(start) || o.start > last) throw Error('Дата начала за пределами графика');
-  return strategies.map((name, mode) => {
+  const results = [];
+  for (const [mode, name] of strategies.entries()) {
     const loans = original.map((c) => ({
       ...c,
       events: [...c.events],
@@ -100,9 +101,24 @@ export function comparePortfolio(input: Contract[], o: Options) {
     const history = [];
     let interest = 0;
     for (const month of [...months].sort()) {
+      yield;
+      const capacity = original.filter((c) => c.rows[0]!.date.slice(0, 7) <= month);
+      const ceiling = sum(capacity.map((c) => c.minimum));
       const due = loans.map((c) => c.rows.find((x) => x.date.startsWith(month)));
       const required = sum(due.map((r) => r?.amountCents ?? 0));
-      const date = [...due.map((r) => r?.date || ''), month === start ? o.start : '']
+      const date = [
+        ...due.map((r) => r?.date || ''),
+        ...capacity.map((c) =>
+          monthDueDate(
+            c.rows[0]!.date,
+            (+month.slice(0, 4) - Number(c.rows[0]!.date.slice(0, 4))) * 12 +
+              Number(month.slice(5)) -
+              Number(c.rows[0]!.date.slice(5, 7)),
+            c.terms.dueDayAnchor ?? Number(c.terms.firstDueDate.slice(8)),
+          ),
+        ),
+        month === start ? o.start : '',
+      ]
         .sort()
         .at(-1)!;
       if (!date) continue;
@@ -159,7 +175,7 @@ export function comparePortfolio(input: Contract[], o: Options) {
     if (!loans.every((c) => c.closed) || total !== sum([principal, interest]))
       throw Error('Не удалось сверить график');
     const closed = loans.map((c) => c.closed).sort();
-    return {
+    results.push({
       name,
       principal,
       total,
@@ -167,10 +183,30 @@ export function comparePortfolio(input: Contract[], o: Options) {
       history,
       first: closed[0]!,
       last: closed.at(-1)!,
-      drop: history.find((h) => h.required < ceiling)?.date || '',
+      drop: history.find((h) => h.released > 0)?.date || '',
       order: loans
         .map((c) => ({ id: c.id, name: c.name, date: c.closed }))
         .sort((a, b) => a.date.localeCompare(b.date)),
-    };
-  });
+    });
+  }
+  return results;
+}
+export function comparePortfolio(input: Contract[], o: Options) {
+  const iterator = calculateSteps(input, o);
+  let step = iterator.next();
+  while (!step.done) step = iterator.next();
+  return step.value;
+}
+export async function compareResponsive(input: Contract[], o: Options, signal: AbortSignal) {
+  const iterator = calculateSteps(input, o);
+  let last = performance.now();
+  while (!signal.aborted) {
+    const step = iterator.next();
+    if (step.done) return step.value;
+    if (performance.now() - last >= 12) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      last = performance.now();
+    }
+  }
+  return null;
 }

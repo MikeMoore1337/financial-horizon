@@ -64,7 +64,9 @@ function project({ today, view, parts, usage, entities }: Data) {
       const { fact, samples } = data.get(id);
       const k = known.get(id) ?? 0,
         l = limits.get(id) ?? null;
-      const result = limitOutlook(fact, k, l, samples, data.days, complete);
+      const category = categories.find((c) => c.id === id)?.name ?? 'Без категории';
+      const confirmed = !unresolved.has(category) && !(loans.missing && category === 'Кредиты');
+      const result = limitOutlook(fact, k, l, samples, data.days, confirmed);
       return {
         id,
         fact,

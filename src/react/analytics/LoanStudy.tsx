@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useRef, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { decodeCompleteFinanceState } from '../../domain/accounts/server-snapshot.ts';
 import {
   readServerLoanReplaySource,
@@ -9,7 +9,12 @@ import {
   prepareLegacyLoanPreview,
   type ExplicitLoanTermsSelection,
 } from '../../domain/loans/legacy-preview.ts';
-import { comparePortfolio, sum, type Contract } from '../../domain/loans/portfolio.ts';
+import {
+  compareResponsive,
+  type comparePortfolio,
+  sum,
+  type Contract,
+} from '../../domain/loans/portfolio.ts';
 import { calculateLoan } from '../../domain/loans/engine.ts';
 import { capitalSeries, exact } from '../../domain/analytics/insights.ts';
 import { formatKopecks as money } from '../../domain/analytics/text-alternatives.ts';
@@ -53,7 +58,7 @@ function read(p: Props) {
       name: d.title,
       id: e.id,
       rate,
-      source: Number.isSafeInteger(rate) && rate >= 0 && rate <= 100000 ? source : null,
+      source: Number.isSafeInteger(rate) && rate >= 0 && rate <= 10000 ? source : null,
     });
   }
   const dates = new Map(ledger.transactions.map((t) => [t.id, t.occurredOn]));
@@ -429,12 +434,22 @@ export function LoanStudy(p: Props) {
   const [result, set] = useState<{ rows: Rows; left: number } | null>(null);
   const [contracts, confirm] = useState<Contract[] | null>(null);
   const [error, warn] = useState('');
+  const running = useRef<AbortController | null>(null);
+  const [busy, mark] = useState(false);
+  useEffect(
+    () => () => {
+      running.current?.abort();
+    },
+    [],
+  );
   function reset() {
+    running.current?.abort();
+    mark(false);
     set(null);
     confirm(null);
     warn('');
   }
-  function submit(ev: FormEvent<HTMLFormElement>) {
+  async function submit(ev: FormEvent<HTMLFormElement>) {
     ev.preventDefault();
     reset();
     if (!data) return;
@@ -449,16 +464,26 @@ export function LoanStudy(p: Props) {
       }
       const manual = loans.map((c) => amount(f.get(c.id + 'manual')));
       const extra = amount(f.get('extra'));
-      const rows = comparePortfolio(loans, {
-        today: p.today,
-        start: String(f.get('start')),
-        extra,
-        manual,
-        once: f.has('once'),
-        reuse: f.has('reuse'),
-      });
+      const job = new AbortController();
+      running.current = job;
+      mark(true);
+      const rows = await compareResponsive(
+        loans,
+        {
+          today: p.today,
+          start: String(f.get('start')),
+          extra,
+          manual,
+          once: f.has('once'),
+          reuse: f.has('reuse'),
+        },
+        job.signal,
+      );
+      if (!rows || job.signal.aborted) return;
+      mark(false);
       set({ rows, left: extra - sum(manual) });
     } catch (e) {
+      mark(false);
       warn(
         e instanceof Error && /^[А-ЯЁ]/.test(e.message)
           ? e.message
@@ -518,7 +543,8 @@ export function LoanStudy(p: Props) {
                   {data.entries.map((e) => (
                     <Terms key={e.id} e={e} capital={!!p.capital} />
                   ))}
-                  <button className="button-primary" type="submit">
+                  {busy && <p role="status">Сравниваем графики…</p>}
+                  <button disabled={busy} className="button-primary" type="submit">
                     {p.capital ? 'Пересчитать капитал' : 'Сравнить стратегии'}
                   </button>
                 </form>
