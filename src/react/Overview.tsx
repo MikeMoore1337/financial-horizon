@@ -432,6 +432,11 @@ export function Overview({
             <h2 id="month-plan-title">План месяца и доходы</h2>
           </div>
           {planSummary}
+          {!span && cashflowEnabled && (
+            <p className="small-hint">
+              Нет полного прогноза на {monthTitle}. Проверьте период и начальные остатки.
+            </p>
+          )}
           {span && (
             <Amount label={'Будет доступно · ' + formatDate(end)} value={rubles(span.available)}>
               <p>

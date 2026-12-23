@@ -116,6 +116,28 @@ export function Situation({
   const attention = late.length || overdue.length || risks.length || check?.unknown.length;
   const warning = a && a.margin < 0;
   const tone = danger ? 'red' : attention ? 'orange' : warning ? 'yellow' : a ? 'green' : 'neutral';
+  const records = (items: typeof pending) =>
+    items.map((o) => (
+      <details key={o.planId + o.occurrenceDate}>
+        <summary>
+          {date(o.date)} · {title(o.planId)} · {o.kind === 'income' ? '+' : '−'}
+          {money(o.remainingCents)}
+        </summary>
+        <p>
+          По плану {money(o.amountCents)} · Учтено {money(o.settledCents)} · Осталось{' '}
+          {money(o.remainingCents)}
+        </p>
+        <button
+          type="button"
+          className="button-text"
+          data-action="overview-day"
+          data-date={o.date}
+          onClick={(e) => e.currentTarget.closest('dialog')?.close()}
+        >
+          В календарь на {date(o.date)}
+        </button>
+      </details>
+    ));
   const breakdown = a && (
     <>
       <p>
@@ -126,14 +148,12 @@ export function Situation({
         .map((d) => (
           <div key={d.date}>
             {d.projectedExpenseCents > 0 && (
-              <p>
-                {date(d.date)} ·{' '}
-                {bills
-                  .filter((o) => o.date === d.date || (d.date === day && o.overdue))
-                  .map((o) => title(o.planId))
-                  .join(', ') || 'Расходы'}{' '}
-                {money(-d.projectedExpenseCents)}
-              </p>
+              <>
+                <p>
+                  {date(d.date)} · Расходы {money(-d.projectedExpenseCents)}
+                </p>
+                {records(bills.filter((o) => o.date === d.date || (d.date === day && o.overdue)))}
+              </>
             )}
             {d.projectedReserveDeltaCents !== 0 && (
               <p>
@@ -141,14 +161,12 @@ export function Situation({
               </p>
             )}
             {d.date < a.at && d.projectedIncomeCents > 0 && (
-              <p>
-                {date(d.date)} ·{' '}
-                {pending
-                  .filter((o) => o.kind === 'income' && o.date === d.date)
-                  .map((o) => title(o.planId))
-                  .join(', ') || 'Доход'}{' '}
-                +{money(d.projectedIncomeCents)}
-              </p>
+              <>
+                <p>
+                  {date(d.date)} · Доход +{money(d.projectedIncomeCents)}
+                </p>
+                {records(pending.filter((o) => o.kind === 'income' && o.date === d.date))}
+              </>
             )}
           </div>
         ))}

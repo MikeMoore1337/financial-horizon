@@ -994,7 +994,7 @@ async function handleAction(button){
  if(type==='direct-account-import'){await startDirectAccountImport();return;}
  if(type==='review-account-local-preferences'){await reviewLegacyPreferences();return;}
  if(type==='review-account-local-payment'){await reviewLegacyPayment();return;}
- if(accountOnlyMode&&!['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans','open-server-payments','select-day','prev-month','next-month','filter','theme','install','cancel-cloud-import','prepare-cloud-merge','confirm-cloud-import','setup-loan','setup-income','setup-expense','map-excel','excel-import','cancel-excel-import','confirm-excel-import'].includes(type))return;
+ if(accountOnlyMode&&!['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans','open-server-payments','overview-day','select-day','prev-month','next-month','filter','theme','install','cancel-cloud-import','prepare-cloud-merge','confirm-cloud-import','setup-loan','setup-income','setup-expense','map-excel','excel-import','cancel-excel-import','confirm-excel-import'].includes(type))return;
  if(type==='connect-account-sync'){await connectAccountSync();return;}
  if(type==='link-after-cloud-import'){$('#cloud-import-dialog').close();await connectAccountSync();return;}
  if(usingAccountBudget()&&['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans'].includes(type)){
@@ -1044,6 +1044,7 @@ async function handleAction(button){
  if(type==='edit-settlement'){const p=state.settlements.find(x=>x.id===id&&!x.voidedAt);if(p)openSettlement(p.entryId,p.occurrence,id);return;}
  if(type==='expand-entry'){ui.expandedEntry=ui.expandedEntry===id?null:id;render();return;}
  if(type==='select-loan'){ui.selectedLoan=id;render();return;}
+ if(type==='overview-day'){const date=button.dataset.date;if(ui.view==='overview'&&/^\d{4}-\d{2}-\d{2}$/.test(date)){ui.month=date.slice(0,7);ui.selectedDate=date;navigation('calendar');}return;}
  if(type==='select-day'){ui.selectedDate=button.dataset.date;render();document.querySelector('.cal-day.selected')?.focus({preventScroll:true});return;}
  if(type==='prev-month'||type==='next-month'){ui.month=shiftMonth(ui.month,type==='prev-month'?-1:1);ui.selectedDate=dayInMonth(ui.month,Math.min(Number(ui.selectedDate.slice(-2))||1,28));render();return;}
  if(type==='filter'){ui.filter=button.dataset.filter;render();return;}

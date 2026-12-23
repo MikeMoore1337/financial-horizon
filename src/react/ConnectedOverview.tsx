@@ -4,7 +4,7 @@ import { Situation } from './Situation';
 import { allowance, risk } from '../domain/cashflow/planning';
 import { formatRubMinor } from './accounts-view-model';
 import { useEffect, useMemo, useState } from 'react';
-import { shiftMonth, getMonthEvents, monthTotals, loanLedger } from '../../finance.js';
+import { getReminderMonthEvents, getMonthEvents, monthTotals, loanLedger } from '../../finance.js';
 import { Overview, type OverviewProps } from './Overview';
 import { projectPayPeriods } from '../domain/planner/pay-periods.mjs';
 import { projectOverviewCategories, projectOverviewLoan } from './OverviewModels';
@@ -178,6 +178,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       return {
         p,
         check,
+        project,
         endDate: base.result.endDate,
         closingAvailableMinor: base.result.expectedClosingAvailableCents,
         minimumAvailableMinor: base.result.minimumExpectedAvailableCents,
@@ -202,10 +203,24 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         ? { ...view.planner, ...view.loanPlanner }
         : view.planner;
     const events = getMonthEvents(planner, month);
+    const lastDay = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0))
+      .toISOString()
+      .slice(0, 10);
+    let planResult = planning?.p.result;
+    if (planning && planResult && planResult.endDate < lastDay) {
+      for (const months of [3, 6, 12] as const) {
+        if (months <= planResult.horizonMonths) continue;
+        try {
+          planResult = planning.project(months).result;
+          if (planResult.endDate >= lastDay) break;
+        } catch {
+          break;
+        }
+      }
+    }
     const fallback = planning
       ? []
-      : [-1, 0, 1]
-          .flatMap((n) => getMonthEvents(planner, shiftMonth(props.currentDate.slice(0, 7), n)))
+      : getReminderMonthEvents(planner, props.currentDate.slice(0, 7), true)
           .filter((e) => e.kind === 'expense' && e.plannedCents > e.paidCents)
           .sort((a, b) => a.date.localeCompare(b.date));
     const review = settings.value?.reviews
@@ -249,7 +264,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           {...props}
           rubles={formatRubMinor}
           hasData={planner.entries.some((item) => !item.deletedAt) || planner.loans.length > 0}
-          planResult={view.loanPlanner?.missing ? undefined : planning?.p.result}
+          planResult={view.loanPlanner?.missing ? undefined : planResult}
           totals={totals}
           paidForMonth={monthTotals(events).expensePaidCents}
           payPeriods={projectPayPeriods(events, planner.entries, planner.loans)}
