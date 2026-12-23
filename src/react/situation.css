@@ -1,0 +1,86 @@
+.fh-situation {
+  display: grid;
+  gap: 14px;
+  margin-block: 16px;
+  overflow-wrap: anywhere;
+}
+.fh-top,
+.fh-funds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: center;
+}
+.fh-funds {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.fh-amount {
+  display: block;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 6px 0;
+  font: inherit;
+  min-height: 44px;
+  max-width: 100%;
+  cursor: pointer;
+}
+.fh-amount strong {
+  display: block;
+  font-size: 1.28rem;
+}
+.fh-top .fh-amount:first-child strong {
+  font-size: clamp(1.75rem, 4vw, 3rem);
+  color: var(--accent-deep);
+}
+.fh-detail {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  max-width: min(94vw, 480px);
+  max-height: 85dvh;
+  overflow: auto;
+}
+.fh-detail::backdrop {
+  background: #07173188;
+}
+.fh-signal {
+  border-inline-start: 5px solid var(--signal, var(--sub));
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 12px;
+}
+.fh-signal p {
+  margin: 3px 0;
+}
+.fh-signal.red {
+  --signal: #e34750;
+}
+.fh-signal.orange {
+  --signal: #ed7815;
+}
+.fh-signal.yellow {
+  --signal: #eab308;
+}
+.fh-signal.green {
+  --signal: #159a70;
+}
+@media (max-width: 700px) {
+  .fh-top,
+  .fh-funds {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .fh-funds .fh-amount {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .fh-funds strong {
+    font-size: 1rem;
+  }
+}

@@ -1,3 +1,5 @@
+import { period } from '../domain/cashflow/planning';
+import { Amount } from './Situation';
 import { openSection } from './cashflow/intent';
 import { metrics } from '../domain/metric-labels.mjs';
 import { displayPrefs, DisplayOptions } from './DisplayOptions';
@@ -53,6 +55,7 @@ export interface OverviewProps {
   forecastPreview?: ForecastPreview | null;
   verifiedActorUserId?: string | null;
   month?: string;
+  planResult?: import('../domain/cashflow/types').CashflowResult;
   serverView?: boolean;
   serverReserveView?: ReservesServerView;
   accountLinked?: boolean;
@@ -209,6 +212,8 @@ function ForecastAvailability({
 }
 
 export function Overview({
+  month,
+  planResult,
   currentDate,
   monthTitle,
   hasData,
@@ -369,11 +374,27 @@ export function Overview({
       </>
     );
   }
+  const start = (month ?? currentDate.slice(0, 7)) + '-01';
+  const end = new Date(Date.UTC(+start.slice(0, 4), +start.slice(5, 7), 0))
+    .toISOString()
+    .slice(0, 10);
+  const span = planResult ? period(planResult, start, end, 0) : null;
+  const first = planResult?.days.find((d) => d.date === start);
+  const held = first
+    ? first.expectedReservedCents - first.actualReserveDeltaCents - first.projectedReserveDeltaCents
+    : 0;
   const planSummary = (
     <div className="plan-totals">
       <div className={serverView ? 'surface p1-plan-summary' : 'surface hero-money'}>
         <div className="hero-label">Плановый остаток после обязательств</div>
-        <div className="hero-amount">{rubles(totals.netPlanCents)}</div>
+        {serverView ? (
+          <Amount label={monthTitle} value={rubles(totals.netPlanCents)} target="obligations">
+            <p>Доходы +{rubles(totals.incomeCents)}</p>
+            <p>Обязательства −{rubles(totals.expenseCents)}</p>
+          </Amount>
+        ) : (
+          <div className="hero-amount">{rubles(totals.netPlanCents)}</div>
+        )}
         <div className="hero-foot">
           Доходы за месяц минус обязательные платежи. Это не остаток на банковском счёте.
         </div>
@@ -417,6 +438,22 @@ export function Overview({
             <h2 id="month-plan-title">План месяца и доходы</h2>
           </div>
           {planSummary}
+          {!span && cashflowEnabled && (
+            <p className="small-hint">
+              Нет полного прогноза на {monthTitle}. Проверьте период и начальные остатки.
+            </p>
+          )}
+          {span && (
+            <Amount label={'Будет доступно · ' + formatDate(end)} value={rubles(span.available)}>
+              <p>
+                На начало · {formatDate(start)} · {rubles(span.opening - held)}
+              </p>
+              <p>Поступления +{rubles(span.income + span.expected)}</p>
+              <p>Расходы {rubles(-span.spent - span.planned)}</p>
+              <p>Корректировки {rubles(span.adjustment)}</p>
+              <p>Изменение резервов {rubles(held - span.reserved)}</p>
+            </Amount>
+          )}
         </section>
       ) : (
         planSummary
