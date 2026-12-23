@@ -431,7 +431,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
                   }}>
                   <option value="">Независимая операция</option>
                   {row.status==='ready'&&candidates(op).map(c=><option key={c.id} value={c.id}>{c.title}</option>)}
-                  {row.existingIds.map(id=>existing.find(m=>m.id===id)).filter(m=>m?.linkedPaymentId&&!m.sourceKey).map(m=>
+                  {row.existingIds.map(id=>existing.find((m:import('./types').ExistingBankMovement)=>m.id===id)).filter(m=>m?.linkedPaymentId&&!m.sourceKey).map(m=>
                     <option key={m!.id} value={'paid|'+m!.id}>Уже оплачено · {m!.description||m!.date} · списание 0 ₽ · {m!.id.slice(-6)}</option>)}
                 </select>
                 {bindings[op.sourceKey]&&<small>Связь будет подтверждена вместе с импортом. Отмена оплаты через журнал.</small>}

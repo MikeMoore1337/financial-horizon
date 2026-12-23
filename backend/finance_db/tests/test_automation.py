@@ -35,3 +35,67 @@ def test_precision():
     assert x.number("1 500,09") == 150009
     with pytest.raises(ValueError):
         x.number("1.009")
+
+
+def test_split_and_rollback(context):
+    from backend.finance_db.automation import Batch
+    from backend.finance_db.db import finance_transaction
+    from uuid import uuid4
+    engine, scope = context
+    add_account(engine, scope, name="Карта", opening=600000)
+    revision, entities = snapshot(engine, scope)
+    names = ["Дом", "Уход", "Еда"]
+    ids = [str(uuid4()) for _ in names]
+    with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as s:
+        b = Batch(s, scope, revision, entities)
+        for key, name in zip(ids, names):
+            b.run("budget.category.create", dict(id=key, name=name))
+        b.operation(dict(id=None, values=["2026-12-01","Расход","Карта",-500000,"","Маркет","", "", ""]))
+    revision, entities = snapshot(engine, scope)
+    tx = next(i for i,e in entities.items() if e["kind"] == "transaction" and e["data"]["kind"] == "expense")
+    args = dict(action="categories", revision=revision, ids=[tx], parts=[
+        dict(category=k,amount=v) for k,v in zip(ids,[350000,100000,50001])])
+    with pytest.raises(ValueError):
+        execute(engine,scope,args,None)
+    args["parts"][-1]["amount"] -= 1
+    execute(engine,scope,args,None)
+    rev, updated = snapshot(engine,scope)
+    assert [v for v in entities.values() if v["kind"]=="account"] == [
+        v for v in updated.values() if v["kind"]=="account"]
+    export = execute(engine,scope,{"action":"export","from":"2026-01-01","to":"2027-01-01"},None)
+    assert len(export[1][x.PART]) == 3
+    assert all(c["status"]=="same" for c in execute(engine,scope,{"action":"preview"},x.decode(x.encode(*export)))["changes"])
+    with pytest.raises(KeyError):
+        execute(engine,scope,dict(action="categories",ids=[str(uuid4())],revision=rev,category=ids[1]),None)
+    assert snapshot(engine,scope)[0] == rev
+
+
+@pytest.mark.parametrize("manual", [True, False])
+def test_bank_partial(context, manual):
+    from backend.finance_db.tests.test_bank_import_candidate import request_for
+    from backend.finance_db.tests.test_ledger_service import make_command, call
+    from backend.finance_db.ledger_service import get_account_snapshot
+    from backend.finance_db.bank_import_candidate import commit_bank_import_candidate
+    from uuid import uuid4
+    engine,scope=context
+    account,_=add_account(engine,scope,opening=600000)
+    day="2099-01-10"
+    execute(engine,scope,dict(action="regular",revision=1,values=[
+        "Интернет",500000,day,"Расход","Связь","Ежемесячно",1,""]),None)
+    plan=next(k for k,e in snapshot(engine,scope)[1].items() if e["kind"]=="obligation")
+    for amount in ([200000,300000] if manual else [200000]):
+        before=get_account_snapshot(engine,scope=scope)
+        tx=str(uuid4())
+        pay=make_command(before.body["revision"],"settlement.payment.record",{
+            "transaction_id":tx,"fact_id":str(uuid4()),"account_id":account,"obligation_id":plan,
+            "amount_minor":amount,"paid_on":day,"occurrence_on":day,
+        },{account:before.body["entities"][0]["entity_revision"],plan:1})
+        call(engine,scope,pay,before.etag)
+    after=get_account_snapshot(engine,scope=scope)
+    request=request_for(scope,(account,{account:after.body["entities"][0]["entity_revision"]}),after.body["revision"])
+    request["operations"][0].update(kind="expense",description="Интернет",occurred_on=day,amount_minor=300000,
+        match={"payment":tx} if manual else {"plan":plan,"due":day},reviewed_transaction_ids=[tx] if manual else [])
+    result=commit_bank_import_candidate(engine,scope=scope,request=request,if_match=after.etag,
+                                       idempotency_key=request["client_mutation_id"])
+    assert result.body["new_operations"] == int(not manual)
+    assert get_account_snapshot(engine,scope=scope).body["entities"][0]["data"]["balance_minor"]==100000
