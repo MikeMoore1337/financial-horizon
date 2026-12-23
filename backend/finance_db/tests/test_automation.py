@@ -135,3 +135,42 @@ def test_correct_and_stale(context):
     _,entities=snapshot(engine,scope)
     assert [v["data"]["balance_minor"] for v in entities.values() if v["kind"]=="account"]==[85000]
     assert sum(v["kind"]=="transaction" and v["data"]["kind"]=="reversal" for v in entities.values())==1
+
+
+def test_group_atomic_selection_and_invalid_cell():
+    from backend.finance_db.automation import Batch
+    b = object.__new__(Batch)
+    b.entities = {s: dict(kind="budget_category",data={"name":s}) for s in ["Дом","Еда","Уход"]}
+    current={x.OPS:{"t":{"v":["","","",-50000,"","","","","A"],"write":True}},
+             x.PART:{"t:0":{"v":["Дом",30000,"A"]},"t:1":{"v":["Еда",20000,"A"]}}}
+    changes=[dict(sheet=x.PART,id="t:0",values=["Дом",25000,"A"],status="edit"),
+             dict(sheet=x.PART,id=None,values=["Уход",5000,"A"],status="duplicate")]
+    b.validate(changes,{},current)
+    assert [r["status"] for r in changes]==["duplicate","duplicate"]
+    changes[1].update(status="error",before=[],reason="Неверная сумма")
+    b.validate(changes,{},current)
+    assert [r["status"] for r in changes]==["error","error"]
+
+
+def test_reorder_columns_sheets_identical_rows_formula_and_wrong_id():
+    rows={s:{} for s in x.FIELDS}
+    rows[x.OPS]["x"]=dict(v=["2026-01-01","Расход","Карта",-100,"","=текст","","",""],rev=1,write=True)
+    b=load_workbook(BytesIO(x.encode({"format":"FH/2"},rows)))
+    sheet=b[x.OPS]
+    assert sheet["F2"].data_type == "s"
+    b.move_sheet(sheet,2)
+    for r in [1,2]:
+        sheet.cell(r,1).value,sheet.cell(r,3).value=sheet.cell(r,3).value,sheet.cell(r,1).value
+    def compare():
+        out=BytesIO()
+        b.save(out)
+        return x.compare(rows,rows,x.decode(out.getvalue())[1],{})
+    assert compare()[0]["status"]=="same"
+    for _ in range(2):
+        sheet.append(["Карта","Расход","02.01.2026",-200,"","Кофе"])
+    assert [c["status"] for c in compare()]==["same","new","duplicate"]
+    sheet["D3"]="=1+1"
+    assert compare()[1]["status"]=="error"
+    sheet["J2"]="unknown"
+    with pytest.raises(ValueError):
+        compare()

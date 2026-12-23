@@ -150,6 +150,11 @@ class Batch:
             members[entry["v"][2]][i] = entry["v"]
         purchases = {e["v"][8]:-e["v"][3] for e in current[x.OPS].values() if e["write"] and e["v"][8]}
         for index,row in enumerate(changes):
+            if row["sheet"] == x.PART and row["status"] == "error":
+                group = (row["before"] or row["values"])[2]
+                row["group"] = group
+                groups[group].append((index,row))
+                continue
             if row["status"] in ("same","error"):
                 continue
             v = row["values"]
@@ -171,6 +176,10 @@ class Batch:
             if row["sheet"] == x.PLAN and (v[2] < self.today or v[2] > meta["to"] or len(v[0])>160 or len(v[4])>100):
                 row.update(status="error", reason="Проверьте название, категорию и будущую дату начала")
         for group, edits in groups.items():
+            if any(row["status"] == "error" for _, row in edits):
+                for _, row in edits:
+                    row.update(status="error", reason=row.get("reason","Исправьте все доли этой покупки"))
+                continue
             items = members[group].copy()
             for i, row in edits:
                 items[row["id"] or i] = row["values"]
@@ -178,12 +187,13 @@ class Batch:
             invalid = (len(unique)!=len(items) or len(items)>64 or
                        any(names["budget_category",k]!=1 for k in unique) or
                        sum(a[1] for a in items.values())!=purchases.get(group))
-            conflict = any(r["status"] == "conflict" for _,r in edits)
+            priority = ["new","edit","duplicate","conflict"]
+            status = max((r["status"] for _,r in edits), key=priority.index)
             for _, row in edits:
                 if invalid:
                     row.update(status="error", reason="Проверьте категории и сумму всех долей покупки")
-                elif conflict:
-                    row["status"]="conflict"
+                else:
+                    row["status"]=status
 
     def apply_rows(self, selected, current):
         groups = {}

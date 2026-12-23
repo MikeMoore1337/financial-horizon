@@ -1080,3 +1080,31 @@ test('P2 cross-check transfer and plan',async({page,context})=>{
  expect(post.entities.find(e=>e.id===card).data.balance_minor).toBe(1500000)
  expect(post.entities.find(e=>e.id===bank).data.balance_minor).toBe(8500000)
 })
+
+test('#284 FH/2 workbook: authenticated download and unchanged reimport',async({page,context},info)=>{
+ test.skip(!enabled||process.env.FH_E2E_ACCOUNT_RESET!=='yes','requires disposable account and PostgreSQL');
+ test.setTimeout(120000);
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+ await page.goto('/');
+ await expect(page.locator('#top-add')).toBeEnabled({timeout:30000});
+ await view(page,'accounts-connected');
+ const workbook=page.locator('fieldset.fh-auto').filter({hasText:'Редактируемый бюджет'});
+ await expect(workbook).toBeVisible();
+ const before=await ledger(context);
+ const [download]=await Promise.all([page.waitForEvent('download',{timeout:20000}),workbook.getByRole('button',{name:'Скачать XLSX',exact:true}).click()]);
+ const path=info.outputPath('fh2.xlsx');
+ await download.saveAs(path);
+ await workbook.locator('input[type=file]').setInputFiles(path);
+ await expect(workbook.getByText('Что изменилось · FH/2')).toBeVisible({timeout:30000});
+ await expect(workbook.getByRole('button',{name:'Проверить выбор · 0'})).toBeDisabled();
+ for(const width of [360,390,430,768,1280,1440,1920]){
+   await page.setViewportSize({width,height:900});
+   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ }
+ await workbook.getByRole('button',{name:'Отменить'}).click();
+ const after=await ledger(context);
+ expect(after.revision).toBe(before.revision);
+ expect(after.entities).toEqual(before.entities);
+});

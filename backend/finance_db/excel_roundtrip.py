@@ -154,9 +154,10 @@ def encode(meta, rows):
             dim.hidden = field.startswith("_")
             ws.cell(1, j).fill = PatternFill("solid", fgColor="1958AC")
             ws.cell(1, j).font = Font(color="FFFFFF", bold=True)
-        for key, entry in entries.items():
+        for row_index, (key, entry) in enumerate(entries.items(), 2):
             ws.append([*entry["v"], key, entry["rev"]])
-            for i, cell in enumerate(ws[ws._current_row]):
+            for i in range(len(heads)):
+                cell = ws.cell(row_index, i+1)
                 h = heads[i]
                 if isinstance(cell.value, str):
                     cell.data_type = "s"
@@ -227,17 +228,21 @@ def decode(raw):
             expanded += sum(len(c.value) for c in row if isinstance(c.value,str))
             require(expanded <= 6000000)
             record = dict(zip(heads, row))
-            require(all(c.data_type not in ("f", "e") for c in row), f"{ws.title} · {line}: формула или ошибка")
+            require(all(record[k].data_type not in ("f","e") for k in ("_id","_rev") if k in record))
             key = record["_id"].value if "_id" in record else None
             rev = record["_rev"].value if "_rev" in record else None
             require((not key and rev is None) or (type(key) is str and type(rev) is int))
             values, error = [], ""
             for field in fields:
                 try:
-                    values.append(normal(field, record[field].value if field in record else None))
+                    if field in record and record[field].data_type in ("f","e"):
+                        error = "Формула или ошибка в поле «" + field + "»"
+                        values.append("")
+                    else:
+                        values.append(normal(field, record[field].value if field in record else None))
                 except (ValueError, ArithmeticError):
                     error = "Проверьте поле «" + field + "»"
-                    break
+                    values.append("")
             result.append((ws.title, line, key, rev, values, error))
     require(monotonic() < deadline)
     return meta, result
