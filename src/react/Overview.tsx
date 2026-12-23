@@ -287,68 +287,74 @@ export function Overview({
               : 'Начните без регистрации. Все записи сохранятся только в этом браузере.'
           }
         />
-        {serverView && serverReserveView && (
-          <ConfirmedBalances view={serverReserveView} rubles={rubles} />
-        )}
-        {serverView && showForecast && (
-          <ForecastAvailability preview={forecastPreview} rubles={rubles} formatDate={formatDate} />
-        )}
-        {serverView &&
-          accountLinked &&
-          !spaceReadOnly &&
-          setup === 'start' &&
-          serverReserveView?.accounts.length === 0 && (
-            <section className="surface p3-panel">
-              <h2>С чего начнём?</h2>
-              <button className="button-primary" data-action="map-excel">
-                Импортировать XLSX
-              </button>
-              <button className="button-secondary" data-action="p5-setup">
-                Настроить вручную
-              </button>
-              <p>Можно вернуться позже в раздел «Счета».</p>
-            </section>
+        <div className="overview-empty-panels">
+          {serverView && serverReserveView && (
+            <ConfirmedBalances view={serverReserveView} rubles={rubles} />
           )}
-        <div className="surface empty-panel">
-          <Icon name="lock" />
-          <h3>
-            {serverView
-              ? spaceName
-                ? 'В семейном бюджете пока нет обязательств'
-                : 'В аккаунте пока нет обязательств'
-              : 'Ваша бухгалтерия пока пуста'}
-          </h3>
-          {serverView ? (
-            <p>
-              {spaceName
-                ? spaceReadOnly
-                  ? 'Записи могут добавлять владелец и редакторы.'
-                  : 'Создайте обязательство в этом бюджете.'
-                : 'Создайте обязательство или выберите таблицу в настройках.'}
-            </p>
-          ) : (
-            <p>
-              Добавьте поступления, обязательные платежи и ипотеку. Можно сначала включить
-              вымышленные данные, чтобы посмотреть приложение.
-            </p>
+          {serverView && showForecast && (
+            <ForecastAvailability
+              preview={forecastPreview}
+              rubles={rubles}
+              formatDate={formatDate}
+            />
           )}
-          {serverView ? (
-            <button className="button-primary" data-action="open-server-payments">
-              Открыть центр оплат
-            </button>
-          ) : (
-            <div className="setting-actions" style={{ justifyContent: 'center' }}>
-              <button className="button-primary" data-action="new-entry" data-kind="income">
-                Добавить доход
+          {serverView &&
+            accountLinked &&
+            !spaceReadOnly &&
+            setup === 'start' &&
+            serverReserveView?.accounts.length === 0 && (
+              <section className="surface p3-panel">
+                <h2>С чего начнём?</h2>
+                <button className="button-primary" data-action="map-excel">
+                  Импортировать XLSX
+                </button>
+                <button className="button-secondary" data-action="p5-setup">
+                  Настроить вручную
+                </button>
+                <p>Можно вернуться позже в раздел «Счета».</p>
+              </section>
+            )}
+          <div className="surface empty-panel">
+            <Icon name="lock" />
+            <h3>
+              {serverView
+                ? spaceName
+                  ? 'В семейном бюджете пока нет обязательств'
+                  : 'В аккаунте пока нет обязательств'
+                : 'Ваша бухгалтерия пока пуста'}
+            </h3>
+            {serverView ? (
+              <p>
+                {spaceName
+                  ? spaceReadOnly
+                    ? 'Записи могут добавлять владелец и редакторы.'
+                    : 'Создайте обязательство в этом бюджете.'
+                  : 'Создайте обязательство или выберите таблицу в настройках.'}
+              </p>
+            ) : (
+              <p>
+                Добавьте поступления, обязательные платежи и ипотеку. Можно сначала включить
+                вымышленные данные, чтобы посмотреть приложение.
+              </p>
+            )}
+            {serverView ? (
+              <button className="button-primary" data-action="open-server-payments">
+                Открыть центр оплат
               </button>
-              <button className="button-secondary" data-action="new-loan">
-                Добавить кредит
-              </button>
-              <button className="button-secondary" data-action="sample">
-                Показать пример
-              </button>
-            </div>
-          )}
+            ) : (
+              <div className="setting-actions" style={{ justifyContent: 'center' }}>
+                <button className="button-primary" data-action="new-entry" data-kind="income">
+                  Добавить доход
+                </button>
+                <button className="button-secondary" data-action="new-loan">
+                  Добавить кредит
+                </button>
+                <button className="button-secondary" data-action="sample">
+                  Показать пример
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         {goalSummary}
         {options}

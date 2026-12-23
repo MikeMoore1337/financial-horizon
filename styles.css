@@ -217,6 +217,11 @@ body[data-theme=light] .bottom-nav button:not(.active){color:#41536c}
 .plan-totals > .kpi-grid, .overview-column > .section-title { margin: 0; }
 .overview-column > .surface:last-child { flex: initial; }
 .overview-column > .section-title { margin-bottom: -6px; }
+.page .overview-empty-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--panel-gap);
+}
 .page .overview-grid { align-items: start; gap: var(--panel-gap); }
 .page .fh-bank-columns { margin-top: var(--panel-gap); gap: var(--panel-gap); }
 .page .fh-bank-screen { max-width: none; }
