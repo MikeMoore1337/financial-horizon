@@ -347,3 +347,7 @@ body[data-theme=light] .bottom-nav button:not(.active){color:#41536c}
  .p2-section-links .nav-item{min-height:44px;color:var(--accent-deep)}
  .bottom-nav .p1-nav-item span{font-size:clamp(10px,2.85vw,13px);letter-spacing:-.25px}
 }
+
+.p2-dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;margin:12px 0}.p2-dates button{white-space:normal}
+
+.p2-ordered{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:20px;margin-top:20px}.p2-ordered>div{min-width:0}.p5-options [aria-pressed=true]{color:var(--accent-deep);background:var(--soft)}

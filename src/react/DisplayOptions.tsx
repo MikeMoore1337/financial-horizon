@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { captureFinanceSpace, scopeFinanceTransport } from '../cloud/family-space.mjs';
 const labels = {
   loans: 'Кредиты',
   goals: 'Финансовые цели',
@@ -37,59 +38,250 @@ export function saveDisplay(key: string, patch: Partial<ReturnType<typeof displa
     return false;
   }
 }
+
+export type Layout = { mode: 'simple' | 'standard' | 'advanced'; hidden: Block[]; order: Block[] };
+const blocks = Object.keys(labels) as Block[];
+function preset(mode: Layout['mode']): Layout {
+  return {
+    mode,
+    order: ['goals', 'forecast', 'distribution', 'loans', 'reserves'],
+    hidden:
+      mode === 'simple' ? blocks : mode === 'advanced' ? [] : ['distribution', 'reserves', 'loans'],
+  };
+}
 export function DisplayOptions({
   scope,
   onUpdate,
   writable = true,
 }: {
   scope: string;
-  onUpdate?: () => void;
+  onUpdate?: (layout: Layout) => void;
   writable?: boolean;
 }) {
-  const [failed, fail] = useState(false);
-  const [, render] = useState(0);
-  const { hidden } = displayPrefs(scope);
-  function update(patch: Partial<ReturnType<typeof displayPrefs>>) {
-    const success = saveDisplay(scope, patch);
-    fail(!success);
-    if (success) {
-      render((x) => x + 1);
-      onUpdate?.();
+  const [device, setDevice] = useState(() =>
+    typeof matchMedia === 'function' && matchMedia('(max-width:760px)').matches
+      ? 'mobile'
+      : 'desktop',
+  );
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const query = matchMedia('(max-width:760px)');
+    const resize = () => setDevice(query.matches ? 'mobile' : 'desktop');
+    query.addEventListener('change', resize);
+    return () => query.removeEventListener('change', resize);
+  }, []);
+  return (
+    <LayoutEditor
+      key={scope + device}
+      scope={scope}
+      device={device}
+      writable={writable}
+      onUpdate={onUpdate}
+    />
+  );
+}
+function LayoutEditor({
+  scope,
+  device,
+  onUpdate,
+  writable,
+}: {
+  scope: string;
+  device: string;
+  onUpdate?: (layout: Layout) => void;
+  writable: boolean;
+}) {
+  const [, , , user, spaceId] = scope.split(':');
+  const actor = decodeURIComponent(user || ''),
+    profile = decodeURIComponent(spaceId || '');
+  const remote = !!actor && /^[a-f0-9-]{36}$/i.test(profile);
+  const [draft, setDraft] = useState<Layout>(() => ({
+    ...preset('standard'),
+    hidden: displayPrefs(scope).hidden,
+  }));
+  const [revision, setRevision] = useState<number | null>(null);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(remote);
+  const [retry, reload] = useState(0);
+  async function request(signal: AbortSignal, save = false) {
+    const space = captureFinanceSpace();
+    if (space && (space.actor !== actor || space.profileId !== profile)) throw Error();
+    const headers: Record<string, string> = {
+      'X-FH-Expected-Actor': actor,
+      'X-FH-Expected-Profile': profile,
+    };
+    if (save) {
+      if (revision === null) return;
+      headers['Content-Type'] = 'application/json';
+      if (revision) headers['If-Match'] = '"' + revision + '"';
+      else headers['If-None-Match'] = '*';
     }
-    return success;
+    setBusy(true);
+    try {
+      const response = await scopeFinanceTransport(fetch, space)(
+        '/api/finance/v2/display/' + device,
+        {
+          method: save ? 'PUT' : 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          redirect: 'error',
+          headers,
+          signal,
+          body: save ? JSON.stringify(draft) : undefined,
+        },
+      );
+      if (response.status === 412) {
+        setRevision(null);
+        setMessage('Настройки изменились. Загрузите актуальную версию.');
+        return;
+      }
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (signal.aborted) return;
+      let layout: Layout = data.payload ?? preset('standard');
+      if (!data.payload && localStorage.getItem(scope) !== null)
+        layout = { ...layout, hidden: displayPrefs(scope).hidden };
+      setDraft(layout);
+      setRevision(data.revision);
+      onUpdate?.(layout);
+      setMessage(save ? 'Сохранено' : data.payload ? '' : 'Сохраните выбранный вид в аккаунте.');
+    } catch {
+      if (!signal.aborted) setMessage('Не сохранено. Проверьте соединение.');
+    } finally {
+      if (!signal.aborted) setBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (!remote) return;
+    const controller = new AbortController();
+    void request(controller.signal).catch(() => {
+      setBusy(false);
+      setMessage('Бюджет изменился.');
+    });
+    return () => controller.abort();
+  }, [retry]);
+  function update(next: Layout) {
+    setDraft(next);
+    setMessage('');
+    if (!remote) {
+      saveDisplay(scope, { hidden: next.hidden });
+      onUpdate?.(next);
+    }
+  }
+  function move(i: number, d: number) {
+    const order = [...draft.order];
+    const item = order.splice(i, 1)[0];
+    if (!item) return;
+    order.splice(i + d, 0, item);
+    update({ ...draft, order });
   }
   return (
     <>
       <details className="p5-options">
         <summary>Вид обзора</summary>
-        <p>
-          Только для выбранного бюджета на этом устройстве. Суммы и предупреждения останутся видны.
-        </p>
-        {(Object.keys(labels) as Block[]).map((k) => (
-          <label key={k}>
-            <input
-              type="checkbox"
-              checked={!hidden.includes(k)}
-              onChange={(e) =>
-                update({
-                  hidden: e.target.checked ? hidden.filter((x) => x !== k) : [...hidden, k],
-                })
-              }
-            />
-            {labels[k]}
-          </label>
+        <p>Только для этого бюджета и типа устройства. Предупреждения остаются видны.</p>
+        <div className="setting-actions">
+          {(['simple', 'standard', 'advanced'] as const).map((m, i) => (
+            <button
+              key={m}
+              type="button"
+              className="button-secondary"
+              aria-pressed={draft.mode === m}
+              disabled={busy}
+              onClick={() => update(preset(m))}
+            >
+              {['Простой', 'Стандартный', 'Расширенный'][i]}
+            </button>
+          ))}
+        </div>
+        {draft.order.map((k, i) => (
+          <div key={k} className="setting-actions">
+            <label>
+              <input
+                disabled={busy}
+                type="checkbox"
+                checked={!draft.hidden.includes(k)}
+                onChange={(e) =>
+                  update({
+                    ...draft,
+                    hidden: e.target.checked
+                      ? draft.hidden.filter((x) => x !== k)
+                      : [...draft.hidden, k],
+                  })
+                }
+              />
+              {labels[k]}
+            </label>
+            <button
+              type="button"
+              className="tool-icon"
+              aria-label={'Выше · ' + labels[k]}
+              disabled={busy || !i}
+              onClick={() => move(i, -1)}
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              className="tool-icon"
+              aria-label={'Ниже · ' + labels[k]}
+              disabled={busy || i === blocks.length - 1}
+              onClick={() => move(i, 1)}
+            >
+              ↓
+            </button>
+          </div>
         ))}
-        <button className="button-secondary" type="button" onClick={() => update({ hidden: [] })}>
+        <button
+          className="button-secondary"
+          type="button"
+          disabled={busy}
+          onClick={() => update(remote ? preset('standard') : preset('advanced'))}
+        >
           Вернуть стандартный вид
         </button>
+        {remote && (
+          <>
+            {onUpdate && (
+              <button
+                type="button"
+                className="button-text"
+                disabled={busy}
+                onClick={() => onUpdate(draft)}
+              >
+                Предпросмотр
+              </button>
+            )}
+            <button
+              type="button"
+              className="button-primary"
+              disabled={busy || revision === null}
+              onClick={() =>
+                void request(new AbortController().signal, true).catch(() =>
+                  setMessage('Бюджет изменился.'),
+                )
+              }
+            >
+              Сохранить
+            </button>
+            {message && <p role="status">{message}</p>}
+            {message && (
+              <button
+                type="button"
+                className="button-text"
+                disabled={busy}
+                onClick={() => reload(retry + 1)}
+              >
+                Загрузить с сервера
+              </button>
+            )}
+          </>
+        )}
       </details>
       {writable && (
         <button type="button" className="button-text" data-action="p5-setup">
           Первоначальная настройка
         </button>
-      )}
-      {failed && (
-        <p role="alert">Браузер не разрешил сохранить настройки. Проверьте доступ к хранилищу.</p>
       )}
     </>
   );

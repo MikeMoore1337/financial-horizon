@@ -237,14 +237,19 @@ export function Overview({
   displayScope = '',
   goalsEnabled = false,
 }: OverviewProps) {
-  const [, refresh] = useState(0);
-  const { hidden, setup } = displayPrefs(serverView ? displayScope : '');
+  const [choice, setChoice] = useState<{
+    scope: string;
+    value: import('./DisplayOptions').Layout;
+  }>();
+  const layout = serverView && choice?.scope === displayScope ? choice?.value : undefined;
+  const { hidden: prior, setup } = displayPrefs(serverView ? displayScope : '');
+  const hidden = layout?.hidden ?? prior;
   const options =
     serverView && displayScope ? (
       <DisplayOptions
         scope={displayScope}
         writable={false}
-        onUpdate={() => refresh((i) => i + 1)}
+        onUpdate={(value) => setChoice({ scope: displayScope, value })}
       />
     ) : null;
   const showForecast =
@@ -495,38 +500,6 @@ export function Overview({
               </p>
             </section>
           )}
-          {goalSummary}
-          {!hidden.includes('distribution') && (
-            <>
-              <div className="section-title">
-                <h2>Распределение платежей</h2>
-                <button
-                  className="button-text"
-                  data-view={serverView ? undefined : 'obligations'}
-                  data-action={serverView ? 'open-server-payments' : undefined}
-                >
-                  Все записи <Icon name="chevron" />
-                </button>
-              </div>
-              <div className="surface">
-                {categories.length ? (
-                  categories.map((category) => (
-                    <div className="allocation-row" key={category.name}>
-                      <div className="allocation-label">
-                        <span>{category.name}</span>
-                        <strong>{rubles(category.amountCents)}</strong>
-                      </div>
-                      <div className="progress-track">
-                        <div className="progress-fill" style={{ width: category.percent + '%' }} />
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <p className="small-hint">Добавьте расходы для построения распределения.</p>
-                )}
-              </div>
-            </>
-          )}
         </div>
         <div className="overview-column">
           <div className="section-title" style={{ marginTop: 0 }}>
@@ -600,68 +573,113 @@ export function Overview({
               <div className="empty-mini">В этом месяце больше нет запланированных событий.</div>
             )}
           </div>
-          {serverView && showForecast && (
-            <ForecastAvailability
-              preview={forecastPreview}
-              rubles={rubles}
-              formatDate={formatDate}
-            />
-          )}
-          {!hidden.includes('loans') && (!serverView || loan || !spaceReadOnly) && (
-            <>
-              <div className="section-title">
-                <h2>{loan ? 'Кредитный горизонт' : 'Кредиты'}</h2>
-                <button className="button-text" data-view="loans">
-                  Подробнее <Icon name="chevron" />
-                </button>
-              </div>
-              <div className="surface loan-spotlight">
-                {loan ? (
-                  <>
-                    <div className="small-hint">Остаток долга · {loan.title}</div>
-                    <div className="loan-balance">{rubles(loan.outstandingCents)}</div>
-                    <div className="progress-track">
-                      <div className="progress-fill" style={{ width: loan.percent + '%' }} />
-                    </div>
-                    <p className="small-hint" style={{ margin: '10px 0' }}>
-                      Ориентировочный срок:{' '}
-                      {loan.months === null ? 'не рассчитывается' : loan.months + ' мес.'}. Платёж:{' '}
-                      {rubles(loan.monthlyCents)}
-                    </p>
-                    {!spaceReadOnly && (
-                      <button className="button-primary" data-action="pay" data-id={loan.id}>
-                        <Icon name="plus" /> Внести платёж
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <p className="small-hint">
-                      {serverView && !accountLinked
-                        ? 'Кредиты доступны в локальном разделе.'
-                        : 'Нет кредитов с доступным расчётом.'}
-                    </p>
-                    {(!serverView || accountLinked) && (
-                      <button className="button-primary" data-action="new-loan">
-                        Добавить кредит
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            </>
-          )}
         </div>
       </div>
       {options}
-      {financeEnabled && verifiedActorUserId ? (
-        <ReserveHighlights
-          compact={hidden.includes('reserves')}
-          verifiedActorUserId={verifiedActorUserId}
-          currentDate={currentDate}
-          providedView={serverReserveView}
-        />
-      ) : null}
+      <div className="p2-ordered">
+        {(
+          layout?.order ?? (['goals', 'forecast', 'distribution', 'loans', 'reserves'] as const)
+        ).map((k) => {
+          const content = {
+            goals: goalSummary,
+            distribution: !hidden.includes('distribution') && (
+              <>
+                <div className="section-title">
+                  <h2>Распределение платежей</h2>
+                  <button
+                    className="button-text"
+                    data-view={serverView ? undefined : 'obligations'}
+                    data-action={serverView ? 'open-server-payments' : undefined}
+                  >
+                    Все записи <Icon name="chevron" />
+                  </button>
+                </div>
+                <div className="surface">
+                  {categories.length ? (
+                    categories.map((category) => (
+                      <div className="allocation-row" key={category.name}>
+                        <div className="allocation-label">
+                          <span>{category.name}</span>
+                          <strong>{rubles(category.amountCents)}</strong>
+                        </div>
+                        <div className="progress-track">
+                          <div
+                            className="progress-fill"
+                            style={{ width: category.percent + '%' }}
+                          />
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="small-hint">Добавьте расходы для построения распределения.</p>
+                  )}
+                </div>
+              </>
+            ),
+            forecast: serverView && showForecast && (
+              <ForecastAvailability
+                preview={forecastPreview}
+                rubles={rubles}
+                formatDate={formatDate}
+              />
+            ),
+            loans: !hidden.includes('loans') && (!serverView || loan || !spaceReadOnly) && (
+              <>
+                <div className="section-title">
+                  <h2>{loan ? 'Кредитный горизонт' : 'Кредиты'}</h2>
+                  <button className="button-text" data-view="loans">
+                    Подробнее <Icon name="chevron" />
+                  </button>
+                </div>
+                <div className="surface loan-spotlight">
+                  {loan ? (
+                    <>
+                      <div className="small-hint">Остаток долга · {loan.title}</div>
+                      <div className="loan-balance">{rubles(loan.outstandingCents)}</div>
+                      <div className="progress-track">
+                        <div className="progress-fill" style={{ width: loan.percent + '%' }} />
+                      </div>
+                      <p className="small-hint" style={{ margin: '10px 0' }}>
+                        Ориентировочный срок:{' '}
+                        {loan.months === null ? 'не рассчитывается' : loan.months + ' мес.'}.
+                        Платёж: {rubles(loan.monthlyCents)}
+                      </p>
+                      {!spaceReadOnly && (
+                        <button className="button-primary" data-action="pay" data-id={loan.id}>
+                          <Icon name="plus" /> Внести платёж
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <p className="small-hint">
+                        {serverView && !accountLinked
+                          ? 'Кредиты доступны в локальном разделе.'
+                          : 'Нет кредитов с доступным расчётом.'}
+                      </p>
+                      {(!serverView || accountLinked) && (
+                        <button className="button-primary" data-action="new-loan">
+                          Добавить кредит
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </>
+            ),
+            reserves:
+              financeEnabled && verifiedActorUserId ? (
+                <ReserveHighlights
+                  compact={hidden.includes('reserves')}
+                  verifiedActorUserId={verifiedActorUserId}
+                  currentDate={currentDate}
+                  providedView={serverReserveView}
+                />
+              ) : null,
+          }[k];
+          return content ? <div key={k}>{content}</div> : null;
+        })}
+      </div>
     </>
   );
 }
