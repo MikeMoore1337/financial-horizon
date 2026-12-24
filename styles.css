@@ -338,3 +338,12 @@ body[data-theme=light] .bottom-nav button:not(.active){color:#41536c}
 .p5-options summary{cursor:pointer;font-weight:650;padding:8px 0}
 .p5-options label{display:flex;align-items:center;gap:12px;min-height:44px}
 .p5-options input[type=checkbox]{width:20px;height:20px;flex:none}
+
+#section-links {display:none}
+.p1-nav-destinations strong,.p2-section-links strong{display:block;color:var(--sub);padding:10px 12px;font-size:13px;width:100%}
+@media(max-width:760px){
+ #section-links{display:block}
+ .p2-section-links{display:flex;flex-wrap:wrap;padding:6px 12px;background:var(--surface);border-bottom:1px solid var(--line)}
+ .p2-section-links .nav-item{min-height:44px;color:var(--accent-deep)}
+ .bottom-nav .p1-nav-item span{font-size:clamp(10px,2.85vw,13px);letter-spacing:-.25px}
+}

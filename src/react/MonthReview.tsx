@@ -6,7 +6,7 @@ import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.m
 import { projectServerPaymentPlanner } from './reserves-finance-gateway';
 import { buildServerAnalyticsReport } from '../domain/analytics/server-report';
 import { summarizeAnalyticsBudgets } from './analytics/analytics-view-model';
-import { formatRubMinor as money } from './accounts-view-model';
+import { formatSummaryMinor as money } from './accounts-view-model';
 export function MonthReview({
   actor,
   state,

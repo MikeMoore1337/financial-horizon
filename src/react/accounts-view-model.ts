@@ -47,6 +47,10 @@ export function formatRubMinor(minor: number): string {
   }).format(rubles) + ',' + kopecks + ' ₽';
 }
 
+export function formatSummaryMinor(minor: number): string {
+  return formatRubMinor(minor).replace(',00 ₽', ' ₽');
+}
+
 function checkedAdd(left: number, right: number): number {
   const result = left + right;
   if (!Number.isSafeInteger(result)) throw new RangeError('Остаток превышает допустимый предел');

@@ -3,7 +3,7 @@
  * Planned balances stay separate from authoritative bank-account balances.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { formatRubMinor } from './accounts-view-model';
+import { formatSummaryMinor } from './accounts-view-model';
 import {
   ReservesFinanceGateway,
   type ReserveViewRow,
@@ -101,7 +101,7 @@ export function ReserveHighlights({
               {r.source.definition.title}
               {r.projection.overdue ? ' · Просрочено' : ''}
               {r.projection.projectedShortfallCents > 0
-                ? ' · Не хватит: ' + formatRubMinor(r.projection.projectedShortfallCents)
+                ? ' · Не хватит: ' + formatSummaryMinor(r.projection.projectedShortfallCents)
                 : ''}
             </button>
           </div>
@@ -150,17 +150,17 @@ export function ReserveHighlights({
                 </span>
                 <span className="fh-reserve-highlight-numbers">
                   <strong>
-                    {formatRubMinor(p.reservedCents)} / {formatRubMinor(p.targetCents)}
+                    {formatSummaryMinor(p.reservedCents)} / {formatSummaryMinor(p.targetCents)}
                   </strong>
                   <small>
                     {progress} % · Следующий взнос:{' '}
                     {p.nextContribution
-                      ? formatRubMinor(p.nextContribution.amountCents)
+                      ? formatSummaryMinor(p.nextContribution.amountCents)
                       : 'не нужен'}
                   </small>
                   {p.projectedShortfallCents > 0 ? (
                     <small className="fh-reserve-error">
-                      Не хватит: {formatRubMinor(p.projectedShortfallCents)}
+                      Не хватит: {formatSummaryMinor(p.projectedShortfallCents)}
                     </small>
                   ) : null}
                 </span>

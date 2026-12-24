@@ -810,8 +810,8 @@ test('Desktop v1 keeps the active section isolated across repeated navigation',a
  await expect(main.locator('.fh-accounts')).toBeVisible();
  await expect(main.locator('.plan-section,.reserve-actions')).toHaveCount(0);
  const group=page.locator('[data-nav-group=accounts]:visible');
- if(desktop)await expect(page.locator('.sidebar [data-nav-group=accounts] + .p1-nav-destinations')).toBeVisible();
- if(await group.getAttribute('aria-expanded')!=='true')await group.click();
+ if(desktop)await expect(page.locator('.sidebar [data-nav-group=more] + .p1-nav-destinations')).toBeVisible();
+ await expect(group).toHaveAttribute('data-action','show-journal');
  await page.locator('[data-action=show-journal]:visible').click();
  await expect(main.locator('#account-journal[open]')).toBeVisible();
  await expect(main.locator('#account-journal > summary')).toBeFocused();

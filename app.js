@@ -614,6 +614,7 @@ function syncAccountControls(){
   addContextKey:activeUserId+':'+(captureFinanceSpace()?.profileId??'personal'),
   onAddIntent:accountOnlyMode?openGlobalAdd:undefined,
   accountNavigation:accountOnlyMode?{
+   journal:ui.addIntent?.kind==='journal',
    accountsEnabled:financeAccountsEnabled&&signedIn,
    bankImportEnabled:bankImportEnabled&&signedIn&&selectedFamily()?.writable!==false,
    excelImportEnabled:canImportExcelToAccount(),
