@@ -17,6 +17,7 @@ export async function automate(c: Context, data: Record<string, unknown>) {
     cache: 'no-store',
     redirect: 'error',
     headers: {
+      ...(typeof data.etag === 'string' ? { 'If-Match': data.etag } : {}),
       'X-FH-Expected-Actor': c.actor,
       'X-FH-Expected-Profile': c.profile,
       'Content-Type': 'application/json',
@@ -24,13 +25,17 @@ export async function automate(c: Context, data: Record<string, unknown>) {
     body: JSON.stringify({ revision: c.revision, ...data }),
   });
   if (space?.signal.aborted) throw Error('Бюджет изменился');
-  if (!response.ok)
-    throw Error(
-      response.status === 409
+  if (!response.ok) {
+    const failure = Error(
+      response.status === 409 && !data.etag
         ? 'Бюджет изменился. Обновите данные.'
         : (await response.json().catch(() => ({}))).detail ||
             'Не удалось сохранить. Проверьте сеть и повторите запрос.',
     );
+    if (response.status >= 400 && response.status < 500) failure.name = 'Rejected';
+    if (response.status === 409 || response.status === 412) failure.name = 'Conflict';
+    throw failure;
+  }
   return response;
 }
 const names = {

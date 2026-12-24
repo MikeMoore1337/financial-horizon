@@ -1,0 +1,209 @@
+.quick-entry,
+.quick-notice {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: 0 20px 70px #07193738;
+  font-variant-numeric: tabular-nums;
+}
+.quick-entry[open] {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: 0;
+  width: min(490px, 100%);
+  max-width: 100%;
+  height: fit-content;
+  max-height: min(94dvh, var(--visible));
+  margin: auto;
+  gap: 12px;
+  padding: 18px;
+}
+.quick-entry::backdrop {
+  background: #09193270;
+}
+.quick-head,
+.quick-tabs,
+.quick-chips,
+.quick-notice {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+.quick-head strong {
+  overflow-wrap: anywhere;
+}
+.quick-entry .quick-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  padding: 0 3px 4px;
+  margin: 0;
+}
+.quick-body > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.quick-entry button,
+.quick-notice button {
+  min-height: 44px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.quick-body button,
+.quick-body summary {
+  border: 0;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 9px;
+}
+.quick-body button:disabled {
+  opacity: 0.55;
+}
+.quick-body button[aria-pressed='true'] {
+  background: #1d5cc6;
+  color: white;
+}
+.quick-body input,
+.quick-body select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 16px;
+  min-height: 44px;
+  padding: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.quick-body .quick-amount {
+  font-size: 30px;
+  font-weight: 650;
+  background: var(--soft);
+  padding: 10px;
+}
+.quick-body label,
+.quick-body small {
+  display: block;
+  color: var(--sub);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.quick-tabs button {
+  flex: auto;
+  font-size: 14px;
+  padding: 4px;
+}
+.quick-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.quick-chips {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.quick-chips select {
+  width: auto;
+  flex: 1;
+  min-width: 85px;
+  font-size: 13px;
+}
+.quick-chips button {
+  font-size: 13px;
+}
+.quick-body details > * + * {
+  margin-top: 8px;
+}
+.quick-notice {
+  position: fixed;
+  bottom: calc(116px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 14px;
+  max-width: 95%;
+  width: max-content;
+  z-index: 2000;
+}
+.quick-entry p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  max-height: 20vh;
+  overflow: auto;
+}
+.quick-entry [role='alert'] {
+  color: var(--red);
+}
+@media (max-width: 760px) {
+  .quick-entry[open] {
+    margin: 0;
+    top: auto !important;
+    bottom: var(--inset, 0px);
+    border-radius: 20px 20px 0 0;
+    padding: 10px 9px max(10px, env(safe-area-inset-bottom));
+    gap: 7px;
+    max-height: var(--visible);
+  }
+  .quick-tabs {
+    gap: 2px;
+  }
+  .quick-tabs button {
+    font-size: clamp(11px, 3.3vw, 14px);
+    padding: 2px;
+  }
+  .quick-body .quick-chips button {
+    padding: 5px;
+  }
+  .quick-entry .quick-body {
+    gap: 7px;
+  }
+}
+@media (max-height: 500px) {
+  .quick-entry .quick-body {
+    gap: 4px;
+  }
+  .quick-body .quick-amount {
+    font-size: 21px;
+    padding: 5px;
+  }
+}
+
+.quick-dock {
+  position: fixed;
+  bottom: calc(var(--fh-dock-bottom, 12px) + 72px);
+  left: 10px;
+  right: 10px;
+  z-index: 18;
+}
+.quick-dock #top-add {
+  width: 100%;
+  height: 44px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: white;
+  background: #1d5cc6;
+}
+.quick-dock #top-add span {
+  display: inline;
+}
+body:has(.quick-dock) .page {
+  padding-bottom: calc(140px + var(--fh-dock-bottom, 12px));
+}
+body:has(.quick-dock) .quick-notice {
+  bottom: calc(123px + var(--fh-dock-bottom, 12px));
+}

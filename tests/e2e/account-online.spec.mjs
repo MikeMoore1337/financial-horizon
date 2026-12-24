@@ -506,9 +506,17 @@ test('#248 P1 account add is read-only until submit and remains accessible in bo
  for(const theme of ['light','dark']){
   if(await page.locator('body').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
   await expect(page.locator('body')).toHaveAttribute('data-theme',theme);
-  for(const width of [320,393,768,1440]){
+  for(const width of [320,375,393,768,1280,1440]){
    await page.setViewportSize({width,height:852});
    await page.locator('#top-add').click();
+   const quick=page.locator('.quick-entry');
+   await expect(quick.getByLabel('Сумма в рублях')).toBeFocused();
+   expect(await quick.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+   if(width===393||width===1440){
+    const checks=await new AxeBuilder({page}).include('.quick-entry').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+    expect(checks.violations).toEqual([]);
+   }
+   await quick.getByText('Другие действия и обязательства').click();
    const dialog=page.locator('.p1-add-dialog');
    await expect(dialog).toBeVisible();
    await expect(dialog.locator('.p1-add-row')).toHaveCount(6);
@@ -525,6 +533,7 @@ test('#248 P1 account add is read-only until submit and remains accessible in bo
  if(originalViewport)await page.setViewportSize(originalViewport);
  const choose=async(index)=>{
   await page.locator('#top-add').click();
+  await page.getByText('Другие действия и обязательства').click();
   await page.locator('.p1-add-dialog .p1-add-row').nth(index).click();
  };
  for(const [index,direction] of [[0,'expense'],[1,'income']]){
@@ -669,6 +678,7 @@ test('#254 #255 #257 #276 #277 scoped template fills cash form and journal witho
    expect(await journal.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
   }
  }
+ await journal.getByText('Фильтры и экспорт').click();
  await journal.getByLabel('Точная сумма, ₽').fill('12,01');
  await expect(journal.locator('.daily-row')).toHaveCount(0);
  await journal.getByLabel('Точная сумма, ₽').fill('12,00');
@@ -1161,4 +1171,101 @@ test('P4 account analytics, budgets and portfolio are read-only at one revision'
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
+});
+
+test('#309 P3 quick expense and undo',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(120000);
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+ await page.goto('/');
+ await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
+ await expect(page.locator('#top-add')).toBeEnabled({timeout:30000});
+
+ await view(page,'accounts-connected');
+ for(const [suffix,amount] of [['A','1000']]){
+  const name='Synthetic P1 transfer '+suffix+' '+randomUUID();
+  await page.getByRole('button',{name:/Новый счёт/}).click();
+  const editor=page.getByRole('dialog');
+  await editor.getByLabel('Название').fill(name);
+  await editor.getByLabel(/Начальный остаток/).fill(amount);
+  await editor.getByRole('button',{name:'Сохранить'}).click();
+  await expect(page.getByRole('heading',{name,exact:true})).toBeVisible({timeout:30000});
+ }
+ await view(page,'overview');
+ const before=await ledger(context);
+ for(const group of ['accounts','planning','analytics','more','overview']){
+  await page.locator('[data-nav-group="'+group+'"]:visible').click();
+  const opener=page.locator('#top-add');
+  await expect(opener).toBeVisible();
+  await opener.click();
+  const quick=page.locator('.quick-entry');
+  await expect(quick.getByLabel('Сумма в рублях')).toBeFocused();
+  await quick.getByRole('button',{name:'Закрыть'}).click();
+ }
+ expect((await ledger(context)).revision).toBe(before.revision);
+ await page.locator('#top-add').click();
+ const form=page.locator('.quick-entry');
+ const value=form.getByLabel('Сумма в рублях');
+ await value.fill('100/0');
+ await expect(form.getByText('Нельзя делить на ноль')).toBeVisible();
+ await value.fill('1000/4');
+ if(process.env.FH_P3_SHOTS)await page.screenshot({path:resolve(process.env.FH_P3_SHOTS,'expense-'+page.viewportSize().width+'.png')});
+ await form.getByRole('button',{name:'Сохранить расход'}).click();
+ await expect(page.locator('.quick-notice')).toContainText('Сохранено');
+ await page.locator('.quick-notice button').click();
+ await expect(page.locator('.quick-notice')).toContainText('Действие отменено');
+ await expect.poll(async()=> (await ledger(context)).revision).toBe(before.revision+2);
+ await page.locator('#top-add').click();
+ await form.getByRole('button',{name:'Доход',exact:true}).click();
+ await value.fill('100+20');
+ await form.getByText('Дополнительно').click();
+ await form.getByLabel('Комментарий').fill('P3-income');
+ await form.getByLabel('Название шаблона').fill('P3-favorite');
+ await form.getByRole('button',{name:'Сохранить в избранное'}).click();
+ await expect(form.getByText('Шаблон сохранён. Операция не проведена.')).toBeVisible();
+ expect((await ledger(context)).revision).toBe(before.revision+2);
+ await form.getByRole('button',{name:'Закрыть'}).click();
+ await page.locator('#top-add').click();
+ await form.getByRole('button',{name:/☆ P3-favorite/}).click();
+ await expect(value).toHaveValue('120');
+ // Simulate response loss after the real server commits, including under a controlling SW.
+ await page.evaluate(()=>{
+  const original=window.fetch;
+  window.fetch=async(...args)=>{
+   const response=await original(...args);
+   if(response.ok&&response.url.endsWith('/api/finance/v2/automation')&&JSON.parse(args[1]?.body||'{}').action==='quickSave'){
+    window.fetch=original;
+    throw new TypeError('Synthetic response loss');
+   }
+   return response;
+  };
+ });
+ await form.getByRole('button',{name:'Сохранить доход'}).click();
+ await expect(form.getByRole('alert')).toBeVisible();
+ await expect(value).toHaveValue('120');
+ await form.getByRole('button',{name:'Сохранить доход'}).click();
+ await expect(form).toHaveCount(0);
+ await expect.poll(async()=> (await ledger(context)).revision).toBe(before.revision+3);
+ await view(page,'accounts-connected');
+ const journal=page.locator('#account-journal');
+ if(!await journal.evaluate(el=>el.open))await journal.locator(':scope > summary').click();
+ await journal.getByLabel('Поиск').fill('P3-income');
+ await journal.locator('.daily-row').click();
+ await journal.getByRole('button',{name:'Повторить',exact:true}).click();
+ await expect(value).toHaveValue('120');
+ await form.getByRole('button',{name:'Закрыть'}).click();
+ await journal.getByRole('button',{name:'В избранное',exact:true}).click();
+ await expect(form.getByRole('button',{name:'Сохранить доход'})).toHaveCount(0);
+ await expect(form.getByRole('button',{name:'Сохранить в избранное'})).toBeVisible();
+ await form.getByRole('button',{name:'Закрыть'}).click();
+ await journal.getByRole('button',{name:'Изменить',exact:true}).click();
+ await value.fill('150');
+ await form.getByRole('button',{name:'Сохранить изменения'}).click();
+ await expect(page.locator('.quick-notice')).toContainText('Изменения сохранены');
+ await expect(journal.getByLabel('Поиск')).toHaveValue('P3-income');
+ await page.locator('.quick-notice button').click();
+ await expect(page.locator('.quick-notice')).toContainText('Действие отменено');
+ await assertNoFinancialDatabase(page);
 });

@@ -230,7 +230,11 @@ def test_full_family_finance_matrix_and_personal_reset(family_world):
     assert shared["ruleset"]["floor"] == 200000
     assert shared["ruleset"]["version"] == 2
     assert shared["authors"][expense] == "Владелец семьи"
-    assert shared["templates"][0]["id"] == template["id"]
+    assert shared["templates"] == []
+    assert editor.get(daily, headers=header["editor"]).json()["templates"][0]["id"] == template["id"]
+    assert owner.get(daily, headers=header["owner"]).json()["templates"] == []
+    assert owner.post(daily, headers={**ORIGIN_HEADER, **header["owner"]},
+                      json=dict(template, version=1, archived=True)).status_code == 409
     assert owner.get(daily, headers=other_header).json() == {"templates": [], "authors": {}, "rules": [], "categories": [], "scenarios": [], "reviews": []}
     unchanged(baseline, snapshot(owner, header["owner"]))
     stale = command(baseline, header["editor"], "account.transfer",

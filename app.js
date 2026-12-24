@@ -366,6 +366,7 @@ function canOpenGlobalAdd(){return accountOnlyMode&&!familyUnavailable&&canLinkA
 function openGlobalAdd(kind){
  if(!canOpenGlobalAdd()||navigator.onLine===false)return;
  const target=['expense','income','transfer'].includes(kind)?'accounts-connected':kind==='loan'?'loans':['planned','recurring','monthly-expense'].includes(kind)?'obligations':null;
+ if(kind==='setup'){navigation('accounts-connected',{kind:'setup',token:++addIntentSequence});return;}
  if(target)navigation(target,{kind,token:++addIntentSequence});
 }
 function displayScope(){return accountOnlyMode&&canLinkAccount()?preferenceKey(activeUserId,selectedFamily()?.profileId??accountResetStatus?.profileId):'';}
@@ -628,6 +629,7 @@ function syncAccountControls(){
   goalsEnabled:financeGoalsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
   analyticsEnabled:financeAnalyticsEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
   cashflowEnabled:financeCashflowEnabled&&(guestMode||financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId),
+  quickIdentity:accountOnlyMode&&activeUserId&&canLinkAccount()&&financeBudgetsEnabled&&accountResetStatus?.profileId?{actor:activeUserId,profile:captureFinanceSpace()?.profileId??accountResetStatus.profileId}:undefined,
   addEnabled:canOpenGlobalAdd(),
   addContextKey:activeUserId+':'+(captureFinanceSpace()?.profileId??'personal'),
   onAddIntent:accountOnlyMode?openGlobalAdd:undefined,

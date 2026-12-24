@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { QuickEntry, type Identity } from './QuickEntry';
 import { Privacy } from './Privacy';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Icon } from './Calendar';
@@ -5,7 +7,14 @@ import type { AccountNavigationOptions } from './Navigation';
 import { FamilySpaces, type Space, type FinanceBootstrap } from './FamilySpaces';
 
 export type AddIntentKind =
-  'expense' | 'income' | 'transfer' | 'planned' | 'recurring' | 'loan' | 'monthly-expense';
+  | 'setup'
+  | 'expense'
+  | 'income'
+  | 'transfer'
+  | 'planned'
+  | 'recurring'
+  | 'loan'
+  | 'monthly-expense';
 export type AddIntent = {
   kind: AddIntentKind | 'journal' | 'record' | 'setup' | 'edit-obligation';
   fromCalendar?: boolean;
@@ -51,10 +60,12 @@ const addGroups: readonly {
 ];
 
 function AccountAdd({
+  quickIdentity,
   enabled: allowed,
   spaceName,
   onSelect,
 }: {
+  quickIdentity?: Identity;
   enabled: boolean;
   spaceName: string;
   onSelect: (kind: AddIntentKind) => void;
@@ -77,26 +88,57 @@ function AccountAdd({
   useEffect(() => {
     if (!enabled && dialog.current?.open) dialog.current.close();
   }, [enabled]);
+  const [mobile, setMobile] = useState(false);
+  useEffect(() => {
+    if (!quickIdentity || !window.matchMedia) return;
+    const screen = window.matchMedia('(max-width:760px)');
+    const update = () => setMobile(screen.matches);
+    update();
+    screen.addEventListener('change', update);
+    return () => screen.removeEventListener('change', update);
+  }, [!!quickIdentity]);
+  const trigger = (
+    <button
+      title={!enabled ? 'Проверьте доступ к записи и сеть' : 'Добавить запись'}
+      ref={button}
+      type="button"
+      className="button-primary toolbar-add"
+      id="top-add"
+      aria-label="Добавить запись"
+      disabled={!enabled}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (enabled) {
+          if (quickIdentity) {
+            window.dispatchEvent(new CustomEvent('fh-quick'));
+            return;
+          }
+          selecting.current = false;
+          dialog.current?.showModal();
+        }
+      }}
+    >
+      <Icon name="plus" />
+      <span>Добавить</span>
+    </button>
+  );
   return (
     <>
-      <button
-        ref={button}
-        type="button"
-        className="button-primary toolbar-add"
-        id="top-add"
-        aria-label="Добавить запись"
-        disabled={!enabled}
-        onClick={(event) => {
-          event.stopPropagation();
-          if (enabled) {
+      {quickIdentity && (
+        <QuickEntry
+          identity={quickIdentity}
+          enabled={enabled}
+          spaceName={spaceName}
+          more={() => {
             selecting.current = false;
             dialog.current?.showModal();
-          }
-        }}
-      >
-        <Icon name="plus" />
-        <span>Добавить</span>
-      </button>
+          }}
+          setup={() => onSelect('setup')}
+        />
+      )}
+      {mobile && quickIdentity
+        ? createPortal(<div className="quick-dock">{trigger}</div>, document.body)
+        : trigger}
       <dialog
         ref={dialog}
         className="dialog p1-add-dialog"
@@ -160,6 +202,7 @@ export interface ToolbarProps {
   cashflowEnabled?: boolean;
   analyticsEnabled?: boolean;
   accountNavigation?: AccountNavigationOptions;
+  quickIdentity?: Identity;
   addEnabled?: boolean;
   addContextKey?: string;
   onAddIntent?: (kind: AddIntentKind) => void;
@@ -182,6 +225,7 @@ export function Toolbar({
   serverAccounts,
   localSnapshot = false,
   hideGlobalAdd = false,
+  quickIdentity,
   addEnabled = false,
   addContextKey,
   onAddIntent,
@@ -254,7 +298,8 @@ export function Toolbar({
         </button>
         {onAddIntent ? (
           <AccountAdd
-            key={addContextKey}
+            quickIdentity={quickIdentity}
+            key={addContextKey + ':' + quickIdentity?.profile}
             enabled={addEnabled && !busy}
             spaceName={spaceName ?? 'Личный бюджет'}
             onSelect={onAddIntent}

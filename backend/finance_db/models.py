@@ -589,6 +589,8 @@ class GoalEvent(ProfileEntity, Base):
 
 class TransactionTemplate(Base):
     __tablename__ = "transaction_templates"
+    owner_id: Mapped[str | None] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     __table_args__ = (ForeignKeyConstraint(["profile_id", "account_id"],
                       ["accounts.profile_id", "accounts.id"], ondelete="CASCADE"),)
     profile_id: Mapped[Uuid] = mapped_column(UUID, primary_key=True)

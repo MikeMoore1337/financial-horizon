@@ -178,10 +178,31 @@ export function DailyJournal({
     move(0);
     select('');
   };
+  const [privateMode, mask] = useState(() => document.body.dataset.privateMoney === 'true');
+  const [replacement, replaced] = useState('');
+  const [excluded, explain] = useState(false);
+  useEffect(() => {
+    const observer = new MutationObserver(() =>
+      mask(document.body.dataset.privateMoney === 'true'),
+    );
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-private-money'] });
+    const after = (event: Event) => {
+      const { source, target } = (event as CustomEvent).detail;
+      if (source === selected || (!selected && all.some((row) => row.id === source))) {
+        replaced(target);
+        explain(false);
+      }
+    };
+    window.addEventListener('fh-quick-edited', after);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('fh-quick-edited', after);
+    };
+  }, [selected, all]);
   const q = filters.query.trim().toLocaleLowerCase('ru');
-  const exact = minor(filters.exact),
-    min = minor(filters.min),
-    max = minor(filters.max);
+  const exact = privateMode ? null : minor(filters.exact),
+    min = privateMode ? null : minor(filters.min),
+    max = privateMode ? null : minor(filters.max);
   const invalid =
     [exact, min, max].some(Number.isNaN) ||
     (min !== null && max !== null && min > max) ||
@@ -234,7 +255,18 @@ export function DailyJournal({
       (!filters.account || r.parts.some((p) => p.account_id === filters.account)) &&
       (!filters.category || labelsFor(r).includes(filters.category)) &&
       (!filters.kind || filters.kind === r.kind) &&
-      [r.title, r.note, r.kind, ...labelsFor(r), ...r.accounts, authors[r.id]]
+      [
+        r.title,
+        r.date,
+        ...(privateMode
+          ? []
+          : [String(Math.abs(r.amount) / 100), String(Math.abs(r.amount) / 100).replace('.', ',')]),
+        r.note,
+        r.kind,
+        ...labelsFor(r),
+        ...r.accounts,
+        authors[r.id],
+      ]
         .join(' ')
         .toLocaleLowerCase('ru')
         .includes(q),
@@ -243,6 +275,14 @@ export function DailyJournal({
   if (filters.order === 'По сумме') rows.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
   const start = Math.min(index, Math.max(0, Math.floor((rows.length - 1) / 25) * 25));
   const page = rows.slice(start, start + 25);
+  useEffect(() => {
+    if (!replacement || !all.some((r) => r.id === replacement)) return;
+    const found = rows.findIndex((r) => r.id === replacement);
+    select(found < 0 ? '' : replacement);
+    if (found >= 0) move(Math.floor(found / 25) * 25);
+    explain(found < 0);
+    replaced('');
+  }, [replacement, all, rows]);
   const item = all.find((r) => r.id === selected) || page[0];
   const proposed = minor(value);
   function download() {
@@ -270,6 +310,7 @@ export function DailyJournal({
   return (
     <details className="daily" id="account-journal">
       <summary>Журнал операций</summary>
+      {excluded && <p role="status">Изменённая запись больше не соответствует фильтру.</p>}
       <p>Только подтверждённые движения. Перевод показан один раз.</p>
       <div className="setting-actions">
         {['Сегодня', 'Неделя', 'Месяц'].map((t, k) => (
@@ -286,6 +327,7 @@ export function DailyJournal({
           type="button"
           className="button-secondary"
           onClick={() => {
+            explain(false);
             set(defaults);
             move(0);
             select('');
@@ -298,64 +340,73 @@ export function DailyJournal({
       {invalid && (
         <p role="alert">Проверьте суммы и даты. Нижняя граница не должна превышать верхнюю.</p>
       )}
-      <div className="daily-filters">
-        {(['exact', 'min', 'max'] as const).map((k, n) => (
-          <label key={k}>
-            {['Точная сумма, ₽', 'От, ₽', 'До, ₽'][n]}
+      <label>
+        Поиск
+        <input
+          type="search"
+          value={filters.query}
+          onChange={(e) => update('query', e.target.value)}
+        />
+      </label>
+      <details className="quick-filters">
+        <summary>Фильтры и экспорт</summary>
+        <div className="daily-filters">
+          {!privateMode &&
+            (['exact', 'min', 'max'] as const).map((k, n) => (
+              <label key={k}>
+                {['Точная сумма, ₽', 'От, ₽', 'До, ₽'][n]}
+                <input
+                  maxLength={22}
+                  inputMode="decimal"
+                  value={filters[k]}
+                  onChange={(e) => update(k, e.target.value)}
+                />
+              </label>
+            ))}
+          {Object.keys(authors).length > 0 && field('author', 'Участник', Object.values(authors))}
+          {field('history', 'История', ['Исправленные'])}
+
+          <label>
+            С даты
             <input
-              maxLength={22}
-              inputMode="decimal"
-              value={filters[k]}
-              onChange={(e) => update(k, e.target.value)}
+              type="date"
+              value={filters.start}
+              onChange={(e) => update('start', e.target.value)}
             />
           </label>
-        ))}
-        {Object.keys(authors).length > 0 && field('author', 'Участник', Object.values(authors))}
-        {field('history', 'История', ['Исправленные'])}
-        <label>
-          Поиск
-          <input
-            type="search"
-            value={filters.query}
-            onChange={(e) => update('query', e.target.value)}
-          />
-        </label>
-        <label>
-          С даты
-          <input
-            type="date"
-            value={filters.start}
-            onChange={(e) => update('start', e.target.value)}
-          />
-        </label>
-        <label>
-          По дату
-          <input type="date" value={filters.end} onChange={(e) => update('end', e.target.value)} />
-        </label>
-        <label>
-          По счёту
-          <select value={filters.account} onChange={(e) => update('account', e.target.value)}>
-            <option value="">Все</option>
-            {entities
-              .filter((e) => e.kind === 'account')
-              .map((e) => (
-                <option key={e.id} value={e.id}>
-                  {(e.data as { name: string }).name}
-                </option>
-              ))}
-          </select>
-        </label>
-        {field('category', 'По категории', all.flatMap(labelsFor))}
-        {field(
-          'kind',
-          'По виду',
-          all.map((r) => r.kind),
-        )}
-        {field('order', 'Порядок', ['Сначала старые', 'По сумме'])}
-        <button className="button-secondary" disabled={!rows.length} onClick={download}>
-          Скачать CSV ({rows.length})
-        </button>
-      </div>
+          <label>
+            По дату
+            <input
+              type="date"
+              value={filters.end}
+              onChange={(e) => update('end', e.target.value)}
+            />
+          </label>
+          <label>
+            По счёту
+            <select value={filters.account} onChange={(e) => update('account', e.target.value)}>
+              <option value="">Все</option>
+              {entities
+                .filter((e) => e.kind === 'account')
+                .map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {(e.data as { name: string }).name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {field('category', 'По категории', all.flatMap(labelsFor))}
+          {field(
+            'kind',
+            'По виду',
+            all.map((r) => r.kind),
+          )}
+          {field('order', 'Порядок', ['Сначала старые', 'По сумме'])}
+          <button className="button-secondary" disabled={!rows.length} onClick={download}>
+            Скачать CSV ({rows.length})
+          </button>
+        </div>
+      </details>
       {automation && (
         <>
           <Regular
@@ -454,6 +505,36 @@ export function DailyJournal({
             <p>
               {item.category} · {item.note}
             </p>
+            {automation &&
+              correct &&
+              !item.related &&
+              !item.source &&
+              ['Расход', 'Доход'].includes(item.kind) &&
+              canReverse.has(item.id) && (
+                <div className="setting-actions">
+                  {['Повторить', 'Изменить', 'В избранное'].map((title, i) => (
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      key={title}
+                      onClick={() =>
+                        window.dispatchEvent(
+                          new CustomEvent('fh-quick', {
+                            detail: {
+                              source: item.id,
+                              revision: automation.revision,
+                              edit: i === 1,
+                              favorite: i === 2,
+                            },
+                          }),
+                        )
+                      }
+                    >
+                      {title}
+                    </button>
+                  ))}
+                </div>
+              )}
             {authors[item.id] && <p>Автор: {authors[item.id]}</p>}
             {item.source && (
               <details>
