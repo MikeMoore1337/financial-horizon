@@ -506,7 +506,7 @@ test('#248 P1 account add is read-only until submit and remains accessible in bo
  for(const theme of ['light','dark']){
   if(await page.locator('body').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
   await expect(page.locator('body')).toHaveAttribute('data-theme',theme);
-  for(const width of [320,393,768,1440]){
+  for(const width of [320,375,393,768,1280,1440]){
    await page.setViewportSize({width,height:852});
    await page.locator('#top-add').click();
    const quick=page.locator('.quick-entry');
@@ -1195,6 +1195,16 @@ test('#309 P3 quick expense and undo',async({page,context})=>{
  }
  await view(page,'overview');
  const before=await ledger(context);
+ for(const group of ['accounts','planning','analytics','more','overview']){
+  await page.locator('[data-nav-group="'+group+'"]:visible').click();
+  const opener=page.locator('#top-add');
+  await expect(opener).toBeVisible();
+  await opener.click();
+  const quick=page.locator('.quick-entry');
+  await expect(quick.getByLabel('Сумма в рублях')).toBeFocused();
+  await quick.getByRole('button',{name:'Закрыть'}).click();
+ }
+ expect((await ledger(context)).revision).toBe(before.revision);
  await page.locator('#top-add').click();
  const form=page.locator('.quick-entry');
  const value=form.getByLabel('Сумма в рублях');

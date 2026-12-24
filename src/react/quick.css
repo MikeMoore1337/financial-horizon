@@ -207,6 +207,3 @@ body:has(.quick-dock) .page {
 body:has(.quick-dock) .quick-notice {
   bottom: calc(123px + var(--fh-dock-bottom, 12px));
 }
-body:has(.bottom-nav [aria-expanded='true']) .quick-dock {
-  visibility: hidden;
-}
