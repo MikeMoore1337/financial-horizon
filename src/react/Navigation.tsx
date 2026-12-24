@@ -148,7 +148,7 @@ function AccountNavigation({
     }
   }, [open, mobile]);
   function close() {
-    setOpen(null);
+    setOpen(current === 'more' ? 'closed' : null);
     more.current?.focus();
   }
   return (
@@ -208,7 +208,9 @@ function AccountNavigation({
               aria-current={active ? 'page' : undefined}
               aria-expanded={extra ? expanded : undefined}
               aria-controls={expanded ? id : undefined}
-              onClick={() => setOpen(extra ? (expanded ? 'closed' : 'more') : null)}
+              onClick={() =>
+                setOpen(extra ? (expanded ? (active ? 'closed' : null) : 'more') : null)
+              }
             >
               <Icon name={g.icon} />
               <span>{g.label}</span>

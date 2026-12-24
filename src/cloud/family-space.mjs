@@ -78,7 +78,8 @@ export function scopeFinanceTransport(transport, scope = captureFinanceSpace()) 
           throw Error('Финансовое пространство изменилось');
         headers.set('X-FH-Family-Profile',scope.profileId);
       } else if (headers.has('X-FH-Family-Profile')) throw Error('Финансовое пространство изменилось');
-      if (!scope.writable && write) throw Error('Доступно только чтение');
+      const personalLayout = method === 'PUT' && ['/api/finance/v2/display/mobile','/api/finance/v2/display/desktop'].includes(url.pathname);
+      if (!scope.writable && write && !personalLayout) throw Error('Доступно только чтение');
     }
     const callerSignal = init.signal ?? request?.signal;
     const signal = callerSignal ? AbortSignal.any([callerSignal,scope.signal]) : scope.signal;

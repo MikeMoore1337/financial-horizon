@@ -636,3 +636,22 @@ def test_daily_templates_never_post_or_cross_profiles(runtime):
     edit.archived = True
     assert not daily_data(runtime, owner, edit)["templates"]
     assert count() == before
+
+
+def test_personal_layout_revision_and_isolation(runtime):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from backend.finance_db.display import Layout, display_data
+    actor = SimpleNamespace(user_id=USER_A, profile_id=PROFILE_A)
+    layout = Layout(mode="standard", hidden=["loans"],
+                    order=["goals", "forecast", "loans", "reserves", "distribution"])
+    assert display_data(runtime, actor, "desktop", layout, "*")["revision"] == 1
+    assert display_data(runtime, actor, "mobile")["payload"] is None
+    assert display_data(runtime, actor, "desktop", layout, '"1"')["revision"] == 2
+    for stale in ("*", '"1"'):
+        with pytest.raises(HTTPException) as exc:
+            display_data(runtime, actor, "desktop", layout, stale)
+        assert exc.value.status_code == 412
+    with finance_transaction(runtime, verified_user_id=USER_B, profile_id=PROFILE_B) as session:
+        assert session.execute(text("SELECT count(*) FROM display_preferences WHERE user_id=:u"),
+                               {"u": USER_A}).scalar_one() == 0

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useRef, useEffect, useState } from 'react';
 import { captureFinanceSpace, scopeFinanceTransport } from '../cloud/family-space.mjs';
 const labels = {
   loans: 'Кредиты',
@@ -94,6 +94,8 @@ function LayoutEditor({
   const [, , , user, spaceId] = scope.split(':');
   const actor = decodeURIComponent(user || ''),
     profile = decodeURIComponent(spaceId || '');
+  const active = useRef<AbortController | null>(null);
+  const [backup, keep] = useState<Layout | null>(null);
   const remote = !!actor && /^[a-f0-9-]{36}$/i.test(profile);
   const [draft, setDraft] = useState<Layout>(() => ({
     ...preset('standard'),
@@ -131,6 +133,7 @@ function LayoutEditor({
         },
       );
       if (response.status === 412) {
+        keep(draft);
         setRevision(null);
         setMessage('Настройки изменились. Загрузите актуальную версию.');
         return;
@@ -154,6 +157,7 @@ function LayoutEditor({
   useEffect(() => {
     if (!remote) return;
     const controller = new AbortController();
+    active.current = controller;
     void request(controller.signal).catch(() => {
       setBusy(false);
       setMessage('Бюджет изменился.');
@@ -257,7 +261,7 @@ function LayoutEditor({
               className="button-primary"
               disabled={busy || revision === null}
               onClick={() =>
-                void request(new AbortController().signal, true).catch(() =>
+                void request(active.current!.signal, true).catch(() =>
                   setMessage('Бюджет изменился.'),
                 )
               }
@@ -265,7 +269,20 @@ function LayoutEditor({
               Сохранить
             </button>
             {message && <p role="status">{message}</p>}
-            {message && (
+            {backup && (
+              <button
+                type="button"
+                className="button-text"
+                disabled={busy || revision === null}
+                onClick={() => {
+                  update(backup);
+                  keep(null);
+                }}
+              >
+                Вернуть мой черновик
+              </button>
+            )}
+            {(message || revision === null) && (
               <button
                 type="button"
                 className="button-text"

@@ -640,3 +640,12 @@ class AutomationRecord(Base):
     record_key: Mapped[str] = mapped_column(Text, primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class DisplayPreference(Base):
+    __tablename__ = "display_preferences"
+    profile_id: Mapped[Uuid] = mapped_column(UUID, primary_key=True)
+    user_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    device: Mapped[str] = mapped_column(Text, primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)

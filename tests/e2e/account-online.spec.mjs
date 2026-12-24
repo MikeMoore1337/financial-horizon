@@ -919,12 +919,25 @@ test('P5 setup, overview preferences and contextual editor stay in one account',
  const before=(await ledger(context)).revision;
  await page.reload();
  await main.getByText('Вид обзора',{exact:true}).click();
+ const options=main.locator('.p5-options');
+ const saveLayout=async()=>{
+  await options.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await expect(options.getByText('Сохранено',{exact:true})).toBeVisible();
+ };
+ await options.getByText('Расширенный',{exact:true}).click();
+ await saveLayout();
+ await expect(main.locator('.loan-spotlight')).toBeVisible();
  await main.getByLabel('Кредиты',{exact:true}).uncheck();
+ await saveLayout();
  await page.reload();
  await expect(main.getByText('Ближайшие платежи')).toBeVisible();
  await expect(main.locator('.loan-spotlight')).toHaveCount(0);
  await main.getByText('Вид обзора',{exact:true}).click();
  await main.getByText('Вернуть стандартный вид').click();
+ await saveLayout();
+ await expect(main.locator('.loan-spotlight')).toHaveCount(0);
+ await options.getByText('Расширенный',{exact:true}).click();
+ await options.getByText('Предпросмотр',{exact:true}).click();
  await expect(main.locator('.loan-spotlight')).toBeVisible();
  await main.getByText('Вид обзора',{exact:true}).click();
  for(const theme of ['light','dark'])for(const width of [360,390,430,768,1280,1440,1920]){
