@@ -23,7 +23,14 @@ type Options = {
   recent: string[];
   categories: string[];
   goals: boolean;
-  plans: { id: string; title: string; direction: string; day: string; repeat: string }[];
+  plans: {
+    id: string;
+    title: string;
+    direction: string;
+    day: string;
+    remaining: number;
+    repeat: string;
+  }[];
   draft?: {
     kind: 'expense' | 'income';
     account: string;
@@ -181,7 +188,7 @@ function Entry({
     [pending, saving] = useState(false),
     [template, rename] = useState(''),
     [parts, split] = useState<{ category: string; value: string }[]>([]);
-  const daily = useDaily(identity.actor, identity.profile, o?.revision ?? 0);
+  const daily = useDaily(identity.actor, identity.profile, 0);
   const privateMode = hidden();
   const rank = (id: string) => {
     const index = o?.categories.indexOf(id) ?? -1;
@@ -197,7 +204,17 @@ function Entry({
     alive.current = true;
     const resize = () => {
       dialog.style.setProperty('--visible', (window.visualViewport?.height || innerHeight) + 'px');
-      dialog.style.top = (window.visualViewport?.offsetTop || 0) + 'px';
+      const viewport = window.visualViewport;
+      dialog.style.setProperty(
+        '--inset',
+        Math.max(
+          0,
+          document.documentElement.clientHeight -
+            (viewport?.height || innerHeight) -
+            (viewport?.offsetTop || 0),
+        ) + 'px',
+      );
+      dialog.style.top = (viewport?.offsetTop || 0) + 'px';
     };
     resize();
     window.visualViewport?.addEventListener('resize', resize);
@@ -208,7 +225,7 @@ function Entry({
       const data: Options = await (
         await automate(
           { ...identity, revision: 0 },
-          { action: 'quickOptions', source: open.source },
+          { action: 'quickOptions', today: today(), source: open.source },
         )
       ).json();
       if (!current) return;
@@ -222,6 +239,8 @@ function Entry({
       from(data.accounts.some((a) => a.id === first) ? first : '');
       destination(data.accounts.find((a) => a.id !== first)?.id || '');
       if (d) {
+        if (open.favorite && d.parts.length)
+          throw Error('Для шаблона нужна операция без разделения');
         type(d.kind);
         set(rub(d.amount));
         choose(d.category || '');
@@ -263,7 +282,7 @@ function Entry({
       (t.category_id && !categories.some((c) => c.id === t.category_id))
     ) {
       warn('Проверьте доступность счёта, категории и режим приватности');
-      return;
+      return false;
     }
     type(t.kind);
     from(t.account_id);
@@ -275,6 +294,7 @@ function Entry({
     link('');
     split([]);
     input.current?.focus();
+    return true;
   }
   async function favorite(t?: Preset) {
     if (!account || !template.trim() || (value && !amount) || parts.length || plan) {
@@ -294,12 +314,18 @@ function Entry({
         category_id: kind === 'expense' ? category || null : null,
       })
     ) {
+      edit(undefined);
       rename('');
+      if (open.favorite) {
+        close();
+        window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
+        return;
+      }
       warn('Шаблон сохранён. Операция не проведена.');
     }
   }
   async function submit() {
-    if (!o || !enabled || lock.current) return;
+    if (!o || !enabled || lock.current || open.favorite || editing) return;
     try {
       if (!amount) throw Error(problem);
       if (!account || !day) throw Error('Выберите счёт и дату');
@@ -345,6 +371,12 @@ function Entry({
         { action: 'quickSave', etag: o.etag, token, draft },
       );
       const result = await response.json();
+      if (alive.current && open.edit)
+        window.dispatchEvent(
+          new CustomEvent('fh-quick-edited', {
+            detail: { source: open.source, target: result.target },
+          }),
+        );
       if (alive.current)
         done(
           result.undo
@@ -353,15 +385,48 @@ function Entry({
                 original: token,
                 etag: result.etag,
                 revision: result.revision,
-                expires: Date.now() + 15000,
+                expires: Date.now() + Math.min(15000, result.remaining),
               }
             : undefined,
         );
     } catch (e) {
       if (alive.current) {
         if (e instanceof Error && e.name === 'Rejected') attempt.current = undefined;
+        if (e instanceof Error && e.name === 'Rejected' && message(e).includes('Бюджет изменился'))
+          conflict(true);
         warn(message(e));
       }
+    } finally {
+      lock.current = false;
+      if (alive.current) saving(false);
+    }
+  }
+  const [stale, conflict] = useState(false);
+  async function refresh() {
+    if (!o || lock.current) return;
+    lock.current = true;
+    saving(true);
+    try {
+      const fresh: Options = await (
+        await automate(
+          { ...identity, revision: 0 },
+          { action: 'quickOptions', today: today(), source: open.source },
+        )
+      ).json();
+      if (!alive.current) return;
+      if (open.edit && JSON.stringify(o.draft) !== JSON.stringify(fresh.draft))
+        throw Error('Запись уже исправлена. Сверьте изменения в журнале.');
+      if (!fresh.accounts.some((a) => a.id === account)) from('');
+      if (plan) {
+        link('');
+        period(today());
+      }
+      options(fresh);
+      conflict(false);
+      void daily.load();
+      warn('Данные обновлены. Проверьте сумму, счёт и привязку к плану перед подтверждением.');
+    } catch (e) {
+      if (alive.current) warn(message(e));
     } finally {
       lock.current = false;
       if (alive.current) saving(false);
@@ -379,13 +444,18 @@ function Entry({
       }}
     >
       <div className="quick-head">
-        <strong>{open.edit ? 'Исправление' : spaceName}</strong>
+        <strong>{open.favorite ? 'Новый шаблон' : open.edit ? 'Исправление' : spaceName}</strong>
         <button type="button" disabled={pending} className="button-secondary" onClick={close}>
           Закрыть
         </button>
       </div>
       {!enabled && <p role="alert">Запись недоступна. Проверьте сеть и права.</p>}
       {error && <p role="alert">{error}</p>}
+      {stale && (
+        <button className="button-secondary" disabled={pending} onClick={() => void refresh()}>
+          Обновить без потери ввода
+        </button>
+      )}
       {!o && !error && <p role="status">Обновляем счета…</p>}
       {o && !o.accounts.length && (
         <p>
@@ -398,7 +468,7 @@ function Entry({
       {o && o.accounts.length > 0 && (
         <>
           <fieldset disabled={pending || !enabled} className="quick-body">
-            {!open.edit && (
+            {!open.edit && !open.favorite && (
               <div className="quick-tabs">
                 {(Object.keys(labels) as Kind[]).map((k) => (
                   <button
@@ -527,7 +597,7 @@ function Entry({
                 <input value={title} onChange={(e) => name(e.target.value)} maxLength={160} />
               </label>
             )}
-            {!open.edit && (kind === 'payment' || kind === 'income') && (
+            {!open.edit && !open.favorite && (kind === 'payment' || kind === 'income') && (
               <>
                 <label>
                   {kind === 'payment' ? 'Обязательство' : 'Поступление по плану'}
@@ -535,13 +605,15 @@ function Entry({
                     value={plan}
                     onChange={(e) => {
                       link(e.target.value);
-                      period(plans.find((p) => p.id === e.target.value)?.day || today());
+                      const selected = plans.find((p) => p.id === e.target.value);
+                      period(selected?.day || today());
+                      if (selected && !hidden()) set(rub(selected.remaining));
                     }}
                   >
                     <option value="">{kind === 'payment' ? 'Выберите' : 'Без связи'}</option>
                     {plans.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.title}
+                        {p.title} · {p.day} {privateMode ? '' : money(p.remaining)}
                       </option>
                     ))}
                   </select>
@@ -549,11 +621,7 @@ function Entry({
                 {plan && (
                   <label>
                     Дата платежа по плану
-                    <input
-                      type="date"
-                      value={occurrence}
-                      onChange={(e) => period(e.target.value)}
-                    />
+                    <input type="date" value={occurrence} readOnly />
                   </label>
                 )}
               </>
@@ -566,7 +634,7 @@ function Entry({
                   Комментарий
                   <input value={note} maxLength={500} onChange={(e) => comment(e.target.value)} />
                 </label>
-                {kind === 'expense' && (
+                {kind === 'expense' && !open.favorite && !editing && (
                   <>
                     {parts.map((p, i) => (
                       <div className="quick-pair" key={i}>
@@ -629,13 +697,11 @@ function Entry({
                         onChange={(e) => rename(e.target.value)}
                       />
                     </label>
-                    <button
-                      type="button"
-                      disabled={daily.busy}
-                      onClick={() => void favorite(editing)}
-                    >
-                      {editing ? 'Обновить шаблон' : 'Сохранить в избранное'}
-                    </button>
+                    {!open.favorite && !editing && (
+                      <button type="button" disabled={daily.busy} onClick={() => void favorite()}>
+                        Сохранить в избранное
+                      </button>
+                    )}
                     <small>Пустая сумма для переменной стоимости.</small>
                   </>
                 )}
@@ -649,7 +715,7 @@ function Entry({
                 </button>
               </p>
             )}
-            {!open.edit && !privateMode && !!daily.value?.templates.length && (
+            {!open.edit && !open.favorite && !privateMode && !!daily.value?.templates.length && (
               <>
                 <div className="quick-chips">
                   {daily.value.templates.slice(0, 3).map((t) => (
@@ -681,7 +747,7 @@ function Entry({
                       </button>
                       <button
                         onClick={() => {
-                          apply(t);
+                          if (!apply(t)) return;
                           edit(t);
                           rename(t.name);
                         }}
@@ -720,21 +786,31 @@ function Entry({
               </button>
             )}
           </fieldset>
-          <button
-            className="button-primary"
-            disabled={pending || !enabled || !!problem || !account || daily.busy}
-            onClick={() => void submit()}
-          >
-            {pending
-              ? 'Сохраняем…'
-              : open.edit
-                ? 'Сохранить изменения'
-                : kind === 'goal'
-                  ? 'Создать цель'
-                  : kind === 'payment'
-                    ? 'Оплатить'
-                    : 'Сохранить ' + labels[kind].toLowerCase()}
-          </button>
+          {open.favorite || editing ? (
+            <button
+              className="button-primary"
+              disabled={pending || !enabled || daily.busy || privateMode}
+              onClick={() => void favorite(editing)}
+            >
+              {editing ? 'Обновить шаблон' : 'Сохранить в избранное'}
+            </button>
+          ) : (
+            <button
+              className="button-primary"
+              disabled={pending || stale || !enabled || !!problem || !account || daily.busy}
+              onClick={() => void submit()}
+            >
+              {pending
+                ? 'Сохраняем…'
+                : open.edit
+                  ? 'Сохранить изменения'
+                  : kind === 'goal'
+                    ? 'Создать цель'
+                    : kind === 'payment'
+                      ? 'Оплатить'
+                      : 'Сохранить ' + labels[kind].toLowerCase()}
+            </button>
+          )}
         </>
       )}
     </dialog>

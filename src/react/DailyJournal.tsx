@@ -178,10 +178,31 @@ export function DailyJournal({
     move(0);
     select('');
   };
+  const [privateMode, mask] = useState(() => document.body.dataset.privateMoney === 'true');
+  const [replacement, replaced] = useState('');
+  const [excluded, explain] = useState(false);
+  useEffect(() => {
+    const observer = new MutationObserver(() =>
+      mask(document.body.dataset.privateMoney === 'true'),
+    );
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-private-money'] });
+    const after = (event: Event) => {
+      const { source, target } = (event as CustomEvent).detail;
+      if (source === selected || (!selected && all.some((row) => row.id === source))) {
+        replaced(target);
+        explain(false);
+      }
+    };
+    window.addEventListener('fh-quick-edited', after);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('fh-quick-edited', after);
+    };
+  }, [selected, all]);
   const q = filters.query.trim().toLocaleLowerCase('ru');
-  const exact = minor(filters.exact),
-    min = minor(filters.min),
-    max = minor(filters.max);
+  const exact = privateMode ? null : minor(filters.exact),
+    min = privateMode ? null : minor(filters.min),
+    max = privateMode ? null : minor(filters.max);
   const invalid =
     [exact, min, max].some(Number.isNaN) ||
     (min !== null && max !== null && min > max) ||
@@ -237,8 +258,9 @@ export function DailyJournal({
       [
         r.title,
         r.date,
-        String(Math.abs(r.amount) / 100),
-        String(Math.abs(r.amount) / 100).replace('.', ','),
+        ...(privateMode
+          ? []
+          : [String(Math.abs(r.amount) / 100), String(Math.abs(r.amount) / 100).replace('.', ',')]),
         r.note,
         r.kind,
         ...labelsFor(r),
@@ -253,6 +275,14 @@ export function DailyJournal({
   if (filters.order === 'По сумме') rows.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
   const start = Math.min(index, Math.max(0, Math.floor((rows.length - 1) / 25) * 25));
   const page = rows.slice(start, start + 25);
+  useEffect(() => {
+    if (!replacement || !all.some((r) => r.id === replacement)) return;
+    const found = rows.findIndex((r) => r.id === replacement);
+    select(found < 0 ? '' : replacement);
+    if (found >= 0) move(Math.floor(found / 25) * 25);
+    explain(found < 0);
+    replaced('');
+  }, [replacement, all, rows]);
   const item = all.find((r) => r.id === selected) || page[0];
   const proposed = minor(value);
   function download() {
@@ -280,6 +310,7 @@ export function DailyJournal({
   return (
     <details className="daily" id="account-journal">
       <summary>Журнал операций</summary>
+      {excluded && <p role="status">Изменённая запись больше не соответствует фильтру.</p>}
       <p>Только подтверждённые движения. Перевод показан один раз.</p>
       <div className="setting-actions">
         {['Сегодня', 'Неделя', 'Месяц'].map((t, k) => (
@@ -296,6 +327,7 @@ export function DailyJournal({
           type="button"
           className="button-secondary"
           onClick={() => {
+            explain(false);
             set(defaults);
             move(0);
             select('');
@@ -319,17 +351,18 @@ export function DailyJournal({
       <details className="quick-filters">
         <summary>Фильтры и экспорт</summary>
         <div className="daily-filters">
-          {(['exact', 'min', 'max'] as const).map((k, n) => (
-            <label key={k}>
-              {['Точная сумма, ₽', 'От, ₽', 'До, ₽'][n]}
-              <input
-                maxLength={22}
-                inputMode="decimal"
-                value={filters[k]}
-                onChange={(e) => update(k, e.target.value)}
-              />
-            </label>
-          ))}
+          {!privateMode &&
+            (['exact', 'min', 'max'] as const).map((k, n) => (
+              <label key={k}>
+                {['Точная сумма, ₽', 'От, ₽', 'До, ₽'][n]}
+                <input
+                  maxLength={22}
+                  inputMode="decimal"
+                  value={filters[k]}
+                  onChange={(e) => update(k, e.target.value)}
+                />
+              </label>
+            ))}
           {Object.keys(authors).length > 0 && field('author', 'Участник', Object.values(authors))}
           {field('history', 'История', ['Исправленные'])}
 

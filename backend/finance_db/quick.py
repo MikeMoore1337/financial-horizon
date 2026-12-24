@@ -1,4 +1,6 @@
 """One confirmed daily operation under the same lock as the ledger."""
+from calendar import monthrange
+from datetime import date
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -40,6 +42,30 @@ def source(b, ident, restoring=False):
                 parts=b.parts.get(ident, []))
 
 
+def available_plans(b, today):
+    paid = {(str(i), month): total for i, month, total in b.s.execute(text("""
+        SELECT obligation_id,to_char(occurrence_on,'YYYY-MM'),sum(amount_minor)
+        FROM settlements WHERE profile_id=:p AND voided_at IS NULL GROUP BY 1,2
+    """), dict(p=b.p))}
+    for ident, entity in b.entities.items():
+        d = entity["data"]
+        if entity["kind"] != "obligation" or d.get("deleted_at"):
+            continue
+        start = date.fromisoformat(d["starts_on"])
+        unit = d["recurrence_unit"]
+        due = start
+        if unit != "none" and start < today:
+            period = d["recurrence_every"] * (12 if unit == "year" else 1)
+            elapsed = (today.year-start.year)*12 + today.month-start.month
+            if elapsed % period:
+                continue
+            due = today.replace(day=min(start.day, monthrange(today.year, today.month)[1]))
+        left = d["amount_minor"] - int(paid.get((ident,due.isoformat()[:7]),0))
+        if left > 0:
+            yield dict(id=ident, title=d["title"], direction=d["direction"],
+                       day=due.isoformat(), repeat=unit, remaining=left)
+
+
 def options(b, args, goals):
     accounts = [dict(id=i, name=e["data"]["name"]) for i, e in b.entities.items()
                 if e["kind"] == "account" and e["data"].get("archived_at") is None]
@@ -52,9 +78,7 @@ def options(b, args, goals):
           AND r.reversed_transaction_id=t.id)
         ORDER BY t.posted_at DESC LIMIT 30
     """), dict(p=b.p, u=b.scope.user_id)).all()
-    plans = [dict(id=i, title=e["data"]["title"], direction=e["data"]["direction"],
-                  day=e["data"]["starts_on"], repeat=e["data"]["recurrence_unit"])
-             for i, e in b.entities.items() if e["kind"] == "obligation" and not e["data"].get("deleted_at")]
+    plans = list(available_plans(b, _date(args.get("today", b.today))))
     return dict(revision=b.rev, etag=_opaque_etag(b.p,b.rev), accounts=accounts, plans=plans,
                 recent=[str(r.account_id) for r in recent], goals=goals,
                 categories=list(dict.fromkeys(str(r.category_id) for r in recent if r.category_id)),
@@ -93,7 +117,10 @@ def perform(b, args, goals):
     if prior:
         if prior["fingerprint"] != fingerprint:
             raise HTTPException(409, "Команда с этим ключом уже обработана")
-        return prior["result"]
+        result = prior["result"]
+        now = int(b.s.scalar(text("SELECT extract(epoch FROM clock_timestamp()) * 1000000")))
+        remaining = max(0, (prior["until"] - now)//1000)
+        return dict(result, remaining=remaining, undo=result["undo"] and remaining>0)
     if args["revision"] != b.rev or args["etag"] != _opaque_etag(b.p,b.rev):
         raise HTTPException(409, "Бюджет изменился. Обновите данные перед сохранением.")
     undo = None
@@ -144,4 +171,4 @@ def perform(b, args, goals):
     result = dict(revision=b.rev, etag=_opaque_etag(b.p,b.rev), undo=bool(undo), target=target)
     until = int(b.s.scalar(text("SELECT extract(epoch FROM clock_timestamp()) * 1000000"))) + 15000000
     b.put(receipt,dict(fingerprint=fingerprint,result=result,undo=undo,until=until))
-    return result
+    return dict(result,remaining=15000)

@@ -150,7 +150,7 @@
   .quick-entry[open] {
     margin: 0;
     top: auto !important;
-    bottom: 0;
+    bottom: var(--inset, 0px);
     border-radius: 20px 20px 0 0;
     padding: 10px 9px max(10px, env(safe-area-inset-bottom));
     gap: 7px;
