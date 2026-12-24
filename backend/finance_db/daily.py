@@ -16,6 +16,7 @@ class Template(BaseModel):
     id: UUID
     version: int = Field(strict=True, ge=0, le=2**53-1)
     account_id: UUID
+    position: int = Field(default=0, strict=True, ge=-2147483648, le=2147483647)
     name: str = Field(min_length=1, max_length=80)
     kind: Literal["income", "expense"]
     amount_minor: int | None = Field(default=None, strict=True, ge=1, le=10**12)
@@ -293,13 +294,13 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
                 if edit.version:
                     changed = session.execute(text("""
                         UPDATE transaction_templates SET name=:name,kind=:kind,amount_minor=:amount_minor,
-                        account_id=:account_id,category_id=:category_id,note=:note,version=version+1
+                        account_id=:account_id,category_id=:category_id,note=:note,position=:position,version=version+1
                         WHERE profile_id=:p AND id=:id AND version=:version AND NOT archived
                     """), values)
                 else:
                     changed = session.execute(text("""
-                        INSERT INTO transaction_templates(profile_id,id,account_id,name,kind,amount_minor,category_id,note)
-                        SELECT :p,:id,:account_id,:name,:kind,:amount_minor,:category_id,:note
+                        INSERT INTO transaction_templates(profile_id,id,account_id,name,kind,amount_minor,category_id,note,position,owner_id)
+                        SELECT :p,:id,:account_id,:name,:kind,:amount_minor,:category_id,:note,:position,current_setting('fh.user_id')
                         WHERE (SELECT count(*) FROM transaction_templates WHERE profile_id=:p AND NOT archived)<100
                         ON CONFLICT DO NOTHING
                     """), values)
@@ -322,8 +323,8 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             """), {"p": p}):
                 authors[str(tx)] = aliases.get(actor, "Бывший участник")
         rows = session.execute(text("""
-            SELECT id,account_id,name,kind,amount_minor,category_id,note,version
-            FROM transaction_templates WHERE profile_id=:p AND NOT archived ORDER BY name,id
+            SELECT id,account_id,name,kind,amount_minor,category_id,note,version,position
+            FROM transaction_templates WHERE profile_id=:p AND NOT archived ORDER BY position,name,id
         """), {"p": p}).mappings()
         categories = session.execute(text("""
             SELECT id,name FROM budget_categories WHERE profile_id=:p AND NOT archived ORDER BY name,id

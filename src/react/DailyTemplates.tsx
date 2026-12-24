@@ -2,7 +2,8 @@ import { useEffect, useState, useRef } from 'react';
 import { captureFinanceSpace, scopeFinanceTransport } from '../cloud/family-space.mjs';
 import { parseRubMinor, formatRubMinor } from './accounts-view-model';
 import type { SyncState } from './OfflineSyncAccounts';
-type Preset = {
+export type Preset = {
+  position?: number;
   id: string;
   name: string;
   version: number;
@@ -207,6 +208,7 @@ export function DailyTemplates({
           id: editing?.id || (pendingId.current ||= crypto.randomUUID()),
           version: editing?.version || 0,
           name: name.trim(),
+          position: editing?.position ?? 0,
           account_id: draft.account,
           category_id: draft.category || null,
           amount_minor: amount,
@@ -241,7 +243,8 @@ export function DailyTemplates({
           {daily.value.templates.map((t) => (
             <div key={t.id} className="daily-row">
               <span>
-                {t.name} · {t.kind === 'expense' ? 'Расход' : 'Доход'} ·{' '}
+                {document.body.dataset.privateMoney === 'true' ? 'Шаблон' : t.name} ·{' '}
+                {t.kind === 'expense' ? 'Расход' : 'Доход'} ·{' '}
                 {t.amount_minor ? formatRubMinor(t.amount_minor) : 'Без суммы'}
               </span>
               {valid(t.account_id, t.category_id) ? (
@@ -249,6 +252,10 @@ export function DailyTemplates({
                   type="button"
                   className="button-secondary"
                   onClick={() => {
+                    if (document.body.dataset.privateMoney === 'true') {
+                      warn('Для применения шаблона покажите суммы');
+                      return;
+                    }
                     apply({
                       account: t.account_id,
                       category: t.category_id || '',

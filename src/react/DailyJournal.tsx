@@ -234,7 +234,17 @@ export function DailyJournal({
       (!filters.account || r.parts.some((p) => p.account_id === filters.account)) &&
       (!filters.category || labelsFor(r).includes(filters.category)) &&
       (!filters.kind || filters.kind === r.kind) &&
-      [r.title, r.note, r.kind, ...labelsFor(r), ...r.accounts, authors[r.id]]
+      [
+        r.title,
+        r.date,
+        String(Math.abs(r.amount) / 100),
+        String(Math.abs(r.amount) / 100).replace('.', ','),
+        r.note,
+        r.kind,
+        ...labelsFor(r),
+        ...r.accounts,
+        authors[r.id],
+      ]
         .join(' ')
         .toLocaleLowerCase('ru')
         .includes(q),
@@ -298,64 +308,72 @@ export function DailyJournal({
       {invalid && (
         <p role="alert">Проверьте суммы и даты. Нижняя граница не должна превышать верхнюю.</p>
       )}
-      <div className="daily-filters">
-        {(['exact', 'min', 'max'] as const).map((k, n) => (
-          <label key={k}>
-            {['Точная сумма, ₽', 'От, ₽', 'До, ₽'][n]}
+      <label>
+        Поиск
+        <input
+          type="search"
+          value={filters.query}
+          onChange={(e) => update('query', e.target.value)}
+        />
+      </label>
+      <details className="quick-filters">
+        <summary>Фильтры и экспорт</summary>
+        <div className="daily-filters">
+          {(['exact', 'min', 'max'] as const).map((k, n) => (
+            <label key={k}>
+              {['Точная сумма, ₽', 'От, ₽', 'До, ₽'][n]}
+              <input
+                maxLength={22}
+                inputMode="decimal"
+                value={filters[k]}
+                onChange={(e) => update(k, e.target.value)}
+              />
+            </label>
+          ))}
+          {Object.keys(authors).length > 0 && field('author', 'Участник', Object.values(authors))}
+          {field('history', 'История', ['Исправленные'])}
+
+          <label>
+            С даты
             <input
-              maxLength={22}
-              inputMode="decimal"
-              value={filters[k]}
-              onChange={(e) => update(k, e.target.value)}
+              type="date"
+              value={filters.start}
+              onChange={(e) => update('start', e.target.value)}
             />
           </label>
-        ))}
-        {Object.keys(authors).length > 0 && field('author', 'Участник', Object.values(authors))}
-        {field('history', 'История', ['Исправленные'])}
-        <label>
-          Поиск
-          <input
-            type="search"
-            value={filters.query}
-            onChange={(e) => update('query', e.target.value)}
-          />
-        </label>
-        <label>
-          С даты
-          <input
-            type="date"
-            value={filters.start}
-            onChange={(e) => update('start', e.target.value)}
-          />
-        </label>
-        <label>
-          По дату
-          <input type="date" value={filters.end} onChange={(e) => update('end', e.target.value)} />
-        </label>
-        <label>
-          По счёту
-          <select value={filters.account} onChange={(e) => update('account', e.target.value)}>
-            <option value="">Все</option>
-            {entities
-              .filter((e) => e.kind === 'account')
-              .map((e) => (
-                <option key={e.id} value={e.id}>
-                  {(e.data as { name: string }).name}
-                </option>
-              ))}
-          </select>
-        </label>
-        {field('category', 'По категории', all.flatMap(labelsFor))}
-        {field(
-          'kind',
-          'По виду',
-          all.map((r) => r.kind),
-        )}
-        {field('order', 'Порядок', ['Сначала старые', 'По сумме'])}
-        <button className="button-secondary" disabled={!rows.length} onClick={download}>
-          Скачать CSV ({rows.length})
-        </button>
-      </div>
+          <label>
+            По дату
+            <input
+              type="date"
+              value={filters.end}
+              onChange={(e) => update('end', e.target.value)}
+            />
+          </label>
+          <label>
+            По счёту
+            <select value={filters.account} onChange={(e) => update('account', e.target.value)}>
+              <option value="">Все</option>
+              {entities
+                .filter((e) => e.kind === 'account')
+                .map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {(e.data as { name: string }).name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {field('category', 'По категории', all.flatMap(labelsFor))}
+          {field(
+            'kind',
+            'По виду',
+            all.map((r) => r.kind),
+          )}
+          {field('order', 'Порядок', ['Сначала старые', 'По сумме'])}
+          <button className="button-secondary" disabled={!rows.length} onClick={download}>
+            Скачать CSV ({rows.length})
+          </button>
+        </div>
+      </details>
       {automation && (
         <>
           <Regular
@@ -454,6 +472,36 @@ export function DailyJournal({
             <p>
               {item.category} · {item.note}
             </p>
+            {automation &&
+              correct &&
+              !item.related &&
+              !item.source &&
+              ['Расход', 'Доход'].includes(item.kind) &&
+              canReverse.has(item.id) && (
+                <div className="setting-actions">
+                  {['Повторить', 'Изменить', 'В избранное'].map((title, i) => (
+                    <button
+                      type="button"
+                      className="button-secondary"
+                      key={title}
+                      onClick={() =>
+                        window.dispatchEvent(
+                          new CustomEvent('fh-quick', {
+                            detail: {
+                              source: item.id,
+                              revision: automation.revision,
+                              edit: i === 1,
+                              favorite: i === 2,
+                            },
+                          }),
+                        )
+                      }
+                    >
+                      {title}
+                    </button>
+                  ))}
+                </div>
+              )}
             {authors[item.id] && <p>Автор: {authors[item.id]}</p>}
             {item.source && (
               <details>

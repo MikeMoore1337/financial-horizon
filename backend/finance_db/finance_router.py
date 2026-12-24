@@ -863,7 +863,8 @@ def mount_finance_routes(
                     def fresh():
                         if scope(request) != verified:
                             raise HTTPException(403)
-                        return handle(engine, verified, bytes(data))
+                        return handle(engine, verified, bytes(data), goals=enable_goal_candidate,
+                                      match=request.headers.get("if-match"))
                     return await run_in_threadpool(fresh)
 
             def daily_response(request, change=None):

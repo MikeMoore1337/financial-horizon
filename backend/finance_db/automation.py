@@ -67,6 +67,8 @@ class Batch:
                 "SELECT entity_revision FROM accounts WHERE profile_id=:p AND id=:id"),
                 dict(p=self.p, id=acc))
         cmd = dict(action=action, payload=payload, expected_entity_revisions=versions)
+        if action == "goal.append":
+            cmd["client_mutation_id"] = payload["event"]["id"]
         self.rev += 1
         return _apply(self.s, self.scope, cmd, versions, self.rev)
 
@@ -262,7 +264,7 @@ class Batch:
         return dict(applied=len(selected), revision=self.rev)
 
 
-def execute(engine, scope, args, decoded):
+def execute(engine, scope, args, decoded, *, goals=False):
     revision, entities = snapshot(engine, scope)
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
         if _profile_lock(session, scope.profile_id) != revision:
@@ -272,6 +274,11 @@ def execute(engine, scope, args, decoded):
             raise HTTPException(403)
         batch = Batch(session, scope, revision, entities)
         action = args["action"]
+        if action in ("quickOptions", "quickSave", "quickUndo"):
+            from .quick import options, perform
+            if decoded is not None:
+                raise HTTPException(422)
+            return options(batch, args, goals) if action == "quickOptions" else perform(batch, args, goals)
         if action == "export" or action == "preview":
             x.require((action == "preview") == bool(decoded) and "preview" not in args)
             return batch.book(args, decoded)
@@ -344,7 +351,7 @@ def execute(engine, scope, args, decoded):
         return result
 
 
-def handle(engine, scope, body):
+def handle(engine, scope, body, *, goals=False, match=None):
     try:
         args = json.loads(body)
         raw = args.pop("file", None)
@@ -355,7 +362,9 @@ def handle(engine, scope, body):
                 decoded = x.isolated_decode(base64.b64decode(raw, validate=True))
             except Exception:
                 raise HTTPException(422, "Проверьте структуру XLSX, даты и формулы") from None
-        result = execute(engine, scope, args, decoded)
+        if args.get("action") in ("quickSave", "quickUndo") and (not match or match != args.get("etag")):
+            raise HTTPException(412, "Проверьте версию бюджета")
+        result = execute(engine, scope, args, decoded, goals=goals)
         if isinstance(result, tuple):
             return Response(x.encode(*result), headers=HEADERS,
                             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

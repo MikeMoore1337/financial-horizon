@@ -1,0 +1,147 @@
+"""One confirmed daily operation under the same lock as the ledger."""
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from .ledger_service import _opaque_etag, _integer, _date, MAX_MINOR
+from .excel_roundtrip import digest
+
+
+def check(ok, reason="Проверьте параметры операции"):
+    if not ok:
+        raise HTTPException(422, reason)
+
+
+def key(b, token):
+    return "quick:" + digest([b.scope.user_id, str(UUID(token))])
+
+
+def source(b, ident, restoring=False):
+    e = b.entities[ident]
+    d = e["data"]
+    check(e["kind"] == "transaction" and d["kind"] in ("income", "expense")
+          and len(d["postings"]) == 1 and not d.get("payment_link"))
+    params = dict(p=b.p, i=ident)
+    check(not b.s.scalar(text("""
+        SELECT 1 FROM bank_import_rows WHERE profile_id=:p AND transaction_id=:i
+        UNION ALL SELECT 1 FROM goal_events WHERE profile_id=:p AND ledger_transaction_id=:i
+    """), params), "Для связанной записи используйте исходный раздел")
+    if not restoring:
+        check(not b.s.scalar(text("""
+            SELECT 1 FROM ledger_transactions WHERE profile_id=:p AND reversed_transaction_id=:i
+        """), params), "Запись уже отменена")
+    cat = b.s.scalar(text("""
+        SELECT category_id FROM budget_assignments WHERE profile_id=:p AND transaction_id=:i
+    """), params)
+    post = d["postings"][0]
+    return dict(account=post["account_id"], amount=abs(post["signed_minor"]), kind=d["kind"],
+                day=d["occurred_on"], note=d.get("note") or "", category=str(cat) if cat else None,
+                parts=b.parts.get(ident, []))
+
+
+def options(b, args, goals):
+    accounts = [dict(id=i, name=e["data"]["name"]) for i, e in b.entities.items()
+                if e["kind"] == "account" and e["data"].get("archived_at") is None]
+    recent = b.s.execute(text("""
+        SELECT l.account_id,a.category_id FROM ledger_transactions t
+        JOIN ledger_postings l ON l.profile_id=t.profile_id AND l.transaction_id=t.id
+        LEFT JOIN budget_assignments a ON a.profile_id=t.profile_id AND a.transaction_id=t.id
+        WHERE t.profile_id=:p AND t.actor_user_id=:u AND t.kind IN ('expense','income')
+        AND NOT EXISTS (SELECT 1 FROM ledger_transactions r WHERE r.profile_id=t.profile_id
+          AND r.reversed_transaction_id=t.id)
+        ORDER BY t.posted_at DESC LIMIT 30
+    """), dict(p=b.p, u=b.scope.user_id)).all()
+    plans = [dict(id=i, title=e["data"]["title"], direction=e["data"]["direction"],
+                  day=e["data"]["starts_on"], repeat=e["data"]["recurrence_unit"])
+             for i, e in b.entities.items() if e["kind"] == "obligation" and not e["data"].get("deleted_at")]
+    return dict(revision=b.rev, etag=_opaque_etag(b.p,b.rev), accounts=accounts, plans=plans,
+                recent=[str(r.account_id) for r in recent], goals=goals,
+                categories=list(dict.fromkeys(str(r.category_id) for r in recent if r.category_id)),
+                draft=source(b,args["source"]) if args.get("source") else None)
+
+
+def cash(b, v, previous=None):
+    account, amount, kind = v["account"], v["amount"], v["kind"]
+    check(kind in ("expense","income") and b.entities[account]["kind"] == "account")
+    if previous:
+        check(source(b,previous)["kind"] == kind)
+    new = str(uuid4())
+    data = dict(id=new, occurred_on=v["day"], account_id=account,
+                signed_minor=-amount if kind == "expense" else amount, kind=kind, note=v["note"] or None)
+    if previous:
+        b.replace(previous, data)
+    else:
+        b.run("transaction.record",data)
+    category, parts = v.get("category"), v.get("parts")
+    if category or parts:
+        check(kind == "expense" and not (parts and category))
+        if parts:
+            check(isinstance(parts,list) and len(parts)<=64 and all(
+                isinstance(row,dict) and set(row)=={"category","amount"} for row in parts))
+        b.entities[new] = dict(kind="transaction",entity_revision=1,
+                               data=dict(kind=kind,postings=[data]))
+        b.assign(new, category, parts)
+    return new
+
+
+def perform(b, args, goals):
+    token = args["token"]
+    receipt = key(b,token)
+    fingerprint = digest(args)
+    prior = b.get(receipt)
+    if prior:
+        if prior["fingerprint"] != fingerprint:
+            raise HTTPException(409, "Команда с этим ключом уже обработана")
+        return prior["result"]
+    if args["revision"] != b.rev or args["etag"] != _opaque_etag(b.p,b.rev):
+        raise HTTPException(409, "Бюджет изменился. Обновите данные перед сохранением.")
+    undo = None
+    target = None
+    if args["action"] == "quickUndo":
+        original = b.get(key(b,args["original"]))
+        if not original or not original.get("undo") or original["result"]["revision"] != b.rev:
+            raise HTTPException(409, "Отмена недоступна после изменения бюджета")
+        if b.s.scalar(text("SELECT extract(epoch FROM clock_timestamp()) * 1000000")) > original["until"]:
+            raise HTTPException(409, "Время отмены истекло")
+        info = original["undo"]
+        ident = info["id"]
+        if info["prior"]:
+            target = cash(b, source(b,info["prior"],restoring=True), ident)
+        else:
+            ids = [p["account_id"] for p in b.entities[ident]["data"]["postings"]]
+            b.run("transaction.reverse",dict(transaction_id=ident,reason="Быстрая отмена"),ident,*ids)
+    else:
+        v = args["draft"]
+        kind, acc, day = v["kind"], v["account"], v["day"]
+        check(b.entities[acc]["kind"]=="account")
+        amount = _integer(v["amount"],1,MAX_MINOR)
+        _date(day)
+        previous = v.get("edit")
+        if v.get("plan"):
+            check(not previous and kind in ("payment","income"))
+            plan = v["plan"]
+            e = b.entities[plan]
+            check(e["kind"]=="obligation" and e["data"]["direction"] ==
+                  ("income" if kind=="income" else "expense"))
+            b.run("settlement.payment.record",dict(transaction_id=str(uuid4()),fact_id=str(uuid4()),
+                  account_id=acc,amount_minor=amount,paid_on=day,obligation_id=plan,
+                  occurrence_on=v["occurrence"]),acc,plan)
+        elif kind=="goal" and goals and not previous:
+            b.run("goal.append",dict(goal_id=str(uuid4()),account_id=acc,event=dict(
+                id=str(uuid4()),type="create",on=b.today,title=v["title"],category="other",
+                targetCents=amount,targetDate=day,openingCents=0,monthlyCents=None,
+                plannedFunding="virtual")),acc)
+        elif kind=="transfer" and not previous:
+            other = v["to"]
+            check(b.entities[other]["kind"]=="account")
+            target = b.run("account.transfer",dict(from_account_id=acc,to_account_id=other,
+                amount_minor=amount,occurred_on=day),acc,other)[0]["entity_id"]
+        else:
+            target = cash(b,v,previous)
+        if target:
+            undo = dict(id=target,prior=previous)
+    result = dict(revision=b.rev, etag=_opaque_etag(b.p,b.rev), undo=bool(undo), target=target)
+    until = int(b.s.scalar(text("SELECT extract(epoch FROM clock_timestamp()) * 1000000"))) + 15000000
+    b.put(receipt,dict(fingerprint=fingerprint,result=result,undo=undo,until=until))
+    return result

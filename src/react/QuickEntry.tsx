@@ -1,0 +1,742 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { automate } from './Automation';
+import { useDaily, type Preset } from './DailyTemplates';
+import { calculate } from './quick-money';
+import { formatRubMinor as money } from './accounts-view-model';
+import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
+import './quick.css';
+
+export type Identity = { actor: string; profile: string };
+const labels = {
+  expense: 'Расход',
+  income: 'Доход',
+  transfer: 'Перевод',
+  payment: 'Платёж',
+  goal: 'Цель',
+};
+type Kind = keyof typeof labels;
+type Launch = { source?: string; edit?: boolean; favorite?: boolean; revision?: number };
+type Part = { category: string; amount: number };
+type Options = {
+  accounts: { id: string; name: string }[];
+  recent: string[];
+  categories: string[];
+  goals: boolean;
+  plans: { id: string; title: string; direction: string; day: string; repeat: string }[];
+  draft?: {
+    kind: 'expense' | 'income';
+    account: string;
+    amount: number;
+    note: string;
+    category: string | null;
+    day: string;
+    parts: Part[];
+  };
+  revision: number;
+  etag: string;
+};
+type Ticket = { token: string; original: string; revision: number; etag: string; expires: number };
+const today = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+const rub = (n: number) => String(n / 100).replace('.', ',');
+const hidden = () => document.body.dataset.privateMoney === 'true';
+const message = (e: unknown) =>
+  e instanceof Error ? e.message : 'Проверьте соединение и повторите запрос';
+export function QuickEntry({
+  identity,
+  enabled,
+  spaceName,
+  more,
+  setup,
+}: {
+  identity: Identity;
+  enabled: boolean;
+  spaceName: string;
+  more: () => void;
+  setup: () => void;
+}) {
+  const [open, setOpen] = useState<Launch>();
+  const [ticket, setTicket] = useState<Ticket>();
+  const [notice, notify] = useState('');
+  const busy = useRef(false),
+    live = useRef(false);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    function launch(e: Event) {
+      if (enabled && !busy.current) {
+        setTicket(undefined);
+        notify('');
+        setOpen((e as CustomEvent<Launch>).detail || {});
+      }
+    }
+    window.addEventListener('fh-quick', launch);
+    return () => window.removeEventListener('fh-quick', launch);
+  }, [enabled]);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(
+      () => {
+        setTicket(undefined);
+        notify('');
+      },
+      ticket ? Math.max(0, ticket.expires - Date.now()) : 5000,
+    );
+    return () => clearTimeout(t);
+  }, [ticket, notice]);
+  async function undo() {
+    if (!ticket || busy.current || !enabled) return;
+    busy.current = true;
+    try {
+      await automate(
+        { ...identity, revision: ticket.revision },
+        { action: 'quickUndo', original: ticket.original, token: ticket.token, etag: ticket.etag },
+      );
+      if (!live.current) return;
+      setTicket(undefined);
+      notify('Действие отменено');
+      window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
+    } catch (e) {
+      if (live.current) notify(message(e));
+    } finally {
+      busy.current = false;
+    }
+  }
+  return createPortal(
+    <>
+      {open && (
+        <Entry
+          {...{ identity, enabled, spaceName, open }}
+          close={() => setOpen(undefined)}
+          more={() => {
+            setOpen(undefined);
+            more();
+          }}
+          setup={() => {
+            setOpen(undefined);
+            setup();
+          }}
+          done={(t) => {
+            setOpen(undefined);
+            notify(open.edit ? 'Изменения сохранены' : 'Сохранено');
+            setTicket(t);
+            window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
+          }}
+        />
+      )}
+      {notice && (
+        <div className="quick-notice" role="status">
+          {notice}
+          {ticket && (
+            <button type="button" className="button-secondary" disabled={!enabled} onClick={undo}>
+              Отменить
+            </button>
+          )}
+        </div>
+      )}
+    </>,
+    document.body,
+  );
+}
+function Entry({
+  identity,
+  enabled,
+  spaceName,
+  open,
+  close,
+  more,
+  setup,
+  done,
+}: {
+  identity: Identity;
+  enabled: boolean;
+  spaceName: string;
+  open: Launch;
+  close: () => void;
+  more: () => void;
+  setup: () => void;
+  done: (t?: Ticket) => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null),
+    input = useRef<HTMLInputElement>(null);
+  const [o, options] = useState<Options>(),
+    [kind, type] = useState<Kind>('expense'),
+    [value, set] = useState(''),
+    [account, from] = useState(''),
+    [to, destination] = useState(''),
+    [day, date] = useState(today),
+    [category, choose] = useState(''),
+    [note, comment] = useState(''),
+    [plan, link] = useState(''),
+    [occurrence, period] = useState(today),
+    [title, name] = useState(''),
+    [error, warn] = useState(''),
+    [pending, saving] = useState(false),
+    [template, rename] = useState(''),
+    [parts, split] = useState<{ category: string; value: string }[]>([]);
+  const daily = useDaily(identity.actor, identity.profile, o?.revision ?? 0);
+  const privateMode = hidden();
+  const rank = (id: string) => {
+    const index = o?.categories.indexOf(id) ?? -1;
+    return index < 0 ? Infinity : index;
+  };
+  const categories = [...(daily.value?.categories || [])].sort((a, b) => rank(a.id) - rank(b.id));
+  const alive = useRef(false),
+    lock = useRef(false),
+    attempt = useRef<{ token: string; body: string } | undefined>(undefined);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    alive.current = true;
+    const resize = () => {
+      dialog.style.setProperty('--visible', (window.visualViewport?.height || innerHeight) + 'px');
+      dialog.style.top = (window.visualViewport?.offsetTop || 0) + 'px';
+    };
+    resize();
+    window.visualViewport?.addEventListener('resize', resize);
+    window.visualViewport?.addEventListener('scroll', resize);
+    let current = true;
+    async function load() {
+      if (open.source && hidden()) throw Error('Для этой операции сначала покажите суммы.');
+      const data: Options = await (
+        await automate(
+          { ...identity, revision: 0 },
+          { action: 'quickOptions', source: open.source },
+        )
+      ).json();
+      if (!current) return;
+      if (open.revision !== undefined && open.revision !== data.revision)
+        throw Error('Данные изменились. Обновите журнал.');
+      const d = data.draft;
+      const first =
+        d?.account ||
+        data.recent.find((id) => data.accounts.some((a) => a.id === id)) ||
+        (data.accounts.length === 1 ? data.accounts[0]!.id : '');
+      from(data.accounts.some((a) => a.id === first) ? first : '');
+      destination(data.accounts.find((a) => a.id !== first)?.id || '');
+      if (d) {
+        type(d.kind);
+        set(rub(d.amount));
+        choose(d.category || '');
+        comment(d.note);
+        split(d.parts.map((p) => ({ category: p.category, value: rub(p.amount) })));
+        if (open.edit) date(d.day);
+        if (open.favorite) rename(d.note.slice(0, 80) || 'Новый шаблон');
+      }
+      options(data);
+    }
+    void load().catch((e) => {
+      if (current) warn(message(e));
+    });
+    return () => {
+      current = false;
+      alive.current = false;
+      dialog.close();
+      window.visualViewport?.removeEventListener('resize', resize);
+      window.visualViewport?.removeEventListener('scroll', resize);
+    };
+  }, [open, identity.actor, identity.profile]);
+  useEffect(() => {
+    if (o) input.current?.focus({ preventScroll: true });
+  }, [o]);
+  let amount = 0,
+    problem = '';
+  try {
+    amount = calculate(value);
+  } catch (e) {
+    problem = message(e);
+  }
+  const cash = kind === 'expense' || kind === 'income';
+  const plans =
+    o?.plans.filter((p) => p.direction === (kind === 'income' ? 'income' : 'expense')) || [];
+  function apply(t: Preset) {
+    if (
+      hidden() ||
+      !o?.accounts.some((a) => a.id === t.account_id) ||
+      (t.category_id && !categories.some((c) => c.id === t.category_id))
+    ) {
+      warn('Проверьте доступность счёта, категории и режим приватности');
+      return;
+    }
+    type(t.kind);
+    from(t.account_id);
+    choose(t.category_id || '');
+    set(t.amount_minor ? rub(t.amount_minor) : '');
+    comment(t.note);
+    date(today());
+    warn('');
+    link('');
+    split([]);
+    input.current?.focus();
+  }
+  async function favorite(t?: Preset) {
+    if (!account || !template.trim() || (value && !amount) || parts.length || plan) {
+      warn('Укажите название и счёт. Шаблон допускает одну категорию без привязки к плану.');
+      return;
+    }
+    if (
+      await daily.load({
+        id: t?.id || crypto.randomUUID(),
+        version: t?.version || 0,
+        position: t?.position || 0,
+        kind: kind === 'expense' ? 'expense' : 'income',
+        name: template.trim(),
+        amount_minor: amount || null,
+        account_id: account,
+        note,
+        category_id: kind === 'expense' ? category || null : null,
+      })
+    ) {
+      rename('');
+      warn('Шаблон сохранён. Операция не проведена.');
+    }
+  }
+  async function submit() {
+    if (!o || !enabled || lock.current) return;
+    try {
+      if (!amount) throw Error(problem);
+      if (!account || !day) throw Error('Выберите счёт и дату');
+      if (kind === 'payment' && !plan) throw Error('Выберите обязательство');
+      if (kind === 'transfer' && (!to || to === account)) throw Error('Выберите два разных счёта');
+      if (kind === 'goal' && !title.trim()) throw Error('Введите название цели');
+      const allocations = parts.map((p) => ({ category: p.category, amount: calculate(p.value) }));
+      if (
+        allocations.length &&
+        (allocations.some((p) => !categories.some((c) => c.id === p.category)) ||
+          new Set(parts.map((p) => p.category)).size !== parts.length ||
+          allocations.reduce((a, p) => a + p.amount, 0) !== amount)
+      )
+        throw Error('Выберите разные категории. Сумма частей должна совпасть с расходом.');
+      if (category && !allocations.length && !categories.some((c) => c.id === category))
+        throw Error('Выберите действующую категорию');
+      const draft = {
+        kind,
+        amount,
+        account,
+        to,
+        day,
+        category: kind === 'expense' && !parts.length ? category || null : null,
+        note,
+        plan,
+        occurrence,
+        title,
+        parts: allocations,
+        edit: open.edit ? open.source : undefined,
+      };
+      const body = JSON.stringify(draft);
+      if (attempt.current && attempt.current.body !== body)
+        throw Error(
+          'Результат не подтверждён. Сначала проверьте журнал или повторите исходную команду.',
+        );
+      const token = attempt.current?.token || crypto.randomUUID();
+      attempt.current = { token, body };
+      lock.current = true;
+      saving(true);
+      warn('');
+      const response = await automate(
+        { ...identity, revision: o.revision },
+        { action: 'quickSave', etag: o.etag, token, draft },
+      );
+      const result = await response.json();
+      if (alive.current)
+        done(
+          result.undo
+            ? {
+                token: crypto.randomUUID(),
+                original: token,
+                etag: result.etag,
+                revision: result.revision,
+                expires: Date.now() + 15000,
+              }
+            : undefined,
+        );
+    } catch (e) {
+      if (alive.current) {
+        if (e instanceof Error && e.name === 'Rejected') attempt.current = undefined;
+        warn(message(e));
+      }
+    } finally {
+      lock.current = false;
+      if (alive.current) saving(false);
+    }
+  }
+  const [editing, edit] = useState<Preset>();
+  return (
+    <dialog
+      className="quick-entry"
+      ref={ref}
+      aria-label="Быстрая операция"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!pending) close();
+      }}
+    >
+      <div className="quick-head">
+        <strong>{open.edit ? 'Исправление' : spaceName}</strong>
+        <button type="button" disabled={pending} className="button-secondary" onClick={close}>
+          Закрыть
+        </button>
+      </div>
+      {!enabled && <p role="alert">Запись недоступна. Проверьте сеть и права.</p>}
+      {error && <p role="alert">{error}</p>}
+      {!o && !error && <p role="status">Обновляем счета…</p>}
+      {o && !o.accounts.length && (
+        <p>
+          Нет доступного счёта.{' '}
+          <button className="button-secondary" onClick={setup}>
+            Создать счёт
+          </button>
+        </p>
+      )}
+      {o && o.accounts.length > 0 && (
+        <>
+          <fieldset disabled={pending || !enabled} className="quick-body">
+            {!open.edit && (
+              <div className="quick-tabs">
+                {(Object.keys(labels) as Kind[]).map((k) => (
+                  <button
+                    type="button"
+                    key={k}
+                    aria-pressed={kind === k}
+                    disabled={
+                      (k === 'goal' && !o.goals) || (k === 'transfer' && o.accounts.length < 2)
+                    }
+                    onClick={() => {
+                      type(k);
+                      link('');
+                      choose('');
+                      split([]);
+                      warn('');
+                      edit(undefined);
+                      rename('');
+                    }}
+                  >
+                    {labels[k]}
+                  </button>
+                ))}
+              </div>
+            )}
+            <small>
+              {open.edit ? spaceName + ' · ' : ''}
+              {o.accounts.find((a) => a.id === account)?.name || 'Выберите счёт'} ·{' '}
+              {day.split('-').reverse().join('.')}
+            </small>
+            <input
+              aria-label="Сумма в рублях"
+              ref={input}
+              inputMode="decimal"
+              autoComplete="off"
+              className="quick-amount"
+              placeholder="0 ₽"
+              value={value}
+              onChange={(e) => set(e.target.value)}
+            />
+            {value && (
+              <small role="status">
+                {problem || (privateMode ? 'Сумма скрыта' : 'К сохранению ' + money(amount))}
+              </small>
+            )}
+            {kind === 'expense' && !parts.length && (
+              <div className="quick-chips">
+                {categories.slice(0, 3).map((c) => (
+                  <button
+                    type="button"
+                    key={c.id}
+                    aria-pressed={category === c.id}
+                    onClick={() => choose(c.id)}
+                  >
+                    {c.name}
+                  </button>
+                ))}
+                <select
+                  aria-label="Категория"
+                  value={category}
+                  onChange={(e) => choose(e.target.value)}
+                >
+                  <option value="">Без категории</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="quick-tabs">
+              {['+', '-', '*', '/', '(', ')'].map((op) => (
+                <button
+                  key={op}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    const el = input.current!;
+                    el.setRangeText(
+                      op,
+                      el.selectionStart ?? value.length,
+                      el.selectionEnd ?? value.length,
+                      'end',
+                    );
+                    set(el.value);
+                    el.focus();
+                  }}
+                >
+                  {op}
+                </button>
+              ))}
+            </div>
+            <div className="quick-pair">
+              <label>
+                Счёт
+                <select value={account} onChange={(e) => from(e.target.value)}>
+                  <option value="">Выберите</option>
+                  {o.accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                {kind === 'goal' ? 'Срок цели' : 'Дата'}
+                <input type="date" value={day} onChange={(e) => date(e.target.value)} />
+              </label>
+            </div>
+            {kind === 'transfer' && (
+              <label>
+                Куда
+                <select value={to} onChange={(e) => destination(e.target.value)}>
+                  <option value="">Выберите</option>
+                  {o.accounts.map((a) => (
+                    <option key={a.id} disabled={a.id === account} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {kind === 'goal' && (
+              <label>
+                Название цели
+                <input value={title} onChange={(e) => name(e.target.value)} maxLength={160} />
+              </label>
+            )}
+            {!open.edit && (kind === 'payment' || kind === 'income') && (
+              <>
+                <label>
+                  {kind === 'payment' ? 'Обязательство' : 'Поступление по плану'}
+                  <select
+                    value={plan}
+                    onChange={(e) => {
+                      link(e.target.value);
+                      period(plans.find((p) => p.id === e.target.value)?.day || today());
+                    }}
+                  >
+                    <option value="">{kind === 'payment' ? 'Выберите' : 'Без связи'}</option>
+                    {plans.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {plan && (
+                  <label>
+                    Дата платежа по плану
+                    <input
+                      type="date"
+                      value={occurrence}
+                      onChange={(e) => period(e.target.value)}
+                    />
+                  </label>
+                )}
+              </>
+            )}
+
+            {cash && !plan && (
+              <details open={open.favorite || !!editing || !!parts.length}>
+                <summary>Дополнительно</summary>
+                <label>
+                  Комментарий
+                  <input value={note} maxLength={500} onChange={(e) => comment(e.target.value)} />
+                </label>
+                {kind === 'expense' && (
+                  <>
+                    {parts.map((p, i) => (
+                      <div className="quick-pair" key={i}>
+                        <select
+                          aria-label={'Категория части ' + (i + 1)}
+                          value={p.category}
+                          onChange={(e) =>
+                            split(
+                              parts.map((x, j) =>
+                                i === j ? { ...x, category: e.target.value } : x,
+                              ),
+                            )
+                          }
+                        >
+                          <option value="">Выберите</option>
+                          {categories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          aria-label={'Сумма части ' + (i + 1)}
+                          inputMode="decimal"
+                          value={p.value}
+                          onChange={(e) =>
+                            split(
+                              parts.map((x, j) => (i === j ? { ...x, value: e.target.value } : x)),
+                            )
+                          }
+                        />
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={parts.length >= 64}
+                      onClick={() =>
+                        split([
+                          ...(parts.length ? parts : [{ category, value: '' }]),
+                          { category: '', value: '' },
+                        ])
+                      }
+                    >
+                      {parts.length ? 'Ещё часть' : 'Разделить расход'}
+                    </button>
+                    {!!parts.length && (
+                      <button type="button" onClick={() => split([])}>
+                        Убрать разделение
+                      </button>
+                    )}
+                  </>
+                )}
+                {!parts.length && !privateMode && (
+                  <>
+                    <label>
+                      Название шаблона
+                      <input
+                        maxLength={80}
+                        value={template}
+                        onChange={(e) => rename(e.target.value)}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={daily.busy}
+                      onClick={() => void favorite(editing)}
+                    >
+                      {editing ? 'Обновить шаблон' : 'Сохранить в избранное'}
+                    </button>
+                    <small>Пустая сумма для переменной стоимости.</small>
+                  </>
+                )}
+              </details>
+            )}
+            {daily.error && (
+              <p role="alert">
+                {daily.error}{' '}
+                <button type="button" onClick={() => void daily.load()}>
+                  Обновить
+                </button>
+              </p>
+            )}
+            {!open.edit && !privateMode && !!daily.value?.templates.length && (
+              <>
+                <div className="quick-chips">
+                  {daily.value.templates.slice(0, 3).map((t) => (
+                    <button
+                      type="button"
+                      key={t.id}
+                      onClick={() => {
+                        edit(undefined);
+                        rename('');
+                        apply(t);
+                      }}
+                    >
+                      ☆ {t.name} {t.amount_minor ? money(t.amount_minor) : ''}
+                    </button>
+                  ))}
+                </div>
+                <details>
+                  <summary>Всё избранное</summary>
+                  {daily.value.templates.map((t, i) => (
+                    <div className="quick-chips" key={t.id}>
+                      <button
+                        onClick={() => {
+                          edit(undefined);
+                          rename('');
+                          apply(t);
+                        }}
+                      >
+                        {t.name}
+                      </button>
+                      <button
+                        onClick={() => {
+                          apply(t);
+                          edit(t);
+                          rename(t.name);
+                        }}
+                      >
+                        Изменить
+                      </button>
+                      {!!i && (
+                        <button
+                          disabled={daily.busy}
+                          onClick={() =>
+                            void daily.load({
+                              ...t,
+                              position: (daily.value?.templates[0]?.position ?? 0) - 1,
+                            })
+                          }
+                        >
+                          В начало
+                        </button>
+                      )}
+                      <button
+                        disabled={daily.busy}
+                        onClick={() => void daily.load({ ...t, archived: true })}
+                      >
+                        Убрать
+                      </button>
+                    </div>
+                  ))}
+                </details>
+              </>
+            )}
+            {o.accounts.length < 2 && <small>Для перевода нужны два счёта.</small>}
+            {!o.goals && <small>Цели отключены для этого бюджета.</small>}
+            {!open.edit && (
+              <button type="button" onClick={more}>
+                Другие действия и обязательства
+              </button>
+            )}
+          </fieldset>
+          <button
+            className="button-primary"
+            disabled={pending || !enabled || !!problem || !account || daily.busy}
+            onClick={() => void submit()}
+          >
+            {pending
+              ? 'Сохраняем…'
+              : open.edit
+                ? 'Сохранить изменения'
+                : kind === 'goal'
+                  ? 'Создать цель'
+                  : kind === 'payment'
+                    ? 'Оплатить'
+                    : 'Сохранить ' + labels[kind].toLowerCase()}
+          </button>
+        </>
+      )}
+    </dialog>
+  );
+}
