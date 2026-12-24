@@ -31,6 +31,20 @@ describe('React navigation shell and auth boundary', () => {
       'disabled',
       true,
     );
+    const money = screen.getByRole('button', { name: 'Деньги и данные' });
+    const profile = screen.getByRole('button', { name: 'Профиль и доступ' });
+    fireEvent.click(money);
+    expect(money.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('button', { name: 'Счета и кошельки' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Импорт из Excel' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Настройки' })).toBeTruthy();
+    fireEvent.click(profile);
+    expect(screen.queryByRole('button', { name: 'Настройки' })).toBeNull();
+    fireEvent.click(money);
+    expect(screen.getByRole('button', { name: 'Счета и кошельки' })).toBeTruthy();
+    expect(profile.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(profile);
+    expect(screen.getByRole('button', { name: 'Настройки' }).dataset.view).toBe('settings');
     fireEvent.keyDown(screen.getByRole('group'), { key: 'Escape' });
     expect(document.activeElement).toBe(more);
     expect(document.querySelector('.mobile-menu-shade')).toBeNull();
