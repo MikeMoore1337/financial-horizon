@@ -218,9 +218,9 @@ export function ExcelPanel({
               <button
                 type="button"
                 className="button-text"
-                onClick={() => {
-                  finish('skip');
-                  if (wizard.current) wizard.current.open = false;
+                data-view="overview"
+                onClick={(e) => {
+                  if (!finish('skip')) e.stopPropagation();
                 }}
               >
                 Пропустить

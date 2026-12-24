@@ -898,6 +898,7 @@ test('P5 setup, overview preferences and contextual editor stay in one account',
  const main=page.locator('#main'),budget=page.locator('#offline-sync-main');
  await main.getByText('Настроить вручную',{exact:true}).click();
  await budget.getByRole('button',{name:'Пропустить',exact:true}).click();
+ await expect(main.getByText('Средства сейчас')).toBeVisible();
  await page.reload();
  await expect(main.getByText('Средства сейчас')).toBeVisible();
  await expect(main.getByText('С чего начнём?')).toHaveCount(0);
