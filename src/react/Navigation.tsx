@@ -178,7 +178,7 @@ function AccountNavigation({
                   type="button"
                   className="nav-item"
                   data-view={c.view}
-                  data-action={c.action}
+                  data-action={c.enabled ? c.action : undefined}
                   disabled={!c.enabled}
                   aria-current={active && c.view === view ? 'page' : undefined}
                   onClick={() => setOpen(null)}

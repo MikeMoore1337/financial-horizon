@@ -360,3 +360,13 @@ body[data-private-money] :is(main,dialog) :is(input[inputmode=decimal],input[typ
 body[data-private-money] :is(main,dialog) label:has(input[inputmode=decimal],input[type=number],input[name=amount])::after{content:'Для ввода покажите суммы';color:var(--sub)}
 body[data-private-money] :is(main,dialog) :is(form:has(input[inputmode=decimal]),form:has(input[type=number])) button[type=submit]{display:none}
 @media(max-width:480px){.toolbar:has([aria-label="Скрыть суммы"],[aria-label="Показать суммы"]){height:auto;flex-wrap:wrap;padding-block:6px}.toolbar-actions{flex-wrap:wrap;gap:4px}}
+
+@media(max-width:760px){
+ .bottom-nav button.p1-nav-item{padding-inline:0;min-width:0}
+ .bottom-nav .p1-nav-item span{white-space:nowrap;letter-spacing:-.3px}
+}
+@media(max-width:380px){
+ .bottom-nav:has(.p1-nav-item){left:4px;right:4px;padding-inline:3px;gap:0}
+ .toolbar:has(.toolbar-actions [aria-pressed]) .toolbar-leading{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .toolbar:has(.toolbar-actions [aria-pressed]) .toolbar-actions{width:100%;justify-content:space-between}
+}
