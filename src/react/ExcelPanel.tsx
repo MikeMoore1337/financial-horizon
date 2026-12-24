@@ -58,6 +58,7 @@ export function ExcelPanel({
         !navigator.onLine
       )
         throw Error();
+      if (exportBlocked()) return;
       const entities = confirmed.cloud.entities;
       const file = exportBudget(entities, journalRows(entities), from, to, today);
       const url = URL.createObjectURL(file);

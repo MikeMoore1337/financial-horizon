@@ -141,6 +141,10 @@ export function DailyPayments({
         amount <= instalmentLimit(result.loans, loan, date)
       : chosen.length >= 2 && chosen.length <= 25);
   async function send() {
+    if (document.body.dataset.privateMoney === 'true') {
+      window.alert('Для подтверждения платежа сначала покажите суммы.');
+      return;
+    }
     if (!valid || disabled || !submit) return;
     const shared = { account_id: account, paid_on: date };
     const ok = loan

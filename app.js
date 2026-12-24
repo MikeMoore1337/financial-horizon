@@ -371,10 +371,10 @@ function openGlobalAdd(kind){
 function displayScope(){return accountOnlyMode&&canLinkAccount()?preferenceKey(activeUserId,selectedFamily()?.profileId??accountResetStatus?.profileId):'';}
 const accountViews=new Set(['overview','calendar','obligations','loans','settings','budgets','goals','cashflow','analytics','accounts-connected','bank-import']);
 function historyPosition(){
- return {fhView:ui.view,month:ui.month,day:ui.selectedDate,journal:ui.addIntent?.kind==='journal',y:window.scrollY};
+ return {scope:displayScope(),fhView:ui.view,month:ui.month,day:ui.selectedDate,journal:ui.addIntent?.kind==='journal',y:window.scrollY};
 }
 function restorePosition(record){
- if(!state||!accountOnlyMode||!activeUserId||!record||!accountViews.has(record.fhView))return;
+ if(!state||!accountOnlyMode||!activeUserId||!record||!record.scope||record.scope!==displayScope()||!accountViews.has(record.fhView))return;
  const previous=[ui.month,ui.selectedDate];
  if(/^\d{4}-(0[1-9]|1[0-2])$/.test(record.month))ui.month=record.month;
  if(/^\d{4}-\d{2}-\d{2}$/.test(record.day))ui.selectedDate=record.day;
@@ -393,7 +393,7 @@ function navigation(view,addIntent=null,restoring=false){
  if(view==='bank-import'&&!guestMode&&(!bankImportEnabled||!activeUserId||emailSession.userId!==activeUserId))return;
  if(accountOnlyMode&&!restoring&&(ui.view!==view||!!(ui.addIntent?.kind==='journal')!==(addIntent?.kind==='journal'))){
    history.replaceState(historyPosition(),'');
-   history.pushState({fhView:view,journal:addIntent?.kind==='journal',month:ui.month,day:ui.selectedDate,y:0},'');
+   history.pushState({scope:displayScope(),fhView:view,journal:addIntent?.kind==='journal',month:ui.month,day:ui.selectedDate,y:0},'');
  }
  document.querySelector('[data-p3-receipt]')?.remove();
  hideBackgroundSync();
@@ -2267,6 +2267,7 @@ async function init(){
    ui.view='obligations';
   }
   render();
+  if(accountOnlyMode&&history.state?.fhView)restorePosition(history.state);
   if(!guestMode&&activeUserId){
    try{
     const notice=sessionStorage.getItem(resetNoticeKey(activeUserId));
