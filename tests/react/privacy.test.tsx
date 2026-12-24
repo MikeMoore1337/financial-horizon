@@ -14,3 +14,11 @@ it('masks dynamic amounts and accessible text without restoring stale values', a
   expect(span.textContent).toBe('0,01 ₽');
   expect(span.title).toBe('−15 000 ₽');
 });
+
+import { paymentPeriod } from '../../src/react/DailyPayments';
+it('applies the month before the day in both payment views', () => {
+  const rows = [{ date: '2026-12-24' }, { date: '2027-01-03' }];
+  expect(paymentPeriod(rows, '2027-01', '')).toEqual([rows[1]]);
+  expect(paymentPeriod(rows, '2027-01', '2026-12-24')).toEqual([]);
+  expect(paymentPeriod(rows, '', '')).toEqual(rows);
+});

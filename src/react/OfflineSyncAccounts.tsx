@@ -2557,7 +2557,8 @@ export function OfflineSyncAccounts({
             !needsVerification &&
             plannerMode === 'obligations' && (
               <DailyPayments
-                key={[actor, state.cloud.profileId, state.cloud.revision].join(':')}
+                revision={state.cloud.revision}
+                key={[actor, state.cloud.profileId].join(':')}
                 submit={state.readOnly ? undefined : submitDaily}
                 canPlan={!!state.canPlanner}
                 entities={state.cloud.entities}
@@ -2580,6 +2581,7 @@ export function OfflineSyncAccounts({
             )}
           {accountOnly && state.onlineVerified && online && !needsVerification && !plannerMode && (
             <DailyJournal
+              filterScope={JSON.stringify([actor, state.cloud.profileId])}
               parts={daily.value?.parts}
               canPlan={!!state.canPlanner}
               key={actor + state.cloud.profileId}
@@ -2751,8 +2753,8 @@ export function OfflineSyncAccounts({
               </details>
               {accountOnly && (
                 <p aria-live="polite">
-                  {spaceName} · {cashKind === 'income' ? 'Поступление' : 'Списание'} {cashAmount} ₽
-                  · {cashDate}{' '}
+                  {spaceName} · {cashKind === 'income' ? 'Поступление' : 'Списание'}{' '}
+                  {cashAmount + ' ₽'}· {cashDate}{' '}
                   {(() => {
                     try {
                       const data = state.cloud.entities.find(

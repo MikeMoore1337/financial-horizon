@@ -1,4 +1,4 @@
-import {exportBlocked} from './Privacy';
+import { exportBlocked } from './Privacy';
 import { Workbook } from './Automation';
 import { useEffect, useRef, useState } from 'react';
 import { AccountOnlineController } from '../cloud/account-online-controller.mjs';
@@ -38,7 +38,7 @@ export function ExcelPanel({
     [],
   );
   async function download() {
-    if(exportBlocked())return;
+    if (exportBlocked()) return;
     if (current.current) return;
     if (!from || !to || from > to) {
       say('Укажите даты начала и окончания в правильном порядке.');

@@ -40,6 +40,23 @@ export function protectAmounts(root: HTMLElement) {
     for (const child of Array.from(node.childNodes)) inspect(child, restore);
   }
   root.dataset.privateMoney = 'true';
+  const preventHiddenWrite = (event: Event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const form = target.closest('form');
+    if (!form?.querySelector('input[inputmode=decimal],input[type=number],input[name=amount]'))
+      return;
+    if (
+      event.type === 'click' &&
+      !target.closest('button:not([type]),button[type=submit],input[type=submit]')
+    )
+      return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    window.alert('Для редактирования сначала покажите суммы.');
+  };
+  root.addEventListener('submit', preventHiddenWrite, true);
+  root.addEventListener('click', preventHiddenWrite, true);
   inspect(root);
   const observer = new MutationObserver((records) => {
     for (const r of records) {
@@ -56,6 +73,8 @@ export function protectAmounts(root: HTMLElement) {
   });
   return () => {
     observer.disconnect();
+    root.removeEventListener('submit', preventHiddenWrite, true);
+    root.removeEventListener('click', preventHiddenWrite, true);
     inspect(root, true);
     delete root.dataset.privateMoney;
   };

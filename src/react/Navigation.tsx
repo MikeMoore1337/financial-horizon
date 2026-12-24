@@ -101,7 +101,7 @@ function AccountNavigation({
       icon: 'calendar',
       direct: 'obligations',
       children: [
-        { label: 'Календарь', view: 'calendar', enabled: true },
+        { label: 'Календарь всех событий', view: 'calendar', enabled: true },
         { label: 'Бюджеты', view: 'budgets', enabled: !!options.budgetsEnabled },
         { label: 'Финансовые цели', view: 'goals', enabled: !!options.goalsEnabled },
         { label: 'Кредиты', view: 'loans', enabled: true },

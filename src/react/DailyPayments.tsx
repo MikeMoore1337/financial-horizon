@@ -1,10 +1,19 @@
-import { metrics } from '../domain/metric-labels.mjs';
+﻿import { metrics } from '../domain/metric-labels.mjs';
 import { useMemo, useState } from 'react';
 import { getReminderMonthEvents, previewLoanPayment, loanLedger } from '../../finance.js';
 import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.mjs';
 import { projectServerPaymentPlanner } from './reserves-finance-gateway';
 import { formatRubMinor, parseRubMinor, isValidLedgerDate } from './accounts-view-model';
 import type { SyncState } from './OfflineSyncAccounts';
+export function paymentPeriod<T extends { date: string }>(
+  events: T[],
+  period: string,
+  day: string,
+) {
+  return events.filter(
+    (e) => (!period || e.date.slice(0, 7) === period) && (!day || day === e.date),
+  );
+}
 type Event = {
   id: string;
   title: string;
@@ -14,6 +23,7 @@ type Event = {
   source: string;
 };
 export function DailyPayments({
+  revision,
   entities,
   today,
   disabled,
@@ -21,6 +31,7 @@ export function DailyPayments({
   pay,
   submit,
 }: {
+  revision?: number;
   entities: SyncState['cloud']['entities'];
   today: string;
   disabled: boolean;
@@ -28,7 +39,8 @@ export function DailyPayments({
   submit?: (action: string, payload: Record<string, unknown>, ids: string[]) => Promise<boolean>;
   pay: (id: string, date: string, amount: string) => void;
 }) {
-  const [month, setMonth] = useState(today.slice(0, 7));
+  const [period, setPeriod] = useState('');
+  const month = period || today.slice(0, 7);
   const first = new Date(month + '-01T12:00:00');
   const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
   const [calendar, setCalendar] = useState(false);
@@ -41,6 +53,15 @@ export function DailyPayments({
   const [value, setValue] = useState('');
   const [account, setAccount] = useState('');
   const [repeat, toggle] = useState(false);
+  const [lastRevision, remember] = useState(revision);
+  if (lastRevision !== revision) {
+    remember(revision);
+    choose([]);
+    confirm(false);
+    openLoan(null);
+    setAccount('');
+    setValue('');
+  }
   const result = useMemo(() => {
     try {
       const planner = projectServerPaymentPlanner(entities),
@@ -81,7 +102,7 @@ export function DailyPayments({
         return true;
     }
   });
-  const visible = filtered.filter((e) => !day || day === e.date);
+  const visible = paymentPeriod(filtered, period, day);
   const due = visible.reduce((sum, e) => sum + Math.max(0, e.plannedCents - e.paidCents), 0);
   const accounts = entities.filter(
     (x) => x.kind === 'account' && (x.data as { archived_at?: string | null }).archived_at === null,
@@ -217,36 +238,34 @@ export function DailyPayments({
               </button>
             )}
           </div>
+          <label>
+            Месяц платежей{' '}
+            <select
+              value={period}
+              disabled={confirming || !!loan || !!selected.length}
+              onChange={(ev) => {
+                setPeriod(ev.target.value);
+                setDay('');
+              }}
+            >
+              <option value="">Все месяцы</option>
+              {Array.from(
+                new Set([month, today.slice(0, 7), ...result.all.map((e) => e.date.slice(0, 7))]),
+              )
+                .sort()
+                .map((m) => (
+                  <option key={m} value={m}>
+                    {new Date(m + '-01T12:00:00').toLocaleDateString('ru-RU', {
+                      year: 'numeric',
+                      month: 'long',
+                    })}
+                  </option>
+                ))}
+            </select>
+          </label>
           {calendar && (
             <div>
-              <label>
-                Месяц платежей{' '}
-                <select
-                  value={month}
-                  disabled={confirming || !!loan || !!selected.length}
-                  onChange={(ev) => {
-                    setMonth(ev.target.value);
-                    setDay('');
-                  }}
-                >
-                  {Array.from(
-                    new Set([
-                      month,
-                      today.slice(0, 7),
-                      ...result.all.map((e) => e.date.slice(0, 7)),
-                    ]),
-                  )
-                    .sort()
-                    .map((m) => (
-                      <option key={m} value={m}>
-                        {new Date(m + '-01T12:00:00').toLocaleDateString('ru-RU', {
-                          year: 'numeric',
-                          month: 'long',
-                        })}
-                      </option>
-                    ))}
-                </select>
-              </label>
+              {!period && <p>Сетка за текущий месяц. В итог входят все месяцы.</p>}
               <div className="p2-month">
                 {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => (
                   <small key={d}>{d}</small>
@@ -271,9 +290,6 @@ export function DailyPayments({
                   );
                 })}
               </div>
-              <button type="button" className="button-text" data-view="calendar">
-                Календарь всех событий
-              </button>
             </div>
           )}
           <p>
