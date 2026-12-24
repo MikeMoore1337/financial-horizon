@@ -44,10 +44,10 @@ export async function view(page,name){
  if(await side.isVisible())await side.click();
  else if(await bottom.isVisible())await bottom.click();
  else if(await page.locator('[data-nav-group="accounts"]:visible').count()){
-  const groups={'accounts-connected':'accounts','bank-import':'accounts',obligations:'payments',calendar:'payments',budgets:'planning',cashflow:'planning',loans:'planning',goals:'planning',analytics:'more',settings:'more'};
+  const groups={'accounts-connected':'more','bank-import':'accounts',obligations:'planning',calendar:'planning',budgets:'planning',cashflow:'analytics',loans:'planning',goals:'planning',analytics:'analytics',settings:'more'};
   if(!groups[name])throw Error('Missing account destination: '+name);
-  await page.locator('[data-nav-group="'+groups[name]+'"]:visible').click();
-  await page.locator('.p1-nav-destinations [data-view="'+name+'"]:visible').click();
+  if(!await page.locator('#section-links [data-view="'+name+'"]:visible').count())await page.locator('[data-nav-group="'+groups[name]+'"]:visible').click();
+  await page.locator(':is(.p1-nav-destinations,.p2-section-links) [data-view="'+name+'"]:visible').click();
  }else{
   // The compact mobile layout exposes omitted destinations in Settings,
   // not in a hamburger that is hidden at the mobile breakpoint.
@@ -65,9 +65,9 @@ export async function view(page,name){
   await shortcut.click();
  }
  if(await page.locator('[data-nav-group="accounts"]').count()){
-  const group={'accounts-connected':'accounts','bank-import':'accounts',obligations:'payments',calendar:'payments',budgets:'planning',cashflow:'planning',loans:'planning',goals:'planning'}[name]||name;
+  const group={'accounts-connected':'more','bank-import':'accounts',obligations:'planning',calendar:'planning',budgets:'planning',cashflow:'analytics',loans:'planning',goals:'planning',settings:'more'}[name]||name;
   const desktop=page.locator('.sidebar-nav [data-nav-group="'+group+'"]');
-  const mobile=page.locator('.bottom-nav [data-nav-group="'+(['analytics','settings'].includes(name)?'more':group)+'"]');
+  const mobile=page.locator('.bottom-nav [data-nav-group="'+group+'"]');
   await expect(desktop).toHaveAttribute('aria-current','page');
   await expect(mobile).toHaveAttribute('aria-current','page');
  }else await expect(side).toHaveAttribute('aria-current','page');

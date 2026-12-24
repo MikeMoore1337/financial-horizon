@@ -1,5 +1,6 @@
+import { exportBlocked } from './Privacy';
 import { Bulk, Regular, type Context } from './Automation';
-import { useRef, useState, useMemo } from 'react';
+import { useRef, useState, useMemo, useEffect } from 'react';
 import { formatRubMinor, parseRubMinor } from './accounts-view-model';
 import type { SyncState } from './OfflineSyncAccounts';
 import './daily.css';
@@ -113,7 +114,9 @@ export function journalCSV(rows: Row[]) {
       .join('\r\n')
   );
 }
+const previousFilters = new Map<string, Record<string, string>>();
 export function DailyJournal({
+  filterScope,
   initial,
   parts = {},
   automation,
@@ -134,6 +137,7 @@ export function DailyJournal({
   corrections?: Record<string, string>;
   correct?: (id: string, account: string, amount: number) => void;
   initial?: { start: string; end: string; categoryId: string };
+  filterScope?: string;
   entities: Entities;
   authors: Record<string, string>;
   canPlan: boolean;
@@ -160,7 +164,13 @@ export function DailyJournal({
     order: '',
     ...initial,
   };
-  const [filters, set] = useState(defaults);
+  const [filters, set] = useState(() => ({
+    ...defaults,
+    ...(filterScope && !initial ? previousFilters.get(filterScope) : {}),
+  }));
+  useEffect(() => {
+    if (filterScope && !initial) previousFilters.set(filterScope, filters);
+  }, [filterScope, filters, initial]);
   const [index, move] = useState(0),
     [selected, select] = useState('');
   const update = (key: string, value: string) => {
@@ -236,6 +246,7 @@ export function DailyJournal({
   const item = all.find((r) => r.id === selected) || page[0];
   const proposed = minor(value);
   function download() {
+    if (exportBlocked()) return;
     const link = document.createElement('a');
     link.download = 'operations.csv';
     link.href = URL.createObjectURL(

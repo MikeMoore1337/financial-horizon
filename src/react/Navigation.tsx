@@ -40,6 +40,7 @@ const items: readonly NavigationItem[] = [
 ];
 
 export interface AccountNavigationOptions {
+  journal?: boolean;
   accountsEnabled?: boolean;
   bankImportEnabled?: boolean;
   excelImportEnabled?: boolean;
@@ -67,194 +68,154 @@ function AccountNavigation({
   options: AccountNavigationOptions;
 }) {
   const [open, setOpen] = useState<string | null>(null);
-  const buttons = useRef<Record<string, HTMLButtonElement | null>>({});
-  const panel = useRef<HTMLDivElement>(null);
-  const panelId = useId();
   const mobile = variant === 'bottom';
-  const analytics: Destination = {
-    label: 'Аналитика',
-    view: 'analytics',
-    enabled: Boolean(options.analyticsEnabled),
-  };
-  const settings: Destination = { label: 'Настройки', view: 'settings', enabled: true };
-  const groups = [
-    {
-      id: 'overview',
-      label: 'Обзор',
-      icon: 'nav-overview',
-      direct: 'overview' as FinanceView,
-      children: [],
-    },
+  const id = useId();
+  const more = useRef<HTMLButtonElement>(null);
+  const links = useRef<HTMLDivElement>(null);
+  const target = document.getElementById('section-links');
+  const groups: {
+    id: string;
+    label: string;
+    icon: string;
+    direct?: FinanceView;
+    action?: string;
+    children: Destination[];
+  }[] = [
+    { id: 'overview', label: 'Главная', icon: 'nav-overview', direct: 'overview', children: [] },
     {
       id: 'accounts',
-      label: mobile ? 'Счета' : 'Счета и операции',
+      label: 'Операции',
       icon: 'credit',
+      action: 'show-journal',
       children: [
-        {
-          label: 'Счета и кошельки',
-          view: 'accounts-connected',
-          enabled: Boolean(options.accountsEnabled),
-        },
-        {
-          label: 'Открыть журнал',
-          action: 'show-journal',
-          enabled: Boolean(options.accountsEnabled),
-        },
         {
           label: 'Импорт банковской выписки',
           view: 'bank-import',
-          enabled: Boolean(options.bankImportEnabled),
+          enabled: !!options.bankImportEnabled,
         },
-        {
-          label: 'Импорт из Excel',
-          action: 'excel-import',
-          enabled: Boolean(options.excelImportEnabled),
-        },
-      ] as Destination[],
-    },
-    {
-      id: 'payments',
-      label: 'Платежи',
-      icon: 'calendar',
-      children: [
-        { label: 'Обязательства и центр оплат', view: 'obligations', enabled: true },
-        { label: 'Календарь', view: 'calendar', enabled: true },
-      ] as Destination[],
+      ],
     },
     {
       id: 'planning',
       label: mobile ? 'Планы' : 'Планирование',
-      icon: 'layers',
+      icon: 'calendar',
+      direct: 'obligations',
       children: [
-        { label: 'Бюджеты', view: 'budgets', enabled: Boolean(options.budgetsEnabled) },
-        {
-          label: 'Прогноз и сценарии',
-          view: 'cashflow',
-          enabled: Boolean(options.cashflowEnabled),
-        },
+        { label: 'Календарь всех событий', view: 'calendar', enabled: true },
+        { label: 'Бюджеты', view: 'budgets', enabled: !!options.budgetsEnabled },
+        { label: 'Финансовые цели', view: 'goals', enabled: !!options.goalsEnabled },
         { label: 'Кредиты', view: 'loans', enabled: true },
-        { label: 'Финансовые цели', view: 'goals', enabled: Boolean(options.goalsEnabled) },
         {
           label: 'Накопления и резервы',
           action: 'open-reserves',
-          enabled: Boolean(options.reservesEnabled),
+          enabled: !!options.reservesEnabled,
         },
-      ] as Destination[],
+      ],
     },
-    ...(mobile
-      ? [{ id: 'more', label: 'Ещё', icon: 'menu', children: [analytics, settings] }]
-      : [
-          {
-            id: 'analytics',
-            label: 'Аналитика',
-            icon: 'nav-analytics',
-            direct: 'analytics' as FinanceView,
-            disabled: !options.analyticsEnabled,
-            children: [],
-          },
-          {
-            id: 'settings',
-            label: 'Настройки',
-            icon: 'settings',
-            direct: 'settings' as FinanceView,
-            children: [],
-          },
-        ]),
+    {
+      id: 'analytics',
+      label: 'Аналитика',
+      icon: 'nav-analytics',
+      direct: 'analytics',
+      children: [
+        { label: 'Прогноз и сценарии', view: 'cashflow', enabled: !!options.cashflowEnabled },
+      ],
+    },
+    {
+      id: 'more',
+      label: 'Ещё',
+      icon: 'menu',
+      children: [
+        {
+          label: 'Счета и кошельки',
+          view: 'accounts-connected',
+          enabled: !!options.accountsEnabled,
+        },
+        { label: 'Импорт из Excel', action: 'excel-import', enabled: !!options.excelImportEnabled },
+        { label: 'Настройки', view: 'settings', enabled: true },
+      ],
+    },
   ];
-  const selectedGroup = groups.find((group) =>
-    group.children.some((item) => item.view === view),
-  )?.id;
-  useEffect(() => setOpen(mobile ? null : (selectedGroup ?? null)), [view, mobile, selectedGroup]);
+  const current =
+    view === 'accounts-connected' && options.journal
+      ? 'accounts'
+      : groups.find((g) => g.direct === view || g.children.some((c) => c.view === view))?.id;
+  useEffect(() => setOpen(null), [view, current]);
   useEffect(() => {
-    if (mobile && open)
-      panel.current?.querySelector<HTMLButtonElement>('.nav-item:not(:disabled)')?.focus();
-  }, [mobile, open]);
-  const close = (id: string) => {
-    setOpen(null);
-    buttons.current[id]?.focus();
-  };
+    if (open === 'more' && mobile) {
+      window.scrollTo(0, 0);
+      links.current?.focus();
+    }
+  }, [open, mobile]);
+  function close() {
+    setOpen(current === 'more' ? 'closed' : null);
+    more.current?.focus();
+  }
   return (
     <>
-      {mobile &&
-        open &&
-        createPortal(
-          <div className="mobile-menu-shade" aria-hidden="true" onClick={() => close(open)} />,
-          document.body,
-        )}
-      {groups.map((group) => {
-        const active = group.direct === view || group.children.some((item) => item.view === view);
-        const expanded = open === group.id;
-        return (
-          <Fragment key={group.id}>
-            <button
-              ref={(node) => {
-                buttons.current[group.id] = node;
-              }}
-              type="button"
-              className={
-                (mobile ? 'p1-nav-item' : 'nav-item p1-nav-item') +
-                (active && !(mobile && open) ? ' active' : '')
-              }
-              data-view={group.direct}
-              data-nav-group={group.id}
-              disabled={group.disabled}
-              aria-current={active ? 'page' : undefined}
-              aria-expanded={group.direct ? undefined : expanded}
-              aria-controls={expanded ? panelId : undefined}
-              onKeyDown={(event) => {
-                if (expanded && event.key === 'Escape') close(group.id);
-              }}
-              onClick={() => (group.direct ? setOpen(null) : setOpen(expanded ? null : group.id))}
-            >
-              <Icon name={group.icon} />
-              <span>{group.label}</span>
-            </button>
-            {expanded && !group.direct && (
-              <div
-                className="p1-nav-destinations"
-                id={panelId}
-                ref={panel}
-                role="group"
-                aria-label={group.label}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
-                    event.preventDefault();
-                    close(group.id);
-                  }
-                }}
-              >
-                {mobile && (
-                  <div className="mobile-menu-head">
-                    <strong>{group.label}</strong>
-                    <button type="button" aria-label="Закрыть меню" onClick={() => close(group.id)}>
-                      ×
-                    </button>
-                  </div>
+      {groups.map((g) => {
+        const active = g.id === current;
+        const extra = g.id === 'more';
+        const expanded = g.children.length > 0 && (open === null ? active : open === g.id);
+        const panel = expanded ? (
+          <div
+            tabIndex={-1}
+            ref={links}
+            id={id}
+            role="group"
+            aria-label={g.label}
+            className={mobile ? 'p2-section-links' : 'p1-nav-destinations'}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && extra) close();
+            }}
+          >
+            {g.children.map((c, i) => (
+              <Fragment key={c.label}>
+                {extra && (i === 0 || i === 2) && (
+                  <strong>{i === 0 ? 'Деньги и данные' : 'Профиль и доступ'}</strong>
                 )}
-                {group.children.map((item) => (
-                  <button
-                    type="button"
-                    key={item.label}
-                    className="nav-item"
-                    data-view={item.view}
-                    data-action={item.action}
-                    disabled={!item.enabled}
-                    aria-current={item.view === view ? 'page' : undefined}
-                    onClick={() => {
-                      if (mobile) close(group.id);
-                    }}
-                  >
-                    <span>{item.label}</span>
-                    {mobile && item.enabled && (
-                      <span aria-hidden="true" className="mobile-menu-mark">
-                        {item.view === view ? '✓' : '›'}
-                      </span>
-                    )}
-                    {!item.enabled && <small>Недоступно</small>}
-                  </button>
-                ))}
-              </div>
-            )}
+                <button
+                  type="button"
+                  className="nav-item"
+                  data-view={c.view}
+                  data-action={c.enabled ? c.action : undefined}
+                  disabled={!c.enabled}
+                  aria-current={active && c.view === view ? 'page' : undefined}
+                  onClick={() => setOpen(null)}
+                >
+                  {c.label}
+                </button>
+              </Fragment>
+            ))}
+          </div>
+        ) : null;
+        return (
+          <Fragment key={g.id}>
+            <button
+              type="button"
+              ref={extra ? more : undefined}
+              className={(mobile ? '' : 'nav-item ') + 'p1-nav-item' + (active ? ' active' : '')}
+              data-view={g.direct}
+              data-action={g.action}
+              data-nav-group={g.id}
+              disabled={
+                g.id === 'analytics'
+                  ? !options.analyticsEnabled
+                  : g.id === 'accounts'
+                    ? !options.accountsEnabled
+                    : false
+              }
+              aria-current={active ? 'page' : undefined}
+              aria-expanded={extra ? expanded : undefined}
+              aria-controls={expanded ? id : undefined}
+              onClick={() =>
+                setOpen(extra ? (expanded ? (active ? 'closed' : null) : 'more') : null)
+              }
+            >
+              <Icon name={g.icon} />
+              <span>{g.label}</span>
+            </button>
+            {mobile && target ? createPortal(panel, target) : panel}
           </Fragment>
         );
       })}

@@ -180,7 +180,7 @@ test('family UI: editor XLSX target, duplicate prevention, role change, archive 
     const pythonArgs=process.platform==='win32'&&!process.env.FH_E2E_PYTHON?['-3']:[];
     execFileSync(py,[...pythonArgs,resolve('tests/e2e/make_xlsx.py'),file,'--with-loan']);
     const preview=async()=>{
-      await editorPage.locator('[data-action="excel-import"]').click();
+      await editorPage.locator('#main [data-action="excel-import"]').click();
       await editorPage.locator('#excel-file').setInputFiles(file);
       await expect(editorPage.locator('#excel-import-dialog')).toBeVisible({timeout:30000});
       await expect(editorPage.locator('#excel-import-dialog .eyebrow')).toContainText('Импорт '+tag);

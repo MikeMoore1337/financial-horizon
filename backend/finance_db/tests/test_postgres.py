@@ -52,7 +52,7 @@ def test_mapping_covers_all_finance_tables():
         "change_log", "import_batches", "import_record_map",
         "bank_import_batches", "bank_import_rows",
         "budget_categories", "budget_rules", "budget_assignments", "financial_goals", "goal_events",
-        "planner_preferences", "transaction_templates", "bank_category_rules", "planning_records", "planning_rules", "automation_records",
+        "planner_preferences", "transaction_templates", "bank_category_rules", "planning_records", "planning_rules", "automation_records", "display_preferences",
     }
     assert {t.name for t in Base.metadata.tables.values()} == expected
 
@@ -62,14 +62,14 @@ def test_migration_head():
     engine = create_engine(dsn, connect_args={"options": "-csearch_path=finance,pg_catalog"})
     try:
         with engine.connect() as c:
-            assert c.execute(text("SELECT version_num FROM finance.alembic_version")).scalar_one() == "0029_automation"
+            assert c.execute(text("SELECT version_num FROM finance.alembic_version")).scalar_one() == "0030_display"
             policies = c.execute(text("""
                 SELECT count(*) FROM pg_class c
                 JOIN pg_namespace n ON n.oid=c.relnamespace
                 WHERE n.nspname='finance' AND c.relkind='r'
                   AND c.relname <> 'alembic_version' AND c.relrowsecurity AND c.relforcerowsecurity
             """)).scalar_one()
-            assert policies == 34
+            assert policies == 35
     finally:
         engine.dispose()
 
@@ -636,3 +636,22 @@ def test_daily_templates_never_post_or_cross_profiles(runtime):
     edit.archived = True
     assert not daily_data(runtime, owner, edit)["templates"]
     assert count() == before
+
+
+def test_personal_layout_revision_and_isolation(runtime):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from backend.finance_db.display import Layout, display_data
+    actor = SimpleNamespace(user_id=USER_A, profile_id=PROFILE_A)
+    layout = Layout(mode="standard", hidden=["loans"],
+                    order=["goals", "forecast", "loans", "reserves", "distribution"])
+    assert display_data(runtime, actor, "desktop", layout, "*")["revision"] == 1
+    assert display_data(runtime, actor, "mobile")["payload"] is None
+    assert display_data(runtime, actor, "desktop", layout, '"1"')["revision"] == 2
+    for stale in ("*", '"1"'):
+        with pytest.raises(HTTPException) as exc:
+            display_data(runtime, actor, "desktop", layout, stale)
+        assert exc.value.status_code == 412
+    with finance_transaction(runtime, verified_user_id=USER_B, profile_id=PROFILE_B) as session:
+        assert session.execute(text("SELECT count(*) FROM display_preferences WHERE user_id=:u"),
+                               {"u": USER_A}).scalar_one() == 0

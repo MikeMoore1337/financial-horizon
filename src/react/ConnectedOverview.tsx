@@ -2,7 +2,7 @@ import { useDaily } from './DailyTemplates';
 import { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
 import { Situation } from './Situation';
 import { allowance, risk } from '../domain/cashflow/planning';
-import { formatRubMinor } from './accounts-view-model';
+import { formatSummaryMinor } from './accounts-view-model';
 import { useEffect, useMemo, useState } from 'react';
 import { getReminderMonthEvents, getMonthEvents, monthTotals, loanLedger } from '../../finance.js';
 import { Overview, type OverviewProps } from './Overview';
@@ -277,7 +277,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         )}
         <Overview
           {...props}
-          rubles={formatRubMinor}
+          rubles={formatSummaryMinor}
           hasData={planner.entries.some((item) => !item.deletedAt) || planner.loans.length > 0}
           planResult={view.loanPlanner?.missing ? undefined : planResult}
           totals={totals}

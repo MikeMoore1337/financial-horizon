@@ -1,3 +1,4 @@
+import { exportBlocked } from './Privacy';
 import { useState } from 'react';
 import { captureFinanceSpace, scopeFinanceTransport } from '../cloud/family-space.mjs';
 import { formatRubMinor as money, parseRubMinor } from './accounts-view-model';
@@ -72,7 +73,10 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
     say('');
     try {
       if (action === 'export') {
-        const url = URL.createObjectURL(await (await automate(ctx, { action, from, to })).blob());
+        if (exportBlocked()) return;
+        const file = await (await automate(ctx, { action, from, to })).blob();
+        if (exportBlocked()) return;
+        const url = URL.createObjectURL(file);
         const a = document.createElement('a');
         a.href = url;
         a.download = 'Financial-Horizon-' + from + '.xlsx';

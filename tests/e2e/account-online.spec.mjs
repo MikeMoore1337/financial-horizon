@@ -323,7 +323,7 @@ test('#244 XLSX import directly into the account, append and repeat without loca
  const preview=async filename=>{
   await view(page,'settings');
   await expect(page.locator('[data-settings-card="import"]')).toBeVisible();
-  await page.locator('[data-action="excel-import"]').click();
+  await page.locator('#main [data-action="excel-import"]').click();
   await page.locator('#excel-file').setInputFiles(filename);
   await expect(page.locator('#excel-import-dialog')).toBeVisible({timeout:30000});
   await expect(page.locator('#excel-import-dialog .eyebrow')).toHaveText('Бюджет аккаунта');
@@ -614,7 +614,10 @@ test('#251 compact forecast uses the confirmed checkpoint in the current revisio
  expect(after.revision).toBe(before.revision);
  expect(after.entities).toEqual(before.entities);
  await page.reload();
- await expect(page.getByRole('region',{name:'Прогноз',exact:true})).toContainText('Прогноз пока недоступен');
+ // Saved planning inputs rebuild the projection from the verified server snapshot.
+ await expect(forecast).toContainText('Будет доступно на');
+ await expect(forecast).toContainText(/20\s*000/);
+ expect((await ledger(context)).revision).toBe(before.revision);
  await assertNoFinancialDatabase(page);
 });
 
@@ -769,7 +772,7 @@ test('#261 confirmed category survives bank import and reload',async({page,conte
  await page.getByLabel('Текст',{exact:true}).fill('Пекарня');
  await page.locator('.fh-bank-screen').getByRole('combobox',{name:'Категория',exact:true}).selectOption(id);
  await page.getByText('Сохранить правило').click();
- await expect(page.getByText('Изменить',{exact:true})).toBeVisible();
+ await expect(page.locator('.fh-bank-screen').getByText('Изменить',{exact:true})).toBeVisible();
  const csv={name:'statement.csv',mimeType:'text/csv',buffer:Buffer.from('Дата;Сумма;Описание;Счёт;Тип;ID\n07.11.2026;-100,50;Пекарня;Основной;;SYN-1\n')};
  await page.locator('.fh-bank-file input').setInputFiles(csv);
  await expect(page.locator('.fh-bank-table')).toContainText('Совпадение');
@@ -810,8 +813,8 @@ test('Desktop v1 keeps the active section isolated across repeated navigation',a
  await expect(main.locator('.fh-accounts')).toBeVisible();
  await expect(main.locator('.plan-section,.reserve-actions')).toHaveCount(0);
  const group=page.locator('[data-nav-group=accounts]:visible');
- if(desktop)await expect(page.locator('.sidebar [data-nav-group=accounts] + .p1-nav-destinations')).toBeVisible();
- if(await group.getAttribute('aria-expanded')!=='true')await group.click();
+ if(desktop)await expect(page.locator('.sidebar [data-nav-group=more] + .p1-nav-destinations')).toBeVisible();
+ await expect(group).toHaveAttribute('data-action','show-journal');
  await page.locator('[data-action=show-journal]:visible').click();
  await expect(main.locator('#account-journal[open]')).toBeVisible();
  await expect(main.locator('#account-journal > summary')).toBeFocused();
@@ -895,6 +898,7 @@ test('P5 setup, overview preferences and contextual editor stay in one account',
  const main=page.locator('#main'),budget=page.locator('#offline-sync-main');
  await main.getByText('Настроить вручную',{exact:true}).click();
  await budget.getByRole('button',{name:'Пропустить',exact:true}).click();
+ await expect(main.getByText('Средства сейчас')).toBeVisible();
  await page.reload();
  await expect(main.getByText('Средства сейчас')).toBeVisible();
  await expect(main.getByText('С чего начнём?')).toHaveCount(0);
@@ -919,12 +923,25 @@ test('P5 setup, overview preferences and contextual editor stay in one account',
  const before=(await ledger(context)).revision;
  await page.reload();
  await main.getByText('Вид обзора',{exact:true}).click();
+ const options=main.locator('.p5-options');
+ const saveLayout=async()=>{
+  await options.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await expect(options.getByText('Сохранено',{exact:true})).toBeVisible();
+ };
+ await options.getByText('Расширенный',{exact:true}).click();
+ await saveLayout();
+ await expect(main.locator('.loan-spotlight')).toBeVisible();
  await main.getByLabel('Кредиты',{exact:true}).uncheck();
+ await saveLayout();
  await page.reload();
  await expect(main.getByText('Ближайшие платежи')).toBeVisible();
  await expect(main.locator('.loan-spotlight')).toHaveCount(0);
  await main.getByText('Вид обзора',{exact:true}).click();
  await main.getByText('Вернуть стандартный вид').click();
+ await saveLayout();
+ await expect(main.locator('.loan-spotlight')).toHaveCount(0);
+ await options.getByText('Расширенный',{exact:true}).click();
+ await options.getByText('Предпросмотр',{exact:true}).click();
  await expect(main.locator('.loan-spotlight')).toBeVisible();
  await main.getByText('Вид обзора',{exact:true}).click();
  for(const theme of ['light','dark'])for(const width of [360,390,430,768,1280,1440,1920]){

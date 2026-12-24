@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from 'react';
-import { formatRubMinor as money } from './accounts-view-model';
+import { formatSummaryMinor as money } from './accounts-view-model';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import type { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
 import { source, type risk, type allowance } from '../domain/cashflow/planning';

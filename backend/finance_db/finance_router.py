@@ -880,6 +880,46 @@ def mount_finance_routes(
                     raise HTTPException(503) from None
                 return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "private, no-store"})
 
+            def display_response(request, device, change=None, expected=None):
+                from .display import display_data
+                rate(request, "finance-write" if change else "finance-read")
+                verified = scope(request)
+                if (request.headers.getlist("x-fh-expected-actor") != [verified.user_id] or
+                        request.headers.getlist("x-fh-expected-profile") != [str(verified.profile_id)]):
+                    raise HTTPException(403)
+                try:
+                    value = display_data(engine, verified, device, change, expected)
+                except SQLAlchemyError:
+                    raise HTTPException(503) from None
+                return JSONResponse(value, headers={"Cache-Control": "private, no-store",
+                                                    "ETag": '"%d"' % value["revision"]})
+
+            @v2.get("/display/{device}")
+            def read_display(request: Request, device: str):
+                return display_response(request, device)
+
+            @v2.put("/display/{device}")
+            async def save_display(request: Request, device: str):
+                from .display import Layout
+                _guard_origin(request, public_origin)
+                if request.headers.get("content-type", "").split(";")[0] != "application/json":
+                    raise HTTPException(415)
+                create = request.headers.getlist("if-none-match")
+                update = request.headers.getlist("if-match")
+                if not ((create == ["*"] and not update) or
+                        (not create and len(update) == 1 and update[0] != "*")):
+                    raise HTTPException(428)
+                data = bytearray()
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > 2048:
+                        raise HTTPException(413)
+                    data.extend(chunk)
+                try:
+                    layout = Layout.model_validate_json(bytes(data))
+                except ValueError:
+                    raise HTTPException(422) from None
+                return await run_in_threadpool(display_response, request, device, layout, (create or update)[0])
+
             @v2.get("/daily")
             def read_daily(request: Request):
                 return daily_response(request)

@@ -1,3 +1,4 @@
+import { exportBlocked } from './Privacy';
 import { Workbook } from './Automation';
 import { useEffect, useRef, useState } from 'react';
 import { AccountOnlineController } from '../cloud/account-online-controller.mjs';
@@ -37,6 +38,7 @@ export function ExcelPanel({
     [],
   );
   async function download() {
+    if (exportBlocked()) return;
     if (current.current) return;
     if (!from || !to || from > to) {
       say('Укажите даты начала и окончания в правильном порядке.');
@@ -56,6 +58,7 @@ export function ExcelPanel({
         !navigator.onLine
       )
         throw Error();
+      if (exportBlocked()) return;
       const entities = confirmed.cloud.entities;
       const file = exportBudget(entities, journalRows(entities), from, to, today);
       const url = URL.createObjectURL(file);
@@ -215,9 +218,9 @@ export function ExcelPanel({
               <button
                 type="button"
                 className="button-text"
-                onClick={() => {
-                  finish('skip');
-                  if (wizard.current) wizard.current.open = false;
+                data-view="overview"
+                onClick={(e) => {
+                  if (!finish('skip')) e.stopPropagation();
                 }}
               >
                 Пропустить

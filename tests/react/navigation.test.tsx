@@ -11,59 +11,41 @@ afterEach(() => {
 });
 
 describe('React navigation shell and auth boundary', () => {
-  it('distinguishes an expanded mobile group from the current page and restores focus', () => {
-    render(
-      <Navigation variant="bottom" view="calendar" accountNavigation={{ accountsEnabled: true }} />,
-    );
-    const payments = screen.getByRole('button', { name: 'Платежи' });
-    const accounts = screen.getByRole('button', { name: 'Счета' });
-    fireEvent.click(accounts);
-    expect(payments.getAttribute('aria-current')).toBe('page');
-    expect(payments.classList.contains('active')).toBe(false);
-    expect(screen.getByText('Счета', { selector: 'strong' })).toBeTruthy();
-    fireEvent.click(payments);
-    expect(screen.getAllByRole('group')).toHaveLength(1);
-    expect(accounts.getAttribute('aria-expanded')).toBe('false');
-    expect(
-      screen.getByRole('button', { name: 'Календарь' }).querySelector('.mobile-menu-mark')
-        ?.textContent,
-    ).toBe('✓');
-    fireEvent.click(screen.getByRole('button', { name: 'Закрыть меню' }));
-    expect(document.activeElement).toBe(payments);
-    fireEvent.click(accounts);
-    fireEvent.click(document.querySelector('.mobile-menu-shade')!);
-    expect(screen.queryByRole('group')).toBeNull();
-    expect(payments.classList.contains('active')).toBe(true);
-    fireEvent.click(accounts);
-    fireEvent.click(accounts);
-    expect(document.querySelector('.mobile-menu-shade')).toBeNull();
-  });
-  it('keeps stable account-only groups and exposes valid existing routes', () => {
+  it.each(['sidebar', 'bottom'] as const)('uses five account routes in %s', (variant) => {
     const { rerender } = render(
       <Navigation
-        variant="bottom"
-        view="bank-import"
-        accountNavigation={{ accountsEnabled: true, bankImportEnabled: true }}
+        variant={variant}
+        view="calendar"
+        accountNavigation={{ accountsEnabled: true, analyticsEnabled: true }}
       />,
     );
     expect(document.querySelectorAll('[data-nav-group]')).toHaveLength(5);
-    const accounts = screen.getByRole('button', { name: 'Счета' });
-    expect(accounts.getAttribute('aria-current')).toBe('page');
-    fireEvent.click(accounts);
-    expect(
-      screen.getByRole('button', { name: 'Импорт банковской выписки' }).getAttribute('data-view'),
-    ).toBe('bank-import');
-    expect(screen.getByRole('button', { name: /Импорт из Excel/ })).toHaveProperty(
+    expect(screen.getByRole('button', { name: /План/ }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', { name: 'Операции' }).dataset.action).toBe('show-journal');
+    const more = screen.getByRole('button', { name: 'Ещё' });
+    fireEvent.click(more);
+    expect(screen.getByRole('button', { name: 'Счета и кошельки' }).dataset.view).toBe(
+      'accounts-connected',
+    );
+    expect(screen.getByRole('button', { name: 'Импорт из Excel' })).toHaveProperty(
       'disabled',
       true,
     );
-    fireEvent.keyDown(screen.getByRole('group', { name: 'Счета' }), { key: 'Escape' });
-    expect(accounts.getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement).toBe(accounts);
-    rerender(<Navigation variant="sidebar" view="calendar" accountNavigation={{}} />);
-    expect(document.querySelectorAll('[data-nav-group]')).toHaveLength(6);
-    expect(screen.getByRole('button', { name: 'Платежи' }).getAttribute('aria-current')).toBe(
+    fireEvent.keyDown(screen.getByRole('group'), { key: 'Escape' });
+    expect(document.activeElement).toBe(more);
+    expect(document.querySelector('.mobile-menu-shade')).toBeNull();
+    rerender(
+      <Navigation
+        variant={variant}
+        view="bank-import"
+        accountNavigation={{ bankImportEnabled: true }}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Операции' }).getAttribute('aria-current')).toBe(
       'page',
+    );
+    expect(screen.getByRole('button', { name: 'Импорт банковской выписки' }).dataset.view).toBe(
+      'bank-import',
     );
   });
   it('renders five accessible navigation buttons with the original labels and current state', () => {

@@ -1,10 +1,19 @@
-import { metrics } from '../domain/metric-labels.mjs';
+﻿import { metrics } from '../domain/metric-labels.mjs';
 import { useMemo, useState } from 'react';
 import { getReminderMonthEvents, previewLoanPayment, loanLedger } from '../../finance.js';
 import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.mjs';
 import { projectServerPaymentPlanner } from './reserves-finance-gateway';
 import { formatRubMinor, parseRubMinor, isValidLedgerDate } from './accounts-view-model';
 import type { SyncState } from './OfflineSyncAccounts';
+export function paymentPeriod<T extends { date: string }>(
+  events: T[],
+  period: string,
+  day: string,
+) {
+  return events.filter(
+    (e) => (!period || e.date.slice(0, 7) === period) && (!day || day === e.date),
+  );
+}
 type Event = {
   id: string;
   title: string;
@@ -14,6 +23,7 @@ type Event = {
   source: string;
 };
 export function DailyPayments({
+  revision,
   entities,
   today,
   disabled,
@@ -21,6 +31,7 @@ export function DailyPayments({
   pay,
   submit,
 }: {
+  revision?: number;
   entities: SyncState['cloud']['entities'];
   today: string;
   disabled: boolean;
@@ -28,6 +39,13 @@ export function DailyPayments({
   submit?: (action: string, payload: Record<string, unknown>, ids: string[]) => Promise<boolean>;
   pay: (id: string, date: string, amount: string) => void;
 }) {
+  const [period, setPeriod] = useState('');
+  const month = period || today.slice(0, 7);
+  const first = new Date(month + '-01T12:00:00');
+  const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  const [calendar, setCalendar] = useState(false);
+  const [filter, setFilter] = useState('Все');
+  const [day, setDay] = useState('');
   const [selected, choose] = useState<string[]>([]);
   const [confirming, confirm] = useState(false);
   const [loan, openLoan] = useState<Event | null>(null);
@@ -35,6 +53,15 @@ export function DailyPayments({
   const [value, setValue] = useState('');
   const [account, setAccount] = useState('');
   const [repeat, toggle] = useState(false);
+  const [lastRevision, remember] = useState(revision);
+  if (lastRevision !== revision) {
+    remember(revision);
+    choose([]);
+    confirm(false);
+    openLoan(null);
+    setAccount('');
+    setValue('');
+  }
   const result = useMemo(() => {
     try {
       const planner = projectServerPaymentPlanner(entities),
@@ -47,19 +74,36 @@ export function DailyPayments({
       return {
         missing: loans.missing,
         loans,
-        events: events
+        all: events
           .map((e) =>
             e.source !== 'loan'
               ? e
               : { ...e, plannedCents: e.paidCents + instalmentLimit(loans, e, e.date) },
           )
-          .filter((e) => e.plannedCents > e.paidCents),
+          .filter((e) => e.plannedCents > 0),
         entries: planner.entries.filter((e) => !e.deletedAt && e.recurrence !== 'once'),
       };
     } catch {
       return null;
     }
   }, [entities, today]);
+  const paid = (e: Event) => e.paidCents >= e.plannedCents;
+  const filtered = (result?.all ?? []).filter((e) => {
+    switch (filter) {
+      case 'Сегодня':
+        return !paid(e) && e.date === today;
+      case 'Просроченные':
+        return !paid(e) && e.date < today;
+      case 'Предстоящие':
+        return !paid(e) && e.date > today;
+      case 'Оплаченные':
+        return paid(e);
+      default:
+        return true;
+    }
+  });
+  const visible = paymentPeriod(filtered, period, day);
+  const due = visible.reduce((sum, e) => sum + Math.max(0, e.plannedCents - e.paidCents), 0);
   const accounts = entities.filter(
     (x) => x.kind === 'account' && (x.data as { archived_at?: string | null }).archived_at === null,
   );
@@ -72,9 +116,9 @@ export function DailyPayments({
         x.kind === 'reserve' && d.obligation_id === id && d.period_months != null && !d.archived_at
       );
     });
-  const chosen = (result?.events || []).filter(
-    (e) => e.source === 'entry' && selected.includes(e.id + e.date),
-  );
+  const chosen = visible
+    .filter((e) => !paid(e))
+    .filter((e) => e.source === 'entry' && selected.includes(e.id + e.date));
   const total = chosen.reduce((n, e) => n + e.plannedCents - e.paidCents, 0);
   let amount = total;
   if (loan) {
@@ -97,6 +141,10 @@ export function DailyPayments({
         amount <= instalmentLimit(result.loans, loan, date)
       : chosen.length >= 2 && chosen.length <= 25);
   async function send() {
+    if (document.body.dataset.privateMoney === 'true') {
+      window.alert('Для подтверждения платежа сначала покажите суммы.');
+      return;
+    }
     if (!valid || disabled || !submit) return;
     const shared = { account_id: account, paid_on: date };
     const ok = loan
@@ -129,9 +177,7 @@ export function DailyPayments({
         <button className="button-secondary" aria-pressed={!repeat} onClick={() => toggle(false)}>
           К оплате
         </button>
-        <button className="button-secondary" data-view="calendar">
-          Календарь
-        </button>
+
         <button className="button-secondary" aria-pressed={repeat} onClick={() => toggle(true)}>
           Регулярные
         </button>
@@ -160,9 +206,103 @@ export function DailyPayments({
         <>
           <h3>Ближайшие платежи</h3>
           <p>До конца следующего месяца</p>
+          <div className="setting-actions" role="group" aria-label="Вид платежей">
+            {['Список', 'Календарь'].map((name, i) => (
+              <button
+                type="button"
+                className={calendar === !!i ? 'button-primary' : 'button-secondary'}
+                key={name}
+                aria-pressed={calendar === !!i}
+                onClick={() => setCalendar(!!i)}
+              >
+                {name}
+              </button>
+            ))}
+            <select
+              aria-label="Статус платежа"
+              value={filter}
+              disabled={confirming || !!loan || !!selected.length}
+              onChange={(ev) => {
+                setFilter(ev.target.value);
+                setDay('');
+              }}
+            >
+              {['Все', 'Предстоящие', 'Сегодня', 'Просроченные', 'Оплаченные'].map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+            {day && (
+              <button
+                type="button"
+                disabled={confirming || !!loan || !!selected.length}
+                className="button-text"
+                onClick={() => setDay('')}
+              >
+                Все даты
+              </button>
+            )}
+          </div>
+          <label>
+            Месяц платежей{' '}
+            <select
+              value={period}
+              disabled={confirming || !!loan || !!selected.length}
+              onChange={(ev) => {
+                setPeriod(ev.target.value);
+                setDay('');
+              }}
+            >
+              <option value="">Все месяцы</option>
+              {Array.from(
+                new Set([month, today.slice(0, 7), ...result.all.map((e) => e.date.slice(0, 7))]),
+              )
+                .sort()
+                .map((m) => (
+                  <option key={m} value={m}>
+                    {new Date(m + '-01T12:00:00').toLocaleDateString('ru-RU', {
+                      year: 'numeric',
+                      month: 'long',
+                    })}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {calendar && (
+            <div>
+              {!period && <p>Сетка за текущий месяц. В итог входят все месяцы.</p>}
+              <div className="p2-month">
+                {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => (
+                  <small key={d}>{d}</small>
+                ))}
+                {Array.from({ length: count }, (_, i) => {
+                  const dateKey = month + '-' + String(i + 1).padStart(2, '0');
+                  const has = filtered.some((e) => e.date === dateKey);
+                  return (
+                    <button
+                      key={dateKey}
+                      type="button"
+                      style={
+                        i === 0 ? { gridColumnStart: ((first.getDay() + 6) % 7) + 1 } : undefined
+                      }
+                      disabled={!has || confirming || !!loan || !!selected.length}
+                      aria-label={dateKey}
+                      aria-pressed={day === dateKey}
+                      onClick={() => setDay(day === dateKey ? '' : dateKey)}
+                    >
+                      {i + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          <p>
+            {day && day + ' · '}К оплате ·{' '}
+            {Number.isSafeInteger(due) ? formatRubMinor(due) : 'Сумма вне диапазона'}
+          </p>
           {result.missing && <p>По части кредитов нет полного графика.</p>}
-          {!result.missing && !result.events.length && (
-            <p>В этом периоде нет неоплаченных платежей.</p>
+          {!result.missing && !visible.length && (
+            <p>По выбранным условиям платежей нет. Измените фильтр или дату.</p>
           )}
           {!!selected.length && !loan && !confirming && (
             <div className="setting-actions">
@@ -269,7 +409,7 @@ export function DailyPayments({
               </div>
             </section>
           )}
-          {!!result.events.length && (
+          {!!visible.length && (
             <div className="payment-head" aria-hidden="true">
               <span>Платёж</span>
               <span>Срок</span>
@@ -277,89 +417,100 @@ export function DailyPayments({
               <span>К оплате</span>
             </div>
           )}
-          {result.events.map((e) => (
-            <div className="daily-row payment-line" key={e.source + e.id + e.date}>
-              <span>
-                {submit &&
-                  e.source === 'entry' &&
-                  (reserved(e.id) ? (
-                    <small>Оплата через резерв</small>
-                  ) : (
-                    <input
-                      type="checkbox"
-                      className="batch-check"
-                      aria-label={'Выбрать ' + e.title + ' ' + e.date}
-                      checked={selected.includes(e.id + e.date)}
+          {visible.map((e) =>
+            paid(e) ? (
+              <div className="daily-row payment-line" key={e.source + e.id + e.date}>
+                <span>{e.title}</span>
+                <time dateTime={e.date}>{e.date.split('-').reverse().join('.')}</time>
+                <span>Оплачено</span>
+                <strong>Внесено {formatRubMinor(e.paidCents)}</strong>
+              </div>
+            ) : (
+              <div className="daily-row payment-line" key={e.source + e.id + e.date}>
+                <span>
+                  {submit &&
+                    e.source === 'entry' &&
+                    (reserved(e.id) ? (
+                      <small>Оплата через резерв</small>
+                    ) : (
+                      <input
+                        type="checkbox"
+                        className="batch-check"
+                        aria-label={'Выбрать ' + e.title + ' ' + e.date}
+                        checked={selected.includes(e.id + e.date)}
+                        disabled={disabled || confirming || !!loan}
+                        onChange={(ev) =>
+                          choose(
+                            ev.target.checked
+                              ? [...selected, e.id + e.date]
+                              : selected.filter((k) => k !== e.id + e.date),
+                          )
+                        }
+                      />
+                    ))}
+                  {e.title}
+                  {submit && canPlan && e.source === 'entry' && (
+                    <button
+                      type="button"
+                      className="button-text"
+                      disabled={disabled || confirming || !!loan || selected.length > 0}
+                      data-action="edit-obligation"
+                      data-id={e.id}
+                      data-date={e.date}
+                    >
+                      Изменить запись
+                    </button>
+                  )}
+                  {e.paidCents > 0 && <small>Внесено {formatRubMinor(e.paidCents)}</small>}
+                </span>
+                <time dateTime={e.date}>{e.date.split('-').reverse().join('.')}</time>
+                <span className={e.date < today ? 'neg' : 'muted'}>
+                  {e.date < today ? 'Просрочено' : e.date === today ? 'Сегодня' : 'Скоро'}
+                </span>
+                <strong>{formatRubMinor(e.plannedCents - e.paidCents)}</strong>
+                {e.source === 'loan' ? (
+                  submit ? (
+                    <button
+                      className="button-secondary"
                       disabled={disabled || confirming || !!loan}
-                      onChange={(ev) =>
-                        choose(
-                          ev.target.checked
-                            ? [...selected, e.id + e.date]
-                            : selected.filter((k) => k !== e.id + e.date),
-                        )
-                      }
-                    />
-                  ))}
-                {e.title}
-                {submit && canPlan && e.source === 'entry' && (
-                  <button
-                    type="button"
-                    className="button-text"
-                    disabled={disabled || confirming || !!loan || selected.length > 0}
-                    data-action="edit-obligation"
-                    data-id={e.id}
-                    data-date={e.date}
-                  >
-                    Изменить запись
-                  </button>
-                )}
-                {e.paidCents > 0 && <small>Внесено {formatRubMinor(e.paidCents)}</small>}
-              </span>
-              <time dateTime={e.date}>{e.date.split('-').reverse().join('.')}</time>
-              <span className={e.date < today ? 'neg' : 'muted'}>
-                {e.date < today ? 'Просрочено' : e.date === today ? 'Сегодня' : 'Скоро'}
-              </span>
-              <strong>{formatRubMinor(e.plannedCents - e.paidCents)}</strong>
-              {e.source === 'loan' ? (
-                submit ? (
-                  <button
-                    className="button-secondary"
-                    disabled={disabled || confirming || !!loan}
-                    onClick={() => {
-                      openLoan(e);
-                      setValue(((e.plannedCents - e.paidCents) / 100).toFixed(2));
-                      setDate(today.slice(0, 7) === e.date.slice(0, 7) ? today : e.date);
-                      setAccount('');
-                      requestAnimationFrame(() =>
-                        document
-                          .querySelector<HTMLElement>('[aria-label="Подтверждение оплаты"] select')
-                          ?.focus(),
-                      );
-                    }}
-                  >
-                    Оплатить кредит
-                  </button>
+                      onClick={() => {
+                        openLoan(e);
+                        setValue(((e.plannedCents - e.paidCents) / 100).toFixed(2));
+                        setDate(today.slice(0, 7) === e.date.slice(0, 7) ? today : e.date);
+                        setAccount('');
+                        requestAnimationFrame(() =>
+                          document
+                            .querySelector<HTMLElement>(
+                              '[aria-label="Подтверждение оплаты"] select',
+                            )
+                            ?.focus(),
+                        );
+                      }}
+                    >
+                      Оплатить кредит
+                    </button>
+                  ) : (
+                    <button className="button-secondary" data-view="loans">
+                      К кредитам
+                    </button>
+                  )
                 ) : (
-                  <button className="button-secondary" data-view="loans">
-                    К кредитам
-                  </button>
-                )
-              ) : (
-                !disabled &&
-                !confirming &&
-                !loan && (
-                  <button
-                    className="button-secondary"
-                    onClick={() =>
-                      pay(e.id, e.date, ((e.plannedCents - e.paidCents) / 100).toFixed(2))
-                    }
-                  >
-                    Внести оплату
-                  </button>
-                )
-              )}
-            </div>
-          ))}
+                  !disabled &&
+                  !confirming &&
+                  !loan && (
+                    <button
+                      className="button-secondary"
+                      onClick={() =>
+                        pay(e.id, e.date, ((e.plannedCents - e.paidCents) / 100).toFixed(2))
+                      }
+                    >
+                      Внести оплату
+                    </button>
+                  )
+                )}
+              </div>
+            ),
+          )}
         </>
       )}
     </section>
