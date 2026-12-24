@@ -340,7 +340,12 @@ body[data-theme=light] .bottom-nav button:not(.active){color:#41536c}
 .p5-options input[type=checkbox]{width:20px;height:20px;flex:none}
 
 #section-links {display:none}
-.p1-nav-destinations strong,.p2-section-links strong{display:block;color:var(--sub);padding:10px 12px;font-size:13px;width:100%}
+.more-group{width:100%;min-width:0}
+.more-group>div:not([hidden]){display:grid;gap:4px}
+.more-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:44px;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:var(--sub);font:inherit;font-size:13px;font-weight:700;text-align:left;cursor:pointer}
+.more-toggle::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 5px 4px}
+.more-toggle[aria-expanded=true]::after{transform:rotate(225deg);margin:4px 5px 0}
+.more-toggle:hover,.more-toggle:focus-visible{background:var(--soft);color:var(--accent-deep)}
 @media(max-width:760px){
  #section-links{display:block}
  .p2-section-links{display:flex;flex-wrap:wrap;padding:6px 12px;background:var(--surface);border-bottom:1px solid var(--line)}

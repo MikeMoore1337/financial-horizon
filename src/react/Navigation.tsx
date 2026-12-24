@@ -58,6 +58,27 @@ type Destination = {
   enabled: boolean;
 };
 
+function MoreGroup({ label, children }: { label: string; children: React.ReactNode }) {
+  const [expanded, setExpanded] = useState(true);
+  const id = useId();
+  return (
+    <div className="more-group">
+      <button
+        type="button"
+        className="more-toggle"
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={() => setExpanded((value) => !value)}
+      >
+        {label}
+      </button>
+      <div id={id} hidden={!expanded}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function AccountNavigation({
   view,
   variant,
@@ -157,6 +178,20 @@ function AccountNavigation({
         const active = g.id === current;
         const extra = g.id === 'more';
         const expanded = g.children.length > 0 && (open === null ? active : open === g.id);
+        const renderDestination = (c: Destination) => (
+          <button
+            key={c.label}
+            type="button"
+            className="nav-item"
+            data-view={c.view}
+            data-action={c.enabled ? c.action : undefined}
+            disabled={!c.enabled}
+            aria-current={active && c.view === view ? 'page' : undefined}
+            onClick={() => setOpen(null)}
+          >
+            {c.label}
+          </button>
+        );
         const panel = expanded ? (
           <div
             tabIndex={-1}
@@ -169,24 +204,18 @@ function AccountNavigation({
               if (e.key === 'Escape' && extra) close();
             }}
           >
-            {g.children.map((c, i) => (
-              <Fragment key={c.label}>
-                {extra && (i === 0 || i === 2) && (
-                  <strong>{i === 0 ? 'Деньги и данные' : 'Профиль и доступ'}</strong>
-                )}
-                <button
-                  type="button"
-                  className="nav-item"
-                  data-view={c.view}
-                  data-action={c.enabled ? c.action : undefined}
-                  disabled={!c.enabled}
-                  aria-current={active && c.view === view ? 'page' : undefined}
-                  onClick={() => setOpen(null)}
-                >
-                  {c.label}
-                </button>
-              </Fragment>
-            ))}
+            {extra ? (
+              <>
+                <MoreGroup label="Деньги и данные">
+                  {g.children.filter((c) => c.view !== 'settings').map(renderDestination)}
+                </MoreGroup>
+                <MoreGroup label="Профиль и доступ">
+                  {g.children.filter((c) => c.view === 'settings').map(renderDestination)}
+                </MoreGroup>
+              </>
+            ) : (
+              g.children.map(renderDestination)
+            )}
           </div>
         ) : null;
         return (
