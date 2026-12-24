@@ -1,5 +1,5 @@
-import { it, expect } from 'vitest';
-import { protectAmounts } from '../../src/react/Privacy';
+import { it, expect, vi } from 'vitest';
+import { protectAmounts, Privacy } from '../../src/react/Privacy';
 it('masks dynamic amounts and accessible text without restoring stale values', async () => {
   const root = document.createElement('div');
   root.innerHTML = '<span title="−15 000 ₽">Баланс 1 250,50 ₽</span>';
@@ -24,9 +24,7 @@ it('applies the month before the day in both payment views', () => {
 });
 
 import { render, fireEvent, cleanup } from '@testing-library/react';
-import { vi } from 'vitest';
 import { Workbook } from '../../src/react/Automation';
-import { Privacy } from '../../src/react/Privacy';
 it('blocks workbook export before fetching financial data and remembers masking', () => {
   const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
   const network = vi.spyOn(globalThis, 'fetch');
