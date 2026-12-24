@@ -1,3 +1,4 @@
+import { Privacy } from './Privacy';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Icon } from './Calendar';
 import type { AccountNavigationOptions } from './Navigation';
@@ -205,6 +206,7 @@ export function Toolbar({
         <span id="toolbar-title">{title}</span>
       </div>
       <div className="toolbar-actions">
+        {signedIn && <Privacy />}
         {familyActor && onSpaceSelect && onSpaceUnavailable && (
           <FamilySpaces
             key={familyActor}

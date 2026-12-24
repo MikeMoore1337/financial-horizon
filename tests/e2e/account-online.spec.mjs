@@ -323,7 +323,7 @@ test('#244 XLSX import directly into the account, append and repeat without loca
  const preview=async filename=>{
   await view(page,'settings');
   await expect(page.locator('[data-settings-card="import"]')).toBeVisible();
-  await page.locator('[data-action="excel-import"]').click();
+  await page.locator('#main [data-action="excel-import"]').click();
   await page.locator('#excel-file').setInputFiles(filename);
   await expect(page.locator('#excel-import-dialog')).toBeVisible({timeout:30000});
   await expect(page.locator('#excel-import-dialog .eyebrow')).toHaveText('Бюджет аккаунта');
@@ -614,7 +614,10 @@ test('#251 compact forecast uses the confirmed checkpoint in the current revisio
  expect(after.revision).toBe(before.revision);
  expect(after.entities).toEqual(before.entities);
  await page.reload();
- await expect(page.getByRole('region',{name:'Прогноз',exact:true})).toContainText('Прогноз пока недоступен');
+ // Saved planning inputs rebuild the projection from the verified server snapshot.
+ await expect(forecast).toContainText('Будет доступно на');
+ await expect(forecast).toContainText(/20\s*000/);
+ expect((await ledger(context)).revision).toBe(before.revision);
  await assertNoFinancialDatabase(page);
 });
 
@@ -769,7 +772,7 @@ test('#261 confirmed category survives bank import and reload',async({page,conte
  await page.getByLabel('Текст',{exact:true}).fill('Пекарня');
  await page.locator('.fh-bank-screen').getByRole('combobox',{name:'Категория',exact:true}).selectOption(id);
  await page.getByText('Сохранить правило').click();
- await expect(page.getByText('Изменить',{exact:true})).toBeVisible();
+ await expect(page.locator('.fh-bank-screen').getByText('Изменить',{exact:true})).toBeVisible();
  const csv={name:'statement.csv',mimeType:'text/csv',buffer:Buffer.from('Дата;Сумма;Описание;Счёт;Тип;ID\n07.11.2026;-100,50;Пекарня;Основной;;SYN-1\n')};
  await page.locator('.fh-bank-file input').setInputFiles(csv);
  await expect(page.locator('.fh-bank-table')).toContainText('Совпадение');

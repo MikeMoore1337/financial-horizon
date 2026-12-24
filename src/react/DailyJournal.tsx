@@ -1,3 +1,4 @@
+import {exportBlocked} from './Privacy';
 import { Bulk, Regular, type Context } from './Automation';
 import { useRef, useState, useMemo } from 'react';
 import { formatRubMinor, parseRubMinor } from './accounts-view-model';
@@ -236,6 +237,7 @@ export function DailyJournal({
   const item = all.find((r) => r.id === selected) || page[0];
   const proposed = minor(value);
   function download() {
+    if(exportBlocked())return;
     const link = document.createElement('a');
     link.download = 'operations.csv';
     link.href = URL.createObjectURL(

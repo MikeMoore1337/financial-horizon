@@ -28,6 +28,9 @@ export function DailyPayments({
   submit?: (action: string, payload: Record<string, unknown>, ids: string[]) => Promise<boolean>;
   pay: (id: string, date: string, amount: string) => void;
 }) {
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const first = new Date(month + '-01T12:00:00');
+  const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
   const [calendar, setCalendar] = useState(false);
   const [filter, setFilter] = useState('Все');
   const [day, setDay] = useState('');
@@ -149,9 +152,7 @@ export function DailyPayments({
         <button className="button-secondary" aria-pressed={!repeat} onClick={() => toggle(false)}>
           К оплате
         </button>
-        <button className="button-secondary" data-view="calendar">
-          Календарь
-        </button>
+
         <button className="button-secondary" aria-pressed={repeat} onClick={() => toggle(true)}>
           Регулярные
         </button>
@@ -217,26 +218,62 @@ export function DailyPayments({
             )}
           </div>
           {calendar && (
-            <div className="p2-dates">
-              {Array.from(new Set(filtered.map((e) => e.date)))
-                .sort()
-                .map((dateKey) => (
-                  <button
-                    key={dateKey}
-                    type="button"
-                    className={dateKey === day ? 'button-primary' : 'button-secondary'}
-                    disabled={confirming || !!loan || !!selected.length}
-                    aria-pressed={day === dateKey}
-                    onClick={() => setDay(day === dateKey ? '' : dateKey)}
-                  >
-                    {new Date(dateKey + 'T12:00:00').toLocaleDateString('ru-RU', {
-                      weekday: 'short',
-                      day: 'numeric',
-                      month: 'short',
-                      year: 'numeric',
-                    })}
-                  </button>
+            <div>
+              <label>
+                Месяц платежей{' '}
+                <select
+                  value={month}
+                  disabled={confirming || !!loan || !!selected.length}
+                  onChange={(ev) => {
+                    setMonth(ev.target.value);
+                    setDay('');
+                  }}
+                >
+                  {Array.from(
+                    new Set([
+                      month,
+                      today.slice(0, 7),
+                      ...result.all.map((e) => e.date.slice(0, 7)),
+                    ]),
+                  )
+                    .sort()
+                    .map((m) => (
+                      <option key={m} value={m}>
+                        {new Date(m + '-01T12:00:00').toLocaleDateString('ru-RU', {
+                          year: 'numeric',
+                          month: 'long',
+                        })}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <div className="p2-month">
+                {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => (
+                  <small key={d}>{d}</small>
                 ))}
+                {Array.from({ length: count }, (_, i) => {
+                  const dateKey = month + '-' + String(i + 1).padStart(2, '0');
+                  const has = filtered.some((e) => e.date === dateKey);
+                  return (
+                    <button
+                      key={dateKey}
+                      type="button"
+                      style={
+                        i === 0 ? { gridColumnStart: ((first.getDay() + 6) % 7) + 1 } : undefined
+                      }
+                      disabled={!has || confirming || !!loan || !!selected.length}
+                      aria-label={dateKey}
+                      aria-pressed={day === dateKey}
+                      onClick={() => setDay(day === dateKey ? '' : dateKey)}
+                    >
+                      {i + 1}
+                    </button>
+                  );
+                })}
+              </div>
+              <button type="button" className="button-text" data-view="calendar">
+                Календарь всех событий
+              </button>
             </div>
           )}
           <p>

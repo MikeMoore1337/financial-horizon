@@ -348,6 +348,15 @@ body[data-theme=light] .bottom-nav button:not(.active){color:#41536c}
  .bottom-nav .p1-nav-item span{font-size:clamp(10px,2.85vw,13px);letter-spacing:-.25px}
 }
 
-.p2-dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;margin:12px 0}.p2-dates button{white-space:normal}
+.p2-month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;gap:2px;margin:12px 0}
+.p2-month button{min-width:0;padding:0;min-height:44px;background:var(--soft);border:0;border-radius:8px;color:var(--accent-deep);font-weight:700}
+.p2-month button:disabled{background:transparent;color:var(--sub)}
+.p2-month button[aria-pressed=true]{background:var(--accent-deep);color:var(--onaccent)}
 
 .p2-ordered{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:20px;margin-top:20px}.p2-ordered>div{min-width:0}.p5-options [aria-pressed=true]{color:var(--accent-deep);background:var(--soft)}
+
+body[data-private-money] :is(main,dialog) :is(svg:not(:has(use)),canvas,.progress-track,progress,meter,[role=img],.fh-an-bar){display:none!important}
+body[data-private-money] :is(main,dialog) :is(input:not([type=button],[type=checkbox],[type=radio],[type=date],[type=month],[type=search]),textarea){visibility:hidden!important}
+body[data-private-money] :is(main,dialog) label:has(input:not([type=checkbox],[type=radio],[type=date],[type=month],[type=search]),textarea)::after{content:'Для ввода покажите суммы';color:var(--sub)}
+body[data-private-money] :is(main,dialog) :is(form:has(input[inputmode=decimal]),form:has(input[type=number])) button[type=submit]{display:none}
+@media(max-width:480px){.toolbar:has([aria-label="Скрыть суммы"],[aria-label="Показать суммы"]){height:auto;flex-wrap:wrap;padding-block:6px}.toolbar-actions{flex-wrap:wrap;gap:4px}}

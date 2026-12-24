@@ -1,3 +1,4 @@
+import {exportBlocked} from '../Privacy';
 import {LoanStudy} from './LoanStudy'
 import { MonthCompare } from './MonthCompare';
 /** #41, owner-approved B: read-only reporting over the selected finance scope. */
@@ -87,17 +88,17 @@ function BalanceChart({title,points}:{title:string;points:readonly AnalyticsSnap
   </div>;
 }
 
-function CategoryPanel({report}:{report:AnalyticsReport}) {
-  const [direction,setDirection]=useState<'expense'|'income'>('expense');
+function CategoryPanel({report,initial='expense',focused=false}:{report:AnalyticsReport;initial?:'income'|'expense';focused?:boolean}) {
+  const [direction,setDirection]=useState<'expense'|'income'>(initial);
   const rows=report.categories.filter(c=>c.hasActual&&(direction==='income'?c.incomeMinor!==0:c.expenseMinor!==0))
     .map(c=>({id:c.categoryId,name:c.name,archived:c.archived,amount:direction==='income'?c.incomeMinor:c.expenseMinor,share:direction==='expense'?c.expenseShareBps:null}))
     .sort((a,b)=>b.amount-a.amount);
   const max=Math.max(1,...rows.map(c=>Math.abs(c.amount)));
   return <Panel title="Категории расходов и доходов" subtitle={rows.length+' категорий · '+money(report.totals.hasActual?(direction==='expense'?report.totals.expenseMinor:report.totals.incomeMinor):null)}>
-    <div className="fh-an-segment fh-an-direction" role="group" aria-label="Вид операций">
+    {!focused&&<div className="fh-an-segment fh-an-direction" role="group" aria-label="Вид операций">
       <button type="button" aria-pressed={direction==='expense'} onClick={()=>setDirection('expense')}>Расходы</button>
       <button type="button" aria-pressed={direction==='income'} onClick={()=>setDirection('income')}>Доходы</button>
-    </div>
+    </div>}
     {!rows.length?<p className="fh-an-empty">Нет подтверждённых сумм по категориям.</p>:
       <div className="fh-an-categories">{rows.map(c=><div className="fh-an-category" key={c.id??'uncategorized'}>
         <span>{c.name}{c.archived?' (архив)':''}</span><b>{money(c.amount)}{c.share!==null?' · '+percent(c.share/100):''}</b>
@@ -145,6 +146,7 @@ function Details({data}:{data:ReportData}) {
 export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
   const observation=props.mode==='account'?analyticsServerAsOf({server_at:props.serverAt}):props.asOfDate;
   const asOf=observation&&observation<props.asOfDate?observation:props.asOfDate;
+  const [section,changeSection]=useState(0);
   const [horizon,setHorizon]=useState<Horizon>(3);
   const [offset,setOffset]=useState(0);
   const [custom,setCustom]=useState<AnalyticsPeriod|null>(null);
@@ -181,6 +183,7 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
     catch {setError('Достигнута граница доступного календаря.');}
   }
   function download() {
+    if(exportBlocked())return;
     if(!data||!period||(props.mode==='account'&&props.blocked))return;
     try{
       const csv=exportAnalyticsCsv(data.report,{budget:data.budgetComparison,categories:data.categories});
@@ -195,7 +198,10 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
   return <div className="fh-analytics">
     <header className="page-header"><div><h1>Аналитика</h1><p className="subtitle">Движение средств, бюджеты и накопления</p></div>
       <button type="button" className="button-primary" aria-label="Экспортировать CSV" onClick={download} disabled={!data}><Icon name="download"/> CSV</button></header>
-    <div className="fh-an-filters">
+    {props.mode==='account'&&<div className="setting-actions" role="group" aria-label="Раздел отчёта">
+ {['Обзор','Доходы','Расходы','Прогноз','Кредиты'].map((title,i)=><button type="button" className={section===i?'button-primary':'button-secondary'} key={title} aria-pressed={section===i} data-view={i===3?'cashflow':undefined} onClick={()=>{if(i!==3)changeSection(i)}}>{title}</button>)}
+ </div>}
+ <div className="fh-an-filters">
       <div className="fh-an-segment" role="group" aria-label="Интервал">{horizons.map(n=><button type="button" key={n} aria-pressed={!custom&&horizon===n} onClick={()=>choose(n)}>{n} мес.</button>)}</div>
       <div className="fh-an-period">
         <button type="button" className="mini-action fh-an-prev" aria-label="Предыдущий период" onClick={()=>choose(horizon,offset+1)} disabled={custom!==null}><Icon name="chevron"/></button>
@@ -216,7 +222,11 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
     {props.mode==='account'&&props.stale&&<p role="status" className="fh-an-notice">Офлайн или нет подтверждения сети: показан последний доступный подтверждённый снимок. {observation?'Дата снимка: '+labelDate(observation)+'.':'Дата снимка неизвестна; история остатков и сравнение недоступны.'}</p>}
     {message&&<section className="surface fh-an-empty" role="status"><h2>Отчёт недоступен</h2><p>{message}</p>
       {props.mode==='account'&&<button type="button" className="button-secondary" disabled={props.stale} onClick={props.onRefresh}>Обновить с сервера</button>}</section>}
-    {data&&totals&&<>
+    {data&&(section===1||section===2)&&<CategoryPanel key={section} report={data.report} focused initial={section===1?'income':'expense'}/>}
+    {section===4&&props.mode==='account'&&<>
+    <button className="button-text" data-view="loans">Управлять кредитами</button>
+    {!props.blocked&&!props.stale&&analyticsServerAsOf({server_at:props.serverAt})?<LoanStudy key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>:<p>Обновите данные для анализа кредитов.</p>}</>}
+    {section===0&&data&&totals&&<>
       {!totals.hasActual&&<p role="status" className="fh-an-notice">Нет подтверждённых доходов и расходов за выбранный период. Плановые записи не являются фактическими операциями.</p>}
       <section className="fh-an-metrics" aria-label="Итоги периода">
         <Metric title="Доходы" value={totals.hasActual?totals.incomeMinor:null} change={compare?.income}/>
