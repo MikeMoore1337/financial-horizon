@@ -111,7 +111,10 @@ export function QuickEntry({
       notify('Действие отменено');
       window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
     } catch (e) {
-      if (live.current) notify(message(e));
+      if (live.current) {
+        if (e instanceof Error && e.name === 'Conflict') setTicket(undefined);
+        notify(message(e));
+      }
     } finally {
       busy.current = false;
     }
@@ -297,6 +300,7 @@ function Entry({
     return true;
   }
   async function favorite(t?: Preset) {
+    if (hidden()) return;
     if (!account || !template.trim() || (value && !amount) || parts.length || plan) {
       warn('Укажите название и счёт. Шаблон допускает одну категорию без привязки к плану.');
       return;
@@ -316,7 +320,7 @@ function Entry({
     ) {
       edit(undefined);
       rename('');
-      if (open.favorite) {
+      if (open.favorite || t) {
         close();
         window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
         return;
@@ -391,9 +395,9 @@ function Entry({
         );
     } catch (e) {
       if (alive.current) {
-        if (e instanceof Error && e.name === 'Rejected') attempt.current = undefined;
-        if (e instanceof Error && e.name === 'Rejected' && message(e).includes('Бюджет изменился'))
-          conflict(true);
+        if (e instanceof Error && ['Rejected', 'Conflict'].includes(e.name))
+          attempt.current = undefined;
+        if (e instanceof Error && e.name === 'Conflict') conflict(true);
         warn(message(e));
       }
     } finally {
@@ -418,8 +422,16 @@ function Entry({
         throw Error('Запись уже исправлена. Сверьте изменения в журнале.');
       if (!fresh.accounts.some((a) => a.id === account)) from('');
       if (plan) {
-        link('');
-        period(today());
+        const matched = fresh.plans.find(
+          (p) =>
+            p.id === plan &&
+            p.day === occurrence &&
+            p.direction === (kind === 'income' ? 'income' : 'expense'),
+        );
+        if (!matched || matched.remaining < amount)
+          throw Error(
+            'План изменён или уже оплачен. Проверьте период и остаток. Для отдельной записи явно выберите «Без связи».',
+          );
       }
       options(fresh);
       conflict(false);
@@ -444,7 +456,15 @@ function Entry({
       }}
     >
       <div className="quick-head">
-        <strong>{open.favorite ? 'Новый шаблон' : open.edit ? 'Исправление' : spaceName}</strong>
+        <strong>
+          {editing
+            ? 'Изменить шаблон'
+            : open.favorite
+              ? 'Новый шаблон'
+              : open.edit
+                ? 'Исправление'
+                : spaceName}
+        </strong>
         <button type="button" disabled={pending} className="button-secondary" onClick={close}>
           Закрыть
         </button>
@@ -468,7 +488,7 @@ function Entry({
       {o && o.accounts.length > 0 && (
         <>
           <fieldset disabled={pending || !enabled} className="quick-body">
-            {!open.edit && !open.favorite && (
+            {!open.edit && !open.favorite && !editing && (
               <div className="quick-tabs">
                 {(Object.keys(labels) as Kind[]).map((k) => (
                   <button
@@ -597,35 +617,38 @@ function Entry({
                 <input value={title} onChange={(e) => name(e.target.value)} maxLength={160} />
               </label>
             )}
-            {!open.edit && !open.favorite && (kind === 'payment' || kind === 'income') && (
-              <>
-                <label>
-                  {kind === 'payment' ? 'Обязательство' : 'Поступление по плану'}
-                  <select
-                    value={plan}
-                    onChange={(e) => {
-                      link(e.target.value);
-                      const selected = plans.find((p) => p.id === e.target.value);
-                      period(selected?.day || today());
-                      if (selected && !hidden()) set(rub(selected.remaining));
-                    }}
-                  >
-                    <option value="">{kind === 'payment' ? 'Выберите' : 'Без связи'}</option>
-                    {plans.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.title} · {p.day} {privateMode ? '' : money(p.remaining)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {plan && (
+            {!open.edit &&
+              !open.favorite &&
+              !editing &&
+              (kind === 'payment' || kind === 'income') && (
+                <>
                   <label>
-                    Дата платежа по плану
-                    <input type="date" value={occurrence} readOnly />
+                    {kind === 'payment' ? 'Обязательство' : 'Поступление по плану'}
+                    <select
+                      value={plan}
+                      onChange={(e) => {
+                        link(e.target.value);
+                        const selected = plans.find((p) => p.id === e.target.value);
+                        period(selected?.day || today());
+                        if (selected && !hidden()) set(rub(selected.remaining));
+                      }}
+                    >
+                      <option value="">{kind === 'payment' ? 'Выберите' : 'Без связи'}</option>
+                      {plans.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title} · {p.day} {privateMode ? '' : money(p.remaining)}
+                        </option>
+                      ))}
+                    </select>
                   </label>
-                )}
-              </>
-            )}
+                  {plan && (
+                    <label>
+                      Дата платежа по плану
+                      <input type="date" value={occurrence} readOnly />
+                    </label>
+                  )}
+                </>
+              )}
 
             {cash && !plan && (
               <details open={open.favorite || !!editing || !!parts.length}>
@@ -780,7 +803,7 @@ function Entry({
             )}
             {o.accounts.length < 2 && <small>Для перевода нужны два счёта.</small>}
             {!o.goals && <small>Цели отключены для этого бюджета.</small>}
-            {!open.edit && (
+            {!open.edit && !open.favorite && !editing && (
               <button type="button" onClick={more}>
                 Другие действия и обязательства
               </button>

@@ -33,6 +33,7 @@ export async function automate(c: Context, data: Record<string, unknown>) {
             'Не удалось сохранить. Проверьте сеть и повторите запрос.',
     );
     if (response.status >= 400 && response.status < 500) failure.name = 'Rejected';
+    if (response.status === 409 || response.status === 412) failure.name = 'Conflict';
     throw failure;
   }
   return response;

@@ -92,3 +92,34 @@ def test_expired_ticket(context):
                 revision=revision,etag=saved["etag"]),None)
     assert error.value.status_code==409
     assert snapshot(engine,scope)[0]==revision
+
+
+def test_split_atomicity_repeat_and_rollback(context):
+    from backend.finance_db.automation import Batch
+    from backend.finance_db.db import finance_transaction
+    engine, scope = context
+    a, _ = add_account(engine,scope,opening=100000)
+    revision, entities = snapshot(engine,scope)
+    ids=[str(uuid4()),str(uuid4())]
+    with finance_transaction(engine,verified_user_id=scope.user_id,profile_id=scope.profile_id) as s:
+        b=Batch(s,scope,revision,entities)
+        for key, name in zip(ids,["Кафе","Дом"]):
+            b.run("budget.category.create",dict(id=key,name=name))
+
+    def submit(**kw):
+        return execute(engine,scope,kw,None)
+
+    o=submit(action="quickOptions")
+    parts=[dict(category=k,amount=100) for k in ids]
+    draft=dict(kind="expense",account=a,amount=201,day="2026-03-01",note="A",parts=parts)
+    payload=dict(action="quickSave",draft=draft,revision=o["revision"],etag=o["etag"],token=str(uuid4()))
+    with pytest.raises(ValueError):
+        submit(**payload)
+    assert snapshot(engine,scope)[0]==o["revision"]
+    draft["amount"]=200
+    reply=submit(**payload)
+    current=submit(action="quickOptions",source=reply["target"])
+    assert current["draft"]["parts"]==parts
+    submit(action="quickUndo",revision=current["revision"],etag=current["etag"],
+           original=payload["token"],token=str(uuid4()))
+    assert snapshot(engine,scope)[1][a]["data"]["balance_minor"]==100000

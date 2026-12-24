@@ -1182,7 +1182,7 @@ test('#309 P3 quick expense and undo',async({page,context})=>{
  await page.goto('/');
  await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
  await expect(page.locator('#top-add')).toBeEnabled({timeout:30000});
- const originalViewport=page.viewportSize();
+
  await view(page,'accounts-connected');
  for(const [suffix,amount] of [['A','1000']]){
   const name='Synthetic P1 transfer '+suffix+' '+randomUUID();
@@ -1201,10 +1201,61 @@ test('#309 P3 quick expense and undo',async({page,context})=>{
  await value.fill('100/0');
  await expect(form.getByText('Нельзя делить на ноль')).toBeVisible();
  await value.fill('1000/4');
+ if(process.env.FH_P3_SHOTS)await page.screenshot({path:resolve(process.env.FH_P3_SHOTS,'expense-'+page.viewportSize().width+'.png')});
  await form.getByRole('button',{name:'Сохранить расход'}).click();
  await expect(page.locator('.quick-notice')).toContainText('Сохранено');
  await page.locator('.quick-notice button').click();
  await expect(page.locator('.quick-notice')).toContainText('Действие отменено');
  await expect.poll(async()=> (await ledger(context)).revision).toBe(before.revision+2);
+ await page.locator('#top-add').click();
+ await form.getByRole('button',{name:'Доход',exact:true}).click();
+ await value.fill('100+20');
+ await form.getByText('Дополнительно').click();
+ await form.getByLabel('Комментарий').fill('P3-income');
+ await form.getByLabel('Название шаблона').fill('P3-favorite');
+ await form.getByRole('button',{name:'Сохранить в избранное'}).click();
+ await expect(form.getByText('Шаблон сохранён. Операция не проведена.')).toBeVisible();
+ expect((await ledger(context)).revision).toBe(before.revision+2);
+ await form.getByRole('button',{name:'Закрыть'}).click();
+ await page.locator('#top-add').click();
+ await form.getByRole('button',{name:/☆ P3-favorite/}).click();
+ await expect(value).toHaveValue('120');
+ // Simulate response loss after the real server commits, including under a controlling SW.
+ await page.evaluate(()=>{
+  const original=window.fetch;
+  window.fetch=async(...args)=>{
+   const response=await original(...args);
+   if(response.ok&&response.url.endsWith('/api/finance/v2/automation')&&JSON.parse(args[1]?.body||'{}').action==='quickSave'){
+    window.fetch=original;
+    throw new TypeError('Synthetic response loss');
+   }
+   return response;
+  };
+ });
+ await form.getByRole('button',{name:'Сохранить доход'}).click();
+ await expect(form.getByRole('alert')).toBeVisible();
+ await expect(value).toHaveValue('120');
+ await form.getByRole('button',{name:'Сохранить доход'}).click();
+ await expect(form).toHaveCount(0);
+ await expect.poll(async()=> (await ledger(context)).revision).toBe(before.revision+3);
+ await view(page,'accounts-connected');
+ const journal=page.locator('#account-journal');
+ if(!await journal.evaluate(el=>el.open))await journal.locator(':scope > summary').click();
+ await journal.getByLabel('Поиск').fill('P3-income');
+ await journal.locator('.daily-row').click();
+ await journal.getByRole('button',{name:'Повторить',exact:true}).click();
+ await expect(value).toHaveValue('120');
+ await form.getByRole('button',{name:'Закрыть'}).click();
+ await journal.getByRole('button',{name:'В избранное',exact:true}).click();
+ await expect(form.getByRole('button',{name:'Сохранить доход'})).toHaveCount(0);
+ await expect(form.getByRole('button',{name:'Сохранить в избранное'})).toBeVisible();
+ await form.getByRole('button',{name:'Закрыть'}).click();
+ await journal.getByRole('button',{name:'Изменить',exact:true}).click();
+ await value.fill('150');
+ await form.getByRole('button',{name:'Сохранить изменения'}).click();
+ await expect(page.locator('.quick-notice')).toContainText('Изменения сохранены');
+ await expect(journal.getByLabel('Поиск')).toHaveValue('P3-income');
+ await page.locator('.quick-notice button').click();
+ await expect(page.locator('.quick-notice')).toContainText('Действие отменено');
  await assertNoFinancialDatabase(page);
 });
