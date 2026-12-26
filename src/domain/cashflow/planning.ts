@@ -128,7 +128,7 @@ export function contribution(remaining: number, saved: number, count: number) {
   const each = Math.floor(need / count);
   return { need, each, last: need - each * (count - 1) };
 }
-export function runway(b: ScenarioBasis, liquid: number, months: number, loans: Set<string>, selection?:{extra:Set<string>;exclude:Set<string>;credit:boolean;split?:Map<string,number>;annual?:Map<string,number>;skip?:Set<string>}) {
+export function runway(b: {cashflow:Pick<ScenarioBasis['cashflow'],'asOfDate'|'openingDate'|'actuals'>}, liquid: number, months: number, loans: Set<string>, selection?:{extra:Set<string>;exclude:Set<string>;credit:boolean;split?:Map<string,number>;annual?:Map<string,number>;skip?:Set<string>}) {
   const end = b.cashflow.asOfDate.slice(0, 7) + '-01';
   const start = addMonthsAnchored(end, -months);
   if (start < b.cashflow.openingDate) return null;

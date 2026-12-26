@@ -1,3 +1,5 @@
+import {calculateCushion} from '../cashflow/cushion';
+import {readConfirmedCashflowLedger} from '../../domain/cashflow/confirmed-ledger.ts';
 import { useDaily } from '../DailyTemplates';
 import { composition,selectedAt } from '../../domain/analytics/condition.ts';
 import { parseRubMinor } from '../accounts-view-model';
@@ -322,6 +324,23 @@ function Capital({
   const daily=useDaily(scope.actor,scope.profileId,scope.revision,true);
   const positions=daily.value?.positions;
   const ready=daily.value?.positionsReady;
+  const coverage=useMemo(()=>{
+    const rules=daily.value?.ruleset;
+    if(!ready||!rules?.balances||!rules.opening)return null;
+    try{
+      const cashflow=readConfirmedCashflowLedger({schema_version:1,profile_id:scope.profileId,currency:'RUB',revision:scope.revision,entities:scope.entities,next_cursor:null},scope.profileId,scope.actor,{
+        profileId:scope.profileId,revision:scope.revision,openingDate:rules.opening,
+        accounts:Object.entries(rules.balances).map(([id,openingBalanceCents])=>({id,currency:'RUB',openingBalanceCents}))
+      },today);
+      const wallets=scope.entities.flatMap(e=>{
+        if(e.kind!=='account')return [];
+        const a=e.data as {archived_at:string|null;available_minor:number};
+        return a.archived_at===null?[{id:e.id,available:a.available_minor}]:[];
+      });
+      const assignments=scope.entities.filter(e=>e.kind==='budget_assignment').map(e=>e.data as {transaction_id:string;category_id:string});
+      return calculateCushion({cashflow},rules,daily,wallets,assignments,new Set(data.ledger.paymentLinks.filter(l=>l.loanPaymentId).map(l=>l.transactionId)));
+    }catch{return null}
+  },[ready,daily.value,scope.entities,scope.profileId,scope.revision,scope.actor,today,data]);
   const [selected,select]=useState('');
   const draftId=useRef('');
   const [limit,expand]=useState(20);
@@ -384,6 +403,13 @@ function Capital({
   const fmt = (n: number | null) => (n === null ? '—' : money(n));
   return (
     <div className="fh-condition">
+      <div className="fh-an-metrics">
+      <div className="p4-box">Чистый капитал<h3>{ready?fmt(points.at(-1)?.net??null):'—'}</h3>Изменение за месяц · {ready?diff(points.at(-2)?.net,points.at(-1)?.net):'—'}</div>
+      <div className="p4-box">Остаток долга<h3>{ready?fmt(points.at(-1)?.debt??null):'—'}</h3>Изменение за месяц · {ready?diff(points.at(-2)?.debt,points.at(-1)?.debt):'—'}</div>
+      <div className="p4-box">Финансовая подушка<h3>{coverage?.months?.essential!=null?coverage.months.essential.toLocaleString('ru')+' мес.':'Нет оценки'}</h3>
+      {coverage?.months&&<p>{money(coverage.sum)} / {money(Math.round(coverage.months.required/coverage.used))} в месяц · {coverage.months.start} - {coverage.months.end}{coverage.used!==(daily.value?.ruleset?.months??0)?' · предварительно':''}</p>}
+      <button type="button" className="button-text" data-view="cashflow">Настроить в прогнозе</button></div>
+      </div>
       {!ready&&<p role="status">{daily.error??'Не все оценки доступны'} · показаны только счета и подтверждённые договоры. <button type="button" onClick={()=>void daily.load()}>Обновить</button></p>}
       <label>
         Период

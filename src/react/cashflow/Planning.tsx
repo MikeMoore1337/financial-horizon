@@ -1,4 +1,4 @@
-import {targetFor,selectedAt} from '../../domain/analytics/condition.ts';
+import {calculateCushion} from './cushion';
 import { Services } from './Services';
 import { useEffect, useState, useMemo, Component, type ReactNode } from 'react';
 import { formatRubMinor as money, parseRubMinor } from '../accounts-view-model';
@@ -14,7 +14,6 @@ import {
   period,
   purchase,
   risk,
-  runway,
   source,
   type Wallet,
   type Allocation,
@@ -156,30 +155,11 @@ export function Planning({
   let count = 0;
   if (item && firstSlot >= today) count = slots(firstSlot, item.date, frequency);
   const plan = contribution(item?.remainingCents ?? 0, savedMinor, count);
-  const eligible=selectedAt(daily.value?.positions??[],today).filter(x=>x.liquid&&x.position_type!=='Долг');
-  const approved=rules.cushion?.assets??[];
-  const assets=eligible.filter(a=>approved.includes(a.id)).reduce((n,a)=>addCents(n,a.amount_minor),0);
-  const sum = wallets
-    .filter((w) => rules.liquid.includes(w.id))
-    .reduce((s, w) => addCents(s, Math.max(0,w.available)), assets);
-  const cushion=rules.cushion??{categories:[],excluded:[],credit:true,goal:0};
-  const {categories,excluded:excluding,credit,goal}=cushion;
+  const {eligible,approved,sum,cushion,categories,excluding,credit,goal,used,months,progress}=calculateCushion(b,rules,daily,wallets,assignments,loans);
   const chooseCategories=(categories:string[])=>update({cushion:{...cushion,categories}});
   const exclude=(excluded:string[])=>update({cushion:{...cushion,excluded}});
   const includeCredit=(credit:boolean)=>update({cushion:{...cushion,credit}});
   const setGoal=(goal:number)=>update({cushion:{...cushion,goal}});
-  const essentials=daily.value?.obligations??[];
-  const selection={
-    split:new Map(Object.entries(daily.value?.parts??{}).map(([id,shares])=>[id,shares.reduce((s,x)=>categories.includes(x.category)?addCents(s,x.amount):s,0)])),
-    annual:new Map(essentials.filter(o=>!excluding.includes(o.id)&&o.starts_on<=today&&((o.recurrence_unit==='year'&&o.recurrence_every===1)||(o.recurrence_unit==='month'&&o.recurrence_every===12))).map(o=>[o.id,o.amount_minor])),
-    skip:new Set(excluding),
-    extra:new Set(assignments.filter(a=>categories.includes(a.category_id)).map(a=>a.transaction_id)),
-    exclude:new Set((daily.value?.payments??[]).filter(a=>excluding.includes(a.obligation_id)).map(a=>a.transaction_id)),credit
-  };
-  let used:number=rules.months;
-  while(used>0&&addMonthsAnchored(today.slice(0,7)+'-01',-used)<b.cashflow.openingDate)used--;
-  const months=used?runway(b,sum,used,loans,selection):null;
-  const progress=months?targetFor(months.required,used,Math.max(0,sum),goal):null;
   const result = useMemo(() => {
     if (!price || !date || floor === null) return null;
     try {

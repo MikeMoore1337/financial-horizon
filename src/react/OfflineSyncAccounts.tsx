@@ -2428,7 +2428,7 @@ export function OfflineSyncAccounts({
         <>
           {analyticsMode && (
             <AnalyticsWorkspace
-              opening={daily.value?.ruleset?.opening??null}
+              opening={daily.value?.ruleset?.opening ?? null}
               writable={!state.readOnly && !accountWriteBlocked && !busy}
               rules={daily.value?.ruleset}
               parts={daily.value?.parts}
