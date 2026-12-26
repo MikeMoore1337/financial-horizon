@@ -72,6 +72,24 @@ function describe(row: Change, values: Change['values']) {
     .filter(Boolean)
     .join(' · ');
 }
+function reserveConflict(review: Preview, selected: Set<number>) {
+  const amounts = new Map<string, number>();
+  for (const i of selected) {
+    const row = review.changes[i];
+    if (row?.sheet !== 'Операции') continue;
+    for (const [v, sign] of [
+      [row.now, -1],
+      [row.values, 1],
+    ] as const)
+      if (v.length) {
+        const k = String(v[2]);
+        amounts.set(k, (amounts.get(k) ?? 0) + sign * Number(v[3]));
+      }
+  }
+  return review.accounts?.some(
+    ([name, , balance, reserved]) => reserved > 0 && balance + (amounts.get(name) ?? 0) < reserved,
+  );
+}
 function Impact({ review, selected }: { review: Preview; selected: Set<number> }) {
   const changes = new Map<string, number>();
   let count = 0,
@@ -125,7 +143,17 @@ function Impact({ review, selected }: { review: Preview; selected: Set<number> }
     </section>
   );
 }
-export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: string }) {
+export function Workbook({
+  ctx,
+  from,
+  to,
+  onChanged,
+}: {
+  onChanged?: (() => Promise<void>) | undefined;
+  ctx: Context;
+  from: string;
+  to: string;
+}) {
   const [filename, filenameSet] = useState('');
   const [review, set] = useState<Preview>(),
     [file, save] = useState(''),
@@ -165,7 +193,7 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
         const r: Preview = await (await automate(ctx, { action, file: encoded })).json();
         if (r.legacy) {
           say(
-            'Книга без версии FH/2. Выберите «Импортировать XLSX» для сопоставления колонок без перезаписи.',
+            'Книга без версии FH/2. Выберите «Загрузить мою таблицу» для сопоставления колонок без перезаписи.',
           );
           return;
         }
@@ -184,7 +212,8 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
             selected: [...selected],
           })
         ).json();
-        say('Применено изменений: ' + result.applied + '. Обновите страницу для просмотра.');
+        say('Применено изменений: ' + result.applied + '.');
+        await onChanged?.();
         set(undefined);
         save('');
         ask(false);
@@ -242,6 +271,9 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
                 </span>
               ))}
             </div>
+            {reserveConflict(review, selected) && (
+              <p role="alert">Расход затронет зарезервированные средства. Измените выбор.</p>
+            )}
             <Impact review={review} selected={selected} />
             {!confirm ? (
               <>
@@ -296,7 +328,11 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
                 {rows.length > page + 25 && (
                   <button onClick={() => move(page + 25)}>Следующие</button>
                 )}
-                <button className="fh-primary" disabled={!selected.size} onClick={() => ask(true)}>
+                <button
+                  className="fh-primary"
+                  disabled={!selected.size || reserveConflict(review, selected)}
+                  onClick={() => ask(true)}
+                >
                   Проверить выбор · {selected.size}
                 </button>
               </>
@@ -324,7 +360,7 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
           </>
         )}
       </fieldset>
-      <UploadHistory ctx={ctx} request={automate} />
+      <UploadHistory onChanged={onChanged} ctx={ctx} request={automate} />
     </>
   );
 }

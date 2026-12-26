@@ -39,6 +39,8 @@ def test_cycle(context):
         run("uploadUndo",token="wrong",**params)
     result=run("uploadUndo",token=check["token"],**params)
     assert run("uploadUndo",token=check["token"],**params)==result
+    repeat=run("preview", upload)
+    assert repeat["changes"][ids[0]]["status"]=="duplicate"
     assert sorted(e["data"]["balance_minor"] for e in snapshot(engine,scope)[1].values()
                   if e["kind"]=="account")==[700,100000]
 

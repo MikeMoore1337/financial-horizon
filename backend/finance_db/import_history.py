@@ -23,7 +23,7 @@ def stamp(b, ids):
 
 def record(b, selected, changes, meta, targets, name):
     key = str(uuid4())
-    items = [dict(sheet=r["sheet"], line=r["line"], old=r["id"], target=t,
+    items = [dict(sheet=r["sheet"], line=r["line"], source=r.get("key"), old=r["id"], target=t,
                   delta=(r["values"][3] - (r["now"][3] if r["id"] else 0))
                   if r["sheet"] == x.OPS else None) for r, t in zip(selected, targets, strict=True)]
     safe = all(i["sheet"] == x.OPS and i["target"] for i in items)
@@ -45,7 +45,7 @@ def owner(b):
     """), dict(p=b.p))
 
 
-def history(b):
+def history(b,writable):
     admin = owner(b)
     rows = b.s.execute(text("""
         SELECT payload,created_at,created_at+interval '720 hours'>clock_timestamp()
@@ -55,10 +55,10 @@ def history(b):
     result = []
     for r, at, fresh in rows:
         mine = r["actor"] == b.scope.user_id
-        result.append(dict(id=r["id"], name=r["name"] if mine else "Семейная книга",
+        result.append(dict(id=r["id"], name=r["name"] if mine and writable else "Семейная книга",
             mine=mine, at=at.isoformat(), created=r["created"], updated=r["updated"],
             skipped=r["skipped"], errors=r["errors"], undone=r.get("undone"),
-            reason=("Уже отменено" if r.get("undone") else "Истекли 30 дней" if not fresh else
+            reason=("Только просмотр" if not writable else "Уже отменено" if r.get("undone") else "Истекли 30 дней" if not fresh else
                     "Нужен владелец или автор" if not (admin or mine) else
                     "Есть изменения планов, лимитов, категорий или частей покупки" if not r["supported"] else "")))
     legacy = b.s.execute(text("""
@@ -77,7 +77,7 @@ def history(b):
         reason = ("Отменено" if status=="cancelled" else "Проверка отмены в разделе банковских выписок"
                   if bank else "Нет обратимой истории всех связанных записей")
         result.append(dict(id=str(ident),mine=actor==b.scope.user_id,name=name,at=at.isoformat(),
-                           created=count,updated=None,errors=None,skipped=None,reason=reason))
+                           linked=not bank,created=count,updated=None,errors=None,skipped=None,reason=reason))
     result.sort(key=lambda i:i["at"], reverse=True)
     return dict(rows=result, revision=b.rev, etag=_opaque_etag(b.p,b.rev))
 
@@ -117,6 +117,10 @@ def undo(b, args):
         if prior and prior["category"] and b.entities[prior["category"]]["data"].get("archived"):
             raise HTTPException(409,"Исходная категория в архиве")
         plan.append(dict(line=item["line"], before=now["amount"], after=prior["amount"] if prior else None))
+    for account_id, entry in balances.items():
+        reserved = b.entities[account_id]["data"]["reserved_minor"]
+        if reserved and entry["before"]+entry["delta"]<reserved:
+            raise HTTPException(409,"Отмена затронет зарезервированные средства")
     digest = x.digest([b.scope.user_id,key,b.rev,plan,balances])
     if args["action"] == "uploadCheck":
         return dict(items=plan, balances=list(balances.values()), token=digest)
@@ -130,6 +134,11 @@ def undo(b, args):
             b.entities[acc]["entity_revision"] = b.s.scalar(text(
                 "SELECT entity_revision FROM accounts WHERE profile_id=:p AND id=:i"),dict(p=b.p,i=acc))
             b.run("transaction.reverse",dict(transaction_id=ident,reason="Отмена импорта Excel"),ident,acc)
+    used = b.get("used:"+r["export"]) or {}
+    for item in r["items"]:
+        if item.get("source"):
+            used[item["source"]]=False
+    b.put("used:"+r["export"],used)
     r.update(undone=b.s.scalar(text("SELECT clock_timestamp()")).isoformat(),
              undoRevision=b.rev, undoActor=b.scope.user_id)
     b.put(key,r)

@@ -1,6 +1,7 @@
 import { exportBlocked } from './Privacy';
 import { workbook } from '../excel/workbook.mjs';
-import { Workbook } from './Automation';
+import { UploadHistory } from './UploadHistory';
+import { automate, Workbook } from './Automation';
 import { useEffect, useRef, useState } from 'react';
 import { AccountOnlineController } from '../cloud/account-online-controller.mjs';
 import { AccountSnapshotError, exportBudget } from '../excel/export.mjs';
@@ -10,6 +11,7 @@ import { formatRubMinor } from './accounts-view-model';
 
 import { displayPrefs, preferenceKey, saveDisplay } from './DisplayOptions';
 export function ExcelPanel({
+  onChanged,
   openSetup = false,
   actor,
   cloud,
@@ -18,6 +20,7 @@ export function ExcelPanel({
   writable,
   canBudget,
 }: {
+  onChanged?: () => Promise<void>;
   openSetup?: boolean;
   actor: string;
   cloud: SyncState['cloud'];
@@ -151,8 +154,15 @@ export function ExcelPanel({
           </button>
         </div>
       )}
+      {!writable && (
+        <UploadHistory
+          ctx={{ actor, profile: cloud.profileId, revision: cloud.revision }}
+          request={automate}
+        />
+      )}
       {writable && canBudget && (
         <Workbook
+          onChanged={onChanged}
           key={actor + cloud.profileId + cloud.revision}
           ctx={{ actor, profile: cloud.profileId, revision: cloud.revision }}
           from={from}

@@ -270,7 +270,7 @@ def compare(base, current, records, receipts):
             token = digest([sheet, values])
             counts[token] += 1
             item["key"] = token + ":" + str(counts[token])
-            if item["key"] in receipts:
+            if receipts.get(item["key"]):
                 item["matched"]=True
                 continue
             if sheet not in (OPS, PLAN, PART) or (sheet == OPS and any(values[7:])):

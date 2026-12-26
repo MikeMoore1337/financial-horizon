@@ -2807,6 +2807,7 @@ export function OfflineSyncAccounts({
             !state.onlinePending &&
             state.status !== 'CONFLICT' && (
               <ExcelPanel
+                onChanged={refresh}
                 openSetup={addIntent?.kind === 'setup'}
                 key={[
                   actor,

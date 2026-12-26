@@ -53,9 +53,13 @@ class Batch:
         """), dict(p=self.p, k=key, v=json.dumps(data, ensure_ascii=False)))
 
     def find(self, kind, name):
-        keys = [k for k, e in self.entities.items() if e["kind"] == kind and
-                e["data"].get("name") == name and not e["data"].get("archived_at")
-                and not e["data"].get("archived")]
+        if not hasattr(self,"names"):
+            self.names = {}
+            for key, e in self.entities.items():
+                data = e["data"]
+                if e["kind"] in ("account","budget_category") and not data.get("archived_at") and not data.get("archived"):
+                    self.names.setdefault((e["kind"],data["name"]),[]).append(key)
+        keys = self.names.get((kind,name),[])
         x.require(len(keys) == 1, "Неоднозначный счёт или категория")
         return keys[0]
 
@@ -255,7 +259,7 @@ class Batch:
             self.put("check:"+preview,
                      dict(preview=preview,until=datetime.now(timezone.utc).timestamp()+900))
             return dict(preview=preview, revision=self.rev, changes=changes,
-                        accounts=[r["v"][:5] for r in current["Счета и остатки"].values()])
+                        accounts=[r["v"][:5] for k,r in current["Счета и остатки"].items() if not self.entities[k]["data"].get("archived_at")])
         x.require(preview == params["preview"], "Бюджет изменился, повторите проверку")
         check = self.get("check:"+preview)
         if not check or check["preview"]!=preview or check["until"]<=datetime.now(timezone.utc).timestamp():
@@ -277,6 +281,10 @@ class Batch:
                         account = self.find("account",values[2])
                         expected.setdefault(account,self.entities[account]["data"]["balance_minor"])
                         expected[account] += direction * values[3]
+        for key,balance in expected.items():
+            reserve = self.entities[key]["data"]["reserved_minor"]
+            if reserve and balance < reserve:
+                raise HTTPException(409,"Средства уже зарезервированы")
         targets = self.apply_rows(selected, current)
         if expected:
             balances = self.s.execute(text("""
@@ -296,7 +304,7 @@ def execute(engine, scope, args, decoded, *, goals=False):
     revision, entities = snapshot(engine, scope)
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
         from .snapshot import _locked_profile
-        if args["action"] == "familyActivity":
+        if args["action"] in ("familyActivity","uploadHistory"):
             locked = _locked_profile(session,scope)["revision"]
         else:
             if args["action"]=="shareSave" and not session.scalar(text("SELECT finance.family_write_allowed()")):
@@ -309,13 +317,16 @@ def execute(engine, scope, args, decoded, *, goals=False):
         if args["action"] in ("shareSave","familyActivity"):
             from .family_shares import activity
             return activity(Batch(session,scope,revision,entities),args,writable)
+        if args["action"]=="uploadHistory":
+            from .import_history import history
+            return history(Batch(session,scope,revision,entities),writable)
         if not writable:
             raise HTTPException(403)
         batch = Batch(session, scope, revision, entities)
         action = args["action"]
-        if action in ("uploadHistory","uploadCheck","uploadUndo"):
-            from .import_history import history, undo
-            return history(batch) if action == "uploadHistory" else undo(batch,args)
+        if action in ("uploadCheck","uploadUndo"):
+            from .import_history import undo
+            return undo(batch,args)
         if action in ("quickOptions", "quickSave", "quickUndo"):
             from .quick import options, perform
             if decoded is not None:

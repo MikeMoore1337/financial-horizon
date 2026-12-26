@@ -38,6 +38,7 @@ def test_family(context):
     with pytest.raises(HTTPException):
         execute(engine,personal,args,None)
     data=execute(engine,read,args,None)
+    assert execute(engine,read,dict(action="uploadHistory"),None)["rows"]==[]
     assert not data["writable"] and data["pending"]==8000000
     for ident,payer in zip(ids,[owner,viewer]):
         save=dict(action="shareSave",id=ident,month="2026-12",payer=payer,weights={owner:1,viewer:1},

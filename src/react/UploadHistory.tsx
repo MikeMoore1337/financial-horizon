@@ -7,6 +7,7 @@ type Item = {
   name: string;
   mine: boolean;
   at: string;
+  linked?: boolean;
   created: number;
   updated: number | null;
   skipped: number | null;
@@ -23,8 +24,10 @@ type Plan = {
 export function UploadHistory({
   ctx,
   request,
+  onChanged,
 }: {
   ctx: Context;
+  onChanged?: (() => Promise<void>) | undefined;
   request: typeof import('./Automation').automate;
 }) {
   const [history, set] = useState<History>(),
@@ -48,7 +51,8 @@ export function UploadHistory({
       if (action === 'uploadHistory') set(value);
       else if (value.undone) {
         set(undefined);
-        say('Загрузка отменена. Обновите страницу для просмотра остатков.');
+        say('Загрузка отменена.');
+        await onChanged?.();
       } else show({ ...value, id });
     } catch (e) {
       say((e as Error).message);
@@ -69,8 +73,8 @@ export function UploadHistory({
             {new Date(r.at).toLocaleString('ru-RU')} · {r.name}
           </summary>
           <p>
-            {r.mine ? 'Вы' : 'Участник семьи'} · Создано {r.created} · Изменено{' '}
-            {r.updated ?? 'нет данных'} · Пропущено {r.skipped ?? 'нет данных'} · Ошибок{' '}
+            {r.mine ? 'Вы' : 'Участник семьи'} · {r.linked ? 'Связано' : 'Создано'} {r.created} ·
+            Изменено {r.updated ?? 'нет данных'} · Пропущено {r.skipped ?? 'нет данных'} · Ошибок{' '}
             {r.errors ?? 'нет данных'}
           </p>
           {r.reason || (

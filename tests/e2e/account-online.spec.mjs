@@ -1290,3 +1290,58 @@ test('#309 P3 quick expense and undo',async({page,context})=>{
  await expect(page.locator('.quick-notice')).toContainText('Действие отменено');
  await assertNoFinancialDatabase(page);
 });
+
+test('P6 FH/2 preview, commit, receipt and safe undo',async({page,context},info)=>{
+ test.skip(!enabled||process.env.FH_E2E_ACCOUNT_RESET!=='yes','requires disposable account and PostgreSQL');
+ test.setTimeout(120000);
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+
+ const {user:actor}=await session.json();
+ const action='account.create',payload={id:randomUUID(),name:'P6 Card',kind:'bank',currency:'RUB',opening_minor:100000};
+  const read=await context.request.get('/api/finance/v1/state');
+  const snapshot=await read.json(),mutation=randomUUID();
+  const response=await context.request.post('/api/finance/v2/commands',{headers:{Origin:ORIGIN,'If-Match':read.headers().etag,'Idempotency-Key':mutation,'X-FH-Offline-Sync':'1','X-FH-Expected-Actor':actor.id,'X-FH-Expected-Profile':snapshot.profile_id},data:{schema_version:2,client_mutation_id:mutation,base_revision:snapshot.revision,action,expected_entity_revisions:{},payload}});
+  expect(response.status(),await response.text()).toBe(201);
+ await page.goto('/');
+ await expect(page.locator('#top-add')).toBeEnabled({timeout:30000});
+ await view(page,'accounts-connected');
+ const workbook=page.locator('fieldset.fh-auto').filter({hasText:'Редактируемый бюджет'});
+ await expect(workbook).toBeVisible();
+ const before=await ledger(context);
+ const [download]=await Promise.all([page.waitForEvent('download',{timeout:20000}),workbook.getByRole('button',{name:'Скачать для редактирования',exact:true}).click()]);
+ const path=info.outputPath('fh2.xlsx');
+ await download.saveAs(path);
+
+ const [py,...prefix]=(process.env.FH_E2E_PYTHON||'python3').split(' ');
+ const day=await page.evaluate(()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')});
+ execFileSync(py,[...prefix,'-X','utf8','-c',`import sys
+from openpyxl import load_workbook
+p=sys.argv[1]
+w=load_workbook(p)
+w["Операции"].append([sys.argv[2],"Расход","P6 Card",-399.01,None,"P6"])
+w.save(p)`,path,day]);
+ await workbook.locator('input[type=file]').setInputFiles(path);
+ await expect(workbook.getByText('Влияние выбранных строк')).toBeVisible({timeout:30000});
+ await expect(workbook.getByText(/Остаток .*600,99/)).toBeVisible();
+ for(const width of [320,375,393,768,1280,1440]){
+   await page.setViewportSize({width,height:900});
+   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+   if(width===393||width===1440)await workbook.screenshot({path:info.outputPath('preview-'+width+'.png')});
+ }
+ expect((await ledger(context)).revision).toBe(before.revision);
+ await workbook.getByRole('button',{name:'Проверить выбор · 1'}).click();
+ await workbook.getByRole('button',{name:'Применить выбранные'}).click();
+ const balance=async()=> (await ledger(context)).entities.find(e=>e.id===payload.id).data.balance_minor;
+ await expect.poll(balance).toBe(60099);
+ await page.reload();await view(page,'accounts-connected');
+ const history=page.locator('fieldset.fh-auto').filter({hasText:'История импортов'});
+ await history.getByText('Показать историю').click();
+ await history.locator('summary').first().click();
+ await history.getByText(/Проверить отмену/).click();
+ await expect(history.getByText('Отмена всей загрузки')).toBeVisible();
+ await history.screenshot({path:info.outputPath('undo.png')});
+ await history.getByText('Подтвердить отмену всей загрузки').click();
+ await expect.poll(balance).toBe(100000);
+});
