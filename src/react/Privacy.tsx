@@ -81,14 +81,17 @@ export function protectAmounts(root: HTMLElement) {
 }
 export function Privacy() {
   const [hidden, setHidden] = useState(initial);
-  useLayoutEffect(()=>{
-    function privacy(event:MessageEvent){
-      if(event.data?.type==='fh-push-privacy' && event.source===navigator.serviceWorker?.controller)
-        event.ports[0]?.postMessage(!hidden&&!initial());
+  useLayoutEffect(() => {
+    function privacy(event: MessageEvent) {
+      if (
+        event.data?.type === 'fh-push-privacy' &&
+        event.source === navigator.serviceWorker?.controller
+      )
+        event.ports[0]?.postMessage(!hidden && !initial());
     }
-    navigator.serviceWorker?.addEventListener('message',privacy);
-    return ()=>navigator.serviceWorker?.removeEventListener('message',privacy);
-  },[hidden]);
+    navigator.serviceWorker?.addEventListener('message', privacy);
+    return () => navigator.serviceWorker?.removeEventListener('message', privacy);
+  }, [hidden]);
   useLayoutEffect(() => {
     if (hidden) return protectAmounts(document.body);
   }, [hidden]);

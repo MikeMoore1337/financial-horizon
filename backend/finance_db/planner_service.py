@@ -68,7 +68,7 @@ def validate_planner_payload(command):
         if note is not None and (not isinstance(note, str) or len(note) > 2000 or "\x00" in note):
             raise _reject("Некорректное примечание")
         if kind == "obligation":
-            if p["direction"] not in ("income", "expense") or p["recurrence_unit"] not in ("none", "month", "year"):
+            if p["direction"] not in ("income", "expense") or p["recurrence_unit"] not in ("none", "week", "month", "year"):
                 raise _reject()
             _integer(p["amount_minor"], 0, MAX_MINOR)
             _date(p["starts_on"])
@@ -193,7 +193,7 @@ def apply_planner_candidate(session, scope, command, versions):
                 apply_payment_methods(session, p, target, old, payload["payment_methods"])
             elif operation == "update":
                 if old.get("payment_methods") and (
-                    payload["direction"] != "expense" or payload["recurrence_unit"] == "none"
+                    payload["direction"] != "expense" or payload["recurrence_unit"] in ("none","week")
                 ):
                     raise _conflict("Сначала удалите способы оплаты")
                 # Never reinterpret an existing payment or reserve cycle.

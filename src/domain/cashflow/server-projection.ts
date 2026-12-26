@@ -9,7 +9,7 @@ import { projectEstimatedLoanOccurrences } from './estimated-loans.ts';
 import { buildGoalCashflowBundle } from '../goals/cashflow-bridge.ts';
 import { calculateReserve, type ReserveEvent } from '../reserves/index.ts';
 import { decodeServerReserve, projectServerReserve } from '../reserves/server-snapshot.ts';
-import { addMonthsAnchored, dayNumber } from './calendar.ts';
+import { addMonthsAnchored, dayNumber, isoDay } from './calendar.ts';
 import { addCents, adaptCashflowSources } from './adapters.ts';
 import { forecastCashflow } from './engine.ts';
 import { readConfirmedCashflowLedger, type ConfirmedCashflowCheckpoint } from './confirmed-ledger.ts';
@@ -19,7 +19,7 @@ import type { BookedFlowDto, CashflowResult, CashflowSourcesDto, HorizonMonths,
 
 type Entity = { id: string; kind: string; entity_revision: number; data: Record<string, unknown> };
 type OpeningReserve = CashflowSourcesDto['reserves'][number];
-type Plan = { id: string; kind: 'income' | 'expense'; start: string; months: number;
+type Plan = { id: string; kind: 'income' | 'expense'; start: string; months: number; weeks:number;
   amount: number; deleted: boolean };
 const MAX_MINOR = 1_000_000_000_000;
 const fail = (reason: string): never => { throw Error('CASHFLOW_SOURCE: ' + reason); };
@@ -50,10 +50,10 @@ function ordinary(row: Entity): Plan {
   const d = row.data;
   if (d.direction !== 'income' && d.direction !== 'expense') return fail('Неизвестное обязательство');
   const unit = d.recurrence_unit;
-  if (unit !== 'none' && unit !== 'month' && unit !== 'year') return fail('Неизвестная периодичность');
+  if (unit !== 'none' && unit !== 'week' && unit !== 'month' && unit !== 'year') return fail('Неизвестная периодичность');
   const every = integer(d.recurrence_every, 1, 120);
   return { id: row.id, kind: d.direction, start: date(d.starts_on),
-    months: unit === 'none' ? 0 : every * (unit === 'year' ? 12 : 1),
+    weeks:unit==='week'?every:0, months: unit === 'none' || unit==='week' ? 0 : every * (unit === 'year' ? 12 : 1),
     amount: integer(d.amount_minor, 0, MAX_MINOR), deleted: !active(row, 'deleted_at') };
 }
 function deltaOf(event: ReserveEvent): number {
@@ -272,17 +272,17 @@ export function projectAuthorizedCashflow(
     const reserveStart = reserveStarts.get(p.id);
     const limit = latest.get(p.id) ?? end;
     for (let n = 0; n <= 20_000; n++) {
-      const due = n === 0 ? p.start : addMonthsAnchored(p.start, n * p.months);
+      const due = p.weeks ? isoDay(dayNumber(p.start)+n*p.weeks*7) : n === 0 ? p.start : addMonthsAnchored(p.start, n * p.months);
       if (due > limit || reserveStart && due >= reserveStart.opened) break;
       if (++generated > 20_000) return fail('История обязательств слишком велика');
       if (reserveStart && due.slice(0, 7) === reserveStart.firstDue.slice(0, 7)) {
         return fail('Срок обычного обязательства и первого цикла резерва неоднозначен');
       }
       if (!p.deleted || factOccurrences.has(occurrenceKey(p.id, due))) {
-        const kind = p.kind === 'income' ? 'income' : p.months ? 'obligation' : 'irregular';
+        const kind = p.kind === 'income' ? 'income' : p.months||p.weeks ? 'obligation' : 'irregular';
         plan(p.id, due, kind, p.amount, p.kind === 'expense', p.deleted);
       }
-      if (!p.months) break;
+      if (!p.months&&!p.weeks) break;
       if (n === 20_000) fail('История обязательства слишком велика');
     }
   }

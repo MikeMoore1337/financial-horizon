@@ -20,7 +20,7 @@ export interface ObligationItem {
   id: string;
   title: string;
   kind: 'expense' | 'income';
-  recurrence: 'once' | 'monthly' | 'yearly';
+  recurrence: 'once' | 'weekly' | 'monthly' | 'yearly';
   category: string;
   amountCents: number;
   date: string;
@@ -55,7 +55,9 @@ export interface ObligationsProps {
 
 function Recurrence({ value }: { value: ObligationItem['recurrence'] }) {
   if (value === 'once') return null;
-  return <> · {value === 'monthly' ? 'Каждый месяц' : 'Ежегодно'}</>;
+  return (
+    <> · {value === 'weekly' ? 'Еженедельно' : value === 'monthly' ? 'Каждый месяц' : 'Ежегодно'}</>
+  );
 }
 
 function ItemActions({

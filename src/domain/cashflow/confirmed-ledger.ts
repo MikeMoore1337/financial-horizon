@@ -118,16 +118,19 @@ export function readConfirmedCashflowLedger(
         typeof fact.amount_minor !== 'number' || !Number.isSafeInteger(fact.amount_minor) ||
         fact.amount_minor <= 0 || typeof plan.recurrence_every !== 'number' ||
         !Number.isSafeInteger(plan.recurrence_every) || plan.recurrence_every < 1 ||
-        !['none','month','year'].includes(String(plan.recurrence_unit)))
+        !['none','week','month','year'].includes(String(plan.recurrence_unit)))
       fail('Некорректная историческая оплата');
     dayNumber(fact.occurrence_on);
     const months = (Number(fact.occurrence_on.slice(0,4))-Number(plan.starts_on.slice(0,4)))*12 +
       Number(fact.occurrence_on.slice(5,7))-Number(plan.starts_on.slice(5,7));
     const interval = plan.recurrence_unit === 'none' ? 0 :
       plan.recurrence_every * (plan.recurrence_unit === 'year' ? 12 : 1);
-    if (months < 0 || (interval === 0 ? months !== 0 : months % interval !== 0))
+    const weekly=plan.recurrence_unit==='week';
+    const elapsed=dayNumber(fact.occurrence_on)-dayNumber(plan.starts_on);
+    if(weekly && (elapsed<0||elapsed%(7*plan.recurrence_every)))fail('Неверная неделя оплаты');
+    if (months < 0 || !weekly && (interval === 0 ? months !== 0 : months % interval !== 0))
       fail('Историческая оплата не относится к графику обязательства');
-    const occurrenceDate = addMonthsAnchored(plan.starts_on, months);
+    const occurrenceDate = weekly?fact.occurrence_on:addMonthsAnchored(plan.starts_on, months);
     if (fact.occurrence_on !== occurrenceDate && fact.occurrence_on.slice(8) !== '01')
       fail('Историческая оплата относится к другой дате');
     historicalActuals.push({id:'history:'+entity.id,kind:plan.direction,

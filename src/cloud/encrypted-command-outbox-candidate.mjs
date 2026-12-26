@@ -956,7 +956,7 @@ function validatePlannerFields(kind, p) {
     hold('Некорректное название записи');
   if (kind === 'obligation') {
     if (!['income','expense'].includes(p.direction) || !integer(p.amount_minor,0,1_000_000_000_000) ||
-        !plannerDate(p.starts_on) || !['none','month','year'].includes(p.recurrence_unit) ||
+        !plannerDate(p.starts_on) || !['none','week','month','year'].includes(p.recurrence_unit) ||
         !integer(p.recurrence_every,1,120) || typeof p.timezone !== 'string' ||
         p.timezone.length < 1 || p.timezone.length > 64 ||
         (p.category !== null && (typeof p.category !== 'string' || p.category.length > 100 || p.category.includes('\0'))))
@@ -1202,7 +1202,7 @@ function validateCommand(command) {
     if (typeof p.title !== 'string' || !p.title.trim() || p.title.length > 160 ||
         !['income', 'expense'].includes(p.direction) ||
         !integer(p.amount_minor, 0, 1_000_000_000_000) ||
-        !['none', 'month', 'year'].includes(p.recurrence_unit) ||
+        !['none','week', 'month', 'year'].includes(p.recurrence_unit) ||
         !integer(p.recurrence_every, 1, 120) || typeof p.timezone !== 'string' ||
         p.timezone.length < 1 || p.timezone.length > 64) hold('Некорректное обязательство');
     try { new Intl.DateTimeFormat('en', {timeZone:p.timezone}); }

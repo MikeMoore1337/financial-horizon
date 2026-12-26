@@ -13,7 +13,7 @@ import {preparePersonalMergeReviewCandidate,executeConfirmedPersonalImportCandid
 
 const USER=/^[a-f0-9]{32}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[a-f0-9]{12}$/;
-const RECURRENCE={none:'once',month:'monthly',year:'yearly'};
+const RECURRENCE={none:'once',week:'weekly',month:'monthly',year:'yearly'};
 
 function active(signal){
   if(!signal||signal.aborted)throw Error('Сеанс импорта Excel завершён');

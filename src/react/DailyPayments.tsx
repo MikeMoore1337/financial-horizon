@@ -194,7 +194,12 @@ export function DailyPayments({
                 {e.title}
                 <small>
                   {e.kind === 'income' ? 'Доход' : 'Расход'} ·{' '}
-                  {e.recurrence === 'monthly' ? 'Месяцы' : 'Годы'} · шаг {e.recurrenceEvery}
+                  {e.recurrence === 'weekly'
+                    ? 'Недели'
+                    : e.recurrence === 'monthly'
+                      ? 'Месяцы'
+                      : 'Годы'}{' '}
+                  · шаг {e.recurrenceEvery}
                 </small>
               </span>
               <strong>{formatRubMinor(e.amountCents)}</strong>

@@ -56,3 +56,11 @@ def test_monday_quiet_is_delivered_on_tuesday():
     tuesday=datetime(2027,1,5,8,tzinfo=timezone.utc)
     assert cfg.scheduled_day(tuesday,23).weekday()==0
     assert cfg.scheduled_day(tuesday,7).weekday()==1
+
+
+def test_weekly_anchors():
+    from datetime import date
+    starts=date(2026,12,25)
+    for n in (1,8,15,22,29):
+        assert push._is_obligation_occurrence(starts,"week",1,date(2027,1,n))
+    assert not push._is_obligation_occurrence(starts,"week",2,date(2027,1,1))

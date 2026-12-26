@@ -3,6 +3,10 @@ export class AccountSnapshotError extends Error {}
 import { entryDueDate, shiftMonth } from '../../finance.js';
 export function inPeriod(d, from, to) {
   if (d.deleted_at || d.starts_on > to) return false;
+  if(d.recurrence_unit==='week'){
+    const stride=d.recurrence_every*7*86400000;
+    return Date.parse(d.starts_on)+Math.max(0,Math.ceil((Date.parse(from)-Date.parse(d.starts_on))/stride))*stride<=Date.parse(to);
+  }
   const entry = {
     date: d.starts_on,
     recurrence: { month: 'monthly', year: 'yearly', none: 'once' }[d.recurrence_unit],
@@ -72,7 +76,7 @@ export function exportBudget(entities, journal, from, to, asOf) {
       rub(d.amount_minor),
       d.starts_on,
       d.category,
-      { month: 'Ежемесячно', year: 'Ежегодно', none: 'Разово' }[d.recurrence_unit],
+      { week:'Еженедельно', month: 'Ежемесячно', year: 'Ежегодно', none: 'Разово' }[d.recurrence_unit],
       String(d.recurrence_every),
       d.note,
       d.archived_at ? 'Архив' : '',

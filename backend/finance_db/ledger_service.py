@@ -701,6 +701,8 @@ def _is_obligation_occurrence(starts: date, unit: str, every: int, occurrence: d
 
     if occurrence < starts or every < 1:
         return False
+    if unit == "week":
+        return (occurrence-starts).days % (7*every)==0
     if unit == "none":
         return occurrence == starts
     months = (occurrence.year - starts.year) * 12 + occurrence.month - starts.month
@@ -817,7 +819,7 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
         except (ValueError, KeyError, ZoneInfoNotFoundError):
             raise _reject("Недопустимый часовой пояс") from None
         recurrence = payload["recurrence_unit"]
-        if not isinstance(recurrence, str) or recurrence not in ("none", "month", "year"):
+        if not isinstance(recurrence, str) or recurrence not in ("none", "week", "month", "year"):
             raise _reject("Недопустимая периодичность")
         every = _integer(payload["recurrence_every"], 1, 120)
         target = uuid4()  # Server-generated entity ID retained in the stored receipt.
@@ -969,9 +971,10 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
                 paid = int(session.execute(text("""
                     SELECT COALESCE(SUM(amount_minor),0) FROM settlements
                     WHERE profile_id=:p AND obligation_id=:obligation AND voided_at IS NULL
+                      AND (NOT :weekly OR occurrence_on=CAST(:occurrence AS date))
                       AND occurrence_on >= date_trunc('month', CAST(:occurrence AS date))
                       AND occurrence_on < date_trunc('month', CAST(:occurrence AS date)) + INTERVAL '1 month'
-                """), {"p": p, "obligation": fact_source, "occurrence": occurrence}).scalar_one())
+                """), {"p": p, "obligation": fact_source, "occurrence": occurrence,"weekly":source["recurrence_unit"]=="week"}).scalar_one())
                 if batch and (source["direction"] != "expense" or paid + amount != int(source["amount_minor"])):
                     raise FinanceCommandError("semantic_conflict", "Проверьте состав и остатки платежей", 409)
                 if paid + amount > int(source["amount_minor"]):
@@ -1075,9 +1078,10 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
             cycle_total = int(session.execute(text("""
                 SELECT COALESCE(SUM(amount_minor),0) FROM settlements
                 WHERE profile_id=:p AND obligation_id=:obligation AND voided_at IS NULL
-                  AND occurrence_on >= date_trunc('month', CAST(:occurrence AS date))
+                  AND (NOT :weekly OR occurrence_on=CAST(:occurrence AS date))
+                      AND occurrence_on >= date_trunc('month', CAST(:occurrence AS date))
                   AND occurrence_on < date_trunc('month', CAST(:occurrence AS date)) + INTERVAL '1 month'
-            """), {"p": p, "obligation": fact_source, "occurrence": occurrence}).scalar_one())
+            """), {"p": p, "obligation": fact_source, "occurrence": occurrence,"weekly":source["recurrence_unit"]=="week"}).scalar_one())
             if cycle_total > int(plan["target_minor"]):
                 raise FinanceCommandError(
                     "semantic_conflict", "Оплата превышает остаток обязательства в цикле", 409,

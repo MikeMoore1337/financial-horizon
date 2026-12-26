@@ -136,9 +136,9 @@ function asEntity(raw: unknown): { id: string; kind: string; revision: number; d
  * local records or infers a relationship between server and legacy IDs. */
 export function projectServerPaymentPlanner(raw: unknown): {
   entries: Array<{id: string; title: string; kind: 'income' | 'expense'; amountCents: number;
-    date: string; recurrence: 'once' | 'monthly' | 'yearly'; recurrenceEvery: number;
+    date: string; recurrence: 'once' | 'weekly' | 'monthly' | 'yearly'; recurrenceEvery: number;
     category: string; deletedAt: string | null; note?: string}>;
-  settlements: Array<{id: string; entryId: string; occurrence: string; date: string;
+  settlements: Array<{id: string; entryId: string; occurrence: string; exactDate?:string; date: string;
     amountCents: number; voidedAt: string | null}>;
   loans: never[]; loanPayments: never[]; serverLoanCount: number;
 } {
@@ -157,13 +157,13 @@ export function projectServerPaymentPlanner(raw: unknown): {
     const d = item.data;
     if (ids.has(item.id) || typeof d.title !== 'string' || !d.title.trim() ||
         (d.direction !== 'income' && d.direction !== 'expense') || !validDate(d.starts_on) ||
-        (d.recurrence_unit !== 'none' && d.recurrence_unit !== 'month' && d.recurrence_unit !== 'year') ||
+        (d.recurrence_unit !== 'none' && d.recurrence_unit!=='week' && d.recurrence_unit !== 'month' && d.recurrence_unit !== 'year') ||
         (d.deleted_at != null && typeof d.deleted_at !== 'string') ||
         (d.category != null && typeof d.category !== 'string')) throw new ReservesFinanceError('error');
     ids.add(item.id);
     entries.push({id: item.id, title: d.title, kind: d.direction,
       amountCents: integer(d.amount_minor, 0, 1_000_000_000_000), date: d.starts_on,
-      recurrence: d.recurrence_unit === 'none' ? 'once' : d.recurrence_unit === 'month' ? 'monthly' : 'yearly',
+      recurrence: d.recurrence_unit === 'week' ? 'weekly' : d.recurrence_unit === 'none' ? 'once' : d.recurrence_unit === 'month' ? 'monthly' : 'yearly',
       recurrenceEvery: integer(d.recurrence_every, 1, 120), category: d.category ?? '',
       deletedAt: d.deleted_at ?? null,...(typeof d.note==='string'?{note:d.note}:{})});
   }
@@ -175,7 +175,7 @@ export function projectServerPaymentPlanner(raw: unknown): {
         !validDate(d.occurrence_on) || !validDate(d.paid_on) ||
         (d.voided_at != null && typeof d.voided_at !== 'string')) throw new ReservesFinanceError('error');
     facts.add(item.id);
-    settlements.push({id: item.id, entryId: d.obligation_id, occurrence: d.occurrence_on.slice(0, 7),
+    settlements.push({id: item.id, entryId: d.obligation_id, occurrence: d.occurrence_on.slice(0, 7),...(entries.find(e=>e.id===d.obligation_id)?.recurrence==='weekly'?{exactDate:d.occurrence_on}:{}),
       date: d.paid_on, amountCents: integer(d.amount_minor, 1, 1_000_000_000_000),
       voidedAt: d.voided_at ?? null});
   }
