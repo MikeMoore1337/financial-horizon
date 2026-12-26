@@ -3,7 +3,7 @@ import hashlib
 import logging
 import json
 import subprocess
-from datetime import timedelta
+from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -46,6 +46,12 @@ class Settings(BaseModel):
             return self.end
         return hour
 
+
+    def matches(self, local, hour):
+        target=local.replace(hour=self.effective(hour),minute=0,second=0,microsecond=0,fold=0)
+        # A skipped wall hour is delivered at the first viable hour on the same day.
+        actual=target.astimezone(timezone.utc).astimezone(local.tzinfo)
+        return actual.date()==local.date() and actual.hour==local.hour and self.effective(local.hour)==local.hour
 
     def scheduled_day(self, local, hour):
         # A Monday 23:00 summary postponed to Tuesday 08:00 belongs to Monday.

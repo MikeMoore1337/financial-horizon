@@ -664,7 +664,8 @@ def test_alert_delivery_claim_restore_and_retry(runtime):
         return delivery(runtime, USER_A, PROFILE_A, "test-device", ["test-event"],
                         date(2026,12,26), lambda d: calls.append(d) or code)
     assert attempt(429) == (429, 60)
-    assert attempt(201) is None
+    code,wait=attempt(201)
+    assert code==429 and 0<wait<=60
     with finance_transaction(runtime, verified_user_id=USER_B, profile_id=PROFILE_B) as s:
         assert not s.scalar(text("SELECT count(*) FROM alert_deliveries WHERE profile_id=:p"), {"p":PROFILE_A})
     with finance_transaction(runtime, verified_user_id=USER_A, profile_id=PROFILE_A) as s:

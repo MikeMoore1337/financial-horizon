@@ -65,3 +65,46 @@ def test_weekly_anchors():
     for n in (1,8,15,22,29):
         assert push._is_obligation_occurrence(starts,"week",1,date(2027,1,n))
     assert not push._is_obligation_occurrence(starts,"week",2,date(2027,1,1))
+
+
+def test_postponement_and_retry_header():
+    from zoneinfo import ZoneInfo
+    cfg=options()
+    local=datetime(2027,3,28,3,tzinfo=ZoneInfo("Europe/Berlin"))
+    cfg.quiet=False
+    assert cfg.matches(local,2)
+    assert push.response_status(429,"320").delay==320
+    assert push.response_status(503,"invalid").delay==0
+
+
+def test_revoke_only_another_own_device():
+    db=sqlite3.connect(":memory:")
+    db.executescript("""
+      CREATE TABLE sessions(hash TEXT PRIMARY KEY,user_id,revoked_at,expires_at);
+      INSERT INTO sessions VALUES('a','1',NULL,100),('b','1',NULL,100),('c','2',NULL,100);
+    """)
+    push.initialize(db)
+    for sid in "abc":
+        db.execute("INSERT INTO fh_web_push(endpoint,session_hash,profile,zone,hour) VALUES(?,?,'p','UTC',9)",("secret"+sid,sid))
+    other=push.devices(db,"1","p","a",1)
+    assert len(other)==1 and "secret" not in str(other)
+    push.devices(db,"2","p","c",1,other[0]["id"])
+    assert db.execute("SELECT sum(active) FROM fh_web_push").fetchone()[0]==3
+    push.devices(db,"1","p","a",1,other[0]["id"])
+    assert db.execute("SELECT session_hash FROM fh_web_push WHERE active=0").fetchall()==[("b",)]
+    db.close()
+
+
+@pytest.mark.parametrize("unit,muted,expected",[("month",False,False),("week",False,True),("week",True,False)])
+def test_legacy_paid_month_and_muted_service(unit,muted,expected):
+    today=datetime(2027,1,15).date()
+    class Session:
+        def execute(self,sql,params):
+            if "settlements" in str(sql):
+                return [(1,today.replace(day=1),100)]
+            return self
+        def scalar_one_or_none(self):
+            return {"enabled":True,"daysBefore":[],"mutedServices":["1"] if muted else []}
+        def all(self):
+            return [(1,today,unit,1,100)]
+    assert push.due(Session(),None,today) is expected

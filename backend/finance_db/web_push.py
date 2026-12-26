@@ -1,5 +1,7 @@
 """Opt-in Web Push. The auth database contains delivery metadata only."""
 import asyncio
+import hashlib
+from email.utils import parsedate_to_datetime
 import json
 from .alert_queue import delivery
 from .assistant_alerts import Settings, signals, message
@@ -52,9 +54,10 @@ def dispatch(db, engine, store, send, entry, local, option):
     raw,seen,checked,weekly,version=option
     cfg=Settings.model_validate_json(raw)
     day=local.date()
-    regular=cfg.effective(hour)==local.hour and checked<str(day)
+    scheduled=str(cfg.scheduled_day(local,hour))
+    regular=cfg.matches(local,hour) and checked<scheduled
     summary=("weekly" in cfg.types and cfg.scheduled_day(local,cfg.weeklyHour).weekday()==cfg.weekday and
-             cfg.effective(cfg.weeklyHour)==local.hour and weekly<str(day))
+             cfg.matches(local,cfg.weeklyHour) and weekly<str(day))
     record=db.execute("SELECT pending FROM fh_alert_options WHERE endpoint=?",(endpoint,)).fetchone()
     pending=json.loads(record[0]) if record else {}
     retry=pending.get("retry")
@@ -94,7 +97,7 @@ def dispatch(db, engine, store, send, entry, local, option):
              WHERE w.endpoint=? AND w.profile=? AND w.session_hash=? AND w.active=1 AND w.pending_until<=?
              AND s.revoked_at IS NULL AND s.expires_at>? AND u.disabled=0
              AND (u.verified_at IS NOT NULL OR EXISTS(SELECT 1 FROM oauth_identities o WHERE o.user_id=u.id)))""",
-             (json.dumps(kept),str(day) if regular else checked,str(day) if summary else weekly,
+             (json.dumps(kept),scheduled if regular else checked,str(day) if summary else weekly,
               endpoint,version,raw,endpoint,profile,sid,int(store.now()),int(store.now())))
         if changed.rowcount!=1 or not fresh:
             db.commit()
@@ -108,6 +111,10 @@ def dispatch(db, engine, store, send, entry, local, option):
         raise
     result=delivery(engine,actor,p,endpoint,batch,day,send)
     if not result:
+        # Terminal claim or ambiguous delivery: never re-arm or block another window.
+        db.execute("UPDATE fh_alert_options SET pending='{}' WHERE endpoint=? AND version=?",(endpoint,version+1))
+        db.execute("UPDATE fh_web_push SET pending_until=0 WHERE endpoint=? AND session_hash=? AND profile=? AND pending_until=?",
+                   (endpoint,sid,profile,until))
         return
     status,delay=result
     if not delay:
@@ -144,13 +151,51 @@ def due(session, profile, today):
         SELECT obligation_id,occurrence_on,sum(amount_minor)
         FROM settlements WHERE profile_id=:p AND voided_at IS NULL GROUP BY 1,2
     """), {"p": profile})}
+    rules=session.execute(text("SELECT payload FROM planning_rules WHERE profile_id=:p"),{"p":profile}).scalar_one_or_none() or {}
+    monthly={}
+    for (oid,date),value in paid.items():
+        key=oid,date.replace(day=1)
+        monthly[key]=monthly.get(key,0)+value
     for oid, start, unit, every, amount in rows:
+        if str(oid) in rules.get("mutedServices",[]):
+            continue
         for delta in [0, *leads, -1]:
             day = today + timedelta(days=delta)
             if (_is_obligation_occurrence(start, unit, every, day)
-                    and paid.get((oid, day), 0) < amount):
+                    and (paid.get((oid,day),0) if unit=="week" else monthly.get((oid,day.replace(day=1)),0)) < amount):
                 return True
     return False
+
+
+class DeliveryStatus(int):
+    delay=0
+
+
+def response_status(code, header):
+    result=DeliveryStatus(code)
+    if code in (429,503) and header:
+        try:
+            delay=int(header) if header.isdecimal() else int(parsedate_to_datetime(header).timestamp()-time.time())+1
+            result.delay=min(86400,max(0,delay))
+        except (ValueError,TypeError,OverflowError,OSError):
+            pass
+    return result
+
+
+def devices(db, user, profile, sid, now, remove=None):
+    rows=db.execute("""SELECT w.endpoint,w.session_hash,w.zone,w.hour FROM fh_web_push w
+        JOIN sessions s ON s.hash=w.session_hash WHERE w.profile=? AND s.user_id=? AND w.active=1
+        AND s.revoked_at IS NULL AND s.expires_at>? AND w.session_hash<>?""",(profile,user,now,sid)).fetchall()
+    result=[]
+    for endpoint,session,zone,hour in rows:
+        key=hashlib.sha256((user+profile+session+endpoint).encode()).hexdigest()[:24]
+        if remove==key:
+            db.execute("""UPDATE fh_web_push SET active=0,pending_until=0 WHERE endpoint=? AND session_hash=?
+                AND profile=? AND EXISTS (SELECT 1 FROM sessions WHERE hash=? AND user_id=?)""",
+                (endpoint,session,profile,session,user))
+        else:
+            result.append(dict(id=key,zone=zone,hour=hour))
+    return result
 
 
 def sender(pem, subject):
@@ -182,7 +227,7 @@ def sender(pem, subject):
             }, extensions={"timeout": httpx.Timeout(5).as_dict()})
             response = client.handle_request(request)
             response.close()
-            return response.status_code
+            return response_status(response.status_code,response.headers.get("Retry-After"))
     return public, send
 
 
@@ -341,7 +386,11 @@ def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
             sid = token_hash(request.cookies[cookie])
             op = body.get("action")
             with store._db() as db:
-                if op == "off":
+                if op=="disconnect":
+                    if not isinstance(body.get("device"),str):
+                        raise HTTPException(422)
+                    devices(db,verified.user_id,profile,sid,int(store.now()),body["device"])
+                elif op == "off":
                     db.execute("UPDATE fh_web_push SET active=0,pending_until=0 WHERE session_hash=? AND profile=?", (sid, profile))
                 elif op == "on":
                     endpoint, zone, hour = body.get("endpoint"), body.get("zone"), body.get("hour")
@@ -404,6 +453,7 @@ def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
                         raise HTTPException(502)
                 elif op != "status":
                     raise HTTPException(422)
+                result["devices"]=devices(db,verified.user_id,profile,sid,int(store.now()))
                 row = db.execute("SELECT zone,hour,endpoint FROM fh_web_push WHERE active=1 AND session_hash=? AND profile=?",
                                  (sid, profile)).fetchone()
                 if row and row[2] == body.get("endpoint"):

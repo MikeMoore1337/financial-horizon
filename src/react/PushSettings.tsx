@@ -24,6 +24,7 @@ const defaults = {
   weeklyHour: 10,
 };
 type Status = {
+  devices?: { id: string; zone: string; hour: number }[];
   options?: typeof defaults;
   publicKey: string | null;
   enabled: boolean;
@@ -67,7 +68,11 @@ export function PushSettings({
       </label>
     );
   }
-  async function change(action: 'test' | 'status' | 'on' | 'off', signal?: AbortSignal) {
+  async function change(
+    action: 'test' | 'status' | 'on' | 'off' | 'disconnect',
+    signal?: AbortSignal,
+    device?: string,
+  ) {
     wait(true);
     fail('');
     report('');
@@ -106,6 +111,7 @@ export function PushSettings({
         },
         body: JSON.stringify({
           action,
+          device,
           endpoint: sub?.endpoint,
           zone,
           hour,
@@ -295,6 +301,27 @@ export function PushSettings({
               </button>
             )}
           </div>
+          {status.devices?.length ? (
+            <details>
+              <summary>Другие подключения этого бюджета · {status.devices.length}</summary>
+              {status.devices.map((d) => (
+                <p key={d.id}>
+                  {d.zone} · {d.hour}:00 · {d.id.slice(-6)}{' '}
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      if (window.confirm('Отключить уведомления на этом устройстве?'))
+                        void change('disconnect', undefined, d.id);
+                    }}
+                  >
+                    Отключить
+                  </button>
+                </p>
+              ))}
+            </details>
+          ) : null}
         </>
       )}
     </aside>
