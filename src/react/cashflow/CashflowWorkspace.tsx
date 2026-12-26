@@ -366,7 +366,7 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
         <button type="button" className="button-secondary" onClick={()=>{setEditing(true);setChecked(false);setHistoricalConfirmed(false);setError(false);}}>Изменить остатки</button></div>
       {props.mode==='account'&&!props.stale&&!blocked&&projection&&props.daily&&
       <PlanBoundary key={[props.revision,props.asOfDate,horizon,props.daily.value?.ruleset?.version??0].join(':')}>
-      <Planning projectYear={()=>confirmed?calculate(props,m,confirmed,12).result:null} archive={async id=>{
+      <Planning assignments={props.entities.filter(e=>e.kind==='budget_assignment').map(e=>e.data as {transaction_id:string;category_id:string})} projectYear={()=>confirmed?calculate(props,m,confirmed,12).result:null} archive={async id=>{
         const item=props.entities.find(e=>e.id===id&&e.kind==='obligation');
         if(!item||!props.onCommand||!props.writable||props.stale||blocked)throw Error();
         await props.onCommand({schema_version:2,client_mutation_id:crypto.randomUUID(),base_revision:props.revision,action:'planner.obligation.archive',expected_entity_revisions:{[id]:item.entity_revision},payload:{id}})

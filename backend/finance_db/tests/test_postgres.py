@@ -52,7 +52,7 @@ def test_mapping_covers_all_finance_tables():
         "change_log", "import_batches", "import_record_map",
         "bank_import_batches", "bank_import_rows",
         "budget_categories", "budget_rules", "budget_assignments", "financial_goals", "goal_events",
-        "planner_preferences", "transaction_templates", "bank_category_rules", "planning_records", "planning_rules", "automation_records", "display_preferences", "alert_deliveries",
+        "planner_preferences", "transaction_templates", "bank_category_rules", "planning_records", "planning_rules", "automation_records", "display_preferences", "alert_deliveries", "position_history",
     }
     assert {t.name for t in Base.metadata.tables.values()} == expected
 
@@ -62,14 +62,14 @@ def test_migration_head():
     engine = create_engine(dsn, connect_args={"options": "-csearch_path=finance,pg_catalog"})
     try:
         with engine.connect() as c:
-            assert c.execute(text("SELECT version_num FROM finance.alembic_version")).scalar_one() == "0033_alerts"
+            assert c.execute(text("SELECT version_num FROM finance.alembic_version")).scalar_one() == "0034_valuations"
             policies = c.execute(text("""
                 SELECT count(*) FROM pg_class c
                 JOIN pg_namespace n ON n.oid=c.relnamespace
                 WHERE n.nspname='finance' AND c.relkind='r'
                   AND c.relname <> 'alembic_version' AND c.relrowsecurity AND c.relforcerowsecurity
             """)).scalar_one()
-            assert policies == 36
+            assert policies == 37
     finally:
         engine.dispose()
 
@@ -673,3 +673,23 @@ def test_alert_delivery_claim_restore_and_retry(runtime):
     assert attempt(201) == (201, 0)
     assert attempt(201) is None
     assert calls == ["test-device"] * 2
+
+
+def test_position_versions_are_scoped(runtime):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from backend.finance_db.daily import Position, daily_data
+    a = SimpleNamespace(user_id=USER_A, profile_id=PROFILE_A)
+    b = SimpleNamespace(user_id=USER_B, profile_id=PROFILE_B)
+    with finance_transaction(runtime, verified_user_id=USER_A, profile_id=PROFILE_A) as session:
+        revision = session.scalar(text("SELECT revision FROM finance_profiles WHERE id=:p"), {"p": PROFILE_A})
+    edit = Position(kind="position", id=uuid4(), version=0, effective=date(2026, 1, 1),
+                    revision=revision, name="Synthetic car", position_type="Автомобиль",
+                    amount_minor=12345, liquid=False, archived=False, note="", independent=True)
+    assert daily_data(runtime, a, edit)["positions"][-1]["amount_minor"] == 12345
+    with pytest.raises(HTTPException) as conflict:
+        daily_data(runtime, a, edit)
+    assert conflict.value.status_code == 409
+    newer = edit.model_copy(update={"version": 1, "amount_minor": 23456})
+    assert [r["amount_minor"] for r in daily_data(runtime, a, newer)["positions"] if r["id"] == edit.id] == [12345,23456]
+    assert not daily_data(runtime, b, with_positions=True).get("positions")

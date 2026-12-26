@@ -134,18 +134,19 @@ export function capitalSeries(
   postings: { accountId: string; date: string; signedMinor: number }[],
   today: string,
   count: number,
+  dates?:readonly string[],
 ) {
   const sorted = [...postings].sort((a, b) => a.date.localeCompare(b.date));
   const balances = new Map(accounts.map((a) => [a.id, BigInt(a.openingMinor)]));
   const seen = new Set<string>();
   let cursor = 0;
   return Array.from({ length: count }, (_, i) => {
-    const date =
+    const date = dates?.[i]??(
       i === count - 1
         ? today
         : new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - count + 1 + i, 0))
             .toISOString()
-            .slice(0, 10);
+            .slice(0, 10));
     while (cursor < sorted.length && sorted[cursor]!.date <= date) {
       const p = sorted[cursor++]!;
       balances.set(p.accountId, balances.get(p.accountId)! + BigInt(p.signedMinor));

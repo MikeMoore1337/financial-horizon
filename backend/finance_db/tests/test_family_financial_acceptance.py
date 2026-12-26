@@ -697,3 +697,27 @@ def test_family_runtime_off_and_reenable_preserve_finances(family_world, tmp_pat
                     unchanged(shared_before, snapshot(client, shared_headers))
         finally:
             options["finance_engine"].dispose()
+
+
+def test_positions_follow_membership_and_do_not_modify_ledger(family_world):
+    _, clients, actors, family, other = family_world
+    owner, editor, viewer = (clients[k] for k in ("owner", "editor", "viewer"))
+    headers = {k: {**scope_headers(actors[k], family), "X-FH-Positions": "1"} for k in clients}
+    before = snapshot(editor, headers["editor"])
+    edit = dict(kind="position", version=0, revision=before[0]["revision"], id=ident(),
+                effective="2025-01-01", amount_minor=50000, position_type="Вклад",
+                name="Synthetic term deposit", note="", independent=True, liquid=False, archived=False)
+    daily = PREFIX + "/daily"
+    def write(role, **patch):
+        return clients[role].post(daily, headers={**ORIGIN_HEADER, **headers[role]}, json={**edit, **patch})
+    assert write("viewer").status_code == 403
+    assert write("editor", revision=edit["revision"]+1).status_code == 412
+    assert write("editor").status_code == 200
+    assert write("editor", id=ident()).status_code == 409
+    assert viewer.get(daily, headers=headers["viewer"]).json()["positions"][0]["amount_minor"] == 50000
+    assert not owner.get(daily, headers={**scope_headers(actors["owner"],other), "X-FH-Positions":"1"}).json().get("positions")
+    unchanged(before, snapshot(editor, headers["editor"]))
+    action = PREFIX + "/families/" + family + "/actions"
+    assert owner.post(action, headers=ORIGIN_HEADER, json={"action":"remove","target_user":actors["editor"]}).status_code == 200
+    assert editor.get(daily, headers=headers["editor"]).status_code == 403
+    assert write("editor",version=1).status_code == 403

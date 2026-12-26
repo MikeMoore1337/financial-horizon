@@ -662,3 +662,19 @@ class AlertDelivery(Base):
     state: Mapped[str] = mapped_column(Text)
     attempts: Mapped[int] = mapped_column(Integer)
     next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PositionHistory(Base):
+    __tablename__ = "position_history"
+    profile_id: Mapped[Uuid] = mapped_column(UUID, primary_key=True)
+    id: Mapped[Uuid] = mapped_column(UUID, primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    effective: Mapped[date] = mapped_column(Date)
+    actor: Mapped[str] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    position_type: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    liquid: Mapped[bool]
+    archived: Mapped[bool]
+    note: Mapped[str] = mapped_column(Text)

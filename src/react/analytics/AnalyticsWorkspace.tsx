@@ -16,7 +16,7 @@ import './analytics.css';
 type Entity = {id:string; kind:string; entity_revision:number; data:unknown};
 export type AnalyticsWorkspaceProps = {asOfDate:string} & (
   {mode:'guest';guestState:unknown} |
-  {mode:'account';parts?:import('../../domain/portions').Parts;profileId:string;actor:string;revision:number;entities:readonly Entity[];
+  {mode:'account';writable?:boolean;opening?:string|null;daily?:ReturnType<typeof import('../DailyTemplates').useDaily>;parts?:import('../../domain/portions').Parts;profileId:string;actor:string;revision:number;entities:readonly Entity[];
     serverAt:string|null;stale:boolean;blocked:boolean;onRefresh:()=>void}
 );
 type ReportData = ReturnType<typeof buildServerAnalyticsReport>;
@@ -146,6 +146,7 @@ function Details({data}:{data:ReportData}) {
 export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
   const observation=props.mode==='account'?analyticsServerAsOf({server_at:props.serverAt}):props.asOfDate;
   const asOf=observation&&observation<props.asOfDate?observation:props.asOfDate;
+  const [intervals,setIntervals]=useState<string[]>([]);
   const [section,changeSection]=useState(0);
   const [horizon,setHorizon]=useState<Horizon>(3);
   const [offset,setOffset]=useState(0);
@@ -196,7 +197,7 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
   const totals=data?.report.totals;
   const compare=data?.comparison.values;
   return <div className="fh-analytics">
-    <header className="page-header"><div><h1>Аналитика</h1><p className="subtitle">Движение средств, бюджеты и накопления</p></div>
+    <header className="page-header"><div><h1>Аналитика</h1><p className="subtitle">{props.mode==='account'?'Верхний интервал задаёт период отчёта и CSV. Сравнение настраивается отдельно.':'Движение средств, бюджеты и накопления'}</p></div>
       <button type="button" className="button-primary" aria-label="Экспортировать CSV" onClick={download} disabled={!data}><Icon name="download"/> CSV</button></header>
     {props.mode==='account'&&<div className="setting-actions" role="group" aria-label="Раздел отчёта">
  {['Обзор','Доходы','Расходы','Прогноз','Кредиты'].map((title,i)=><button type="button" className={section===i?'button-primary':'button-secondary'} key={title} aria-pressed={section===i} data-view={i===3?'cashflow':undefined} onClick={()=>{if(i!==3)changeSection(i)}}>{title}</button>)}
@@ -227,6 +228,11 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
     <button className="button-text" data-view="loans">Управлять кредитами</button>
     {!props.blocked&&!props.stale&&analyticsServerAsOf({server_at:props.serverAt})?<LoanStudy key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>:<p>Обновите данные для анализа кредитов.</p>}</>}
     {section===0&&data&&totals&&<>
+       {props.mode==="account" && !props.blocked && !props.stale && analyticsServerAsOf({server_at:props.serverAt}) && <>
+<MonthCompare key={'compare'+props.profileId+props.actor} source={props} today={asOf} periods={setIntervals}/>
+<LoanStudy intervals={intervals} key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>
+</>}
+
       {!totals.hasActual&&<p role="status" className="fh-an-notice">Нет подтверждённых доходов и расходов за выбранный период. Плановые записи не являются фактическими операциями.</p>}
       <section className="fh-an-metrics" aria-label="Итоги периода">
         <Metric title="Доходы" value={totals.hasActual?totals.incomeMinor:null} change={compare?.income}/>
@@ -248,10 +254,6 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
           <div key={title}><span>{title}</span><strong>{changeLabel(change)}</strong><span>{money(change.previousMinor)} → {money(change.currentMinor)}</span></div>)}</div>
           :<p className="fh-an-empty">Нет сопоставимой подтверждённой истории. Для процентного сравнения нужны два одинаковых по числу полных месяцев периода с фактическими операциями.</p>}
       </Panel>
-       {props.mode==="account" && !props.blocked && !props.stale && analyticsServerAsOf({server_at:props.serverAt}) && <>
-<MonthCompare key={'compare'+props.revision} source={props} today={asOf}/>
-<LoanStudy key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>
-</>}
       <Details data={data}/>
     </>}
   </div>;
