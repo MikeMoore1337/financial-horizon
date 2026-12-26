@@ -1168,10 +1168,20 @@ test('P4 account analytics, budgets and portfolio are read-only at one revision'
   const main = page.locator('#offline-sync-main');
   await view(page, 'analytics');
   await expect(main.getByRole('heading', { name: 'Чистый капитал', exact: true })).toBeVisible();
+  await main.getByText('Расшифровка расходов и графики', { exact: true }).click();
   await expect(
     main.getByRole('heading', { name: 'Изменение расходов', exact: true }),
   ).toBeVisible();
-  await main.locator('.p4-box select').first().selectOption('6');
+  await main.getByText('История капитала и долга', { exact: true }).click();
+  await main.getByRole('combobox',{name:'Глубина истории капитала'}).selectOption('6');
+  await expect(main.getByRole('combobox',{name:'Глубина истории капитала'})).toHaveValue('6');
+  await main.getByText('Имущество и другие долги', { exact: false }).click();
+  const asset = main.locator('.fh-condition input[name="name"]');
+  await asset.fill('Synthetic valuation draft');
+  const reload = page.waitForResponse(r => r.url().includes('/api/finance/v2/daily') && r.request().method()==='GET');
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  expect((await reload).ok()).toBeTruthy();
+  await expect(asset).toHaveValue('Synthetic valuation draft');
   await view(page, 'budgets');
   await expect(main.getByRole('heading', { name: 'Прогноз до конца месяца' })).toBeVisible();
   await view(page, 'loans');

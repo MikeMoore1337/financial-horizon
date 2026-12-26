@@ -16,7 +16,7 @@ import './analytics.css';
 type Entity = {id:string; kind:string; entity_revision:number; data:unknown};
 export type AnalyticsWorkspaceProps = {asOfDate:string} & (
   {mode:'guest';guestState:unknown} |
-  {mode:'account';writable?:boolean;opening?:string|null;rules?:import('../DailyTemplates').Ruleset|undefined;parts?:import('../../domain/portions').Parts;profileId:string;actor:string;revision:number;entities:readonly Entity[];
+  {mode:'account';writable?:boolean;opening?:string|null;daily?:ReturnType<typeof import('../DailyTemplates').useDaily>;parts?:import('../../domain/portions').Parts;profileId:string;actor:string;revision:number;entities:readonly Entity[];
     serverAt:string|null;stale:boolean;blocked:boolean;onRefresh:()=>void}
 );
 type ReportData = ReturnType<typeof buildServerAnalyticsReport>;
@@ -197,7 +197,7 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
   const totals=data?.report.totals;
   const compare=data?.comparison.values;
   return <div className="fh-analytics">
-    <header className="page-header"><div><h1>Аналитика</h1><p className="subtitle">Движение средств, бюджеты и накопления</p></div>
+    <header className="page-header"><div><h1>Аналитика</h1><p className="subtitle">{props.mode==='account'?'Верхний интервал задаёт период отчёта и CSV. Сравнение настраивается отдельно.':'Движение средств, бюджеты и накопления'}</p></div>
       <button type="button" className="button-primary" aria-label="Экспортировать CSV" onClick={download} disabled={!data}><Icon name="download"/> CSV</button></header>
     {props.mode==='account'&&<div className="setting-actions" role="group" aria-label="Раздел отчёта">
  {['Обзор','Доходы','Расходы','Прогноз','Кредиты'].map((title,i)=><button type="button" className={section===i?'button-primary':'button-secondary'} key={title} aria-pressed={section===i} data-view={i===3?'cashflow':undefined} onClick={()=>{if(i!==3)changeSection(i)}}>{title}</button>)}

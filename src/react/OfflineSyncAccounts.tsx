@@ -306,7 +306,7 @@ export function OfflineSyncAccounts({
       ? state.cloud.profileId
       : '',
     state?.cloud.revision || 0,
-    !!cashflowMode,
+    !!cashflowMode || !!analyticsMode,
   );
   const [cashNote, setCashNote] = useState('');
   const cashDetails = useRef<HTMLDetailsElement>(null);
@@ -2430,7 +2430,7 @@ export function OfflineSyncAccounts({
             <AnalyticsWorkspace
               opening={daily.value?.ruleset?.opening ?? null}
               writable={!state.readOnly && !accountWriteBlocked && !busy}
-              rules={daily.value?.ruleset}
+              daily={daily}
               parts={daily.value?.parts}
               key={'analytics:' + actor + ':' + state.cloud.profileId}
               mode="account"

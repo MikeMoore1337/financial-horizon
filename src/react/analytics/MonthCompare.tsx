@@ -37,7 +37,8 @@ export function MonthCompare({ source: s, today,periods }: { source: Props; toda
   const [base, setBase] = useState(false);
   const [category, C] = useState('');
   const [range,R]=useState('months');
-  const preferences=useDaily(s.actor,s.profileId,s.revision);
+  const fallback=useDaily(s.actor,s.daily?'':s.profileId,s.revision);
+  const preferences=s.daily??fallback;
   const [local,setLocal]=useState<{hidden:string[],muted:boolean}>({hidden:[],muted:false});
   const settings=preferences.value?.signals;
   const ignored=(s.writable?settings?.hidden:local.hidden)??[];
@@ -201,7 +202,9 @@ export function MonthCompare({ source: s, today,periods }: { source: Props; toda
       {pp!==null?' · '+pp.toLocaleString('ru')+' п.п.':''}</p>
       <small>Сбережения = фактические доходы минус расходы.</small>
       <details><summary>Расшифровка расходов и графики</summary>
-      {!credit.some(Boolean)&&!incomplete.some(Boolean)&&<div className="p4-grid">
+      {credit.some(Boolean)||incomplete.some(Boolean)?<div>
+      <h3>Изменение расходов</h3><p>Нет сопоставимых данных. Проверьте дату начала учёта и состав кредитных платежей.</p>
+      </div>:<div className="p4-grid">
         <div>
           <h3>Расходы по категориям</h3>
           <p>

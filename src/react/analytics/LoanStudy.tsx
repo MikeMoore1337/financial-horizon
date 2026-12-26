@@ -32,6 +32,7 @@ type Props = {
   today: string;
   capital?: boolean;
   writable?:boolean;
+  daily?:ReturnType<typeof useDaily>;
   opening?:string|null;
   intervals?:string[];
 };
@@ -322,7 +323,8 @@ function Capital({
   today: string;
   contracts: Contract[] | null;
 }) {
-  const daily=useDaily(scope.actor,scope.profileId,scope.revision,true);
+  const fallback=useDaily(scope.actor,scope.daily?'':scope.profileId,scope.revision,true);
+  const daily=scope.daily??fallback;
   const positions=daily.value?.positions;
   const ready=daily.value?.positionsReady;
   const coverage=useMemo(()=>{
@@ -442,7 +444,7 @@ function Capital({
       <details><summary>История капитала и долга</summary>
       <label>
         Период
-        <select value={count} onChange={(e) => set(+e.target.value)}>
+        <select aria-label="Глубина истории капитала" value={count} onChange={(e) => set(+e.target.value)}>
           {[3, 6, 12, 24, 36].map((n) => (
             <option key={n} value={n}>
               {n} мес.
