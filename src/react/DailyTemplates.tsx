@@ -42,6 +42,13 @@ type Review = {
   reviewed_at: string;
 };
 export type Ruleset = {
+  cushion?: {
+    assets?: string[];
+    categories: string[];
+    excluded: string[];
+    credit: boolean;
+    goal: number;
+  };
   mutedServices?: string[];
   services?: import('../domain/cashflow/services').Selection;
   opening?: string | null;
@@ -54,7 +61,21 @@ export type Ruleset = {
   liquid: string[];
   months: 3 | 6 | 12;
 };
+export type Position = {
+  id: string;
+  version: number;
+  name: string;
+  effective: string;
+  position_type: string;
+  amount_minor: number;
+  liquid: boolean;
+  archived: boolean;
+  note: string;
+};
 type Directory = {
+  signals?: { version: number; hidden: string[]; muted: boolean };
+  positions?: Position[];
+  positionsReady?: boolean;
   partsRevision?: number;
   obligations?: {
     id: string;
@@ -86,16 +107,18 @@ type Directory = {
 };
 export const RULES_SAVED = 'fh:planning-rules-saved';
 
-export function useDaily(actor: string, profile: string, revision: number) {
+export function useDaily(actor: string, profile: string, revision: number, positions = false) {
   const [state, set] = useState<{ key: string; value?: Directory; error?: string; busy?: boolean }>(
     { key: '' },
   );
-  const key = [actor, profile, revision].join(':');
+  const key = [actor, profile, revision, positions].join(':');
   const active = useRef<AbortController | null>(null);
   async function load(
     edit?:
       | (Omit<Review, 'reviewed_at'> & { kind: 'review' })
+      | { kind: 'signals'; revision: number; version: number; hidden: string[]; muted: boolean }
       | SavedScenario
+      | (Position & { kind: 'position'; revision: number; independent: true })
       | Preset
       | Rule
       | (Ruleset & { kind: 'rules' }),
@@ -104,7 +127,11 @@ export function useDaily(actor: string, profile: string, revision: number) {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
-    set((prev) => ({ key, busy: true, value: edit && prev.key === key ? prev.value : undefined }));
+    set((prev) => ({
+      key,
+      busy: true,
+      value: (edit || positions) && prev.key === key ? prev.value : undefined,
+    }));
     try {
       const space = captureFinanceSpace();
       if (space && (space.profileId !== profile || space.actor !== actor)) throw Error();
@@ -115,13 +142,31 @@ export function useDaily(actor: string, profile: string, revision: number) {
         signal: controller.signal,
         headers: {
           'X-FH-Expected-Actor': actor,
+          ...(positions ? { 'X-FH-Positions': '1' } : {}),
           'X-FH-Expected-Profile': profile,
           ...(edit ? { 'Content-Type': 'application/json' } : {}),
         },
         method: edit ? 'POST' : 'GET',
         body: edit ? JSON.stringify(edit) : undefined,
       });
-      if (!response.ok) throw Error();
+      if (!response.ok) {
+        if (
+          positions &&
+          edit &&
+          [409, 412, 422].includes(response.status) &&
+          !controller.signal.aborted
+        ) {
+          const error =
+            response.status === 422
+              ? 'Проверьте дату, сумму и тип объекта.'
+              : response.status === 412
+                ? 'Бюджет изменился. Обновите снимок.'
+                : 'Проверьте версию, дату и совпадение названия со счётом, долгом или имуществом.';
+          set((prev) => ({ ...prev, busy: false, error }));
+          return false;
+        }
+        throw Error();
+      }
       const value = await response.json();
       if (!Array.isArray(value.templates) || !value.authors) throw Error();
       if (!controller.signal.aborted && !space?.signal.aborted) {
@@ -145,7 +190,12 @@ export function useDaily(actor: string, profile: string, revision: number) {
   }
   useEffect(() => {
     if (profile) void load();
+    const reload = () => {
+      if (profile && positions && !active.current) void load();
+    };
+    window.addEventListener('focus', reload);
     return () => {
+      window.removeEventListener('focus', reload);
       active.current?.abort();
       active.current = null;
     };

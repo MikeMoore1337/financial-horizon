@@ -1,3 +1,8 @@
+import {calculateCushion} from '../cashflow/cushion';
+import {readConfirmedCashflowLedger} from '../../domain/cashflow/confirmed-ledger.ts';
+import { useDaily } from '../DailyTemplates';
+import { composition,selectedAt } from '../../domain/analytics/condition.ts';
+import { parseRubMinor } from '../accounts-view-model';
 import { useRef, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { decodeCompleteFinanceState } from '../../domain/accounts/server-snapshot.ts';
 import {
@@ -16,7 +21,7 @@ import {
   type Contract,
 } from '../../domain/loans/portfolio.ts';
 import { calculateLoan } from '../../domain/loans/engine.ts';
-import { capitalSeries, exact } from '../../domain/analytics/insights.ts';
+import { capitalSeries } from '../../domain/analytics/insights.ts';
 import { formatKopecks as money } from '../../domain/analytics/text-alternatives.ts';
 import './insights.css';
 type Props = {
@@ -26,6 +31,10 @@ type Props = {
   entities: readonly { id: string; kind: string; data: unknown }[];
   today: string;
   capital?: boolean;
+  writable?:boolean;
+  daily?:ReturnType<typeof useDaily>;
+  opening?:string|null;
+  intervals?:string[];
 };
 type Entry = { id: string; name: string; rate: number; source: ServerLoanReplaySource | null };
 function read(p: Props) {
@@ -304,23 +313,74 @@ function Results({ rows, left }: { rows: Rows; left: number }) {
   );
 }
 function Capital({
+  scope,
   data,
   today,
   contracts,
 }: {
+  scope: Props;
   data: ReturnType<typeof read>;
   today: string;
   contracts: Contract[] | null;
 }) {
+  const fallback=useDaily(scope.actor,scope.daily?'':scope.profileId,scope.revision,true);
+  const daily=scope.daily??fallback;
+  const positions=daily.value?.positions;
+  const ready=daily.value?.positionsReady;
+  const coverage=useMemo(()=>{
+    const rules=daily.value?.ruleset;
+    if(!ready||!rules?.balances||!rules.opening)return null;
+    try{
+      const cashflow=readConfirmedCashflowLedger({schema_version:1,profile_id:scope.profileId,currency:'RUB',revision:scope.revision,entities:scope.entities,next_cursor:null},scope.profileId,scope.actor,{
+        profileId:scope.profileId,revision:scope.revision,openingDate:rules.opening,
+        accounts:Object.entries(rules.balances).map(([id,openingBalanceCents])=>({id,currency:'RUB',openingBalanceCents}))
+      },today);
+      const wallets=scope.entities.flatMap(e=>{
+        if(e.kind!=='account')return [];
+        const a=e.data as {archived_at:string|null;available_minor:number};
+        return a.archived_at===null?[{id:e.id,available:a.available_minor}]:[];
+      });
+      const assignments=scope.entities.filter(e=>e.kind==='budget_assignment').map(e=>e.data as {transaction_id:string;category_id:string});
+      return calculateCushion({cashflow},rules,daily,wallets,assignments,new Set(data.ledger.paymentLinks.filter(l=>l.loanPaymentId).map(l=>l.transactionId)));
+    }catch{return null}
+  },[ready,daily.value,scope.entities,scope.profileId,scope.revision,scope.actor,today,data]);
+  const [selected,select]=useState<{id:string;version:number}|null>(null);
+  const draftId=useRef('');
+  const [limit,expand]=useState(20);
+  const active=selectedAt(positions??[],today);
+  const current=positions?.find(x=>x.id===selected?.id&&x.version===selected.version);
+  const conflict=!!selected&&active.find(x=>x.id===selected.id)?.version!==selected.version;
+  const [problem,message]=useState('');
+  async function save(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();
+    const form=e.currentTarget;
+    const f=new FormData(form);
+    const value=(k:string)=>String(f.get(k)??'').trim();
+    message('');
+    try{
+    const amount_minor=parseRubMinor(value('amount'));
+    if(!Number.isSafeInteger(amount_minor)||amount_minor<0)throw Error();
+    const position_type=current?.position_type??value('type');
+    if(!scope.writable||conflict)return;
+    if(!current&&!draftId.current)draftId.current=crypto.randomUUID();
+    const ok=await daily.load({kind:'position',revision:scope.revision,independent:true,
+    id:current?.id??draftId.current,version:current?.version??0,name:value('name'),
+    effective:value('date'),position_type,amount_minor,liquid:position_type!=='Долг'&&f.has('liquid'),
+    archived:!!current&&f.has('archive'),note:value('note')});
+    if(ok){draftId.current='';form.reset();select(null);message('Запись сохранена')}
+    }catch{message('Проверьте сумму и дату')}
+  }
   const [count, set] = useState(12);
-  const points = useMemo(() => {
+  const series = useMemo(() => {
     try {
       const history = capitalSeries(data.ledger.accounts, data.postings, today, count);
+      const dates=[...new Set(scope.intervals??[])].sort();
+      const checkpoints=capitalSeries(data.ledger.accounts,data.postings,today,dates.length,dates);
       const schedules = contracts?.map((c) => ({
         ...c,
         history: calculateLoan(c.terms, c.events, { mode: 'actual', asOfDate: today }).history,
       }));
-      return history.map((h) => {
+      return [...history,...checkpoints].map((h) => {
         const gap = data.voids.some((v) => v.from <= h.date && v.to > h.date);
         const debts =
           !schedules || gap || data.removed || schedules.some((c) => c.terms.startDate > h.date)
@@ -331,18 +391,16 @@ function Capital({
                   c.history.filter((x) => x.date <= h.date).at(-1)?.balanceCents ??
                   c.terms.principalCents,
               }));
-        const debt = debts ? sum(debts.map((v) => v.value)) : null;
-        return {
-          ...h,
-          debts,
-          debt,
-          net: h.assets === null || debt === null ? null : exact(BigInt(h.assets) - BigInt(debt)),
-        };
+        const balance=composition(positions??[],h.date,h.items,debts);
+        return {...h,...balance,...(h.assets===null||(h.date!==today&&(!scope.opening||scope.opening>h.date))?{assets:null,net:null,debt:null,debts:null}:{})};
       });
     } catch {
       return [];
     }
-  }, [data, today, contracts, count]);
+  }, [data, today, contracts, count, positions,scope.opening,scope.intervals]);
+  const points=series.slice(0,count);
+  const markers=scope.intervals?.map(d=>series.slice(count).find(x=>x.date===d));
+
   const max = Math.max(1, ...points.map((h) => Math.abs(h.net ?? 0)));
   const diff = (a: number | null | undefined, b: number | null | undefined) =>
     a == null || b == null
@@ -352,10 +410,41 @@ function Capital({
         : '—';
   const fmt = (n: number | null) => (n === null ? '—' : money(n));
   return (
-    <>
+    <div className="fh-condition">
+      <div className="fh-an-metrics">
+      <div className="p4-box">Чистый капитал<h3>{ready?fmt(points.at(-1)?.net??null):'—'}</h3>Изменение за месяц · {ready?diff(points.at(-2)?.net,points.at(-1)?.net):'—'}</div>
+      <div className="p4-box">Остаток долга<h3>{ready?fmt(points.at(-1)?.debt??null):'—'}</h3>Изменение за месяц · {ready?diff(points.at(-2)?.debt,points.at(-1)?.debt):'—'}</div>
+      <div className="p4-box">Финансовая подушка<h3>{coverage?.months?.essential!=null?coverage.months.essential.toLocaleString('ru')+' мес.':'Нет оценки'}</h3>
+      {coverage?.months&&<p>{money(coverage.sum)} / {money(Math.round(coverage.months.required/coverage.used))} в месяц · {coverage.months.start} - {coverage.months.end}{coverage.used!==(daily.value?.ruleset?.months??0)?' · предварительно':''}</p>}
+      <button type="button" className="button-text" data-view="cashflow">Настроить в прогнозе</button></div>
+      </div>
+      {ready&&markers?.length===4&&<details><summary>Изменения за выбранные периоды</summary>{[0,2].map(i=><div key={i}>
+      <b>{scope.intervals?.[i]} → {scope.intervals?.[i+1]}</b>
+      <p>Долг на конец · {fmt(markers[i+1]?.debt??null)} · изменение {diff(markers[i]?.debt,markers[i+1]?.debt)}</p>
+      <p>Капитал на конец · {fmt(markers[i+1]?.net??null)} · изменение {diff(markers[i]?.net,markers[i+1]?.net)}</p></div>)}От начального остатка на конец предыдущего дня. Прочерк означает нехватку истории.</details>}
+      {!ready&&<p role="status">{daily.error??'Не все оценки доступны'} · показаны только счета и подтверждённые договоры. <button type="button" onClick={()=>void daily.load()}>Обновить</button></p>}
+      <details>
+      <summary>Имущество и другие долги · {active.length}</summary>
+      <p>Оценки в текущем бюджете не создают операций. Не добавляйте вклады и кредиты, которые уже есть в счетах или договорах.</p>
+      {active.map(x=><p key={x.id}><button type="button" className="button-text" onClick={()=>select({id:x.id,version:x.version})}>{x.name} · {money(x.amount_minor)}</button> · {x.position_type} · {x.effective} {x.liquid?'· ликвидный':''} {Date.parse(today)-Date.parse(x.effective)>365*86400000?'· проверьте оценку':''}</p>)}
+      {ready&&scope.writable?<form key={selected?selected.id+':'+selected.version:'new'} onSubmit={save} className="p4-grid">
+      <label>Название<input name="name" required maxLength={80} defaultValue={current?.name}/></label>
+      <label>Тип<select name="type" defaultValue={current?.position_type} disabled={!!current}>{['Другое','Вклад','Инвестиции','Недвижимость','Автомобиль','Долг'].map(t=><option key={t}>{t}</option>)}</select></label>
+      <label>Стоимость или остаток долга, ₽<input name="amount" required inputMode="decimal" defaultValue={current?String(current.amount_minor/100):''}/></label>
+      <label>Дата оценки или выбытия<input name="date" required type="date" defaultValue={today} min={current?.effective} max={today}/></label>
+      <label>Комментарий<input name="note" maxLength={300} defaultValue={current?.note}/></label>
+      <label><input type="checkbox" name="liquid" defaultChecked={current?.liquid}/>Ликвидный актив</label>
+      {current&&<label><input type="checkbox" name="archive"/>Архивировать с указанной даты</label>}
+      <label><input type="checkbox" required/>Проверил, что объект не учтён дважды</label>
+      <button className="button-primary" disabled={daily.busy||conflict}>{current?'Обновить оценку':'Добавить объект'}</button>
+      {current&&<button type="button" onClick={()=>select(null)}>Отмена</button>}
+      </form>:<p>Только просмотр</p>}<p role="status">{conflict?'Оценка изменена на другом устройстве. Скопируйте ввод и выберите актуальную версию.':daily.error||problem}</p>
+      <details><summary>История переоценок</summary>{positions?.slice().sort((a,b)=>b.effective.localeCompare(a.effective)||b.version-a.version).slice(0,limit).map(x=><p key={x.id+':'+x.version}>{x.effective} · {x.name} · {x.archived?'Выбытие':money(x.amount_minor)} {x.note}</p>)}{(positions?.length??0)>limit&&<button type="button" onClick={()=>expand(limit+20)}>Ещё оценки</button>}</details>
+      </details>
+      <details><summary>История капитала и долга</summary>
       <label>
         Период
-        <select value={count} onChange={(e) => set(+e.target.value)}>
+        <select aria-label="Глубина истории капитала" value={count} onChange={(e) => set(+e.target.value)}>
           {[3, 6, 12, 24, 36].map((n) => (
             <option key={n} value={n}>
               {n} мес.
@@ -368,7 +457,7 @@ function Capital({
         {diff(points[0]?.net, points.at(-1)?.net)}
       </p>
       <p>
-        Деньги на счетах, включая резервы, минус основной долг. Без будущих процентов. Прочерк
+        Счета и имущество минус долги. Резервы и цели входят в счета. Без будущих процентов. Прочерк
         означает, что нет подтверждённого остатка на дату.
       </p>
       {data.removed && <p>В истории есть удалённый договор. Его долг нельзя восстановить.</p>}
@@ -376,7 +465,7 @@ function Capital({
         <table>
           <thead>
             <tr>
-              {['Дата', 'Деньги', 'Долг', 'Капитал', 'Изменение'].map((x) => (
+              {['Дата', 'Активы', 'Долг', 'Капитал', 'Изменение'].map((x) => (
                 <th key={x}>{x}</th>
               ))}
             </tr>
@@ -420,7 +509,7 @@ function Capital({
           </p>
         </details>
       ))}
-    </>
+    </details></div>
   );
 }
 export function LoanStudy(p: Props) {
@@ -500,7 +589,7 @@ export function LoanStudy(p: Props) {
         ) : (
           <>
             {p.capital && (
-              <Capital
+              <Capital scope={p}
                 data={data}
                 today={p.today}
                 contracts={data.entries.length ? contracts : []}

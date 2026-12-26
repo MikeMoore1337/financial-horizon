@@ -1,3 +1,4 @@
+import {calculateCushion} from './cushion';
 import { Services } from './Services';
 import { useEffect, useState, useMemo, Component, type ReactNode } from 'react';
 import { formatRubMinor as money, parseRubMinor } from '../accounts-view-model';
@@ -13,7 +14,6 @@ import {
   period,
   purchase,
   risk,
-  runway,
   source,
   type Wallet,
   type Allocation,
@@ -26,6 +26,7 @@ import './planning.css';
 import { revealSection } from './intent';
 
 type Props = {
+  assignments?:{transaction_id:string;category_id:string}[];
   projectYear?: () => Props['r'] | null;
   archive?: (id: string) => Promise<void>;
   r: CashflowResult;
@@ -74,7 +75,7 @@ export function Planning({
   r,
   b,
   titles,
-  wallets,
+  assignments=[],wallets,
   moves,
   funded,
   revision,
@@ -92,7 +93,7 @@ export function Planning({
     () =>
       saved ?? {
         incomes: [],
-        liquid: wallets.map((w) => w.id),
+        liquid: [],
         accounts: {},
         months: 3,
         floor: 0,
@@ -154,10 +155,11 @@ export function Planning({
   let count = 0;
   if (item && firstSlot >= today) count = slots(firstSlot, item.date, frequency);
   const plan = contribution(item?.remainingCents ?? 0, savedMinor, count);
-  const sum = wallets
-    .filter((w) => rules.liquid.includes(w.id))
-    .reduce((s, w) => addCents(s, w.available), 0);
-  const months = runway(b, sum, rules.months, loans);
+  const {eligible,approved,sum,cushion,categories,excluding,credit,goal,used,months,progress}=calculateCushion(b,rules,daily,wallets,assignments,loans);
+  const chooseCategories=(categories:string[])=>update({cushion:{...cushion,categories}});
+  const exclude=(excluded:string[])=>update({cushion:{...cushion,excluded}});
+  const includeCredit=(credit:boolean)=>update({cushion:{...cushion,credit}});
+  const setGoal=(goal:number)=>update({cushion:{...cushion,goal}});
   const result = useMemo(() => {
     if (!price || !date || floor === null) return null;
     try {
@@ -632,12 +634,24 @@ export function Planning({
             ))}
           </select>
         </label>
+        {eligible.map(x=><label key={x.id}><input type="checkbox" checked={approved.includes(x.id)} onChange={()=>update({cushion:{...cushion,assets:toggle(approved,x.id)}})}/>{x.name} · {money(x.amount_minor)} · подтверждаю доступность всей суммы</label>)}
+        <details><summary>Настроить состав основных расходов</summary>
+        <p>Изменения можно сохранить в настройках бюджета. Связанные платежи учитываются один раз. Годовой платёж распределён на 12 месяцев.</p>
+        <label><input type="checkbox" checked={credit} onChange={()=>includeCredit(!credit)}/>Кредитные платежи</label>
+        {daily.value.obligations?.map(o=><label key={o.id}><input type="checkbox" checked={!excluding.includes(o.id)} onChange={()=>exclude(toggle(excluding,o.id))}/>{o.title}</label>)}
+        <p>Дополнительные категории</p>
+        {daily.value.categories?.map(c=><label key={c.id}><input type="checkbox" checked={categories.includes(c.id)} onChange={()=>chooseCategories(toggle(categories,c.id))}/>{c.name}</label>)}
+        </details>
+        <label>Цель в месяцах<select value={goal} onChange={e=>setGoal(+e.target.value)}><option value={0}>Без цели</option>{Array.from({length:24},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}</select></label>
+        {months&&used<rules.months&&<p role="status">Предварительная оценка. Полных месяцев: {used} из {rules.months}.</p>}
+        {months&&row('Основные расходы в месяц',Math.round(months.required/used))}
+        {progress&&<>{row('Целевой запас',progress.goal)}{row('Осталось накопить',progress.remaining)}<p>Достигнуто {progress.progress}%</p></>}
         {row('Ликвидные средства', Math.max(0, sum))}
         {months ? (
           <>
             <p>
               {label(months.start)} - {label(months.end)} · только расходы по журналу. Обязательные
-              определены по связям с платежами и кредитами.
+              определены по выбранным категориям и связям с платежами. Это историческая оценка, не дата дефицита.
             </p>
             {row('Обязательные за период', months.required)}
             {row('Все за период', months.all)}
@@ -673,6 +687,7 @@ export function Planning({
             void daily.load({
               ...rules,
               revision,
+              ...(rules.cushion?{cushion:{...rules.cushion,assets:approved.filter(id=>eligible.some(a=>a.id===id)),categories:categories.filter(id=>daily.value?.categories?.some(c=>c.id===id)),excluded:excluding.filter(id=>daily.value?.obligations?.some(o=>o.id===id))}}:{}),
               mutedServices: (rules.mutedServices ?? []).filter(
                 (id) => rules.services?.[id] && daily.value?.obligations?.some((o) => o.id === id),
               ),
