@@ -24,10 +24,28 @@ function action(label, fn) {
   b.onclick = fn;
   return b;
 }
+export function isPayrollTemplate({ rows, epoch1904 }) {
+  if (epoch1904) return false;
+  const cell = (row, col) => String(rows[row]?.[col] ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (cell(0, 0) !== 'кредитная нагрузка' || cell(1, 0) !== 'банк' || cell(1, 1) !== 'тип долга')
+    return false;
+  const sections = rows.flatMap((_, i) => /^(зарплата|аванс)(?:[\s,]|$)/.test(cell(i, 8)) ? [i] : []);
+  if (sections.length !== 2 || sections[0] !== 0 || sections[1] < 2) return false;
+  return sections.every((i, n) =>
+    cell(i, 8) === (n ? 'аванс, 30 число' : 'зарплата, 15 число') &&
+    cell(i, 9) === 'сумма' && cell(i, 10) === 'дата платежа' &&
+    cell(i + 1, 8) === '+' && Number(cell(i + 1, 9)) > 0);
+}
+
 export async function choosePlan(file, signal, scope, done, identity) {
   const bytes = await file.arrayBuffer();
   const info = await readXlsxRows(bytes, null, true);
   if (signal.aborted) return;
+  if (info.sheets.length === 1) {
+    const data = await readXlsxRows(bytes, info.index);
+    if (signal.aborted) return;
+    if (isPayrollTemplate(data)) return done({ index: info.index });
+  }
   const d = el('dialog');
   d.setAttribute('aria-label', 'Импорт из Excel');
   d.className = 'p3-dialog';
