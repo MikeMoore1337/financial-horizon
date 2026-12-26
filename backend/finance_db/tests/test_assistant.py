@@ -36,6 +36,7 @@ def test_episode(monkeypatch):
     db.execute("INSERT INTO fh_web_push(endpoint,session_hash,profile,zone,hour) VALUES('demo','s',?,'UTC',9)",(p,))
     db.execute("INSERT INTO fh_alert_options(endpoint,options) VALUES('demo',?)",(options().model_dump_json(),))
     sent=[]
+    monkeypatch.setattr(push,"delivery",lambda engine,actor,p,endpoint,keys,day,send:(send(endpoint),0))
     current={"example":("gap",12300)}
     monkeypatch.setattr(push,"signals",lambda *a:current.copy())
     for day in [1,1,2,3,4]:

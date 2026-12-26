@@ -111,7 +111,7 @@ def postgres_ready() -> None:
     expected_tables = {
         "0007_bank_statements": "18", "0008_budget_rules": "21",
         "0009_financial_goals": "23", "0010_account_reset": "24",
-        "0011_planner_preferences": "25", "0012_planner_notes": "25", "0013_profile_type": "25", "0014_family_schema": "28", "0015_family_admin": "28", "0016_family_invites": "28", "0017_family_rls": "28", "0018_family_receipts": "28", "0019_family_directory": "28", "0020_family_outbox": "29", "0021_family_import_actor": "29", "0022_family_expiry_audit": "29", "0023_family_inbox_metadata": "29", "0024_private_import_source": "29", "0025_daily_templates": "30", "0026_bank_category_rules": "31", "0027_planning": "32", "0028_rules": "33", "0029_automation": "34", "0030_display": "35", "0031_favorites": "35",
+        "0011_planner_preferences": "25", "0012_planner_notes": "25", "0013_profile_type": "25", "0014_family_schema": "28", "0015_family_admin": "28", "0016_family_invites": "28", "0017_family_rls": "28", "0018_family_receipts": "28", "0019_family_directory": "28", "0020_family_outbox": "29", "0021_family_import_actor": "29", "0022_family_expiry_audit": "29", "0023_family_inbox_metadata": "29", "0024_private_import_source": "29", "0025_daily_templates": "30", "0026_bank_category_rules": "31", "0027_planning": "32", "0028_rules": "33", "0029_automation": "34", "0030_display": "35", "0031_favorites": "35", "0032_weekly": "35", "0033_alerts": "36",
     }.get(version)
     if expected_tables is None:
         refuse("BANK_SCHEMA_0007_REQUIRED")

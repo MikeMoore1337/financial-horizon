@@ -22,13 +22,13 @@ gpg --batch --yes --pinentry-mode loopback --passphrase 'CI-ONLY-NOT-A-REAL-SECR
     --exit-on-error
 tables="$(docker exec "$pg" psql -U postgres -d fh_finance_ci_restore -Atc \
   "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='finance' AND tablename <> 'alembic_version'")"
-test "$tables" = 35
+test "$tables" = 36
 test "$(docker exec "$pg" psql -U postgres -d fh_finance_ci_restore -Atc \
   "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname='finance'")" = fh_finance_migrator
 test "$(docker exec "$pg" psql -U postgres -d fh_finance_ci_restore -Atc \
   "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
      WHERE n.nspname='finance' AND c.relkind='r' AND c.relname<>'alembic_version'
-       AND pg_get_userbyid(c.relowner)='fh_finance_migrator'")" = 35
+       AND pg_get_userbyid(c.relowner)='fh_finance_migrator'")" = 36
 # Verify at least the two synthetic owner profiles are present after restore.\n# The expanded ledger suite may legitimately add more isolated profiles.
 test "$(docker exec "$pg" psql -U postgres -d fh_finance_ci_restore -Atc \
   "SELECT count(*) FROM finance.finance_profiles")" -ge 2
@@ -55,7 +55,7 @@ test "$original" = "$restored"
 echo "CI_BUDGET_AND_GOAL_HISTORY_RESTORE_PASS"
 # Verify synthetic family rows survive encrypted restore without logging contents
 # or invitation digests. The test suite creates rows in each family table.
-for table in display_preferences automation_records family_memberships family_invitations family_admin_events family_invitation_requests; do
+for table in alert_deliveries display_preferences automation_records family_memberships family_invitations family_admin_events family_invitation_requests; do
   query="SELECT count(*) || ':' || md5(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY to_jsonb(t)::text),'')) FROM finance.$table t"
   original="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci -Atc "$query")"
   restored="$(docker exec "$pg" psql -X -v ON_ERROR_STOP=1 -U postgres -d fh_finance_ci_restore -Atc "$query")"
@@ -65,7 +65,7 @@ done
 test "$(docker exec "$pg" psql -U postgres -d fh_finance_ci_restore -Atc \
   "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
    WHERE n.nspname='finance' AND c.relkind='r' AND c.relname<>'alembic_version'
-     AND c.relrowsecurity AND c.relforcerowsecurity")" = 35
+     AND c.relrowsecurity AND c.relforcerowsecurity")" = 36
 echo "CI_FAMILY_HISTORY_RESTORE_PASS"
 # Raw import sources must survive encrypted backup while retaining the
 # actor-private read boundary introduced in 0024.

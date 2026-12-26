@@ -1,6 +1,7 @@
 """Opt-in Web Push. The auth database contains delivery metadata only."""
 import asyncio
 import json
+from .alert_queue import delivery
 from .assistant_alerts import Settings, signals, message
 import base64
 import logging
@@ -54,6 +55,15 @@ def dispatch(db, engine, store, send, entry, local, option):
     regular=cfg.effective(hour)==local.hour and checked<str(day)
     summary=("weekly" in cfg.types and cfg.scheduled_day(local,cfg.weeklyHour).weekday()==cfg.weekday and
              cfg.effective(cfg.weeklyHour)==local.hour and weekly<str(day))
+    record=db.execute("SELECT pending FROM fh_alert_options WHERE endpoint=?",(endpoint,)).fetchone()
+    pending=json.loads(record[0]) if record else {}
+    retry=pending.get("retry")
+    if retry and pending.get("day")==str(day):
+        if retry>int(store.now()) or cfg.effective(local.hour)!=local.hour:
+            return
+        regular,summary=pending["regular"],pending["summary"]
+    else:
+        retry=None
     if not regular and not summary:
         return
     p=UUID(profile)
@@ -62,6 +72,11 @@ def dispatch(db, engine, store, send, entry, local, option):
         live.update(signals(engine,actor,p,day,cfg,True))
     old=json.loads(seen)
     fresh={key:v for key,v in live.items() if key not in old}
+    if retry:
+        fresh={key:live[key] for key in pending["keys"] if key in live}
+        if len(fresh)!=len(pending["keys"]):
+            db.execute("UPDATE fh_alert_options SET pending='{}' WHERE endpoint=? AND version=?",(endpoint,version))
+            return
     kept={key:stamp for key,stamp in old.items()
           if (stamp=="episode" and (not regular or key in live))
           or (stamp!="episode" and stamp>=str(day-timedelta(days=35)))}
@@ -88,7 +103,17 @@ def dispatch(db, engine, store, send, entry, local, option):
     except Exception:
         db.rollback()
         raise
-    status=send(endpoint)
+    result=delivery(engine,actor,p,endpoint,fresh,day,send)
+    if not result:
+        return
+    status,delay=result
+    if delay:
+        retry_data=dict(keys=list(fresh),day=str(day),regular=regular,summary=summary,
+                        retry=int(store.now())+delay+1)
+        db.execute("UPDATE fh_alert_options SET pending=? WHERE endpoint=? AND version=?",
+                   (json.dumps(retry_data),endpoint,version+1))
+        db.execute("UPDATE fh_web_push SET pending_until=0 WHERE endpoint=? AND session_hash=? AND profile=?",
+                   (endpoint,sid,profile))
     if status in (404,410):
         db.execute("DELETE FROM fh_web_push WHERE endpoint=? AND session_hash=?",(endpoint,sid))
     elif not 200<=status<300:
