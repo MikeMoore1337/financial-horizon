@@ -26,3 +26,7 @@
 .fh-assistant .header-tools {
   flex-wrap: wrap;
 }
+body[data-private-money='true'] .fh-assistant progress,
+body[data-private-money='true'] .fh-assistant input {
+  visibility: hidden;
+}

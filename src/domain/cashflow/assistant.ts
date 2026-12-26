@@ -85,18 +85,18 @@ export function simulate(
         d.date === r.asOfDate ? (wallet?.lows.get(d.date) ?? Infinity) : Infinity,
       );
     const minimum = add(low, -price);
-    if (onHand < price) first = d.date;
+    if ((d.date === date ? onHand : d.low) < price) first = d.date;
     const n = next ? dayNumber(next) - dayNumber(d.date) : 0;
     const before = add(Math.min(period, onHand), -floor);
     const after = add(before, -price);
     const average = n ? Math.floor(Math.max(0, after) / n) : 0;
-    prior = !!earlier && earlier < d.date;
+    prior = !!earlier && earlier <= d.date;
     const status = !n
       ? 'Нужна следующая дата дохода'
-      : prior
-        ? 'Сначала устраните более ранний дефицит'
-        : minimum < 0
-          ? 'Не хватит денег'
+      : minimum < 0
+        ? 'Не хватит денег'
+        : prior
+          ? 'Сначала устраните более ранний дефицит'
           : wallet && cash < price
             ? 'Недостаточно на счёте'
             : minimum < floor
@@ -143,6 +143,7 @@ export function delayed(r: CashflowResult, selected: string[]) {
     (o) =>
       o.kind === 'income' &&
       o.remainingCents > 0 &&
+      !o.settledCents &&
       o.date < r.asOfDate &&
       selected.includes(source(o.planId)),
   );

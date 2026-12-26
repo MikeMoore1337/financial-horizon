@@ -1,5 +1,6 @@
 """Device settings and fresh, profile-scoped notification candidates."""
 import hashlib
+import logging
 import json
 import subprocess
 from datetime import timedelta
@@ -46,6 +47,11 @@ class Settings(BaseModel):
         return hour
 
 
+    def scheduled_day(self, local, hour):
+        # A Monday 23:00 summary postponed to Tuesday 08:00 belongs to Monday.
+        return local.date()-timedelta(days=int(self.effective(hour)<hour))
+
+
 def signals(engine, actor, p, day, cfg, weekly=False):
     """Only invoked at selected local time and immediately before display."""
     events = []
@@ -56,7 +62,7 @@ def signals(engine, actor, p, day, cfg, weekly=False):
         if prefs is not None and not prefs.get("enabled"):
             return {}
         if weekly:
-            if day.weekday()==cfg.weekday and "weekly" in cfg.types:
+            if "weekly" in cfg.types:
                 events.append(("weekly", day.strftime("%G-%V"), None))
         else:
             services = rules.get("services", {})
@@ -86,22 +92,26 @@ def signals(engine, actor, p, day, cfg, weekly=False):
                         kind="payment"
                     events.append((kind,f"{oid}/{on}/{delta}",left))
     if not weekly and set(cfg.types).intersection({"gap","account","goal","category","budget"}):
-        scope=VerifiedFinanceScope(user_id=actor,profile_id=p)
-        state=get_finance_snapshot(engine,scope=scope,limit_entities=5000).body
-        if state["revision"]!=revision:
-            return {}
-        if "next_cursor" in state:
-            page=get_finance_snapshot(engine,scope=scope,cursor=state.pop("next_cursor"),limit_entities=5000).body
-            if page["revision"]!=revision or "next_cursor" in page:
+        try:
+            scope=VerifiedFinanceScope(user_id=actor,profile_id=p)
+            state=get_finance_snapshot(engine,scope=scope,limit_entities=5000).body
+            if state["revision"]!=revision:
                 return {}
-            state["entities"].extend(page["entities"])
-        root=Path(__file__).resolve().parents[2]
-        data=json.dumps(dict(actor=actor,state=state,day=str(day),rules=rules,settings=cfg.model_dump()))
-        # No shell, request fields in argv, network calls or persistent snapshot files.
-        result=subprocess.run(["node","--max-old-space-size=96",str(root/"scripts/assistant-signals.mjs")],
-            cwd=root,input=data.encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
-            timeout=8,check=True)
-        events.extend(json.loads(result.stdout))
+            if "next_cursor" in state:
+                page=get_finance_snapshot(engine,scope=scope,cursor=state.pop("next_cursor"),limit_entities=5000).body
+                if page["revision"]!=revision or "next_cursor" in page:
+                    return {}
+                state["entities"].extend(page["entities"])
+            root=Path(__file__).resolve().parents[2]
+            data=json.dumps(dict(actor=actor,state=state,day=str(day),rules=rules,settings=cfg.model_dump()))
+            # No shell, request fields in argv, network calls or persistent snapshot files.
+            result=subprocess.run(["node","--max-old-space-size=96",str(root/"scripts/assistant-signals.mjs")],
+                cwd=root,input=data.encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                timeout=8,check=True)
+            events.extend(json.loads(result.stdout))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            # Do not suppress real payment reminders when analytics are unavailable.
+            logging.getLogger(__name__).warning("forecast worker unavailable")
     return {hashlib.sha256(f"{p}/{kind}/{key}".encode()).hexdigest():(kind,value)
             for kind,key,value in events if kind in cfg.types}
 

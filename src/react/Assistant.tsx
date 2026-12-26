@@ -15,7 +15,7 @@ export function Assistant({
   linked,
 }: {
   p: ReturnType<typeof projectAuthorizedCashflow>;
-  cap: NonNullable<ReturnType<typeof allowance>>;
+  cap: ReturnType<typeof allowance>;
   check: ReturnType<typeof risk>;
   selected: string[];
   title: (id: string) => string;
@@ -33,6 +33,10 @@ export function Assistant({
     [floor, protect] = useState(''),
     [more, expand] = useState(false);
   const open = (name: string) => {
+    if (name === 'Проверить покупку' && document.body.dataset.privateMoney === 'true') {
+      window.alert('Сначала покажите суммы.');
+      return;
+    }
     set(name);
     dialog.current?.showModal();
   };
@@ -40,7 +44,7 @@ export function Assistant({
   const w = check.rows.find((row) => row.id === id);
   const period = timeline(r).filter(
     (d) =>
-      (more || d.date <= cap.next) &&
+      (more || !cap || d.date <= cap.next) &&
       (d.items.length ||
         d.projectedReserveDeltaCents ||
         d.projectedIncomeCents ||
@@ -48,8 +52,9 @@ export function Assistant({
   );
   const first = period.find((d) => d.low < 0);
   function comparison() {
+    if (!cap) return <p>Уточните следующую дату дохода для сравнения.</p>;
     if (!cost) return <p>Введите стоимость или выражение, например 2500 + 300.</p>;
-    if (late || (id && (!w || check.unknown.length)))
+    if (id && (!w || check.unknown.length))
       return <p>Для надёжного расчёта проверьте поступления и привязки счетов.</p>;
     try {
       const f = floor && floor !== '0' ? calculate(floor) : floor === '0' ? 0 : cap.floor;
@@ -112,11 +117,13 @@ export function Assistant({
     }
   }
   function budget() {
+    if (!cap) return null;
     try {
       const d = daily(cap.margin, cap.days, today, p.scenarioBasis.cashflow.actuals, linked);
-      if (late) return <p>Ожидаемое поступление ещё не отмечено. Уточните дату.</p>;
+
       return (
         <>
+          {late && <p>Прошлое поступление не отмечено и исключено из прогноза.</p>}
           <strong>
             {d.left < 0 ? 'Перерасход' : 'Осталось сегодня'} · {money(d.left)}
           </strong>
@@ -188,7 +195,7 @@ export function Assistant({
                 Страховой остаток, ₽
                 <input
                   inputMode="decimal"
-                  placeholder={money(cap.floor)}
+                  placeholder={money(cap?.floor ?? 0)}
                   value={floor}
                   onChange={(e) => protect(e.target.value)}
                 />
@@ -199,8 +206,21 @@ export function Assistant({
         ) : (
           <>
             <p>
-              Сегодня · {money(cap.current)}. Минимум до дохода {money(cap.minimum)} · {cap.at}
+              Сегодня · {money(r.confirmedAsOfBalanceCents - r.confirmedAsOfReservedCents)}.{' '}
+              {cap && (
+                <>
+                  Минимум до дохода {money(cap.minimum)} · {cap.at}
+                </>
+              )}
             </p>
+            {r.occurrences
+              .filter((o) => o.kind === 'income' && o.date <= today && o.remainingCents)
+              .map((o) => (
+                <p key={o.planId + o.date}>
+                  {o.date} · {title(o.planId)} · не отмечено {money(o.remainingCents)}. В остаток не
+                  включено.
+                </p>
+              ))}
             {first && (
               <p role="alert">
                 {first.date} · до поступлений не хватит {money(-first.low)}
@@ -217,7 +237,12 @@ export function Assistant({
                     {money(o.kind === 'income' ? o.remainingCents : -o.remainingCents)} ·{' '}
                     {check.rows.find((row) => row.id === links[source(o.planId)])?.name ??
                       'Счёт не задан'}{' '}
-                    · {o.overdue ? 'просрочено' : o.settledCents ? 'частично оплачено' : 'по плану'}
+                    ·{' '}
+                    {o.date < today
+                      ? 'просрочено'
+                      : o.settledCents
+                        ? 'частично оплачено'
+                        : 'по плану'}
                   </div>
                 ))}
                 {!!d.projectedReserveDeltaCents && (
@@ -242,9 +267,11 @@ export function Assistant({
                 </button>
               </section>
             ))}
-            <button type="button" className="button-secondary" onClick={() => expand(!more)}>
-              {more ? 'До дохода' : 'До ' + r.endDate}
-            </button>
+            {cap && (
+              <button type="button" className="button-secondary" onClick={() => expand(!more)}>
+                {more ? 'До дохода' : 'До ' + r.endDate}
+              </button>
+            )}
           </>
         )}
       </dialog>

@@ -2263,10 +2263,10 @@ async function init(){
   }
   state=accountOnlyMode?emptyState():await readState();
   ui.overviewSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
-  if(accountOnlyMode&&activeUserId&&url.searchParams.get('reminder')==='payments'){
+  if(accountOnlyMode&&activeUserId&&['payments','goals','budgets','cashflow'].includes(url.searchParams.get('reminder'))){const destination=url.searchParams.get('reminder');
    url.searchParams.delete('reminder');
    history.replaceState(null,'',url.pathname+url.search+url.hash);
-   ui.view='obligations';
+   ui.view=destination==='payments'?'obligations':destination;
   }
   render();
   if(accountOnlyMode&&history.state?.fhView)restorePosition(history.state);

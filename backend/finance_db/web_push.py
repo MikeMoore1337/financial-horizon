@@ -52,7 +52,7 @@ def dispatch(db, engine, store, send, entry, local, option):
     cfg=Settings.model_validate_json(raw)
     day=local.date()
     regular=cfg.effective(hour)==local.hour and checked<str(day)
-    summary=("weekly" in cfg.types and day.weekday()==cfg.weekday and
+    summary=("weekly" in cfg.types and cfg.scheduled_day(local,cfg.weeklyHour).weekday()==cfg.weekday and
              cfg.effective(cfg.weeklyHour)==local.hour and weekly<str(day))
     if not regular and not summary:
         return
@@ -200,22 +200,23 @@ def tick(store, engine, send, now):
                 LOG.warning("push delivery unavailable")
 
 
-def allow_display(store, engine, cookie_value, endpoint):
+def allow_display(store, engine, cookie_value, endpoint, *, opening=False, visible=False):
     from backend.fh_email_auth.security import token_hash
     user = store.current(cookie_value)
     if not user or not isinstance(endpoint, str) or not TARGET.fullmatch(endpoint):
         return False
     sid = token_hash(cookie_value)
     with store._db() as db:
-        row = db.execute("""SELECT profile,zone FROM fh_web_push
+        row = db.execute("""SELECT profile,zone,pending_until FROM fh_web_push
             WHERE session_hash=? AND endpoint=? AND active=1 AND pending_until>?""",
-                         (sid, endpoint, int(store.now()))).fetchone()
+                         (sid, endpoint, -1 if opening else int(store.now()))).fetchone()
         if not row:
             return False
         profile = UUID(row[0])
         day = datetime.now(ZoneInfo(row[1])).date()
         option=db.execute("SELECT options,pending,version FROM fh_alert_options WHERE endpoint=?",(endpoint,)).fetchone()
         body=None
+        route="payments"
         if option:
             cfg=Settings.model_validate_json(option[0])
             pending=json.loads(option[1])
@@ -235,13 +236,18 @@ def allow_display(store, engine, cookie_value, endpoint):
                 valid={k:live[k] for k in pending.get("keys",[]) if k in live}
                 if not valid:
                     return False
-                body=message(valid,cfg.amounts)
+                body=message(valid,cfg.amounts and visible)
+                kind=next(iter(valid.values()))[0] if len(valid)==1 else "weekly"
+                route={"payment":"payments","late":"payments","income":"payments","renewal":"payments",
+                       "category":"budgets","budget":"budgets","goal":"goals","gap":"cashflow","account":"cashflow"}.get(kind,"overview")
             if db.execute("SELECT version FROM fh_alert_options WHERE endpoint=?",(endpoint,)).fetchone()[0]!=option[2]:
                 return False
         else:
             with finance_transaction(engine, verified_user_id=user["id"], profile_id=profile) as session:
                 if not due(session, profile, day):
                     return False
+        if opening:
+            return route
         claimed=db.execute("""UPDATE fh_web_push SET pending_until=0 WHERE session_hash=? AND endpoint=?
             AND profile=? AND active=1 AND pending_until>? AND EXISTS (
             SELECT 1 FROM sessions WHERE hash=? AND revoked_at IS NULL AND expires_at>?)""",
@@ -287,8 +293,11 @@ def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
     def preferences(request: Request, body: dict):
         guard(request, origin)
         rate(request, "finance-write")
+        if body.get("action")=="open":
+            route=enabled and allow_display(store,engine,request.cookies.get(cookie),body.get("endpoint"),opening=True)
+            return JSONResponse({"route":route or "overview"},headers={"Cache-Control":"private, no-store"})
         if body.get("action") == "display":
-            show = enabled and allow_display(store, engine, request.cookies.get(cookie), body.get("endpoint"))
+            show = enabled and allow_display(store, engine, request.cookies.get(cookie), body.get("endpoint"),visible=body.get("visible") is True)
             return JSONResponse({"show": bool(show), **({"body":show} if isinstance(show,str) else {})}, headers={"Cache-Control": "private, no-store"})
         verified = scope(request)
         profile = str(verified.profile_id)

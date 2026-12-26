@@ -184,11 +184,11 @@ export function Situation({
       <div className="small-hint">
         Сегодня · {date(day)} · {space || 'Личный бюджет'}
       </div>
-      {a && projection && check && (
+      {!incomplete && projection && check && (
         <Assistant
           key={view.profileId + day + view.revision}
           p={projection}
-          cap={a}
+          cap={a ?? null}
           check={check}
           selected={selected}
           title={title}

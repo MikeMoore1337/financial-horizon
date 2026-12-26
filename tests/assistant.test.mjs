@@ -51,3 +51,10 @@ test('P4: recurring equivalents do not assume four weeks',()=>{
  assert.deepEqual(equivalent([item(10000,'week')]),{month:43333,year:520000});
  assert.deepEqual(equivalent([item(120000,'year'),item(30000,'month',3),item(60000,'month',6)]),{month:30000,year:360000});
 });
+for(const debit of [9000,11000])test('P4: before salary risk '+debit,()=>{
+ const {r,b}=context({actuals:[],accounts:[{id:'a',currency:'RUB',openingBalanceCents:10000}],plans:[event('rent','obligation',next,debit),event('pay','income',next,80000),event('pay2','income','2027-01-15',30000)]});
+ const result=simulate(r,b,selected,today,2000,0,0);
+ assert.equal(result.first,next);
+ assert.equal(result.minimum,8000-debit);
+ assert.equal(result.safe?.date,debit>10000?undefined:next);
+});

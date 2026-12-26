@@ -49,3 +49,10 @@ def test_episode(monkeypatch):
                       ("demo","s",p,"UTC",9,"","actor"),now,option)
     assert sent==[1,4]
     db.close()
+
+
+def test_monday_quiet_is_delivered_on_tuesday():
+    cfg=options()
+    tuesday=datetime(2027,1,5,8,tzinfo=timezone.utc)
+    assert cfg.scheduled_day(tuesday,23).weekday()==0
+    assert cfg.scheduled_day(tuesday,7).weekday()==1

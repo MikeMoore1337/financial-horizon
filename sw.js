@@ -25,12 +25,23 @@ self.addEventListener('fetch',event=>{
  event.respondWith(caches.open(ACTIVE_CACHE).then(cache=>cache.match(request)).then(cached=>cached||fetch(request)));
 });
 
+async function revealAllowed(){
+ const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+ if(!windows.length)return false;
+ const answers=await Promise.all(windows.map(client=>new Promise(resolve=>{
+  const channel=new MessageChannel();
+  const timer=setTimeout(()=>resolve(false),750);
+  channel.port1.onmessage=e=>{clearTimeout(timer);resolve(e.data===true)};
+  client.postMessage({type:'fh-push-privacy'},[channel.port2]);
+ })));
+ return answers.every(Boolean);
+}
 self.addEventListener('push',event=>{
  event.waitUntil((async()=>{
   const subscription=await self.registration.pushManager.getSubscription();
   if(!subscription)return;
   const response=await fetch('/api/finance/v2/reminders',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
-   headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'display',endpoint:subscription.endpoint})});
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'display',endpoint:subscription.endpoint,visible:await revealAllowed()})});
   if(!response.ok)return;const notice=await response.json();if(notice.show!==true)return;
   await self.registration.showNotification('Financial Horizon',{
   body:notice.body||'Проверьте предстоящие платежи.',tag:'fh-payments',icon:'./assets/brand/pwa-192.png'
@@ -39,5 +50,17 @@ self.addEventListener('push',event=>{
 });
 self.addEventListener('notificationclick',event=>{
  event.notification.close();
- event.waitUntil(self.clients.openWindow(new URL('./?reminder=payments',self.registration.scope).href));
+ event.waitUntil((async()=>{
+  let route='overview';
+  try{
+   const sub=await self.registration.pushManager.getSubscription();
+   if(sub){
+    const res=await fetch('/api/finance/v2/reminders',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
+     headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'open',endpoint:sub.endpoint})});
+    if(res.ok)route=(await res.json()).route;
+   }
+  }catch{route='overview'}
+  const path=['payments','goals','budgets','cashflow'].includes(route)?'./?reminder='+route:'./';
+  return self.clients.openWindow(new URL(path,self.registration.scope).href);
+ })());
 });

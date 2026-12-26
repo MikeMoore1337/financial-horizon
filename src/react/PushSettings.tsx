@@ -261,7 +261,7 @@ export function PushSettings({
                 checked={options.amounts}
                 onChange={(e) => tune({ ...options, amounts: e.target.checked })}
               />
-              Показывать суммы на экране блокировки
+              Показывать суммы при открытом приложении без режима приватности
             </label>
             {status.options && (
               <button
