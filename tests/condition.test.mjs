@@ -56,4 +56,6 @@ test('Annual cost and split are counted once',()=>{
  const result=runway(b,24000000,3,new Set(),{extra:new Set(['a','b']),exclude:new Set(),credit:true,split:new Map([['b',30000]]),annual:new Map([['p',1200000]])});
  assert.equal(result.required,330000);
  assert.equal(result.all,1280000);
+ b.cashflow.actuals[0].planId='occ:'+JSON.stringify(['p','2026-09-15']);
+ assert.equal(runway(b,24000000,3,new Set(),{extra:new Set(),exclude:new Set(),credit:true,split:new Map([['b',30000]]),annual:new Map([['p',1200000]])}).required,330000);
 });

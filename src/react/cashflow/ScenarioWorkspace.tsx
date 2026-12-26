@@ -9,7 +9,7 @@ import './scenarios.css';
 
 type Saved=import('../DailyTemplates').SavedScenario;
 type Archive={daily:ReturnType<typeof import('../DailyTemplates').useDaily>;write:boolean;revision:number;day:string;horizon:Saved['horizon'];setHorizon:(n:Saved['horizon'])=>void};
-type Item={id:number;saved?:Saved;name:string;edits:ScenarioEdit[]};
+type Item={id:number;stamp:string;saved?:Saved;name:string;edits:ScenarioEdit[]};
 const kinds=['income','expense','change','reserve','goal','loan'] as const;
 type Kind=typeof kinds[number];
 const labels:Record<Kind,string>={income:'Дополнительный доход',expense:'Дополнительный расход',
@@ -188,14 +188,15 @@ function IncomeChange({basis,apply}:{basis:ScenarioBasis;apply:(edits:ScenarioEd
   const first=sources.find(f=>f.id===id)??sources[0];
   if(!first)return <p>Для снижения дохода нужна будущая зарплата в плане.</p>;
   const end=addMonthsAnchored(first.plan.dueDate,duration);
-  const affected=sources.filter(f=>f.seriesId===first.seriesId&&f.plan.dueDate>=first.plan.dueDate&&f.plan.dueDate<end);
+  const horizon=addMonthsAnchored(basis.cashflow.asOfDate,basis.cashflow.horizonMonths);
+  const affected=sources.filter(f=>f.seriesId===first.seriesId&&f.plan.dueDate>=first.plan.dueDate&&f.plan.dueDate<end&&f.plan.dueDate<=horizon);
   return <details><summary>Что будет, если доход уменьшится?</summary>
     <label className="field">Первое поступление<select value={first.id} onChange={e=>pick(e.target.value)}>{sources.map(f=><option value={f.id} key={f.id}>{f.title} · {f.plan.dueDate}</option>)}</select></label>
     <label className="field">Снижение на {percent}%<input type="range" min={1} max={100} value={percent} onChange={e=>change(+e.target.value)}/></label>
     <button type="button" onClick={()=>{change(100);months(3)}}>Пауза на три месяца</button>
     <label className="field">Срок в месяцах<select value={duration} onChange={e=>months(+e.target.value)}>{[1,3,6,12].map(n=><option key={n}>{n}</option>)}</select></label>
     <p>Меняются только запланированные поступления этой серии до {end} (исключая границу) в пределах прогноза. Найдено: {affected.length}.</p>
-    <button type="button" className="button-secondary" disabled={affected.length>100} onClick={()=>apply(affected.map(f=>({kind:'change-flow',sourceId:f.id,series:false,anchor:f.plan.dueDate,...(percent===100?{cancelled:true}:{amountCents:Number((BigInt(f.plan.amountCents)*BigInt(100-percent)+50n)/100n)})})))}>Рассчитать снижение</button>
+    <button type="button" className="button-secondary" disabled={!affected.length||affected.length>100} onClick={()=>apply(affected.map(f=>({kind:'change-flow',sourceId:f.id,series:false,anchor:f.plan.dueDate,...(percent===100?{cancelled:true}:{amountCents:Number((BigInt(f.plan.amountCents)*BigInt(100-percent)+50n)/100n)})})))}>Рассчитать снижение</button>
   </details>
 }
 export function ScenarioWorkspace({basis,visible,archive}:{archive?:Archive;basis:ScenarioBasis|null;visible:boolean}){
@@ -206,24 +207,24 @@ export function ScenarioWorkspace({basis,visible,archive}:{archive?:Archive;basi
   const [editIndex,setEditIndex]=useState<number|null>(null);
   const [formVersion,setFormVersion]=useState(0);
   const stamp=archive?archive.revision+':'+archive.day:'';
-  const [accepted,accept]=useState(stamp);
+
   const item=items.find(i=>i.id===active);
-  const stale=!!item?.edits.length&&!!stamp&&stamp!==accepted;
+  const stale=!!item?.edits.length&&!!stamp&&stamp!==item?.stamp;
   const comparison=useMemo(()=>{
     if(!basis||!visible||stale)return null;
     try{return compareScenario(basis,item?.edits??[]);}catch{return null;}
   },[basis,visible,item,stale]);
   const choose=(id:number)=>{setActive(id);setEditIndex(null);};
-  const update=(patch:Partial<Pick<Item,'name'|'edits'>>)=>setItems(list=>list.map(i=>i.id===active?{...i,...patch}:i));
-  const create=()=>{const id=next.current++;setItems(list=>[...list,{id,name:'Сценарий '+id,edits:[]}]);choose(id);};
+  const update=(patch:Partial<Pick<Item,'name'|'edits'|'stamp'>>)=>setItems(list=>list.map(i=>i.id===active?{...i,...patch}:i));
+  const create=()=>{const id=next.current++;setItems(list=>[...list,{id,stamp,name:'Сценарий '+id,edits:[]}]);choose(id);};
   const open=(index:number)=>{setEditIndex(index);setFormVersion(n=>n+1);};
   if(!visible)return null;
   if(!basis)return <p className="surface small-hint" role="status">Для моделирования подтвердите начальные остатки и актуальный финансовый снимок. Временные изменения остаются в открытом разделе, но расчёт скрыт до сверки.</p>;
-  if(stale)return <section className="surface"><p role="status">Бюджет изменился. Старый результат скрыт.</p><button type="button" onClick={()=>accept(stamp)}>Пересчитать на новых данных</button><button type="button" onClick={()=>choose(0)}>К базовому прогнозу</button></section>;
+  if(stale)return <section className="surface"><p role="status">Бюджет изменился. Старый результат скрыт.</p><button type="button" onClick={()=>update({stamp})}>Пересчитать на новых данных</button><button type="button" onClick={()=>choose(0)}>К базовому прогнозу</button></section>;
   const c=comparison;
   const saved=item?.saved;
   function restore(row:Saved){
-    if(!basis)return;try{compareScenario(basis,row.edits)}catch{setInvalid(row.name);return}setInvalid("");const id=next.current++;setItems(list=>[...list,{id,name:row.name,edits:row.edits,saved:row}]);archive?.setHorizon(row.horizon);choose(id);
+    if(!basis)return;try{compareScenario(basis,row.edits)}catch{setInvalid(row.name);return}setInvalid("");const id=next.current++;setItems(list=>[...list,{id,stamp,name:row.name,edits:row.edits,saved:row}]);archive?.setHorizon(row.horizon);choose(id);
   }
   async function persist(copy:boolean){
     if(!archive?.write||!item||!comparison||!item.name.trim())return;

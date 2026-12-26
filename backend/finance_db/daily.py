@@ -289,6 +289,36 @@ def save_planning(session, p, edit):
     """), args)
 
 
+class SignalSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["signals"]
+    revision: int = Field(strict=True, ge=0, le=2**53-1)
+    version: int = Field(strict=True, ge=0, le=2**53-1)
+    hidden: list[str] = Field(max_length=100)
+    muted: bool = Field(strict=True)
+
+    @field_validator("hidden")
+    @classmethod
+    def bounded_keys(cls, keys):
+        if any(not k or len(k)>120 or not all(c in "0123456789abcdef:-" for c in k) for k in keys):
+            raise ValueError("Invalid signal key")
+        return keys
+
+
+def save_signals(session, p, actor, edit):
+    args = dict(p=p, key="condition:"+str(actor), version=edit.version,
+                payload=edit.model_dump_json(include={"hidden","muted"}))
+    if session.scalar(text("SELECT revision FROM finance_profiles WHERE id=:p"), args) != edit.revision:
+        raise HTTPException(412)
+    if edit.version:
+        return session.execute(text("""
+            UPDATE automation_records SET payload=CAST(:payload AS jsonb),version=version+1
+            WHERE profile_id=:p AND record_key=:key AND version=:version"""), args)
+    return session.execute(text("""
+        INSERT INTO automation_records(profile_id,record_key,payload) VALUES(:p,:key,CAST(:payload AS jsonb))
+        ON CONFLICT DO NOTHING"""), args)
+
+
 class Position(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["position"]
@@ -345,7 +375,7 @@ def save_position(session, values, actor):
         """), dict(values, actor=str(actor)))
 
 
-def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review | Rules | Position | None = None, *, with_positions=False):
+def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review | Rules | Position | SignalSettings | None = None, *, with_positions=False):
     p = scope.profile_id
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=p) as session:
         if edit is not None:
@@ -356,7 +386,9 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             if not allowed:
                 raise HTTPException(403)
             values = dict(edit.model_dump(), p=p)
-            if isinstance(edit, Position):
+            if isinstance(edit, SignalSettings):
+                changed = save_signals(session, p, scope.user_id, edit)
+            elif isinstance(edit, Position):
                 changed = save_position(session, values, scope.user_id)
             elif isinstance(edit, Rules):
                 changed = save_rules(session, p, edit)
@@ -458,6 +490,11 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             if positions:
                 plans["positions"] = [dict(row) for row in positions]
             plans["positionsReady"] = True
+        signal = session.execute(text("""
+            SELECT payload,version FROM automation_records WHERE profile_id=:p AND record_key=:key
+        """), {"p":p, "key":"condition:"+str(scope.user_id)}).first()
+        if signal:
+            plans["signals"] = dict(signal.payload, version=signal.version)
         plans["parts"] = portions(session, p)
         if plans["parts"] or session.scalar(text(
                 "SELECT 1 FROM budget_assignments WHERE profile_id=:p AND category_id IS NULL LIMIT 1"), {"p":p}):

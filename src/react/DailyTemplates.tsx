@@ -73,6 +73,7 @@ export type Position = {
   note: string;
 };
 type Directory = {
+  signals?: { version: number; hidden: string[]; muted: boolean };
   positions?: Position[];
   positionsReady?: boolean;
   partsRevision?: number;
@@ -115,6 +116,7 @@ export function useDaily(actor: string, profile: string, revision: number, posit
   async function load(
     edit?:
       | (Omit<Review, 'reviewed_at'> & { kind: 'review' })
+      | { kind: 'signals'; revision: number; version: number; hidden: string[]; muted: boolean }
       | SavedScenario
       | (Position & { kind: 'position'; revision: number; independent: true })
       | Preset
@@ -125,7 +127,11 @@ export function useDaily(actor: string, profile: string, revision: number, posit
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
-    set((prev) => ({ key, busy: true, value: edit && prev.key === key ? prev.value : undefined }));
+    set((prev) => ({
+      key,
+      busy: true,
+      value: (edit || positions) && prev.key === key ? prev.value : undefined,
+    }));
     try {
       const space = captureFinanceSpace();
       if (space && (space.profileId !== profile || space.actor !== actor)) throw Error();
@@ -143,7 +149,24 @@ export function useDaily(actor: string, profile: string, revision: number, posit
         method: edit ? 'POST' : 'GET',
         body: edit ? JSON.stringify(edit) : undefined,
       });
-      if (!response.ok) throw Error();
+      if (!response.ok) {
+        if (
+          positions &&
+          edit &&
+          [409, 412, 422].includes(response.status) &&
+          !controller.signal.aborted
+        ) {
+          const error =
+            response.status === 422
+              ? 'Проверьте дату, сумму и тип объекта.'
+              : response.status === 412
+                ? 'Бюджет изменился. Обновите снимок.'
+                : 'Проверьте версию, дату и совпадение названия со счётом, долгом или имуществом.';
+          set((prev) => ({ ...prev, busy: false, error }));
+          return false;
+        }
+        throw Error();
+      }
       const value = await response.json();
       if (!Array.isArray(value.templates) || !value.authors) throw Error();
       if (!controller.signal.aborted && !space?.signal.aborted) {

@@ -109,3 +109,16 @@
 .fh-condition input,.fh-condition select {max-width:100%;min-width:0}
 body[data-private-money="true"] .fh-condition,
 body[data-private-money="true"] .fh-sc-chart {display:none!important}
+
+.fh-condition-intro{background:linear-gradient(115deg,#123870,#205cc0);color:white;padding:clamp(16px,2vw,26px);border-radius:16px;line-height:1.55}
+.fh-condition .fh-condition-intro h2{color:white;font-size:clamp(21px,2vw,30px);margin-block:5px;line-height:1.25}
+.fh-condition .fh-condition-intro p,.fh-condition .fh-condition-intro span{color:#e4efff;font-size:14px}
+.fh-condition .header-tools{display:flex;flex-wrap:wrap;gap:12px;padding-block:10px}
+.fh-condition .header-tools :is(select,input){background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:10px;min-height:44px;padding-inline:10px}
+.fh-condition .list-row-main>div{color:var(--sub);font-variant-numeric:tabular-nums}
+.fh-condition .fh-an-metrics{margin-block:10px}
+.fh-condition .fh-an-metrics .p4-box{background:var(--surface);border:1px solid var(--line);padding:16px}
+.fh-condition .fh-an-metrics h3{font-size:clamp(19px,2vw,26px);margin:8px 0}
+.fh-condition .p4-grid label:has(input[type=checkbox]){display:flex;align-items:center}
+.fh-condition summary{min-height:44px}
+@media(max-width:760px){.fh-condition .fh-an-metrics{grid-template-columns:minmax(0,1fr)}}

@@ -146,7 +146,7 @@ export function runway(b: {cashflow:Pick<ScenarioBasis['cashflow'],'asOfDate'|'o
       if(selection.credit)required=add(required,a.amountCents);
       continue;
     }
-    if(selection.exclude.has(a.id)||selection.skip?.has(a.planId??'')||selection.annual?.has(a.planId??''))continue;
+    if(selection.exclude.has(a.id)||selection.skip?.has(source(a.planId??''))||selection.annual?.has(source(a.planId??'')))continue;
     const portion=selection.split?.get(a.id);
     if(a.planId)required=add(required,a.amountCents);
     else if(portion!==undefined)required=add(required,Math.min(a.amountCents,portion));

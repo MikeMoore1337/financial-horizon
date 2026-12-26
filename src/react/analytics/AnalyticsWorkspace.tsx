@@ -146,6 +146,7 @@ function Details({data}:{data:ReportData}) {
 export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
   const observation=props.mode==='account'?analyticsServerAsOf({server_at:props.serverAt}):props.asOfDate;
   const asOf=observation&&observation<props.asOfDate?observation:props.asOfDate;
+  const [intervals,setIntervals]=useState<string[]>([]);
   const [section,changeSection]=useState(0);
   const [horizon,setHorizon]=useState<Horizon>(3);
   const [offset,setOffset]=useState(0);
@@ -228,8 +229,8 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
     {!props.blocked&&!props.stale&&analyticsServerAsOf({server_at:props.serverAt})?<LoanStudy key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>:<p>Обновите данные для анализа кредитов.</p>}</>}
     {section===0&&data&&totals&&<>
        {props.mode==="account" && !props.blocked && !props.stale && analyticsServerAsOf({server_at:props.serverAt}) && <>
-<MonthCompare key={'compare'+props.profileId+props.actor} source={props} today={asOf}/>
-<LoanStudy key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>
+<MonthCompare key={'compare'+props.profileId+props.actor} source={props} today={asOf} periods={setIntervals}/>
+<LoanStudy intervals={intervals} key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>
 </>}
 
       {!totals.hasActual&&<p role="status" className="fh-an-notice">Нет подтверждённых доходов и расходов за выбранный период. Плановые записи не являются фактическими операциями.</p>}
