@@ -2,6 +2,7 @@ import { LoanStudy } from './analytics/LoanStudy';
 import { analyticsServerAsOf as snapshotDay } from '../domain/analytics/history.ts';
 import { openSection } from './cashflow/intent';
 import { MonthReview } from './MonthReview';
+import { FamilyActivity } from './FamilyActivity';
 import { ExcelPanel } from './ExcelPanel';
 import { DailyTemplates, useDaily } from './DailyTemplates';
 import { DailyJournal } from './DailyJournal';
@@ -2529,6 +2530,13 @@ export function OfflineSyncAccounts({
       {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <>
           {accountOnly && <strong>{spaceName}</strong>}
+          {accountOnly && space?.type === 'family' && !plannerMode && (
+            <FamilyActivity
+              key={actor + state.cloud.profileId + state.cloud.revision}
+              ctx={{ actor, profile: state.cloud.profileId, revision: state.cloud.revision }}
+              today={localCalendarDate(new Date())}
+            />
+          )}
           {!plannerMode && (
             <Accounts
               snapshot={view.ledger}

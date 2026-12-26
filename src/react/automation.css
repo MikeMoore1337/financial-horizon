@@ -18,3 +18,10 @@
 .fh-stats strong{display:block;color:var(--ink);font-size:24px}
 @media(min-width:900px){.fh-auto article{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:center;gap:12px}}
 @media(max-width:540px){.fh-stats{grid-template-columns:1fr 1fr}.fh-auto button,.fh-auto .fh-upload{width:100%;justify-content:center}}
+
+.p6-family{margin-block:16px;min-width:0;overflow-wrap:anywhere}
+.p6-family summary,.fh-auto summary{cursor:pointer;min-height:44px;padding-block:12px;font-weight:650}
+.p6-family label{display:block;margin-block:12px}
+.p6-family input,.p6-family select,.fh-auto button{max-width:100%;white-space:normal}
+.p6-family button{min-height:44px;margin-block:6px}
+.fh-auto details{min-width:0;overflow-wrap:anywhere;border-top:1px solid var(--line);margin-block:12px}
