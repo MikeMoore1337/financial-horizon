@@ -42,6 +42,7 @@ type Review = {
   reviewed_at: string;
 };
 export type Ruleset = {
+  mutedServices?: string[];
   services?: import('../domain/cashflow/services').Selection;
   opening?: string | null;
   balances?: Record<string, number>;
@@ -65,6 +66,7 @@ type Directory = {
   }[];
   payments?: {
     obligation_id: string;
+    paid_on?: string;
     occurrence_on: string;
     amount_minor: number;
     transaction_id: string;

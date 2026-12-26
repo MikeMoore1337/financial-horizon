@@ -567,7 +567,18 @@ export function Regular({
     return (
       months[0]! - months[1]! === 1 &&
       months[1]! - months[2]! === 1 &&
-      Math.max(...days) - Math.min(...days) <= 3
+      days.every(
+        (value, i) =>
+          Math.abs(
+            value -
+              Math.min(
+                Math.max(...days),
+                new Date(
+                  Date.UTC(Number(g[i]!.date.slice(0, 4)), Number(g[i]!.date.slice(5, 7)), 0),
+                ).getUTCDate(),
+              ),
+          ) <= 2,
+      )
     );
   });
   async function submit(r: Rows[number], day: string, skip: boolean) {
@@ -602,6 +613,8 @@ export function Regular({
       {proposals.map((g) => {
         const r = g[0]!,
           d = new Date(r.date + 'T00:00:00Z');
+        const median = g.map((a) => Math.abs(a.amount)).sort((a, b) => a - b)[1]!;
+        const irregular = g.some((a) => Math.abs(Math.abs(a.amount) - median) > median / 10);
         const target = d.getUTCDate();
         d.setUTCDate(1);
         do {
@@ -618,6 +631,7 @@ export function Regular({
         const day = d.toISOString().slice(0, 10);
         return (
           <article key={r.id}>
+            {irregular && <p>Проверьте вручную. Суммы отличаются от медианы более чем на 10%.</p>}
             <b>
               {r.note} · {money(-r.amount)} в месяц
             </b>

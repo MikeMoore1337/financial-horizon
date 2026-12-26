@@ -70,15 +70,22 @@ def signals(engine, actor, p, day, cfg, weekly=False):
               SELECT obligation_id,occurrence_on,sum(amount_minor) FROM settlements
               WHERE profile_id=:p AND voided_at IS NULL AND occurrence_on BETWEEN :a AND :b
               GROUP BY 1,2
-            """),dict(p=p,a=day-timedelta(days=1),b=day+timedelta(days=cfg.lead)))}
+            """),dict(p=p,a=(day-timedelta(days=1)).replace(day=1),
+                      b=(day+timedelta(days=cfg.lead)).replace(day=1)+timedelta(days=30)))}
+            monthly={}
+            for (oid,on),value in paid.items():
+                key=(oid,on.replace(day=1))
+                monthly[key]=monthly.get(key,0)+value
             for oid,start,unit,every,amount,direction in session.execute(text("""
               SELECT id,starts_on,recurrence_unit,recurrence_every,amount_minor,direction
               FROM obligations WHERE profile_id=:p AND deleted_at IS NULL AND starts_on<=:last
             """),dict(p=p,last=day+timedelta(days=cfg.lead))):
                 for delta in (-1,0,cfg.lead):
                     on=day+timedelta(days=delta)
-                    left=amount-paid.get((oid,on),0)
+                    left=amount-(paid.get((oid,on),0) if unit=="week" else monthly.get((oid,on.replace(day=1)),0))
                     if left<=0 or not _is_obligation_occurrence(start,unit,every,on):
+                        continue
+                    if str(oid) in rules.get("mutedServices",[]):
                         continue
                     if direction=="income":
                         if delta!=-1:

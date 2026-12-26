@@ -74,15 +74,18 @@ def dispatch(db, engine, store, send, entry, local, option):
     fresh={key:v for key,v in live.items() if key not in old}
     if retry:
         fresh={key:live[key] for key in pending["keys"] if key in live}
-        if len(fresh)!=len(pending["keys"]):
+        if not fresh:
             db.execute("UPDATE fh_alert_options SET pending='{}' WHERE endpoint=? AND version=?",(endpoint,version))
             return
     kept={key:stamp for key,stamp in old.items()
           if (stamp=="episode" and (not regular or key in live))
           or (stamp!="episode" and stamp>=str(day-timedelta(days=35)))}
     for key,(kind,_) in live.items():
+        if retry and key not in fresh:
+            continue
         kept[key]="episode" if kind in ("account","gap") else str(day)
     until=int(store.now())+300
+    batch=pending.get("batch",pending["keys"]) if retry else list(fresh)
     db.execute("BEGIN IMMEDIATE")
     try:
         changed=db.execute("""UPDATE fh_alert_options SET seen=?,checked=?,weekly=?,version=version+1
@@ -97,18 +100,21 @@ def dispatch(db, engine, store, send, entry, local, option):
             db.commit()
             return
         db.execute("UPDATE fh_alert_options SET pending=? WHERE endpoint=?",
-                   (json.dumps(dict(keys=list(fresh),day=str(day),regular=regular,summary=summary)),endpoint))
+                   (json.dumps(dict(keys=list(fresh),batch=batch,retry=until+1,day=str(day),regular=regular,summary=summary)),endpoint))
         db.execute("UPDATE fh_web_push SET pending_until=? WHERE endpoint=?",(until,endpoint))
         db.commit()
     except Exception:
         db.rollback()
         raise
-    result=delivery(engine,actor,p,endpoint,fresh,day,send)
+    result=delivery(engine,actor,p,endpoint,batch,day,send)
     if not result:
         return
     status,delay=result
+    if not delay:
+        db.execute("UPDATE fh_alert_options SET pending=? WHERE endpoint=? AND version=?",
+                   (json.dumps(dict(keys=list(fresh),day=str(day),regular=regular,summary=summary)),endpoint,version+1))
     if delay:
-        retry_data=dict(keys=list(fresh),day=str(day),regular=regular,summary=summary,
+        retry_data=dict(keys=list(fresh),batch=batch,day=str(day),regular=regular,summary=summary,
                         retry=int(store.now())+delay+1)
         db.execute("UPDATE fh_alert_options SET pending=? WHERE endpoint=? AND version=?",
                    (json.dumps(retry_data),endpoint,version+1))

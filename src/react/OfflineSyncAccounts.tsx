@@ -2448,6 +2448,7 @@ export function OfflineSyncAccounts({
           )}
           {cashflowMode && (
             <CashflowWorkspace
+              onCommand={enqueue}
               transfer={transfer}
               daily={daily}
               writable={!state.readOnly && !accountWriteBlocked && !busy}

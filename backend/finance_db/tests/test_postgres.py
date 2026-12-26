@@ -655,3 +655,20 @@ def test_personal_layout_revision_and_isolation(runtime):
     with finance_transaction(runtime, verified_user_id=USER_B, profile_id=PROFILE_B) as session:
         assert session.execute(text("SELECT count(*) FROM display_preferences WHERE user_id=:u"),
                                {"u": USER_A}).scalar_one() == 0
+
+
+def test_alert_delivery_claim_restore_and_retry(runtime):
+    from backend.finance_db.alert_queue import delivery
+    calls=[]
+    def attempt(code):
+        return delivery(runtime, USER_A, PROFILE_A, "test-device", ["test-event"],
+                        date(2026,12,26), lambda d: calls.append(d) or code)
+    assert attempt(429) == (429, 60)
+    assert attempt(201) is None
+    with finance_transaction(runtime, verified_user_id=USER_B, profile_id=PROFILE_B) as s:
+        assert not s.scalar(text("SELECT count(*) FROM alert_deliveries WHERE profile_id=:p"), {"p":PROFILE_A})
+    with finance_transaction(runtime, verified_user_id=USER_A, profile_id=PROFILE_A) as s:
+        s.execute(text("UPDATE alert_deliveries SET next_run_at=now() WHERE state='retry'"))
+    assert attempt(201) == (201, 0)
+    assert attempt(201) is None
+    assert calls == ["test-device"] * 2

@@ -133,6 +133,13 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         );
       const base = project(1);
       let p = base;
+      if (rules.incomes.length) {
+        try {
+          p = project(3);
+        } catch {
+          p = base;
+        }
+      }
       let spending = allowance(p.result, p.scenarioBasis, rules.incomes, rules.floor);
       if (!spending && rules.incomes.length)
         for (const months of [3, 6, 12] as const) {

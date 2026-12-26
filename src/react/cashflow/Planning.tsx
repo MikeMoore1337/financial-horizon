@@ -26,6 +26,8 @@ import './planning.css';
 import { revealSection } from './intent';
 
 type Props = {
+  projectYear?: () => Props['r'] | null;
+  archive?: (id: string) => Promise<void>;
   r: CashflowResult;
   b: ScenarioBasis;
   titles: Map<string, string>;
@@ -67,6 +69,8 @@ export class PlanBoundary extends Component<{ children: ReactNode }> {
   }
 }
 export function Planning({
+  projectYear,
+  archive,
   r,
   b,
   titles,
@@ -228,7 +232,12 @@ export function Planning({
         </p>
       )}
       <Services
+        projectYear={projectYear}
+        archive={archive}
+        payments={daily.value.payments ?? []}
         items={daily.value.obligations ?? []}
+        muted={rules.mutedServices ?? []}
+        mute={(mutedServices) => update({ mutedServices })}
         selection={rules.services ?? {}}
         write={enabled}
         r={r}
@@ -664,6 +673,9 @@ export function Planning({
             void daily.load({
               ...rules,
               revision,
+              mutedServices: (rules.mutedServices ?? []).filter(
+                (id) => rules.services?.[id] && daily.value?.obligations?.some((o) => o.id === id),
+              ),
               services: Object.fromEntries(
                 Object.entries(rules.services ?? {}).filter(([id]) =>
                   daily.value?.obligations?.some((o) => o.id === id),
