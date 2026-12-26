@@ -290,10 +290,21 @@ class Batch:
 def execute(engine, scope, args, decoded, *, goals=False):
     revision, entities = snapshot(engine, scope)
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
-        if _profile_lock(session, scope.profile_id) != revision:
+        from .snapshot import _locked_profile
+        if args["action"] == "familyActivity":
+            locked = _locked_profile(session,scope)["revision"]
+        else:
+            if args["action"]=="shareSave" and not session.scalar(text("SELECT finance.family_write_allowed()")):
+                raise HTTPException(403)
+            locked = _profile_lock(session,scope.profile_id)
+        if locked != revision:
             raise HTTPException(409)
-        if not session.scalar(text("""SELECT 1 FROM finance_profiles WHERE id=:p
-            AND (profile_type='personal' OR finance.family_write_allowed())"""), {"p":scope.profile_id}):
+        writable = bool(session.scalar(text("""SELECT 1 FROM finance_profiles WHERE id=:p
+            AND (profile_type='personal' OR finance.family_write_allowed())"""), {"p":scope.profile_id}))
+        if args["action"] in ("shareSave","familyActivity"):
+            from .family_shares import activity
+            return activity(Batch(session,scope,revision,entities),args,writable)
+        if not writable:
             raise HTTPException(403)
         batch = Batch(session, scope, revision, entities)
         action = args["action"]
@@ -388,7 +399,7 @@ def handle(engine, scope, body, *, goals=False, match=None):
                 decoded = x.isolated_decode(base64.b64decode(raw, validate=True))
             except Exception:
                 raise HTTPException(422, "Проверьте структуру XLSX, даты и формулы") from None
-        if args.get("action") in ("quickSave", "quickUndo", "uploadUndo", "uploadCheck") and (not match or match != args.get("etag")):
+        if args.get("action") in ("quickSave", "quickUndo", "uploadUndo", "uploadCheck", "shareSave") and (not match or match != args.get("etag")):
             raise HTTPException(412, "Проверьте версию бюджета")
         result = execute(engine, scope, args, decoded, goals=goals)
         if isinstance(result, tuple):
