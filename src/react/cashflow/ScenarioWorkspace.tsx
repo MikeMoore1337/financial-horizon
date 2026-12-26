@@ -205,17 +205,21 @@ export function ScenarioWorkspace({basis,visible,archive}:{archive?:Archive;basi
   const [active,setActive]=useState(0);
   const [editIndex,setEditIndex]=useState<number|null>(null);
   const [formVersion,setFormVersion]=useState(0);
+  const stamp=archive?archive.revision+':'+archive.day:'';
+  const [accepted,accept]=useState(stamp);
   const item=items.find(i=>i.id===active);
+  const stale=!!item?.edits.length&&!!stamp&&stamp!==accepted;
   const comparison=useMemo(()=>{
-    if(!basis||!visible)return null;
+    if(!basis||!visible||stale)return null;
     try{return compareScenario(basis,item?.edits??[]);}catch{return null;}
-  },[basis,visible,item]);
+  },[basis,visible,item,stale]);
   const choose=(id:number)=>{setActive(id);setEditIndex(null);};
   const update=(patch:Partial<Pick<Item,'name'|'edits'>>)=>setItems(list=>list.map(i=>i.id===active?{...i,...patch}:i));
   const create=()=>{const id=next.current++;setItems(list=>[...list,{id,name:'Сценарий '+id,edits:[]}]);choose(id);};
   const open=(index:number)=>{setEditIndex(index);setFormVersion(n=>n+1);};
   if(!visible)return null;
   if(!basis)return <p className="surface small-hint" role="status">Для моделирования подтвердите начальные остатки и актуальный финансовый снимок. Временные изменения остаются в открытом разделе, но расчёт скрыт до сверки.</p>;
+  if(stale)return <section className="surface"><p role="status">Бюджет изменился. Старый результат скрыт.</p><button type="button" onClick={()=>accept(stamp)}>Пересчитать на новых данных</button><button type="button" onClick={()=>choose(0)}>К базовому прогнозу</button></section>;
   const c=comparison;
   const saved=item?.saved;
   function restore(row:Saved){

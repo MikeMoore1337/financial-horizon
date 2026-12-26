@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {composition,ratio,targetFor,warnings} from '../src/domain/analytics/condition.ts';
+import {composition,ratio,shareDifference,targetFor,warnings} from '../src/domain/analytics/condition.ts';
 import {runway} from '../src/domain/cashflow/planning.ts';
 const car={id:'a',version:1,name:'Авто',effective:'2026-10-01',position_type:'Автомобиль',amount_minor:115000000,archived:false,liquid:false};
 const history=[car,{...car,version:2,effective:'2026-11-01',amount_minor:120000000},{...car,version:3,effective:'2026-12-01',archived:true}];
@@ -43,4 +43,17 @@ test('Same amount alone cannot identify duplicate purchases',()=>{
  assert.equal(warnings([a,b],'2026-11-20').pairs.length,1);
  for(const diff of [{account:'b'},{category:'other'},{note:''},{date:'2026-11-12'}])
  assert.equal(warnings([a,{...b,...diff}],'2026-11-20').pairs.length,0);
+});
+
+test('Round the difference only once',()=>assert.equal(shareDifference(1,6,1,3),16.7));
+test('Regular series and outlying receipt',()=>{
+ const series=sample([599,399,399,399]).filter((_,i)=>i%4===0).map(x=>({...x,series:'one',amount:x.amount*4}));
+ assert.equal(warnings(series,'2026-11-20').unusual.length,1);
+ assert.equal(warnings(sample([15000,4000,4000,4000]),'2026-11-20').unusual.length,4);
+});
+test('Annual cost and split are counted once',()=>{
+ const b={cashflow:{asOfDate:'2026-12-10',openingDate:'2026-08-01',actuals:[{id:'a',date:'2026-09-15',kind:'expense',amountCents:1200000,planId:'p'},{id:'b',date:'2026-10-20',kind:'expense',amountCents:80000}]}};
+ const result=runway(b,24000000,3,new Set(),{extra:new Set(['a','b']),exclude:new Set(),credit:true,split:new Map([['b',30000]]),annual:new Map([['p',1200000]])});
+ assert.equal(result.required,330000);
+ assert.equal(result.all,1280000);
 });

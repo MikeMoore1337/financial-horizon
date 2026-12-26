@@ -16,7 +16,7 @@ import './analytics.css';
 type Entity = {id:string; kind:string; entity_revision:number; data:unknown};
 export type AnalyticsWorkspaceProps = {asOfDate:string} & (
   {mode:'guest';guestState:unknown} |
-  {mode:'account';parts?:import('../../domain/portions').Parts;profileId:string;actor:string;revision:number;entities:readonly Entity[];
+  {mode:'account';writable?:boolean;opening?:string|null;rules?:import('../DailyTemplates').Ruleset|undefined;parts?:import('../../domain/portions').Parts;profileId:string;actor:string;revision:number;entities:readonly Entity[];
     serverAt:string|null;stale:boolean;blocked:boolean;onRefresh:()=>void}
 );
 type ReportData = ReturnType<typeof buildServerAnalyticsReport>;
@@ -227,6 +227,11 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
     <button className="button-text" data-view="loans">Управлять кредитами</button>
     {!props.blocked&&!props.stale&&analyticsServerAsOf({server_at:props.serverAt})?<LoanStudy key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>:<p>Обновите данные для анализа кредитов.</p>}</>}
     {section===0&&data&&totals&&<>
+       {props.mode==="account" && !props.blocked && !props.stale && analyticsServerAsOf({server_at:props.serverAt}) && <>
+<MonthCompare key={'compare'+props.profileId+props.actor} source={props} today={asOf}/>
+<LoanStudy key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>
+</>}
+
       {!totals.hasActual&&<p role="status" className="fh-an-notice">Нет подтверждённых доходов и расходов за выбранный период. Плановые записи не являются фактическими операциями.</p>}
       <section className="fh-an-metrics" aria-label="Итоги периода">
         <Metric title="Доходы" value={totals.hasActual?totals.incomeMinor:null} change={compare?.income}/>
@@ -248,10 +253,6 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
           <div key={title}><span>{title}</span><strong>{changeLabel(change)}</strong><span>{money(change.previousMinor)} → {money(change.currentMinor)}</span></div>)}</div>
           :<p className="fh-an-empty">Нет сопоставимой подтверждённой истории. Для процентного сравнения нужны два одинаковых по числу полных месяцев периода с фактическими операциями.</p>}
       </Panel>
-       {props.mode==="account" && !props.blocked && !props.stale && analyticsServerAsOf({server_at:props.serverAt}) && <>
-<MonthCompare key={'compare'+props.revision} source={props} today={asOf}/>
-<LoanStudy key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>
-</>}
       <Details data={data}/>
     </>}
   </div>;

@@ -65,7 +65,17 @@ class Planning(BaseModel):
     version: int = Field(strict=True, ge=0, le=2**53-1)
 
 
+class Cushion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    assets: list[UUID] = Field(default_factory=list, max_length=128)
+    categories: list[UUID] = Field(max_length=256)
+    excluded: list[UUID] = Field(max_length=256)
+    credit: bool = Field(strict=True)
+    goal: int = Field(strict=True, ge=0, le=24)
+
+
 class Rules(Planning):
+    cushion: Cushion | None = None
     mutedServices: list[UUID] = Field(default_factory=list,max_length=256)
     services: dict[UUID, Literal["active","unwanted","paused","ended"]] = Field(default_factory=dict, max_length=256)
     kind: Literal["rules"]
@@ -103,6 +113,19 @@ def save_rules(session, p, edit):
             or len(set(edit.liquid)) != len(edit.liquid)
             or len(set(edit.incomes)) != len(edit.incomes)):
         raise HTTPException(422)
+    if edit.cushion:
+        valid = set(session.scalars(text(
+            "SELECT id FROM budget_categories WHERE profile_id=:p AND NOT archived"), {"p": p}))
+        if edit.cushion.assets:
+            eligible=set(session.scalars(text("""
+                SELECT id FROM (SELECT DISTINCT ON (id) id,liquid,archived FROM position_history
+                WHERE profile_id=:p ORDER BY id,version DESC) x WHERE liquid AND NOT archived
+            """), {"p":p}))
+            if not eligible.issuperset(edit.cushion.assets):
+                raise HTTPException(422)
+        if (not valid.issuperset(edit.cushion.categories)
+                or not set(flows).issuperset(edit.cushion.excluded)):
+            raise HTTPException(422)
     if edit.balances or edit.opening:
         if not edit.opening or not edit.balances:
             raise HTTPException(422)
@@ -116,11 +139,11 @@ def save_rules(session, p, edit):
         if expected != edit.balances:
             raise HTTPException(409)
     # Older clients omit the optional selection. Keep the existing map on update.
-    if edit.version and not {"mutedServices","services"}.issubset(edit.model_fields_set):
+    if edit.version and not {"mutedServices","services","cushion"}.issubset(edit.model_fields_set):
         previous = session.execute(text("SELECT payload FROM planning_rules WHERE profile_id=:p"), {"p":p}).scalar_one_or_none()
         if previous:
-            edit = edit.model_copy(update={k:previous.get(k,default) for k,default in (("services",{}),("mutedServices",[])) if k not in edit.model_fields_set})
-    payload = edit.model_dump_json(exclude={'kind', 'version'})
+            edit = edit.model_copy(update={k:previous.get(k,default) for k,default in (("services",{}),("mutedServices",[]),("cushion",None)) if k not in edit.model_fields_set})
+    payload = edit.model_dump_json(exclude={'kind', 'version'} | ({"cushion"} if edit.cushion is None else set()))
     args = dict(p=p, payload=payload, version=edit.version)
     if edit.version:
         return session.execute(text("""
@@ -300,6 +323,21 @@ def save_position(session, values, actor):
     if not last and (values["archived"] or session.scalar(text(
             "SELECT count(DISTINCT id) FROM position_history WHERE profile_id=:p"), values) >= 500):
         raise HTTPException(409)
+    if session.scalar(text("SELECT count(*) FROM position_history WHERE profile_id=:p"), values) >= 4096:
+        raise HTTPException(409)
+    if not values["archived"]:
+        duplicate = session.scalar(text("""
+            SELECT 1 FROM (
+              SELECT DISTINCT ON (id) id,name,archived FROM position_history
+              WHERE profile_id=:p ORDER BY id,version DESC
+            ) recent WHERE id<>:id AND NOT archived AND lower(trim(name))=lower(trim(:name))
+            UNION ALL SELECT 1 FROM accounts WHERE profile_id=:p AND archived_at IS NULL
+              AND lower(trim(name))=lower(trim(:name))
+            UNION ALL SELECT 1 FROM loans WHERE profile_id=:p AND deleted_at IS NULL
+              AND lower(trim(title))=lower(trim(:name))
+            LIMIT 1"""), values)
+        if duplicate:
+            raise HTTPException(409)
     return session.execute(text("""
         INSERT INTO position_history(profile_id,id,version,actor,effective,position_type,
             name,amount_minor,liquid,archived,note)
@@ -413,8 +451,10 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
         if with_positions or isinstance(edit, Position):
             positions = session.execute(text("""
                 SELECT id,version,effective,position_type,name,amount_minor,liquid,archived,note
-                FROM position_history WHERE profile_id=:p ORDER BY id,version
+                FROM position_history WHERE profile_id=:p ORDER BY id,version LIMIT 4097
             """), {"p":p}).mappings().all()
+            if len(positions) > 4096:
+                raise HTTPException(409)
             if positions:
                 plans["positions"] = [dict(row) for row in positions]
             plans["positionsReady"] = True

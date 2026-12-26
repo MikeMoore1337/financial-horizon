@@ -42,6 +42,7 @@ type Review = {
   reviewed_at: string;
 };
 export type Ruleset = {
+  cushion?: { assets?:string[]; categories: string[]; excluded: string[]; credit: boolean; goal: number };
   mutedServices?: string[];
   services?: import('../domain/cashflow/services').Selection;
   opening?: string | null;
@@ -103,7 +104,7 @@ export function useDaily(actor: string, profile: string, revision: number, posit
   const [state, set] = useState<{ key: string; value?: Directory; error?: string; busy?: boolean }>(
     { key: '' },
   );
-  const key = [actor, profile, revision].join(':');
+  const key = [actor, profile, revision,positions].join(':');
   const active = useRef<AbortController | null>(null);
   async function load(
     edit?:
@@ -160,7 +161,10 @@ export function useDaily(actor: string, profile: string, revision: number, posit
   }
   useEffect(() => {
     if (profile) void load();
+    const reload=()=>{if(profile&&positions&&!active.current)void load()};
+    window.addEventListener("focus",reload);
     return () => {
+      window.removeEventListener('focus',reload);
       active.current?.abort();
       active.current = null;
     };

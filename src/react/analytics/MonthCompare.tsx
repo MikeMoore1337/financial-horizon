@@ -1,4 +1,4 @@
-import {warnings,ratio} from '../../domain/analytics/condition.ts';
+import {warnings,ratio,shareDifference} from '../../domain/analytics/condition.ts';
 import {addMonthsAnchored} from '../../domain/cashflow/calendar.ts';
 import { contributions } from '../../domain/analytics/insights.ts';
 import './insights.css';
@@ -39,9 +39,9 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
   const [ignored,ignore]=useState<string[]>([]);
   const [off,mute]=useState(false);
   const records=useMemo(()=>journalRows([...s.entities]),[s.entities]);
-  const analysis=useMemo(()=>warnings(records.filter(r=>!r.related&&r.kind==='Расход'&&r.amount<0&&r.parts.length===1).map(r=>({
-    id:r.id,date:r.date,amount:-r.amount,note:r.note,category:r.categoryId??'',account:r.parts[0]!.account_id
-  })),today),[records,today]);
+  const analysis=useMemo(()=>warnings(records.filter(r=>!s.parts?.[r.id]&&!r.related&&(r.kind==='Расход'||(r.kind==='Оплата'&&r.source?.kind==='obligation'))&&r.amount<0&&r.parts.length===1).map(r=>({
+    id:r.id,date:r.date,amount:-r.amount,note:r.note||r.title,...(r.source?.kind==='obligation'?{series:r.source.id}:{}),category:r.categoryId??'',account:r.parts[0]!.account_id
+  })),today),[records,today,s.parts]);
   const pair = useMemo(() => {
     if ((range==='months'&&(!a || !b || a >= b || b > max)) || s.blocked) return null;
     try {
@@ -126,18 +126,20 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
     );
   const { left, right, partial, day } = pair;
   const reports = [left, right];
+  const incomplete=reports.map(({report})=>!s.opening||s.opening>report.period.from);
+  const loanIds=new Set(s.entities.filter(e=>e.kind==='transaction'&&(e.data as {payment_link?:{loan_payment_id?:string}}).payment_link?.loan_payment_id).map(e=>e.id));
+  const credit=reports.map(({report})=>s.entities.some(e=>{
+    if(e.kind!=='transaction')return false;
+    const tx=e.data as {occurred_on:string;reversed_transaction_id?:string};
+    if(tx.occurred_on<report.period.from||tx.occurred_on>report.period.to)return false;
+    return loanIds.has(e.id)||!!tx.reversed_transaction_id&&loanIds.has(tx.reversed_transaction_id)
+  }));
   const values = (key: 'incomeMinor' | 'expenseMinor' | 'netMinor') =>
-    reports.map((x) => (x.report.totals.hasActual ? x.report.totals[key] : null));
+    reports.map((x,i) => (x.report.totals.hasActual && !(credit[i]&&key==='expenseMinor') ? x.report.totals[key] : null));
   const [x, y] = values('netMinor');
   const labels=reports.map(({report})=>report.period.from+' - '+report.period.to);
-  const savings=reports.map(({report})=>{
-    const {from,to}=report.period;
-    if(!report.totals.hasActual||s.entities.some(e=>{
-      const t=e.data as {occurred_on:string;payment_link?:{loan_payment_id?:string}};
-      return e.kind==='transaction'&&t.occurred_on>=from&&t.occurred_on<=to&&t.payment_link?.loan_payment_id;
-    }))return null;
-    return report.totals.netMinor;
-  });
+  const savings=reports.map(({report},i)=>incomplete[i]||credit[i]||!report.totals.hasActual?null:report.totals.netMinor);
+  const pp=savings[0]!=null&&savings[1]!=null?shareDifference(savings[0],left.report.totals.incomeMinor,savings[1],right.report.totals.incomeMinor):null;
   const rates=savings.map((v,i)=>v===null?null:ratio(v,reports[i]!.report.totals.incomeMinor));
   const scale = Math.max(1, Math.abs(x ?? 0), Math.abs(y ?? 0));
   const { rows } = pair.changes;
@@ -165,7 +167,7 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
             {last == null ? 'Нет данных' : money(last)}
           </div>
         </div>
-        <b>{delta(first, last)}</b>
+        <b>{incomplete.some(Boolean)?'Неполная история':delta(first,last)}</b>
       </div>
     );
   }
@@ -178,13 +180,16 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
         факт
       </p>
       <h3>Что изменилось в финансах</h3>
+      <p>{labels.join(' → ')}</p>
+      {incomplete.some(Boolean)&&<p role="status">Начало учёта не подтверждено для всего интервала. Показаны только операции журнала, оценка сбережений ограничена.</p>}
+      {credit.some(Boolean)&&<p>Кредитный платёж входит в денежный поток. Без подтверждённой разбивки тела и процентов расходы и сбережения за этот период не рассчитаны.</p>}
       {row('Доходы',values('incomeMinor'))}{row('Расходы',values('expenseMinor'))}
       {row('Сбережения',savings)}
       <p>Доля сбережений · {rates.map(v=>v===null?'нет оценки':v+'%').join(' → ')}
-      {rates[0]!=null&&rates[1]!=null?' · '+(rates[1]-rates[0]).toFixed(1)+' п.п.':''}</p>
+      {pp!==null?' · '+pp.toFixed(1)+' п.п.':''}</p>
       <small>Сбережения = доходы минус расходы. При неполной истории или неразделённом кредитном платеже оценка ограничена. Долг и капитал по датам доступны в разделе «Чистый капитал».</small>
       <details><summary>Расшифровка расходов и графики</summary>
-      <div className="p4-grid">
+      {!credit.some(Boolean)&&!incomplete.some(Boolean)&&<div className="p4-grid">
         <div>
           <h3>Расходы по категориям</h3>
           <p>
@@ -262,10 +267,10 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
             </>
           )}
         </aside>
-      </div>
+      </div>}
       <h3>Чистый денежный поток</h3>
       <strong className="amount-medium">{y == null ? 'Нет данных' : money(y)}</strong> ·{' '}
-      {delta(x, y)}
+      {!incomplete.some(Boolean)&&delta(x, y)}
       {[x, y].map((n, i) => (
         <div key={i}>
           {labels[i]} · {n == null ? 'Нет данных' : money(n)}
@@ -300,7 +305,7 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
                   <th>{['Доходы', 'Расходы', 'Поток'][i]}</th>
                   <td>{l == null ? 'Нет данных' : money(l)}</td>
                   <td>{r == null ? 'Нет данных' : money(r)}</td>
-                  <td>{delta(l, r)}</td>
+                  <td>{incomplete.some(Boolean)?'—':delta(l,r)}</td>
                 </tr>
               );
             })}
@@ -331,15 +336,20 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
       <label><input type="checkbox" checked={off} onChange={()=>mute(!off)}/>Скрыть анализ</label>
       {!off&&<>
       <p>Дни 1-{analysis.day}, месяцы {analysis.months.join(', ')}. Сравниваем с медианой трёх месяцев при наличии трёх покупок в каждом. Порог +30% и +1 000 ₽.</p>
+      {analysis.unusual.filter(x=>!ignored.includes(x.row.id)).slice(0,10).map(({row:r,title,base,threshold,sample})=><details key={r.id}>
+        <summary>{title} · {r.note||r.date} · {money(base)} → {money(r.amount)} (+{ratio(r.amount-base,base)}%)</summary>
+        <p>{r.date} · +{money(r.amount-base)} · порог {threshold}. Сравнение с медианой {sample.length} операций.</p>
+        {sample.slice(0,20).map(x=><p key={x.id}>{x.date} · {x.note} · {money(x.amount)}</p>)}
+        <button type="button" onClick={()=>ignore([...ignored,r.id])}>Скрыть</button></details>)}
       {analysis.signals.filter(v=>!ignored.includes(v.category)).map(v=><details key={v.category}><summary>{right.categories.find(x=>x.id===v.category)?.name} · {money(v.base)} → {money(v.current)} · +{money(v.change)} (+{ratio(v.change,v.base)}%)</summary>
-      {v.rows.map(r=><p key={r.id}>{r.date} · {r.note} · {money(r.amount)}</p>)}
+      {v.frequency>0&&<p>Покупок больше обычного на {v.frequency}</p>}{v.rows.slice(0,50).map(r=><p key={r.id}>{r.date} · {r.note} · {money(r.amount)}</p>)}
       <button type="button" onClick={()=>ignore([...ignored,v.category])}>Это нормально</button></details>)}
       {analysis.pairs.filter(([,v])=>!ignored.includes(v.id)).slice(0,20).map(([u,v])=><details key={v.id}>
       <summary>Похожие списания · {v.date} · {money(v.amount)}</summary>
       <p>Совпали счёт, дата, категория, сумма и описание. Проверьте обе записи в журнале.</p>
       {[u,v].map(r=><p key={r.id}>{r.note} · {money(r.amount)} · запись …{r.id.slice(-6)}</p>)}
       <button type="button" onClick={()=>ignore([...ignored,v.id])}>Разные покупки</button></details>)}
-      {!analysis.signals.length&&!analysis.pairs.length&&<p>Нет сигналов или недостаточно данных.</p>}
+      {!analysis.unusual.length&&!analysis.signals.length&&!analysis.pairs.length&&<p>Нет сигналов или недостаточно данных.</p>}
       {!!ignored.length&&<button type="button" onClick={()=>ignore([])}>Вернуть скрытые</button>}</>}
       </details>
       {category && (

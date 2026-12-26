@@ -29,6 +29,8 @@ type Props = {
   entities: readonly { id: string; kind: string; data: unknown }[];
   today: string;
   capital?: boolean;
+  writable?:boolean;
+  opening?:string|null;
 };
 type Entry = { id: string; name: string; rate: number; source: ServerLoanReplaySource | null };
 function read(p: Props) {
@@ -321,6 +323,8 @@ function Capital({
   const positions=daily.value?.positions;
   const ready=daily.value?.positionsReady;
   const [selected,select]=useState('');
+  const draftId=useRef('');
+  const [limit,expand]=useState(20);
   const active=selectedAt(positions??[],today);
   const current=active.find(x=>x.id===selected);
   const [problem,message]=useState('');
@@ -334,11 +338,13 @@ function Capital({
     const amount_minor=parseRubMinor(value('amount'));
     if(!Number.isSafeInteger(amount_minor)||amount_minor<0)throw Error();
     const position_type=current?.position_type??value('type');
+    if(!scope.writable)return;
+    if(!current&&!draftId.current)draftId.current=crypto.randomUUID();
     const ok=await daily.load({kind:'position',revision:scope.revision,independent:true,
-    id:current?.id??crypto.randomUUID(),version:current?.version??0,name:value('name'),
+    id:current?.id??draftId.current,version:current?.version??0,name:value('name'),
     effective:value('date'),position_type,amount_minor,liquid:position_type!=='Долг'&&f.has('liquid'),
     archived:!!current&&f.has('archive'),note:value('note')});
-    if(ok){form.reset();select('');message('Запись сохранена')}
+    if(ok){draftId.current='';form.reset();select('');message('Запись сохранена')}
     }catch{message('Проверьте сумму и дату')}
   }
   const [count, set] = useState(12);
@@ -361,13 +367,13 @@ function Capital({
                   c.terms.principalCents,
               }));
         const balance=composition(positions??[],h.date,h.items,debts);
-        return {...h,...balance,...(h.assets===null?{assets:null,net:null}:{})};
+        return {...h,...balance,...(h.assets===null||(h.date!==today&&(!scope.opening||scope.opening>h.date))?{assets:null,net:null}:{})};
       });
     } catch {
       return [];
     }
-  }, [data, today, contracts, count, positions]);
-  if(!ready)return <p role="status">{daily.error??(daily.busy?'Загружаем оценки…':'История оценок недоступна')} <button type="button" onClick={()=>void daily.load()}>Обновить</button></p>;
+  }, [data, today, contracts, count, positions,scope.opening]);
+
   const max = Math.max(1, ...points.map((h) => Math.abs(h.net ?? 0)));
   const diff = (a: number | null | undefined, b: number | null | undefined) =>
     a == null || b == null
@@ -378,6 +384,7 @@ function Capital({
   const fmt = (n: number | null) => (n === null ? '—' : money(n));
   return (
     <div className="fh-condition">
+      {!ready&&<p role="status">{daily.error??'Не все оценки доступны'} · показаны только счета и подтверждённые договоры. <button type="button" onClick={()=>void daily.load()}>Обновить</button></p>}
       <label>
         Период
         <select value={count} onChange={(e) => set(+e.target.value)}>
@@ -400,7 +407,7 @@ function Capital({
       <summary>Имущество и другие долги · {active.length}</summary>
       <p>Оценки в текущем бюджете не создают операций. Не добавляйте вклады и кредиты, которые уже есть в счетах или договорах.</p>
       {active.map(x=><p key={x.id}><button type="button" className="button-text" onClick={()=>select(x.id)}>{x.name} · {money(x.amount_minor)}</button> · {x.position_type} · {x.effective} {x.liquid?'· ликвидный':''} {Date.parse(today)-Date.parse(x.effective)>365*86400000?'· проверьте оценку':''}</p>)}
-      <form key={selected} onSubmit={save} className="p4-grid">
+      {ready&&scope.writable?<form key={selected} onSubmit={save} className="p4-grid">
       <label>Название<input name="name" required maxLength={80} defaultValue={current?.name}/></label>
       <label>Тип<select name="type" defaultValue={current?.position_type} disabled={!!current}>{['Другое','Вклад','Инвестиции','Недвижимость','Автомобиль','Долг'].map(t=><option key={t}>{t}</option>)}</select></label>
       <label>Стоимость или остаток долга, ₽<input name="amount" required inputMode="decimal" defaultValue={current?String(current.amount_minor/100):''}/></label>
@@ -411,15 +418,15 @@ function Capital({
       <label><input type="checkbox" required/>Проверил, что объект не учтён дважды</label>
       <button className="button-primary" disabled={daily.busy}>{current?'Обновить оценку':'Добавить объект'}</button>
       {current&&<button type="button" onClick={()=>select('')}>Отмена</button>}
-      </form><p role="status">{problem}</p>
-      <details><summary>История переоценок</summary>{positions?.map(x=><p key={x.id+':'+x.version}>{x.effective} · {x.name} · {x.archived?'Выбытие':money(x.amount_minor)} {x.note}</p>)}</details>
+      </form>:<p>Только просмотр</p>}<p role="status">{problem}</p>
+      <details><summary>История переоценок</summary>{positions?.slice(-limit).reverse().map(x=><p key={x.id+':'+x.version}>{x.effective} · {x.name} · {x.archived?'Выбытие':money(x.amount_minor)} {x.note}</p>)}{(positions?.length??0)>limit&&<button type="button" onClick={()=>expand(limit+20)}>Ещё оценки</button>}</details>
       </details>
       {data.removed && <p>В истории есть удалённый договор. Его долг нельзя восстановить.</p>}
-      <div className="p4-scroll" tabIndex={0}>
+      <details><summary>История капитала и долга</summary><div className="p4-scroll" tabIndex={0}>
         <table>
           <thead>
             <tr>
-              {['Дата', 'Деньги', 'Долг', 'Капитал', 'Изменение'].map((x) => (
+              {['Дата', 'Активы', 'Долг', 'Капитал', 'Изменение'].map((x) => (
                 <th key={x}>{x}</th>
               ))}
             </tr>
@@ -463,7 +470,7 @@ function Capital({
           </p>
         </details>
       ))}
-    </div>
+    </details></div>
   );
 }
 export function LoanStudy(p: Props) {

@@ -1,4 +1,4 @@
-import {targetFor} from '../../domain/analytics/condition.ts';
+import {targetFor,selectedAt} from '../../domain/analytics/condition.ts';
 import { Services } from './Services';
 import { useEffect, useState, useMemo, Component, type ReactNode } from 'react';
 import { formatRubMinor as money, parseRubMinor } from '../accounts-view-model';
@@ -94,7 +94,7 @@ export function Planning({
     () =>
       saved ?? {
         incomes: [],
-        liquid: wallets.map((w) => w.id),
+        liquid: [],
         accounts: {},
         months: 3,
         floor: 0,
@@ -156,14 +156,23 @@ export function Planning({
   let count = 0;
   if (item && firstSlot >= today) count = slots(firstSlot, item.date, frequency);
   const plan = contribution(item?.remainingCents ?? 0, savedMinor, count);
+  const eligible=selectedAt(daily.value?.positions??[],today).filter(x=>x.liquid&&x.position_type!=='Долг');
+  const approved=rules.cushion?.assets??[];
+  const assets=eligible.filter(a=>approved.includes(a.id)).reduce((n,a)=>addCents(n,a.amount_minor),0);
   const sum = wallets
     .filter((w) => rules.liquid.includes(w.id))
-    .reduce((s, w) => addCents(s, w.available), 0);
-  const [categories,chooseCategories]=useState<string[]>([]);
-  const [excluding,exclude]=useState<string[]>([]);
-  const [credit,includeCredit]=useState(true);
-  const [goal,setGoal]=useState(0);
+    .reduce((s, w) => addCents(s, Math.max(0,w.available)), assets);
+  const cushion=rules.cushion??{categories:[],excluded:[],credit:true,goal:0};
+  const {categories,excluded:excluding,credit,goal}=cushion;
+  const chooseCategories=(categories:string[])=>update({cushion:{...cushion,categories}});
+  const exclude=(excluded:string[])=>update({cushion:{...cushion,excluded}});
+  const includeCredit=(credit:boolean)=>update({cushion:{...cushion,credit}});
+  const setGoal=(goal:number)=>update({cushion:{...cushion,goal}});
+  const essentials=daily.value?.obligations??[];
   const selection={
+    split:new Map(Object.entries(daily.value?.parts??{}).map(([id,shares])=>[id,shares.reduce((s,x)=>categories.includes(x.category)?addCents(s,x.amount):s,0)])),
+    annual:new Map(essentials.filter(o=>!excluding.includes(o.id)&&o.starts_on<=today&&((o.recurrence_unit==='year'&&o.recurrence_every===1)||(o.recurrence_unit==='month'&&o.recurrence_every===12))).map(o=>[o.id,o.amount_minor])),
+    skip:new Set(excluding),
     extra:new Set(assignments.filter(a=>categories.includes(a.category_id)).map(a=>a.transaction_id)),
     exclude:new Set((daily.value?.payments??[]).filter(a=>excluding.includes(a.obligation_id)).map(a=>a.transaction_id)),credit
   };
@@ -645,8 +654,9 @@ export function Planning({
             ))}
           </select>
         </label>
+        {eligible.map(x=><label key={x.id}><input type="checkbox" checked={approved.includes(x.id)} onChange={()=>update({cushion:{...cushion,assets:toggle(approved,x.id)}})}/>{x.name} · {money(x.amount_minor)} · подтверждаю доступность всей суммы</label>)}
         <details><summary>Настроить состав основных расходов</summary>
-        <p>Для текущего расчёта. Связанные платежи учитываются один раз.</p>
+        <p>Изменения можно сохранить в настройках бюджета. Связанные платежи учитываются один раз. Годовой платёж распределён на 12 месяцев.</p>
         <label><input type="checkbox" checked={credit} onChange={()=>includeCredit(!credit)}/>Кредитные платежи</label>
         {daily.value.obligations?.map(o=><label key={o.id}><input type="checkbox" checked={!excluding.includes(o.id)} onChange={()=>exclude(toggle(excluding,o.id))}/>{o.title}</label>)}
         <p>Дополнительные категории</p>
@@ -697,6 +707,7 @@ export function Planning({
             void daily.load({
               ...rules,
               revision,
+              ...(rules.cushion?{cushion:{...rules.cushion,assets:approved.filter(id=>eligible.some(a=>a.id===id)),categories:categories.filter(id=>daily.value?.categories?.some(c=>c.id===id)),excluded:excluding.filter(id=>daily.value?.obligations?.some(o=>o.id===id))}}:{}),
               mutedServices: (rules.mutedServices ?? []).filter(
                 (id) => rules.services?.[id] && daily.value?.obligations?.some((o) => o.id === id),
               ),
