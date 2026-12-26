@@ -2,7 +2,7 @@
 
 ## Scope and source of truth
 
-Financial Horizon is a browser-based personal finance PWA with a JavaScript frontend, IndexedDB-based local financial records, and a separate FastAPI email-auth service under `backend/fh_email_auth/`.
+Financial Horizon is a browser-based personal finance PWA with a React/TypeScript and JavaScript frontend, account-scoped PostgreSQL finance APIs, and a separate FastAPI email-auth service under `backend/fh_email_auth/`.
 
 For each task, follow the current user request, linked GitHub Issue and accepted design, actual source and tests, then these instructions. Inspect the latest `main` before starting; do not assume a feature described in a proposal is already deployed. Keep changes minimal, task-scoped and compatible with the existing architecture. Do not introduce a new framework or paid service without explicit approval.
 
@@ -16,7 +16,7 @@ For each task, follow the current user request, linked GitHub Issue and accepted
 ## Financial data and storage safety
 
 - Treat financial records, imported spreadsheets, backups, account identities and authentication secrets as sensitive. Never commit real user data, credentials, production configuration, database files or private screenshots.
-- Financial records currently live in browser IndexedDB. Email login is **not** cross-device financial-data synchronization; do not imply that it is.
+- Account-only mode uses the server PostgreSQL ledger. Preserve IndexedDB for supported guest, offline and legacy recovery flows. A login alone does not migrate browser data. Verify capability flags before assuming a route is enabled.
 - Preserve account-scoped and guest-scoped storage boundaries, logout behavior, and explicit account migration. Never silently delete, overwrite, merge or upload financial records.
 - Make schema/data migrations backward-compatible, versioned where required and tested for existing IndexedDB data. Preserve encrypted export/import and explicit destructive-action confirmation.
 - Keep the Service Worker and offline cache from storing private financial responses or secrets. Treat browser storage isolation as different from at-rest encryption; do not claim otherwise.
@@ -33,7 +33,8 @@ For each task, follow the current user request, linked GitHub Issue and accepted
 
 - Frontend modules and tests are at the repository root and in `tests/`. The Python auth service and tests live under `backend/`.
 - Run relevant checks for affected code. The repository's existing CI workflow is `.github/workflows/tests.yml`:
-  - `npm test` for Node.js unit tests;
+  - `npm test` for Node.js unit tests, plus `npm run typecheck`, `npm run lint`, `npm run test:component`, `npm run build` and `npm run test:build`;
+  - run backend/finance_db/tests and backend/finance_api/tests on disposable PostgreSQL only. Preserve FORCE RLS and the runtime role. Never test with production data;
   - `node --check app.js && node --check account.js && node --check sw.js` for JavaScript syntax;
   - `python -m pytest -q backend/tests/` and `python -m compileall -q backend/fh_email_auth` for backend changes;
   - `python -m bandit -q -r backend/fh_email_auth` for backend security checks when available;

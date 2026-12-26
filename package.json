@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Локальная домашняя бухгалтерия без банковских API и регистрации",
+  "description": "Личные и семейные финансы, планирование и импорт таблиц в PWA с PostgreSQL",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "serve": "vite preview --host 127.0.0.1 --port 8765",
