@@ -1331,6 +1331,15 @@ w.save(p)`,path,day]);
    if(width===393||width===1440)await workbook.screenshot({path:info.outputPath('preview-'+width+'.png')});
  }
  expect((await ledger(context)).revision).toBe(before.revision);
+ const unchanged=workbook.getByRole('checkbox',{name:'Показать строки без изменений'});
+ await unchanged.check();
+ await expect(workbook).not.toContainText('100000');
+ await page.getByRole('button',{name:'Скрыть суммы'}).first().click();
+ await expect(workbook).not.toContainText('600,99');
+ await expect(workbook).not.toContainText('399,01');
+ await expect(workbook).not.toContainText('000,00');
+ await page.getByRole('button',{name:'Показать суммы'}).first().click();
+ await unchanged.uncheck();
  await workbook.getByRole('button',{name:'Проверить выбор · 1'}).click();
  await workbook.getByRole('button',{name:'Применить выбранные'}).click();
  const balance=async()=> (await ledger(context)).entities.find(e=>e.id===payload.id).data.balance_minor;

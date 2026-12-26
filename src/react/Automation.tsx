@@ -66,9 +66,19 @@ type Preview = {
   legacy?: boolean;
 };
 function describe(row: Change, values: Change['values']) {
-  const amount = row.sheet === 'Операции' ? 3 : row.sheet === 'Бюджеты' ? 0 : 1;
+  const moneyColumns: Record<string, number[]> = {
+    Операции: [3],
+    Бюджеты: [0],
+    План: [1],
+    Распределение: [1],
+    Кредиты: [1, 2],
+    Цели: [1, 2],
+    Резервы: [1, 2],
+    'Счета и остатки': [1, 2, 3, 4],
+  };
+  const amounts = moneyColumns[row.sheet] ?? [];
   return values
-    .map((v, i) => (i === amount && typeof v === 'number' ? money(v) : v))
+    .map((v, i) => (amounts.includes(i) && typeof v === 'number' ? money(v) : v))
     .filter(Boolean)
     .join(' · ');
 }
@@ -163,6 +173,7 @@ export function Workbook({
     [message, say] = useState(''),
     [selected, pick] = useState(new Set<number>()),
     [confirm, ask] = useState(false),
+    [unchanged, showAll] = useState(false),
     [problems, filter] = useState(false),
     [page, move] = useState(0);
   async function send(action: string, input?: File) {
@@ -186,6 +197,7 @@ export function Workbook({
         ask(false);
         move(0);
         filter(false);
+        showAll(false);
         if (input.size > 10485760) throw Error('Файл больше 10 МБ');
         const bytes = new Uint8Array(await input.arrayBuffer());
         let binary = '';
@@ -231,7 +243,7 @@ export function Workbook({
       .map((c, i) => ({ c, i }))
       .filter(
         ({ c }) =>
-          (c.status !== 'same' || !problems) &&
+          (c.status !== 'same' || unchanged) &&
           (!problems || ['error', 'conflict', 'duplicate'].includes(c.status)),
       ) || [];
   return (
@@ -290,13 +302,29 @@ export function Workbook({
                   />{' '}
                   Только проблемные
                 </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={unchanged && !problems}
+                    disabled={problems}
+                    onChange={() => {
+                      showAll(!unchanged);
+                      move(0);
+                    }}
+                  />
+                  Показать строки без изменений
+                </label>
                 {rows.slice(page, page + 25).map(({ c, i }) => (
                   <article key={i}>
                     <b>
                       {c.sheet} · строка {c.line} · {c.matched ? 'Уже загружено' : names[c.status]}
                     </b>
-                    {c.before.length > 0 && <p>При выгрузке · {describe(c, c.before)}</p>}
-                    {c.now.length > 0 && <p>Сейчас · {describe(c, c.now)}</p>}
+                    {c.status !== 'same' && c.before.length > 0 && (
+                      <p>При выгрузке · {describe(c, c.before)}</p>
+                    )}
+                    {c.status !== 'same' && c.now.length > 0 && (
+                      <p>Сейчас · {describe(c, c.now)}</p>
+                    )}
                     <p>Excel · {describe(c, c.values)}</p>
                     {c.status === 'conflict'
                       ? 'Изменено в бюджете. Перенесите правку в новую выгрузку.'
