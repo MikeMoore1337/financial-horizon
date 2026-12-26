@@ -548,3 +548,21 @@ test('compensating linked expense in another month reduces expense, not creates 
     {incomeMinor: 0, expenseMinor: -500});
   assert.equal(totalBalanceMinor(state), 101000);
 });
+
+test('P6 #336: seeded transfers conserve money after every step and reload', () => {
+  let seed = 30906;
+  const balances = [100_001, 90_002, 80_003];
+  const ids = balances.map((_, i) => uuid(51 + i));
+  let state = ids.reduce((s, id, i) => create(s, id, balances[i]), emptyLedger(uuid(50)));
+  for (let step = 0; step < 60; step++) {
+    seed = Math.imul(1664525, seed) + 1013904223 >>> 0;
+    const source = seed % 3, target = (source + 1 + seed % 2) % 3, amount = seed % 999 + 1;
+    balances[source] -= amount;
+    balances[target] += amount;
+    state = JSON.parse(JSON.stringify(transfer(state, ids[source], ids[target], amount)));
+    assertLedgerState(state);
+    const label = 'seed=30906 step=' + step;
+    assert.deepEqual(ids.map(id => accountBalanceMinor(state, id)), balances, label);
+    assert.equal(totalBalanceMinor(state), 270006, label);
+  }
+});
