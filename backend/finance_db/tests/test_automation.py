@@ -30,6 +30,18 @@ def test_cycle(context):
             if e["kind"] == "account"] == [60099]
     assert all(c["status"] == "same" for c in run("preview", x.decode(x.encode(*run("export", **args))))["changes"])
 
+    add_account(engine,scope,name="Отдельный",opening=700)
+    history=run("uploadHistory")
+    params=dict(id=reply["upload"], revision=history["revision"], etag=history["etag"])
+    check=run("uploadCheck",**params)
+    assert check["balances"][0]["delta"]==39901
+    with pytest.raises(ValueError):
+        run("uploadUndo",token="wrong",**params)
+    result=run("uploadUndo",token=check["token"],**params)
+    assert run("uploadUndo",token=check["token"],**params)==result
+    assert sorted(e["data"]["balance_minor"] for e in snapshot(engine,scope)[1].values()
+                  if e["kind"]=="account")==[700,100000]
+
 
 def test_precision():
     assert x.number("1 500,09") == 150009

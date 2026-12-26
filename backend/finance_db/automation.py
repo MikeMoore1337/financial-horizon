@@ -142,6 +142,7 @@ class Batch:
         self.entities[new] = dict(kind="transaction", data=data, entity_revision=1)
         if cat:
             self.assign(new, cat)
+        return new
 
     def validate(self, changes, meta, current):
         from collections import Counter, defaultdict
@@ -200,7 +201,9 @@ class Batch:
 
     def apply_rows(self, selected, current):
         groups = {}
+        targets = []
         for row in selected:
+            targets.append(None)
             sheet, ident, v = row["sheet"], row["id"], row["values"]
             if sheet == x.PLAN:
                 self.plan(v, ident)
@@ -208,7 +211,7 @@ class Batch:
                 self.run("budget.amend", dict(rule_id=ident, replacement_id=ident,
                          effective_from_month=v[2][:7], limit_minor=v[0]), ident)
             elif sheet == x.OPS:
-                self.operation(row)
+                targets[-1] = self.operation(row)
             elif sheet == x.PART:
                 matches = [k for k, r in current[x.OPS].items() if r["v"][8] == v[2] and r["write"]]
                 x.require(len(matches) == 1)
@@ -221,6 +224,7 @@ class Batch:
                     group.append(part)
         for key, parts in groups.items():
             self.assign(key, None, parts)
+        return targets
 
     def book(self, params, decoded):
         if not decoded:
@@ -248,7 +252,8 @@ class Batch:
         self.validate(changes, meta, current)
         preview = x.digest([self.scope.user_id, meta, self.rev, changes])
         if "preview" not in params:
-            return dict(preview=preview, revision=self.rev, changes=changes)
+            return dict(preview=preview, revision=self.rev, changes=changes,
+                        accounts=[r["v"][:5] for r in current["Счета и остатки"].values()])
         x.require(preview == params["preview"], "Бюджет изменился, повторите проверку")
         indices = params["selected"]
         x.require(indices and len(set(indices)) == len(indices)
@@ -258,10 +263,28 @@ class Batch:
         groups = {r["group"] for r in selected if "group" in r}
         chosen = set(indices)
         x.require(all(i in chosen for i,r in enumerate(changes) if r.get("group") in groups))
-        self.apply_rows(selected, current)
+        from .import_history import record
+        expected = {}
+        for row in selected:
+            if row["sheet"] == x.OPS:
+                for values, direction in ((row["now"],-1),(row["values"],1)):
+                    if values:
+                        account = self.find("account",values[2])
+                        expected.setdefault(account,self.entities[account]["data"]["balance_minor"])
+                        expected[account] += direction * values[3]
+        targets = self.apply_rows(selected, current)
+        if expected:
+            balances = self.s.execute(text("""
+                SELECT a.id, a.opening_minor+COALESCE(SUM(t.signed_minor),0)
+                FROM accounts a LEFT JOIN ledger_postings t ON t.profile_id=a.profile_id AND t.account_id=a.id
+                WHERE a.profile_id=:p AND a.id=ANY(CAST(:ids AS uuid[]))
+                GROUP BY a.id,a.opening_minor
+            """),dict(p=self.p,ids=list(expected)))
+            x.require({str(k):int(v) for k,v in balances} == expected)
+        upload = record(self,selected,changes,meta,targets,params.get("name",""))
         used.update({r["key"]:True for r in selected if "key" in r})
         self.put("used:"+token, used)
-        return dict(applied=len(selected), revision=self.rev)
+        return dict(applied=len(selected), revision=self.rev, upload=upload)
 
 
 def execute(engine, scope, args, decoded, *, goals=False):
@@ -274,6 +297,9 @@ def execute(engine, scope, args, decoded, *, goals=False):
             raise HTTPException(403)
         batch = Batch(session, scope, revision, entities)
         action = args["action"]
+        if action in ("uploadHistory","uploadCheck","uploadUndo"):
+            from .import_history import history, undo
+            return history(batch) if action == "uploadHistory" else undo(batch,args)
         if action in ("quickOptions", "quickSave", "quickUndo"):
             from .quick import options, perform
             if decoded is not None:
@@ -362,7 +388,7 @@ def handle(engine, scope, body, *, goals=False, match=None):
                 decoded = x.isolated_decode(base64.b64decode(raw, validate=True))
             except Exception:
                 raise HTTPException(422, "Проверьте структуру XLSX, даты и формулы") from None
-        if args.get("action") in ("quickSave", "quickUndo") and (not match or match != args.get("etag")):
+        if args.get("action") in ("quickSave", "quickUndo", "uploadUndo", "uploadCheck") and (not match or match != args.get("etag")):
             raise HTTPException(412, "Проверьте версию бюджета")
         result = execute(engine, scope, args, decoded, goals=goals)
         if isinstance(result, tuple):

@@ -1,0 +1,116 @@
+"""Atomic FH/2 undo. Keep references into the immutable journal, never a budget copy."""
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from . import excel_roundtrip as x
+from .ledger_service import _opaque_etag
+from .quick import cash, source
+
+
+def stamp(b, ids):
+    if not ids:
+        return {}
+    rows = b.s.execute(text("""
+        SELECT t.id, t.entity_revision, a.entity_revision, a.category_id
+        FROM ledger_transactions t LEFT JOIN budget_assignments a
+          ON a.profile_id=t.profile_id AND a.transaction_id=t.id
+        WHERE t.profile_id=:p AND t.id=ANY(CAST(:ids AS uuid[]))
+    """), dict(p=b.p, ids=ids))
+    return {str(k): [rev, version, str(cat) if cat else None] for k, rev, version, cat in rows}
+
+
+def record(b, selected, changes, meta, targets, name):
+    key = str(uuid4())
+    items = [dict(sheet=r["sheet"], line=r["line"], old=r["id"], target=t,
+                  delta=(r["values"][3] - (r["now"][3] if r["id"] else 0))
+                  if r["sheet"] == x.OPS else None) for r, t in zip(selected, targets, strict=True)]
+    safe = all(i["sheet"] == x.OPS and i["target"] for i in items)
+    ids = list({k for i in items for k in (i["old"], i["target"]) if k}) if safe else []
+    name = "".join(c for c in str(name).replace(chr(92), "/").split("/")[-1] if c.isprintable())
+    b.put("upload:"+key, dict(id=key, actor=b.scope.user_id, revision=b.rev, name=name[:100] or "FH.xlsx",
+          export=meta["export"], created=sum(not i["old"] for i in items),
+          updated=sum(bool(i["old"]) for i in items), skipped=len(changes)-len(items),
+          errors=sum(c["status"]=="error" for c in changes), items=items,
+          versions=stamp(b, ids), supported=safe))
+    return key
+
+
+def owner(b):
+    return b.s.scalar(text("""
+        SELECT CASE WHEN profile_type='personal' THEN true
+               ELSE finance.family_metadata()->>'role'='owner' END
+        FROM finance_profiles WHERE id=:p
+    """), dict(p=b.p))
+
+
+def history(b):
+    admin = owner(b)
+    rows = b.s.execute(text("""
+        SELECT payload,created_at,created_at+interval '720 hours'>clock_timestamp()
+        FROM automation_records WHERE profile_id=:p AND record_key LIKE 'upload:%'
+        ORDER BY created_at DESC LIMIT 100
+    """), dict(p=b.p))
+    result = []
+    for r, at, fresh in rows:
+        mine = r["actor"] == b.scope.user_id
+        result.append(dict(id=r["id"], name=r["name"] if mine else "Семейная книга",
+            mine=mine, at=at.isoformat(), created=r["created"], updated=r["updated"],
+            skipped=r["skipped"], errors=r["errors"], undone=r.get("undone"),
+            reason=("Уже отменено" if r.get("undone") else "Истекли 30 дней" if not fresh else
+                    "Нужен владелец или автор" if not (admin or mine) else
+                    "Есть изменения планов, лимитов, категорий или частей покупки" if not r["supported"] else "")))
+    return dict(rows=result, revision=b.rev, etag=_opaque_etag(b.p,b.rev))
+
+
+def undo(b, args):
+    key = "upload:"+str(UUID(args["id"]))
+    r = b.get(key)
+    if not r or not (r["actor"] == b.scope.user_id or owner(b)):
+        raise HTTPException(403)
+    if r.get("undone"):
+        return dict(undone=True, revision=r["undoRevision"])
+    if args["revision"] != b.rev or args["etag"] != _opaque_etag(b.p,b.rev):
+        raise HTTPException(409, "Повторите сверку")
+    if not r["supported"] or not b.s.scalar(text("""
+        SELECT created_at + interval '720 hours' > clock_timestamp()
+        FROM automation_records WHERE profile_id=:p AND record_key=:k
+    """), dict(p=b.p, k=key)):
+        raise HTTPException(409, "Отмена недоступна")
+    if stamp(b,list(r["versions"])) != r["versions"]:
+        raise HTTPException(409, "После загрузки изменены категории или операции")
+    plan = []
+    balances = {}
+    for item in r["items"]:
+        ident, old = item["target"], item["old"]
+        if ident in b.parts or b.get("share:"+ident):
+            raise HTTPException(409, "У покупки есть распределение")
+        now = source(b,ident)
+        prior = source(b,old,restoring=True) if old and old != ident else None
+        for v, sign in ((now,-1),(prior,1)):
+            if not v:
+                continue
+            acc = b.entities[v["account"]]["data"]
+            if acc.get("archived_at"):
+                raise HTTPException(409, "Счёт в архиве")
+            entry = balances.setdefault(v["account"],dict(name=acc["name"],before=acc["balance_minor"],delta=0))
+            entry["delta"] += sign * v["amount"] * (1 if v["kind"]=="income" else -1)
+        plan.append(dict(line=item["line"], before=now["amount"], after=prior["amount"] if prior else None))
+    digest = x.digest([b.scope.user_id,key,b.rev,plan,balances])
+    if args["action"] == "uploadCheck":
+        return dict(items=plan, balances=list(balances.values()), token=digest)
+    x.require(args["token"] == digest)
+    for item in reversed(r["items"]):
+        ident, old = item["target"], item["old"]
+        if old:
+            cash(b,source(b,old,restoring=True),ident)
+        else:
+            acc = source(b,ident)["account"]
+            b.entities[acc]["entity_revision"] = b.s.scalar(text(
+                "SELECT entity_revision FROM accounts WHERE profile_id=:p AND id=:i"),dict(p=b.p,i=acc))
+            b.run("transaction.reverse",dict(transaction_id=ident,reason="Отмена импорта Excel"),ident,acc)
+    r.update(undone=b.s.scalar(text("SELECT clock_timestamp()")).isoformat(),
+             undoRevision=b.rev, undoActor=b.scope.user_id)
+    b.put(key,r)
+    return dict(undone=True, revision=b.rev)
