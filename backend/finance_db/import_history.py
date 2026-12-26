@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from . import excel_roundtrip as x
 from .ledger_service import _opaque_etag
-from .quick import cash, source
+from .quick import cash
 
 
 def stamp(b, ids):
@@ -98,14 +98,35 @@ def undo(b, args):
         raise HTTPException(409, "Отмена недоступна")
     if stamp(b,list(r["versions"])) != r["versions"]:
         raise HTTPException(409, "После загрузки изменены категории или операции")
+    ids=list(r["versions"])
+    linked=b.s.scalar(text("""
+        SELECT EXISTS(
+          SELECT 1 FROM bank_import_rows WHERE profile_id=:p AND transaction_id=ANY(CAST(:ids AS uuid[]))
+          UNION ALL SELECT 1 FROM goal_events WHERE profile_id=:p AND ledger_transaction_id=ANY(CAST(:ids AS uuid[]))
+          UNION ALL SELECT 1 FROM ledger_payment_links WHERE profile_id=:p AND transaction_id=ANY(CAST(:ids AS uuid[]))
+          UNION ALL SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key=ANY(CAST(:keys AS text[]))
+        )
+    """),dict(p=b.p,ids=ids,keys=["share:"+i for i in ids]))
+    if linked:
+        raise HTTPException(409,"Найдены связанные платежи, цели или распределения")
+    reversed_ids={e["data"].get("reversed_transaction_id") for e in b.entities.values()}
+
+    def values(k):
+        d=b.entities[k]["data"]
+        if k in b.parts or d.get("payment_link") or d["kind"] not in ("expense","income") or len(d["postings"])!=1:
+            raise HTTPException(409,"Структура покупки изменилась")
+        p=d["postings"][0]
+        return dict(account=p["account_id"], amount=abs(p["signed_minor"]), kind=d["kind"],
+                    category=r["versions"][k][2], day=d["occurred_on"],note=d.get("note") or "")
+
     plan = []
     balances = {}
     for item in r["items"]:
         ident, old = item["target"], item["old"]
-        if ident in b.parts or b.get("share:"+ident) or (old and b.get("share:"+old)):
-            raise HTTPException(409, "У покупки есть распределение")
-        now = source(b,ident)
-        prior = source(b,old,restoring=True) if old and old != ident else None
+        if ident in reversed_ids:
+            raise HTTPException(409,"Операция уже исправлена или отменена")
+        now = values(ident)
+        prior = values(old) if old and old != ident else None
         for v, sign in ((now,-1),(prior,1)):
             if not v:
                 continue
@@ -128,9 +149,9 @@ def undo(b, args):
     for item in reversed(r["items"]):
         ident, old = item["target"], item["old"]
         if old:
-            cash(b,source(b,old,restoring=True),ident)
+            cash(b,values(old),ident)
         else:
-            acc = source(b,ident)["account"]
+            acc = values(ident)["account"]
             b.entities[acc]["entity_revision"] = b.s.scalar(text(
                 "SELECT entity_revision FROM accounts WHERE profile_id=:p AND id=:i"),dict(p=b.p,i=acc))
             b.run("transaction.reverse",dict(transaction_id=ident,reason="Отмена импорта Excel"),ident,acc)
