@@ -3722,7 +3722,7 @@ test('#42 authenticated what-if leaves the verified SQL revision and command que
   const after=await state(context);
   expect(after.revision).toBe(before.revision);expect(after.body.entities).toEqual(before.body.entities);
   // A real synthetic posting on another client changes the verified snapshot.
-  // The current scenario must rebase, without creating any browser command.
+  // Recalculation requires explicit confirmation and must not create any browser command.
   const posted=await submit(context,after,'transaction.record',{
     id:randomUUID(),account_id:account,kind:'income',signed_minor:100000,occurred_on:'2026-11-10',
   },{[account]:versionOf(after,account)});
@@ -3731,6 +3731,10 @@ test('#42 authenticated what-if leaves the verified SQL revision and command que
   expect(updated.revision).toBe(after.revision+1);
   await page.getByRole('button',{name:'Обновить с сервера'}).click();
   await expect(screen.locator('details:has(> summary:text-is("Диагностика"))')).toHaveText(new RegExp('Версия состояния: '+updated.revision+'$'),{timeout:20000});
+  const recalculate=screen.getByRole('button',{name:'Пересчитать на новых данных',exact:true});
+  await expect(recalculate).toBeVisible();
+  await expect(min).toHaveCount(0);
+  await recalculate.click();
   await expect(min.locator('td').nth(0)).toHaveText(/−4[\s.]000,00 ₽/);
   await expect(min.locator('td').nth(1)).toHaveText(/21[\s.]000,00 ₽/);
   await expect(page.getByText(/В очереди: 0/)).toBeVisible();
