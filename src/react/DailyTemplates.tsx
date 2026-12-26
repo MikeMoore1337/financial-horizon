@@ -84,6 +84,8 @@ type Directory = {
   templates: Preset[];
   authors: Record<string, string>;
 };
+export const RULES_SAVED = 'fh:planning-rules-saved';
+
 export function useDaily(actor: string, profile: string, revision: number) {
   const [state, set] = useState<{ key: string; value?: Directory; error?: string; busy?: boolean }>(
     { key: '' },
@@ -124,6 +126,9 @@ export function useDaily(actor: string, profile: string, revision: number) {
       if (!Array.isArray(value.templates) || !value.authors) throw Error();
       if (!controller.signal.aborted && !space?.signal.aborted) {
         set({ key, value });
+        if (edit && 'kind' in edit && edit.kind === 'rules') {
+          window.dispatchEvent(new CustomEvent(RULES_SAVED, { detail: { actor, profile } }));
+        }
         return true;
       }
     } catch {

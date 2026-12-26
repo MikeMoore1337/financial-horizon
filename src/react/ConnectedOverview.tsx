@@ -1,4 +1,4 @@
-import { useDaily } from './DailyTemplates';
+import { RULES_SAVED, useDaily } from './DailyTemplates';
 import { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
 import { Situation } from './Situation';
 import { allowance, risk } from '../domain/cashflow/planning';
@@ -92,6 +92,19 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     view && props.cashflowEnabled && !offline ? view.profileId : '',
     view?.revision ?? 0,
   );
+  // Saving planning rules does not increment the ledger revision. Reload this
+  // mounted overview from its own authenticated space, without sharing balances.
+  useEffect(() => {
+    const refreshRules = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (view && detail?.actor === props.actor && detail?.profile === view.profileId) {
+        clearForecastPreview();
+        void settings.load();
+      }
+    };
+    window.addEventListener(RULES_SAVED, refreshRules);
+    return () => window.removeEventListener(RULES_SAVED, refreshRules);
+  }, [settings.load, props.actor, view]);
   const rules = settings.value?.ruleset;
   const planning = useMemo(() => {
     if (
