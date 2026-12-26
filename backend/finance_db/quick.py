@@ -1,6 +1,6 @@
 """One confirmed daily operation under the same lock as the ledger."""
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -44,7 +44,7 @@ def source(b, ident, restoring=False):
 
 def available_plans(b, today):
     paid = {(str(i), month): total for i, month, total in b.s.execute(text("""
-        SELECT obligation_id,to_char(occurrence_on,'YYYY-MM'),sum(amount_minor)
+        SELECT obligation_id,to_char(occurrence_on,'YYYY-MM-DD'),sum(amount_minor)
         FROM settlements WHERE profile_id=:p AND voided_at IS NULL GROUP BY 1,2
     """), dict(p=b.p))}
     for ident, entity in b.entities.items():
@@ -54,13 +54,16 @@ def available_plans(b, today):
         start = date.fromisoformat(d["starts_on"])
         unit = d["recurrence_unit"]
         due = start
-        if unit != "none" and start < today:
+        if unit=="week" and start<today:
+            stride=7*d["recurrence_every"]
+            due=start+timedelta(days=((today-start).days//stride)*stride)
+        elif unit != "none" and start < today:
             period = d["recurrence_every"] * (12 if unit == "year" else 1)
             elapsed = (today.year-start.year)*12 + today.month-start.month
             if elapsed % period:
                 continue
             due = today.replace(day=min(start.day, monthrange(today.year, today.month)[1]))
-        left = d["amount_minor"] - int(paid.get((ident,due.isoformat()[:7]),0))
+        left = d["amount_minor"] - int(paid.get((ident,due.isoformat()),0) if unit=="week" else sum(n for (i,key),n in paid.items() if i==ident and key[:7]==due.isoformat()[:7]))
         if left > 0:
             yield dict(id=ident, title=d["title"], direction=d["direction"],
                        day=due.isoformat(), repeat=unit, remaining=left)

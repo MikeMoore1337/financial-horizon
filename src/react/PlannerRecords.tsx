@@ -507,6 +507,7 @@ export function PlannerRecords(props: Props) {
                       defaultValue={str(d.recurrence_unit) || 'month'}
                     >
                       <option value="none">Один раз</option>
+                      <option value="week">Еженедельно</option>
                       <option value="month">Ежемесячно</option>
                       <option value="year">Ежегодно</option>
                     </select>

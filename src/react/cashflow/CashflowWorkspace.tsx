@@ -25,7 +25,7 @@ type GuestMovement = {id:string; date:string; amountCents:number; kind:string;
   accountId:string; description:string; voidedAt:string|null};
 type Match = { key:string; kind:GuestPaymentLink['kind']; factId:string; title:string;
   date:string; amount:number; candidates:GuestMovement[] };
-export type CashflowWorkspaceProps = {asOfDate:string;daily?:ReturnType<typeof import('../DailyTemplates').useDaily>;writable?:boolean} & (
+export type CashflowWorkspaceProps = {onCommand?:React.ComponentProps<typeof import('../PlannerRecords').PlannerRecords>['onCommand'];asOfDate:string;daily?:ReturnType<typeof import('../DailyTemplates').useDaily>;writable?:boolean} & (
   {mode:'guest'; guestState:unknown} |
   {mode:'account'; transfer?:(x:import('../Accounts').AccountTransfer)=>unknown; profileId:string; actor:string; revision:number; entities:readonly Entity[];
     accounts:readonly Account[]; stale:boolean; blocked:boolean}
@@ -366,7 +366,11 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
         <button type="button" className="button-secondary" onClick={()=>{setEditing(true);setChecked(false);setHistoricalConfirmed(false);setError(false);}}>Изменить остатки</button></div>
       {props.mode==='account'&&!props.stale&&!blocked&&projection&&props.daily&&
       <PlanBoundary key={[props.revision,props.asOfDate,horizon,props.daily.value?.ruleset?.version??0].join(':')}>
-      <Planning r={r} b={projection.scenarioBasis} moves={projection.allocations??[]} funded={projection.funded??{}}
+      <Planning projectYear={()=>confirmed?calculate(props,m,confirmed,12).result:null} archive={async id=>{
+        const item=props.entities.find(e=>e.id===id&&e.kind==='obligation');
+        if(!item||!props.onCommand||!props.writable||props.stale||blocked)throw Error();
+        await props.onCommand({schema_version:2,client_mutation_id:crypto.randomUUID(),base_revision:props.revision,action:'planner.obligation.archive',expected_entity_revisions:{[id]:item.entity_revision},payload:{id}})
+      }} r={r} b={projection.scenarioBasis} moves={projection.allocations??[]} funded={projection.funded??{}}
       titles={new Map(props.entities.flatMap(e=>{
         const d=e.data as {deleted_at?:string|null;title?:string}
         return (e.kind==='obligation'||e.kind==='loan')&&d.deleted_at===null&&d.title?[[e.kind==='loan'?'loan:'+e.id:e.id,d.title] as const]:[]

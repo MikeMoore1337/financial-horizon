@@ -66,6 +66,8 @@ class Planning(BaseModel):
 
 
 class Rules(Planning):
+    mutedServices: list[UUID] = Field(default_factory=list,max_length=256)
+    services: dict[UUID, Literal["active","unwanted","paused","ended"]] = Field(default_factory=dict, max_length=256)
     kind: Literal["rules"]
     floor: int = Field(strict=True, ge=0, le=2**53-1)
     incomes: list[UUID] = Field(max_length=32)
@@ -95,6 +97,7 @@ def save_rules(session, p, edit):
     sources.update('loan:' + str(key) for key in session.execute(text(
         'SELECT id FROM loans WHERE profile_id=:p AND deleted_at IS NULL'), {'p':p}).scalars())
     if (any(flows.get(key) != 'income' for key in edit.incomes)
+            or any(flows.get(key) != "expense" for key in [*edit.services,*edit.mutedServices])
             or not set(edit.accounts).issubset(sources)
             or not accounts.issuperset(edit.liquid + list(edit.accounts.values()))
             or len(set(edit.liquid)) != len(edit.liquid)
@@ -112,6 +115,11 @@ def save_rules(session, p, edit):
         """), {"p": p, "opening": edit.opening}).all())
         if expected != edit.balances:
             raise HTTPException(409)
+    # Older clients omit the optional selection. Keep the existing map on update.
+    if edit.version and not {"mutedServices","services"}.issubset(edit.model_fields_set):
+        previous = session.execute(text("SELECT payload FROM planning_rules WHERE profile_id=:p"), {"p":p}).scalar_one_or_none()
+        if previous:
+            edit = edit.model_copy(update={k:previous.get(k,default) for k,default in (("services",{}),("mutedServices",[])) if k not in edit.model_fields_set})
     payload = edit.model_dump_json(exclude={'kind', 'version'})
     args = dict(p=p, payload=payload, version=edit.version)
     if edit.version:
@@ -349,11 +357,11 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             plans["corrections"] = corrections
         from .automation import portions
         plans["obligations"] = [dict(r) for r in session.execute(text("""
-            SELECT id,title,starts_on,recurrence_unit,recurrence_every,amount_minor
+            SELECT id,title,category,starts_on,recurrence_unit,recurrence_every,amount_minor
             FROM obligations WHERE profile_id=:p AND deleted_at IS NULL AND direction='expense'
         """), {"p":p}).mappings()]
         plans["payments"] = [dict(r) for r in session.execute(text("""
-            SELECT s.obligation_id,s.occurrence_on,s.amount_minor,l.transaction_id,b.description,b.account_id
+            SELECT s.obligation_id,s.paid_on,s.occurrence_on,s.amount_minor,l.transaction_id,b.description,b.account_id
             FROM settlements s LEFT JOIN ledger_payment_links l
               ON l.profile_id=s.profile_id AND l.settlement_id=s.id
             LEFT JOIN bank_import_rows b ON b.profile_id=s.profile_id AND b.transaction_id=l.transaction_id

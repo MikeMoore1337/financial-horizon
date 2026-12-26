@@ -29,7 +29,7 @@ FIELDS = {
 EDIT = {OPS: 7, PLAN: 8, LIMIT: 1, PART: 2}
 KINDS = dict(expense="Расход", income="Доход", transfer="Перевод", payment="Оплата",
              reversal="Компенсация", opening="Начальный остаток", adjustment="Корректировка")
-REPEAT = dict(none="Разово", month="Ежемесячно", year="Ежегодно")
+REPEAT = dict(none="Разово", week="Еженедельно", month="Ежемесячно", year="Ежегодно")
 DATES = {"Дата", "Дата начала", "С месяца", "Срез на", "Дата остатка"}
 
 

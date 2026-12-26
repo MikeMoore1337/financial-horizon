@@ -122,9 +122,9 @@ def test_subscription_and_display(tmp_path, monkeypatch):
     profile = uuid4()
     endpoint = "https://web.push.apple.com/synthetic"
     db = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
-    db.execute("CREATE TABLE sessions(hash TEXT PRIMARY KEY, expires_at, revoked_at)")
+    db.execute("CREATE TABLE sessions(hash TEXT PRIMARY KEY, expires_at, revoked_at, user_id)")
     for sid in ("one", "two"):
-        db.execute("INSERT INTO sessions VALUES(?,?,NULL)", (token_hash(sid), clock+100))
+        db.execute("INSERT INTO sessions VALUES(?,?,NULL,'a')", (token_hash(sid), clock+100))
 
     class Store:
         @contextmanager

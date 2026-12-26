@@ -52,7 +52,7 @@ def test_mapping_covers_all_finance_tables():
         "change_log", "import_batches", "import_record_map",
         "bank_import_batches", "bank_import_rows",
         "budget_categories", "budget_rules", "budget_assignments", "financial_goals", "goal_events",
-        "planner_preferences", "transaction_templates", "bank_category_rules", "planning_records", "planning_rules", "automation_records", "display_preferences",
+        "planner_preferences", "transaction_templates", "bank_category_rules", "planning_records", "planning_rules", "automation_records", "display_preferences", "alert_deliveries",
     }
     assert {t.name for t in Base.metadata.tables.values()} == expected
 
@@ -62,14 +62,14 @@ def test_migration_head():
     engine = create_engine(dsn, connect_args={"options": "-csearch_path=finance,pg_catalog"})
     try:
         with engine.connect() as c:
-            assert c.execute(text("SELECT version_num FROM finance.alembic_version")).scalar_one() == "0031_favorites"
+            assert c.execute(text("SELECT version_num FROM finance.alembic_version")).scalar_one() == "0033_alerts"
             policies = c.execute(text("""
                 SELECT count(*) FROM pg_class c
                 JOIN pg_namespace n ON n.oid=c.relnamespace
                 WHERE n.nspname='finance' AND c.relkind='r'
                   AND c.relname <> 'alembic_version' AND c.relrowsecurity AND c.relforcerowsecurity
             """)).scalar_one()
-            assert policies == 35
+            assert policies == 36
     finally:
         engine.dispose()
 
@@ -655,3 +655,21 @@ def test_personal_layout_revision_and_isolation(runtime):
     with finance_transaction(runtime, verified_user_id=USER_B, profile_id=PROFILE_B) as session:
         assert session.execute(text("SELECT count(*) FROM display_preferences WHERE user_id=:u"),
                                {"u": USER_A}).scalar_one() == 0
+
+
+def test_alert_delivery_claim_restore_and_retry(runtime):
+    from backend.finance_db.alert_queue import delivery
+    calls=[]
+    def attempt(code):
+        return delivery(runtime, USER_A, PROFILE_A, "test-device", ["test-event"],
+                        date(2026,12,26), lambda d: calls.append(d) or code)
+    assert attempt(429) == (429, 60)
+    code,wait=attempt(201)
+    assert code==429 and 0<wait<=60
+    with finance_transaction(runtime, verified_user_id=USER_B, profile_id=PROFILE_B) as s:
+        assert not s.scalar(text("SELECT count(*) FROM alert_deliveries WHERE profile_id=:p"), {"p":PROFILE_A})
+    with finance_transaction(runtime, verified_user_id=USER_A, profile_id=PROFILE_A) as s:
+        s.execute(text("UPDATE alert_deliveries SET next_run_at=now() WHERE state='retry'"))
+    assert attempt(201) == (201, 0)
+    assert attempt(201) is None
+    assert calls == ["test-device"] * 2

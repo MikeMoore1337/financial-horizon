@@ -1,0 +1,32 @@
+.fh-assistant {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fh-assistant strong {
+  font-size: 1.25rem;
+}
+.fh-assistant progress {
+  width: 100%;
+  accent-color: var(--accent-deep);
+}
+.fh-assistant section {
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.fh-assistant label,
+.fh-assistant input,
+.fh-assistant select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-block: 8px;
+}
+.fh-assistant .header-tools {
+  flex-wrap: wrap;
+}
+body[data-private-money='true'] .fh-assistant progress,
+body[data-private-money='true'] .fh-assistant input {
+  visibility: hidden;
+}

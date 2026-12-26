@@ -651,3 +651,14 @@ class DisplayPreference(Base):
     device: Mapped[str] = mapped_column(Text, primary_key=True)
     revision: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class AlertDelivery(Base):
+    __tablename__ = "alert_deliveries"
+    profile_id: Mapped[Uuid] = mapped_column(UUID, primary_key=True)
+    user_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    device_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    event_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    state: Mapped[str] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer)
+    next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

@@ -101,8 +101,17 @@ export function shiftMonth(month, change=0) { const [y,m]=month.split('-').map(N
 export function monthLabel(month) { const [y,m]=month.split('-').map(Number); return new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric'}).format(new Date(y,m-1,1,12)); }
 export function dayInMonth(month,day) { const [y,m]=month.split('-').map(Number); const end = new Date(y,m,0).getDate(); return `${month}-${String(Math.min(end,Math.max(1,Number(day)))).padStart(2,'0')}`; }
 export function isActive(record) { return !record.deletedAt; }
+export function weeklyDates(entry,month){
+ const step=7*(entry.recurrenceEvery??1)*86400000;
+ if(!Number.isSafeInteger(step)||step<604800000)throw Error('Неверный шаг');
+ const start=Date.parse(entry.date),lo=Date.parse(month+'-01'),hi=Date.parse(shiftMonth(month,1)+'-01');
+ const dates=[];
+ for(let day=start+Math.max(0,Math.ceil((lo-start)/step))*step;day<hi;day+=step)dates.push(new Date(day).toISOString().slice(0,10));
+ return dates;
+}
 export function entryDueDate(entry, month) {
   if (!isActive(entry)) return null;
+  if(entry.recurrence==='weekly')return weeklyDates(entry,month)[0]??null;
   if (entry.recurrence==='once') return monthKey(entry.date) === month ? entry.date : null;
   const every=entry.recurrenceEvery??1;
   if(!Number.isSafeInteger(every)||every<1||every>120)throw Error('Некорректная периодичность обязательства');
@@ -174,9 +183,9 @@ export function previewLoanPayment(loan,payments,inputCents,date,strategy='term'
     canApply:inputCents <= previous.outstandingCents+Math.round(previous.outstandingCents*loanRate(loan))+previous.unpaidInterestCents};
 }
 export function getMonthEvents(state,month){
- const entries=(state.entries||[]).filter(isActive).map(entry=>{const date=entryDueDate(entry,month); if(!date)return null;
-   const paid=(state.settlements||[]).filter(s=>s.entryId===entry.id&&!s.voidedAt&&s.occurrence===month).reduce((a,s)=>a+s.amountCents,0);
-   return {key:`entry:${entry.id}`,id:entry.id,source:'entry',title:entry.title,date,kind:entry.kind,plannedCents:entry.amountCents,paidCents:paid,category:entry.category||'',recurrence:entry.recurrence};
+ const entries=(state.entries||[]).filter(isActive).flatMap(entry=>entry.recurrence==='weekly'?weeklyDates(entry,month).map(date=>({entry,date})):[{entry,date:entryDueDate(entry,month)}]).map(({entry,date})=>{ if(!date)return null;
+   const paid=(state.settlements||[]).filter(s=>s.entryId===entry.id&&!s.voidedAt&&s.occurrence===month&&(entry.recurrence!=='weekly'||s.exactDate===date)).reduce((a,s)=>a+s.amountCents,0);
+   return {key:`entry:${entry.id}`+(entry.recurrence==="weekly"?":"+date:""),id:entry.id,source:'entry',title:entry.title,date,kind:entry.kind,plannedCents:entry.amountCents,paidCents:paid,category:entry.category||'',recurrence:entry.recurrence};
  }).filter(Boolean);
  const loans=(state.loans||[]).filter(isActive).filter(l=>monthIndex(month)>=monthIndex(monthKey(l.asOfDate))).map(l=>{
    const past=(state.loanPayments||[]).filter(p=>p.loanId===l.id&&!p.voidedAt&&monthKey(p.date)<month);
