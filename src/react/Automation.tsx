@@ -74,21 +74,23 @@ function describe(row: Change, values: Change['values']) {
 }
 function reserveConflict(review: Preview, selected: Set<number>) {
   const amounts = new Map<string, number>();
+  const floors = new Map(review.accounts?.filter((a) => a[3] > 0).map((a) => [a[0], a[3] - a[2]]));
   for (const i of selected) {
     const row = review.changes[i];
     if (row?.sheet !== 'Операции') continue;
+    if (row.now.length && [0, 1, 2, 3, 5, 6].every((j) => row.now[j] === row.values[j])) continue;
     for (const [v, sign] of [
       [row.now, -1],
       [row.values, 1],
     ] as const)
       if (v.length) {
         const k = String(v[2]);
-        amounts.set(k, (amounts.get(k) ?? 0) + sign * Number(v[3]));
+        const delta = (amounts.get(k) ?? 0) + sign * Number(v[3]);
+        if (delta < (floors.get(k) ?? -Infinity)) return true;
+        amounts.set(k, delta);
       }
   }
-  return review.accounts?.some(
-    ([name, , balance, reserved]) => reserved > 0 && balance + (amounts.get(name) ?? 0) < reserved,
-  );
+  return false;
 }
 function Impact({ review, selected }: { review: Preview; selected: Set<number> }) {
   const changes = new Map<string, number>();

@@ -121,7 +121,7 @@ def undo(b, args):
 
     plan = []
     balances = {}
-    for item in r["items"]:
+    for item in reversed(r["items"]):
         ident, old = item["target"], item["old"]
         if ident in reversed_ids:
             raise HTTPException(409,"Операция уже исправлена или отменена")
@@ -135,13 +135,11 @@ def undo(b, args):
                 raise HTTPException(409, "Счёт в архиве")
             entry = balances.setdefault(v["account"],dict(name=acc["name"],before=acc["balance_minor"],delta=0))
             entry["delta"] += sign * v["amount"] * (1 if v["kind"]=="income" else -1)
+            if acc["reserved_minor"] and entry["before"]+entry["delta"]<acc["reserved_minor"]:
+                raise HTTPException(409,"При отмене будут затронуты зарезервированные средства")
         if prior and prior["category"] and b.entities[prior["category"]]["data"].get("archived"):
             raise HTTPException(409,"Исходная категория в архиве")
         plan.append(dict(line=item["line"], before=now["amount"], after=prior["amount"] if prior else None))
-    for account_id, entry in balances.items():
-        reserved = b.entities[account_id]["data"]["reserved_minor"]
-        if reserved and entry["before"]+entry["delta"]<reserved:
-            raise HTTPException(409,"Отмена затронет зарезервированные средства")
     digest = x.digest([b.scope.user_id,key,b.rev,plan,balances])
     if args["action"] == "uploadCheck":
         return dict(items=plan, balances=list(balances.values()), token=digest)

@@ -276,15 +276,16 @@ class Batch:
         expected = {}
         for row in selected:
             if row["sheet"] == x.OPS:
+                if row["id"] and all(row["values"][i]==row["now"][i] for i in (0,1,2,3,5,6)):
+                    continue
                 for values, direction in ((row["now"],-1),(row["values"],1)):
                     if values:
                         account = self.find("account",values[2])
                         expected.setdefault(account,self.entities[account]["data"]["balance_minor"])
                         expected[account] += direction * values[3]
-        for key,balance in expected.items():
-            reserve = self.entities[key]["data"]["reserved_minor"]
-            if reserve and balance < reserve:
-                raise HTTPException(409,"Средства уже зарезервированы")
+                        reserve = self.entities[account]["data"]["reserved_minor"]
+                        if reserve and expected[account] < reserve:
+                            raise HTTPException(409,"Средства уже зарезервированы")
         targets = self.apply_rows(selected, current)
         if expected:
             balances = self.s.execute(text("""

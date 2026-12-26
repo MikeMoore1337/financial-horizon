@@ -1867,8 +1867,15 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
     elif action == "transaction.reverse":
         _shape(payload, {"transaction_id", "reason"}, {"transaction_id", "reason"})
         original_id = _uuid(payload["transaction_id"])
-        if session.scalar(text("SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key=:k"),
-                          dict(p=p,k="refund-link:"+str(original_id))):
+        if session.scalar(text("""
+            SELECT 1 FROM automation_records marker
+            WHERE marker.profile_id=:p AND marker.record_key=:k AND EXISTS (
+              SELECT 1 FROM automation_records a
+              WHERE a.profile_id=marker.profile_id AND a.record_key LIKE 'share:%'
+                AND a.payload->>'refundOf'=:original
+                AND NOT EXISTS (SELECT 1 FROM ledger_transactions r
+                  WHERE r.profile_id=a.profile_id AND r.reversed_transaction_id=CAST(substr(a.record_key,7) AS uuid)))
+        """),dict(p=p,k="refund-link:"+str(original_id),original=str(original_id))):
             raise _reject("С покупкой связан возврат")
         reason = payload["reason"]
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
