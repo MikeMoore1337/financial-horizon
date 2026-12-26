@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { compareScenario, editableScenarioFlows, scenarioLoanSignature, type ScenarioBasis, type ScenarioEdit, type LoanEdit } from '../../domain/cashflow/scenarios.ts';
-import { dayNumber, isoDay } from '../../domain/cashflow/calendar.ts';
+import { dayNumber, isoDay, addMonthsAnchored } from '../../domain/cashflow/calendar.ts';
 import { calculateGoal } from '../../domain/goals/engine.ts';
 import type { LoanTerms, DayCount, Rounding, ScheduleType } from '../../domain/loans/types.ts';
 import type { CashflowResult } from '../../domain/cashflow/types.ts';
@@ -180,6 +180,24 @@ function metricTotal(r:CashflowResult,kind:'income'|'expense'){
   const n=r.days.reduce((sum,d)=>sum+BigInt(kind==='income'?d.projectedIncomeCents:d.projectedExpenseCents),0n);
   return n>BigInt(Number.MAX_SAFE_INTEGER)?null:Number(n);
 }
+function IncomeChange({basis,apply}:{basis:ScenarioBasis;apply:(edits:ScenarioEdit[])=>void}){
+  const sources=editableScenarioFlows(basis).filter(f=>f.plan.kind==='income');
+  const [id,pick]=useState('');
+  const [percent,change]=useState(20);
+  const [duration,months]=useState(3);
+  const first=sources.find(f=>f.id===id)??sources[0];
+  if(!first)return <p>Для снижения дохода нужна будущая зарплата в плане.</p>;
+  const end=addMonthsAnchored(first.plan.dueDate,duration);
+  const affected=sources.filter(f=>f.seriesId===first.seriesId&&f.plan.dueDate>=first.plan.dueDate&&f.plan.dueDate<end);
+  return <details><summary>Что будет, если доход уменьшится?</summary>
+    <label className="field">Первое поступление<select value={first.id} onChange={e=>pick(e.target.value)}>{sources.map(f=><option value={f.id} key={f.id}>{f.title} · {f.plan.dueDate}</option>)}</select></label>
+    <label className="field">Снижение на {percent}%<input type="range" min={1} max={100} value={percent} onChange={e=>change(+e.target.value)}/></label>
+    <button type="button" onClick={()=>{change(100);months(3)}}>Пауза на три месяца</button>
+    <label className="field">Срок в месяцах<select value={duration} onChange={e=>months(+e.target.value)}>{[1,3,6,12].map(n=><option key={n}>{n}</option>)}</select></label>
+    <p>Меняются только запланированные поступления этой серии до {end} (исключая границу) в пределах прогноза. Найдено: {affected.length}.</p>
+    <button type="button" className="button-secondary" disabled={affected.length>100} onClick={()=>apply(affected.map(f=>({kind:'change-flow',sourceId:f.id,series:false,anchor:f.plan.dueDate,...(percent===100?{cancelled:true}:{amountCents:Number((BigInt(f.plan.amountCents)*BigInt(100-percent)+50n)/100n)})})))}>Рассчитать снижение</button>
+  </details>
+}
 export function ScenarioWorkspace({basis,visible,archive}:{archive?:Archive;basis:ScenarioBasis|null;visible:boolean}){
   const next=useRef(1);
   const [invalid,setInvalid]=useState('');
@@ -219,6 +237,7 @@ export function ScenarioWorkspace({basis,visible,archive}:{archive?:Archive;basi
     ['Ожидаемые расходы',money(metricTotal(a,'expense')),money(metricTotal(b,'expense'))],
     ['Итоговый остаток на счетах',money(a.expectedClosingBalanceCents),money(b.expectedClosingBalanceCents)],
     ['Итог доступных средств',money(a.expectedClosingAvailableCents),money(b.expectedClosingAvailableCents)],
+    ['Максимальная нехватка',money(Math.max(0,-a.minimumExpectedAvailableCents)),money(Math.max(0,-b.minimumExpectedAvailableCents))],
     ['Минимум доступных средств',money(a.minimumExpectedAvailableCents),money(b.minimumExpectedAvailableCents)],
     ['Первый кассовый разрыв',gap(a),gap(b)],
     ['Итоговая задолженность (оценка)',money(c.baselineDebtCents),money(c.scenarioDebtCents)],
@@ -256,6 +275,7 @@ export function ScenarioWorkspace({basis,visible,archive}:{archive?:Archive;basi
       <article className="surface fh-sc-editor"><h2>Параметры сценария</h2>
         {!item?<p className="small-hint">Выберите или создайте сценарий. Базовый план доступен только для чтения.</p>:<>
           <label className="field"><span>Название сценария</span><input maxLength={60} value={item.name} onChange={e=>update({name:e.target.value})}/></label>
+          {item.edits.length===0&&editIndex===null&&<IncomeChange basis={basis} apply={edits=>update({edits})}/>}
           {item.edits.length===0&&<p className="small-hint">Изменений пока нет. Сценарий совпадает с базовым планом.</p>}
           {item.edits.map((e,i)=><div className="fh-sc-edit-row" key={i}><span>{summary(basis,e)}</span>
             <div className="fh-sc-actions"><button type="button" className="button-secondary" aria-label={'Изменить параметр '+(i+1)} onClick={()=>open(i)}>Изменить</button>

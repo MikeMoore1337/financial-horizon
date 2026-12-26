@@ -102,3 +102,10 @@
     order: 2;
   }
 }
+
+.fh-condition {min-width:0;overflow-wrap:anywhere}
+.fh-condition summary {cursor:pointer;padding-block:12px;color:var(--accent)}
+.fh-condition label {display:grid;gap:6px;min-width:0}
+.fh-condition input,.fh-condition select {max-width:100%;min-width:0}
+body[data-private-money="true"] .fh-condition,
+body[data-private-money="true"] .fh-sc-chart {display:none!important}

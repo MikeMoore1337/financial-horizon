@@ -266,7 +266,48 @@ def save_planning(session, p, edit):
     """), args)
 
 
-def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review | Rules | None = None):
+class Position(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["position"]
+    id: UUID
+    version: int = Field(strict=True, ge=0, le=1000000)
+    revision: int = Field(strict=True, ge=0, le=2**53-1)
+    position_type: Literal["Вклад", "Инвестиции", "Недвижимость", "Автомобиль", "Другое", "Долг"]
+    effective: date
+    amount_minor: int = Field(strict=True, ge=0, le=2**53-1)
+    name: str = Field(min_length=1, max_length=80)
+    liquid: bool = Field(strict=True)
+    archived: bool = Field(strict=True)
+    note: str = Field(max_length=300)
+    independent: Literal[True]
+
+
+def save_position(session, values, actor):
+    if not values["name"].strip() or any(chr(0) in values[k] for k in ("name","note")):
+        raise HTTPException(422)
+    if values["effective"] > date.today() or (values["liquid"] and values["position_type"] == "Долг"):
+        raise HTTPException(422)
+    if session.scalar(text("SELECT revision FROM finance_profiles WHERE id=:p"), values) != values["revision"]:
+        raise HTTPException(412)
+    last = session.execute(text("""
+        SELECT version,effective,archived,position_type FROM position_history
+        WHERE profile_id=:p AND id=:id ORDER BY version DESC LIMIT 1"""), values).first()
+    if (last.version if last else 0) != values["version"]:
+        raise HTTPException(409)
+    if last and (last.archived or last.effective > values["effective"]
+                 or last.position_type != values["position_type"]):
+        raise HTTPException(409)
+    if not last and (values["archived"] or session.scalar(text(
+            "SELECT count(DISTINCT id) FROM position_history WHERE profile_id=:p"), values) >= 500):
+        raise HTTPException(409)
+    return session.execute(text("""
+        INSERT INTO position_history(profile_id,id,version,actor,effective,position_type,
+            name,amount_minor,liquid,archived,note)
+        VALUES (:p,:id,:version+1,:actor,:effective,:position_type,:name,:amount_minor,:liquid,:archived,:note)
+        """), dict(values, actor=str(actor)))
+
+
+def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review | Rules | Position | None = None, *, with_positions=False):
     p = scope.profile_id
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=p) as session:
         if edit is not None:
@@ -277,7 +318,9 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             if not allowed:
                 raise HTTPException(403)
             values = dict(edit.model_dump(), p=p)
-            if isinstance(edit, Rules):
+            if isinstance(edit, Position):
+                changed = save_position(session, values, scope.user_id)
+            elif isinstance(edit, Rules):
                 changed = save_rules(session, p, edit)
             elif isinstance(edit, Planning):
                 changed = save_planning(session, p, edit)
@@ -367,6 +410,14 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             LEFT JOIN bank_import_rows b ON b.profile_id=s.profile_id AND b.transaction_id=l.transaction_id
             WHERE s.profile_id=:p AND s.voided_at IS NULL
         """), {"p":p}).mappings()]
+        if with_positions or isinstance(edit, Position):
+            positions = session.execute(text("""
+                SELECT id,version,effective,position_type,name,amount_minor,liquid,archived,note
+                FROM position_history WHERE profile_id=:p ORDER BY id,version
+            """), {"p":p}).mappings().all()
+            if positions:
+                plans["positions"] = [dict(row) for row in positions]
+            plans["positionsReady"] = True
         plans["parts"] = portions(session, p)
         if plans["parts"] or session.scalar(text(
                 "SELECT 1 FROM budget_assignments WHERE profile_id=:p AND category_id IS NULL LIMIT 1"), {"p":p}):

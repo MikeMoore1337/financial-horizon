@@ -54,7 +54,20 @@ export type Ruleset = {
   liquid: string[];
   months: 3 | 6 | 12;
 };
+export type Position = {
+  id: string;
+  version: number;
+  name: string;
+  effective: string;
+  position_type: string;
+  amount_minor: number;
+  liquid: boolean;
+  archived: boolean;
+  note: string;
+};
 type Directory = {
+  positions?: Position[];
+  positionsReady?: boolean;
   partsRevision?: number;
   obligations?: {
     id: string;
@@ -86,7 +99,7 @@ type Directory = {
 };
 export const RULES_SAVED = 'fh:planning-rules-saved';
 
-export function useDaily(actor: string, profile: string, revision: number) {
+export function useDaily(actor: string, profile: string, revision: number, positions = false) {
   const [state, set] = useState<{ key: string; value?: Directory; error?: string; busy?: boolean }>(
     { key: '' },
   );
@@ -96,6 +109,7 @@ export function useDaily(actor: string, profile: string, revision: number) {
     edit?:
       | (Omit<Review, 'reviewed_at'> & { kind: 'review' })
       | SavedScenario
+      | (Position & { kind: 'position'; revision: number; independent: true })
       | Preset
       | Rule
       | (Ruleset & { kind: 'rules' }),
@@ -115,6 +129,7 @@ export function useDaily(actor: string, profile: string, revision: number) {
         signal: controller.signal,
         headers: {
           'X-FH-Expected-Actor': actor,
+          ...(positions ? { 'X-FH-Positions': '1' } : {}),
           'X-FH-Expected-Profile': profile,
           ...(edit ? { 'Content-Type': 'application/json' } : {}),
         },

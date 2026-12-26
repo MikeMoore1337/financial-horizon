@@ -1,3 +1,4 @@
+import {targetFor} from '../../domain/analytics/condition.ts';
 import { Services } from './Services';
 import { useEffect, useState, useMemo, Component, type ReactNode } from 'react';
 import { formatRubMinor as money, parseRubMinor } from '../accounts-view-model';
@@ -26,6 +27,7 @@ import './planning.css';
 import { revealSection } from './intent';
 
 type Props = {
+  assignments?:{transaction_id:string;category_id:string}[];
   projectYear?: () => Props['r'] | null;
   archive?: (id: string) => Promise<void>;
   r: CashflowResult;
@@ -74,7 +76,7 @@ export function Planning({
   r,
   b,
   titles,
-  wallets,
+  assignments=[],wallets,
   moves,
   funded,
   revision,
@@ -157,7 +159,18 @@ export function Planning({
   const sum = wallets
     .filter((w) => rules.liquid.includes(w.id))
     .reduce((s, w) => addCents(s, w.available), 0);
-  const months = runway(b, sum, rules.months, loans);
+  const [categories,chooseCategories]=useState<string[]>([]);
+  const [excluding,exclude]=useState<string[]>([]);
+  const [credit,includeCredit]=useState(true);
+  const [goal,setGoal]=useState(0);
+  const selection={
+    extra:new Set(assignments.filter(a=>categories.includes(a.category_id)).map(a=>a.transaction_id)),
+    exclude:new Set((daily.value?.payments??[]).filter(a=>excluding.includes(a.obligation_id)).map(a=>a.transaction_id)),credit
+  };
+  let used:number=rules.months;
+  while(used>0&&addMonthsAnchored(today.slice(0,7)+'-01',-used)<b.cashflow.openingDate)used--;
+  const months=used?runway(b,sum,used,loans,selection):null;
+  const progress=months?targetFor(months.required,used,Math.max(0,sum),goal):null;
   const result = useMemo(() => {
     if (!price || !date || floor === null) return null;
     try {
@@ -632,12 +645,23 @@ export function Planning({
             ))}
           </select>
         </label>
+        <details><summary>Настроить состав основных расходов</summary>
+        <p>Для текущего расчёта. Связанные платежи учитываются один раз.</p>
+        <label><input type="checkbox" checked={credit} onChange={()=>includeCredit(!credit)}/>Кредитные платежи</label>
+        {daily.value.obligations?.map(o=><label key={o.id}><input type="checkbox" checked={!excluding.includes(o.id)} onChange={()=>exclude(toggle(excluding,o.id))}/>{o.title}</label>)}
+        <p>Дополнительные категории</p>
+        {daily.value.categories?.map(c=><label key={c.id}><input type="checkbox" checked={categories.includes(c.id)} onChange={()=>chooseCategories(toggle(categories,c.id))}/>{c.name}</label>)}
+        </details>
+        <label>Цель в месяцах<select value={goal} onChange={e=>setGoal(+e.target.value)}><option value={0}>Без цели</option>{Array.from({length:24},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}</select></label>
+        {months&&used<rules.months&&<p role="status">Предварительная оценка. Полных месяцев: {used} из {rules.months}.</p>}
+        {months&&row('Основные расходы в месяц',Math.round(months.required/used))}
+        {progress&&<>{row('Целевой запас',progress.goal)}{row('Осталось накопить',progress.remaining)}<p>Достигнуто {progress.progress}%</p></>}
         {row('Ликвидные средства', Math.max(0, sum))}
         {months ? (
           <>
             <p>
               {label(months.start)} - {label(months.end)} · только расходы по журналу. Обязательные
-              определены по связям с платежами и кредитами.
+              определены по выбранным категориям и связям с платежами. Это историческая оценка, не дата дефицита.
             </p>
             {row('Обязательные за период', months.required)}
             {row('Все за период', months.all)}

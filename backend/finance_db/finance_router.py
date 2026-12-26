@@ -876,7 +876,7 @@ def mount_finance_routes(
                         request.headers.getlist("x-fh-expected-profile") != [str(verified.profile_id)]):
                     raise HTTPException(403)
                 try:
-                    result = daily_data(engine, verified, change)
+                    result = daily_data(engine, verified, change, with_positions=request.headers.get("x-fh-positions") == "1")
                 except SQLAlchemyError:
                     raise HTTPException(503) from None
                 return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "private, no-store"})
@@ -927,7 +927,7 @@ def mount_finance_routes(
 
             @v2.post("/daily")
             async def save_template(request: Request):
-                from .daily import Template, CategoryRule, Scenario, Review, Rules
+                from .daily import Template, CategoryRule, Scenario, Review, Rules, Position
                 from pydantic import TypeAdapter
                 _guard_origin(request, public_origin)
                 if request.headers.get("content-type", "").split(";")[0] != "application/json":
@@ -938,7 +938,7 @@ def mount_finance_routes(
                         raise HTTPException(413)
                     data.extend(chunk)
                 try:
-                    change = TypeAdapter(Template | CategoryRule | Scenario | Review | Rules).validate_json(bytes(data))
+                    change = TypeAdapter(Template | CategoryRule | Scenario | Review | Rules | Position).validate_json(bytes(data))
                 except ValueError:
                     raise HTTPException(422) from None
                 return await run_in_threadpool(daily_response, request, change)

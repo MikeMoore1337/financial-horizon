@@ -128,7 +128,7 @@ export function contribution(remaining: number, saved: number, count: number) {
   const each = Math.floor(need / count);
   return { need, each, last: need - each * (count - 1) };
 }
-export function runway(b: ScenarioBasis, liquid: number, months: number, loans: Set<string>) {
+export function runway(b: ScenarioBasis, liquid: number, months: number, loans: Set<string>, selection?:{extra:Set<string>;exclude:Set<string>;credit:boolean}) {
   const end = b.cashflow.asOfDate.slice(0, 7) + '-01';
   const start = addMonthsAnchored(end, -months);
   if (start < b.cashflow.openingDate) return null;
@@ -138,7 +138,7 @@ export function runway(b: ScenarioBasis, liquid: number, months: number, loans: 
     if (a.date < start || a.date >= end || a.kind !== 'expense' || a.voided || a.historicalOnly)
       continue;
     all = add(all, a.amountCents);
-    if (a.planId || loans.has(a.id)) required = add(required, a.amountCents);
+    if (selection ? (loans.has(a.id) ? selection.credit : !selection.exclude.has(a.id) && (a.planId || selection.extra.has(a.id))) : a.planId || loans.has(a.id)) required = add(required, a.amountCents);
   }
   const duration = (total: number) =>
     total

@@ -1,7 +1,9 @@
+import {warnings,ratio} from '../../domain/analytics/condition.ts';
+import {addMonthsAnchored} from '../../domain/cashflow/calendar.ts';
 import { contributions } from '../../domain/analytics/insights.ts';
 import './insights.css';
 import { useState, useMemo } from 'react';
-import { DailyJournal } from '../DailyJournal';
+import { DailyJournal,journalRows } from '../DailyJournal';
 import { buildServerAnalyticsReport } from '../../domain/analytics/server-report.ts';
 import { formatKopecks as money } from '../../domain/analytics/text-alternatives.ts';
 import type { AnalyticsWorkspaceProps } from './AnalyticsWorkspace';
@@ -17,10 +19,10 @@ function delta(a: number | null | undefined, b: number | null | undefined) {
   return (
     (n > 0 ? '+' : '') +
     money(n) +
-    (a > 0
+    (a > 0 && b >= 0
       ? ' · ' +
         (n > 0 ? '+' : '') +
-        ((100 * n) / a).toLocaleString('ru', { maximumFractionDigits: 2 }) +
+        ratio(n,a)?.toLocaleString('ru', { maximumFractionDigits: 2 }) +
         '%'
       : '')
   );
@@ -33,18 +35,37 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
   const [b, B] = useState(max);
   const [base, setBase] = useState(false);
   const [category, C] = useState('');
+  const [range,R]=useState('months');
+  const [ignored,ignore]=useState<string[]>([]);
+  const [off,mute]=useState(false);
+  const records=useMemo(()=>journalRows([...s.entities]),[s.entities]);
+  const analysis=useMemo(()=>warnings(records.filter(r=>!r.related&&r.kind==='Расход'&&r.amount<0&&r.parts.length===1).map(r=>({
+    id:r.id,date:r.date,amount:-r.amount,note:r.note,category:r.categoryId??'',account:r.parts[0]!.account_id
+  })),today),[records,today]);
   const pair = useMemo(() => {
-    if (!a || !b || a >= b || b > max || s.blocked) return null;
+    if ((range==='months'&&(!a || !b || a >= b || b > max)) || s.blocked) return null;
     try {
-      const partial = end(b) > today;
+      const partial = range==='months'&&end(b) > today;
+      const first=max+'-01';
+      function bounds(m:string,prev:boolean){
+        if(range==='quarter'){
+          const from=addMonthsAnchored(first,prev?-6:-3);
+          const to=end(addMonthsAnchored(from,2).slice(0,7));
+          return {from,to};
+        }
+        if(range==='year'){
+          const to=prev?addMonthsAnchored(today,-12):today;
+          return {from:to.slice(0,4)+'-01-01',to};
+        }
+        return {from:m+'-01',to:partial?m+'-'+day:end(m)};
+      }
       const day = [today, end(a), end(b)].map((x) => x.slice(8)).sort()[0];
-      const get = (m: string) =>
+      const get = (m: string,prev:boolean) =>
         buildServerAnalyticsReport({
           parts: s.parts,
           expectedProfileId: s.profileId,
           verifiedActorUserId: s.actor,
-          from: m + '-01',
-          to: partial ? m + '-' + day : end(m),
+          ...bounds(m,prev),
           raw: {
             schema_version: 1,
             profile_id: s.profileId,
@@ -55,16 +76,18 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
             server_at: s.serverAt,
           },
         });
-      const left = get(a),
-        right = get(b);
+      const left = get(a,true),
+        right = get(b,false);
       return { left, right, partial, day, changes: contributions(left.report, right.report) };
     } catch {
       return null;
     }
-  }, [s, a, b, max, today]);
+  }, [s, a, b, max, today,range]);
   const fields = (
     <div className="header-tools">
-      <label>
+      <label>Интервал<select value={range} onChange={e=>{R(e.target.value);C('')}}>
+      <option value="months">По месяцам</option><option value="quarter">Последние три завершённых месяца</option><option value="year">С начала года</option></select></label>
+      {range==='months'&&<><label>
         Базовый месяц{' '}
         <input
           type="month"
@@ -87,12 +110,12 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
             C('');
           }}
         />
-      </label>
+      </label></>}
     </div>
   );
   if (!pair)
     return (
-      <section className="surface">
+      <section className="surface fh-condition">
         {fields}
         <p role="status">
           {!a || !b || a >= b || b > max
@@ -106,6 +129,16 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
   const values = (key: 'incomeMinor' | 'expenseMinor' | 'netMinor') =>
     reports.map((x) => (x.report.totals.hasActual ? x.report.totals[key] : null));
   const [x, y] = values('netMinor');
+  const labels=reports.map(({report})=>report.period.from+' - '+report.period.to);
+  const savings=reports.map(({report})=>{
+    const {from,to}=report.period;
+    if(!report.totals.hasActual||s.entities.some(e=>{
+      const t=e.data as {occurred_on:string;payment_link?:{loan_payment_id?:string}};
+      return e.kind==='transaction'&&t.occurred_on>=from&&t.occurred_on<=to&&t.payment_link?.loan_payment_id;
+    }))return null;
+    return report.totals.netMinor;
+  });
+  const rates=savings.map((v,i)=>v===null?null:ratio(v,reports[i]!.report.totals.incomeMinor));
   const scale = Math.max(1, Math.abs(x ?? 0), Math.abs(y ?? 0));
   const { rows } = pair.changes;
   const maxChange = Math.max(1, Math.abs(rows[0]?.change ?? 0));
@@ -137,13 +170,20 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
     );
   }
   return (
-    <section className="surface">
+    <section className="surface fh-condition">
       <h2>Сравнение месяцев</h2>
       {fields}
       <p>
-        {partial ? 'Неполный месяц · сравниваем дни с 1 по ' + day : 'Два полных месяца'} · Только
+        {range!=='months'?labels.join(' → '):partial ? 'Неполный месяц · сравниваем дни с 1 по ' + day : 'Два полных месяца'} · Только
         факт
       </p>
+      <h3>Что изменилось в финансах</h3>
+      {row('Доходы',values('incomeMinor'))}{row('Расходы',values('expenseMinor'))}
+      {row('Сбережения',savings)}
+      <p>Доля сбережений · {rates.map(v=>v===null?'нет оценки':v+'%').join(' → ')}
+      {rates[0]!=null&&rates[1]!=null?' · '+(rates[1]-rates[0]).toFixed(1)+' п.п.':''}</p>
+      <small>Сбережения = доходы минус расходы. При неполной истории или неразделённом кредитном платеже оценка ограничена. Долг и капитал по датам доступны в разделе «Чистый капитал».</small>
+      <details><summary>Расшифровка расходов и графики</summary>
       <div className="p4-grid">
         <div>
           <h3>Расходы по категориям</h3>
@@ -177,7 +217,7 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
                   }}
                 />
               </div>
-              {!partial &&
+              {!partial && range==='months' &&
                 r.id &&
                 reports.map((rep, i) => {
                   const q = rep.budgetComparison.months[0]?.categoryBudgets.find(
@@ -185,7 +225,7 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
                   );
                   return (
                     <small key={i}>
-                      {i ? b : a} ·{' '}
+                      {labels[i]} ·{' '}
                       {q ? money(q.spentMinor) + ' из ' + money(q.limitMinor) : 'Нет лимита'}
                     </small>
                   );
@@ -228,7 +268,7 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
       {delta(x, y)}
       {[x, y].map((n, i) => (
         <div key={i}>
-          {i ? b : a} · {n == null ? 'Нет данных' : money(n)}
+          {labels[i]} · {n == null ? 'Нет данных' : money(n)}
           <div aria-hidden="true" style={{ height: 9, background: 'var(--soft)' }}>
             <div
               style={{
@@ -247,8 +287,8 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
           <thead>
             <tr>
               <th>Факт</th>
-              <th>{a}</th>
-              <th>{b}</th>
+              <th>{labels[0]}</th>
+              <th>{labels[1]}</th>
               <th>Разница</th>
             </tr>
           </thead>
@@ -271,7 +311,7 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
         Возвраты учтены по дате операции. Переводы исключены. Процент доступен только при
         положительной базе.
       </p>
-      {partial ? (
+      {partial || range!=='months' ? (
         <p>Исполнение лимитов сравнивается за полные месяцы.</p>
       ) : (
         <>
@@ -285,13 +325,30 @@ export function MonthCompare({ source: s, today }: { source: Props; today: strin
           )}
         </>
       )}
+      </details>
+      <details><summary>Проверить списания · {today.slice(0,7)}</summary>
+      <p>Сигналы не меняют журнал. Настройки действуют до выхода из отчёта.</p>
+      <label><input type="checkbox" checked={off} onChange={()=>mute(!off)}/>Скрыть анализ</label>
+      {!off&&<>
+      <p>Дни 1-{analysis.day}, месяцы {analysis.months.join(', ')}. Сравниваем с медианой трёх месяцев при наличии трёх покупок в каждом. Порог +30% и +1 000 ₽.</p>
+      {analysis.signals.filter(v=>!ignored.includes(v.category)).map(v=><details key={v.category}><summary>{right.categories.find(x=>x.id===v.category)?.name} · {money(v.base)} → {money(v.current)} · +{money(v.change)} (+{ratio(v.change,v.base)}%)</summary>
+      {v.rows.map(r=><p key={r.id}>{r.date} · {r.note} · {money(r.amount)}</p>)}
+      <button type="button" onClick={()=>ignore([...ignored,v.category])}>Это нормально</button></details>)}
+      {analysis.pairs.filter(([,v])=>!ignored.includes(v.id)).slice(0,20).map(([u,v])=><details key={v.id}>
+      <summary>Похожие списания · {v.date} · {money(v.amount)}</summary>
+      <p>Совпали счёт, дата, категория, сумма и описание. Проверьте обе записи в журнале.</p>
+      {[u,v].map(r=><p key={r.id}>{r.note} · {money(r.amount)} · запись …{r.id.slice(-6)}</p>)}
+      <button type="button" onClick={()=>ignore([...ignored,v.id])}>Разные покупки</button></details>)}
+      {!analysis.signals.length&&!analysis.pairs.length&&<p>Нет сигналов или недостаточно данных.</p>}
+      {!!ignored.length&&<button type="button" onClick={()=>ignore([])}>Вернуть скрытые</button>}</>}
+      </details>
       {category && (
         <>
           <button type="button" className="button-secondary" onClick={() => C('')}>
             Закрыть журнал
           </button>
           <button type="button" className="button-text" onClick={() => setBase(!base)}>
-            Показать {base ? b : a}
+            Показать {base ? labels[1] : labels[0]}
           </button>
           <DailyJournal
             key={category + period.from}
