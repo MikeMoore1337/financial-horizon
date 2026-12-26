@@ -1108,7 +1108,7 @@ async function handleAction(button){
     await choosePlan(file,signal,selectedFamily()?.name??'Личный бюджет',async plan=>{
      if(!valid())return;
      try{await previewExcelImport(file,null,plan);}catch(e){if(valid())fail(e);}
-    });
+    },[activeUserId,profile]);
    }catch(e){if(valid())fail(e);}
   };
   picker.click();return;
@@ -1314,7 +1314,7 @@ async function previewExcelImport(file,review=null,plan=review?.plan){
   // the existing expense import or silently reinterpret its recurrence.
   reserveHintWarning='Не удалось однозначно распознать накопления. Стандартный импорт сохранён без изменений.';
  }
- pendingExcelImport={parsed,name:file.name.slice(0,120),reservePreviews,account,generation};
+ pendingExcelImport={parsed,remember:plan?.remember,name:file.name.slice(0,120),reservePreviews,account,generation};
  const summary=$('#excel-import-summary'),items=$('#excel-import-items'),warnings=$('#excel-import-warnings');
  summary.replaceChildren();items.replaceChildren();warnings.replaceChildren();
  const paragraph=document.createElement('p');
@@ -1400,7 +1400,7 @@ async function confirmAccountExcelImport(data){
   pendingExcelImport=null;completed=true;dialog.close();
   ui.view='overview';render();
   window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
-  toast('Данные из Excel сохранены в аккаунте');
+  toast(data.remember?.()===false?'Данные сохранены, но запомнить колонки не удалось':'Данные из Excel сохранены в аккаунте');
   document.querySelector('[data-p3-receipt]')?.remove();const receipt=document.createElement('dialog');receipt.dataset.p3Receipt='';receipt.className='p3-dialog';
   const heading=document.createElement('h2');heading.textContent='Квитанция импорта Excel';
   const info=document.createElement('p'),diff=data.account.diff;

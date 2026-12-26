@@ -1,3 +1,4 @@
+import { UploadHistory } from './UploadHistory';
 import { exportBlocked } from './Privacy';
 import { useState } from 'react';
 import { captureFinanceSpace, scopeFinanceTransport } from '../cloud/family-space.mjs';
@@ -56,7 +57,13 @@ type Change = {
   now: (string | number)[];
   reason?: string;
 };
-type Preview = { preview: string; revision: number; changes: Change[]; legacy?: boolean };
+type Preview = {
+  accounts: [string, number, number, number, number][];
+  preview: string;
+  revision: number;
+  changes: Change[];
+  legacy?: boolean;
+};
 function describe(row: Change, values: Change['values']) {
   const amount = row.sheet === 'Операции' ? 3 : row.sheet === 'Бюджеты' ? 0 : 1;
   return values
@@ -64,7 +71,61 @@ function describe(row: Change, values: Change['values']) {
     .filter(Boolean)
     .join(' · ');
 }
+function Impact({ review, selected }: { review: Preview; selected: Set<number> }) {
+  const changes = new Map<string, number>();
+  let count = 0,
+    income = 0,
+    expense = 0,
+    plans = 0;
+  for (const i of selected) {
+    const c = review.changes[i];
+    if (!c) continue;
+    if (c.sheet === 'План') plans++;
+    if (c.sheet !== 'Операции') continue;
+    if (!c.now.length) count++;
+    for (const [v, sign] of [
+      [c.now, -1],
+      [c.values, 1],
+    ] as const) {
+      if (!v.length) continue;
+      const k = String(v[2]),
+        n = Number(v[3]);
+      changes.set(k, (changes.get(k) ?? 0) + sign * n);
+      if (n > 0) income += sign * n;
+      else expense -= sign * n;
+    }
+  }
+  return (
+    <section>
+      <h3>Влияние выбранных строк</h3>
+      <p>
+        Новых операций {count} · Изменение доходов {money(income)} · Изменение расходов{' '}
+        {money(expense)}
+      </p>
+      {plans > 0 && <p>Изменения плана · {plans}. Они не меняют текущий остаток.</p>}
+      {review.accounts
+        ?.filter(([name]) => changes.has(name))
+        .map(([name, , balance, reserved, available], i) => {
+          const delta = changes.get(name) ?? 0;
+          return (
+            <article key={i}>
+              <b>
+                {name} · {money(delta)}
+              </b>
+              <p>
+                Остаток {money(balance)} → {money(balance + delta)}
+              </p>
+              <p>
+                Доступно {money(available)} → {money(available + delta)} · Резерв {money(reserved)}
+              </p>
+            </article>
+          );
+        })}
+    </section>
+  );
+}
 export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: string }) {
+  const [filename, filenameSet] = useState('');
   const [review, set] = useState<Preview>(),
     [file, save] = useState(''),
     [busy, lock] = useState(false),
@@ -109,12 +170,14 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
         }
         set(r);
         save(encoded);
+        filenameSet(input.name);
         pick(new Set(r.changes.flatMap((c, i) => (['new', 'edit'].includes(c.status) ? [i] : []))));
       } else if (review) {
         const result = await (
           await automate(ctx, {
             action,
             file,
+            name: filename,
             revision: review.revision,
             preview: review.preview,
             selected: [...selected],
@@ -136,118 +199,124 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
       .map((c, i) => ({ c, i }))
       .filter(
         ({ c }) =>
-          c.status !== 'same' &&
+          (c.status !== 'same' || !problems) &&
           (!problems || ['error', 'conflict', 'duplicate'].includes(c.status)),
       ) || [];
   return (
-    <fieldset className="fh-auto" disabled={busy}>
-      <legend>Редактируемый бюджет · Excel</legend>
-      <p>
-        Период {from} - {to}. Голубые поля можно менять. Пропущенные строки останутся в бюджете.
-      </p>
-      <button className="fh-primary" onClick={() => send('export')}>
-        Скачать для редактирования
-      </button>
-      <label className="fh-upload">
-        Загрузить обратно
-        <input
-          aria-label="Загрузить обратно"
-          type="file"
-          accept=".xlsx"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) void send('preview', f);
-          }}
-        />
-      </label>
-      <p role="status">{busy ? 'Проверяем данные…' : message}</p>
-      {review && (
-        <>
-          <h3>{confirm ? 'Подтверждение импорта' : 'Что изменилось · FH/2'}</h3>
-          <div className="fh-stats">
-            {Object.entries(names).map(([k, v]) => (
-              <span key={k}>
-                <strong>{review.changes.filter((c) => c.status === k).length}</strong>
-                {v}
-              </span>
-            ))}
-          </div>
-          {!confirm ? (
-            <>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={problems}
-                  onChange={() => {
-                    filter(!problems);
-                    move(0);
-                  }}
-                />{' '}
-                Только проблемные
-              </label>
-              {rows.slice(page, page + 25).map(({ c, i }) => (
-                <article key={i}>
-                  <b>
-                    {c.sheet} · строка {c.line} · {names[c.status]}
-                  </b>
-                  {c.before.length > 0 && <p>При выгрузке · {describe(c, c.before)}</p>}
-                  {c.now.length > 0 && <p>Сейчас · {describe(c, c.now)}</p>}
-                  <p>Excel · {describe(c, c.values)}</p>
-                  {c.reason || (
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={selected.has(i)}
-                        onChange={() => {
-                          const s = new Set(selected);
-                          const on = !s.has(i);
-                          review.changes.forEach((v, j) => {
-                            if (j === i || (c.group && v.group === c.group)) {
-                              if (on) s.add(j);
-                              else s.delete(j);
-                            }
-                          });
-                          pick(s);
-                        }}
-                      />
-                      {c.status === 'duplicate' ? 'Это отдельная запись' : 'Принять из Excel'}
-                    </label>
-                  )}
-                </article>
-              ))}
-              {page > 0 && <button onClick={() => move(page - 25)}>Предыдущие</button>}
-              {rows.length > page + 25 && (
-                <button onClick={() => move(page + 25)}>Следующие</button>
-              )}
-              <button className="fh-primary" disabled={!selected.size} onClick={() => ask(true)}>
-                Проверить выбор · {selected.size}
-              </button>
-            </>
-          ) : (
-            <>
-              <p>
-                Выбрано {selected.size}. Пропущено {review.changes.length - selected.size}. Удалений
-                нет.
-              </p>
-              <button className="fh-primary" onClick={() => send('apply')}>
-                Применить выбранные
-              </button>
-              <button onClick={() => ask(false)}>Назад</button>
-            </>
-          )}
-          <button
-            onClick={() => {
-              set(undefined);
-              save('');
-              ask(false);
+    <>
+      <fieldset className="fh-auto" disabled={busy}>
+        <legend>Редактируемый бюджет · Excel</legend>
+        <p>
+          Период {from} - {to}. Голубые поля можно менять. Пропущенные строки останутся в бюджете.
+        </p>
+        <button className="fh-primary" onClick={() => send('export')}>
+          Скачать для редактирования
+        </button>
+        <label className="fh-upload">
+          Обновить данные из Excel
+          <input
+            aria-label="Загрузить обратно"
+            type="file"
+            accept=".xlsx"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void send('preview', f);
             }}
-          >
-            Отменить
-          </button>
-        </>
-      )}
-    </fieldset>
+          />
+        </label>
+        <p role="status">{busy ? 'Проверяем данные…' : message}</p>
+        {review && (
+          <>
+            <h3>{confirm ? 'Подтверждение импорта' : 'Что изменилось · FH/2'}</h3>
+            <div className="fh-stats">
+              {Object.entries(names).map(([k, v]) => (
+                <span key={k}>
+                  <strong>{review.changes.filter((c) => c.status === k).length}</strong>
+                  {v}
+                </span>
+              ))}
+            </div>
+            <Impact review={review} selected={selected} />
+            {!confirm ? (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={problems}
+                    onChange={() => {
+                      filter(!problems);
+                      move(0);
+                    }}
+                  />{' '}
+                  Только проблемные
+                </label>
+                {rows.slice(page, page + 25).map(({ c, i }) => (
+                  <article key={i}>
+                    <b>
+                      {c.sheet} · строка {c.line} · {names[c.status]}
+                    </b>
+                    {c.before.length > 0 && <p>При выгрузке · {describe(c, c.before)}</p>}
+                    {c.now.length > 0 && <p>Сейчас · {describe(c, c.now)}</p>}
+                    <p>Excel · {describe(c, c.values)}</p>
+                    {c.status === 'same'
+                      ? null
+                      : c.reason || (
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={selected.has(i)}
+                              onChange={() => {
+                                const s = new Set(selected);
+                                const on = !s.has(i);
+                                review.changes.forEach((v, j) => {
+                                  if (j === i || (c.group && v.group === c.group)) {
+                                    if (on) s.add(j);
+                                    else s.delete(j);
+                                  }
+                                });
+                                pick(s);
+                              }}
+                            />
+                            {c.status === 'duplicate' ? 'Это отдельная запись' : 'Принять из Excel'}
+                          </label>
+                        )}
+                  </article>
+                ))}
+                {page > 0 && <button onClick={() => move(page - 25)}>Предыдущие</button>}
+                {rows.length > page + 25 && (
+                  <button onClick={() => move(page + 25)}>Следующие</button>
+                )}
+                <button className="fh-primary" disabled={!selected.size} onClick={() => ask(true)}>
+                  Проверить выбор · {selected.size}
+                </button>
+              </>
+            ) : (
+              <>
+                <p>
+                  Выбрано {selected.size}. Пропущено {review.changes.length - selected.size}.
+                  Удалений нет.
+                </p>
+                <button className="fh-primary" onClick={() => send('apply')}>
+                  Применить выбранные
+                </button>
+                <button onClick={() => ask(false)}>Назад</button>
+              </>
+            )}
+            <button
+              onClick={() => {
+                set(undefined);
+                save('');
+                ask(false);
+              }}
+            >
+              Отменить
+            </button>
+          </>
+        )}
+      </fieldset>
+      <UploadHistory ctx={ctx} request={automate} />
+    </>
   );
 }
 
