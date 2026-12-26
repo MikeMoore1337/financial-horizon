@@ -56,6 +56,7 @@ type Change = {
   before: (string | number)[];
   now: (string | number)[];
   reason?: string;
+  matched?: boolean;
 };
 type Preview = {
   accounts: [string, number, number, number, number][];
@@ -230,9 +231,13 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
           <>
             <h3>{confirm ? 'Подтверждение импорта' : 'Что изменилось · FH/2'}</h3>
             <div className="fh-stats">
+              <span>Всего строк {review.changes.length}</span>
+              <span>Точные повторы {review.changes.filter((c) => c.matched).length}</span>
               {Object.entries(names).map(([k, v]) => (
                 <span key={k}>
-                  <strong>{review.changes.filter((c) => c.status === k).length}</strong>
+                  <strong>
+                    {review.changes.filter((c) => c.status === k && !c.matched).length}
+                  </strong>
                   {v}
                 </span>
               ))}
@@ -254,33 +259,37 @@ export function Workbook({ ctx, from, to }: { ctx: Context; from: string; to: st
                 {rows.slice(page, page + 25).map(({ c, i }) => (
                   <article key={i}>
                     <b>
-                      {c.sheet} · строка {c.line} · {names[c.status]}
+                      {c.sheet} · строка {c.line} · {c.matched ? 'Уже загружено' : names[c.status]}
                     </b>
                     {c.before.length > 0 && <p>При выгрузке · {describe(c, c.before)}</p>}
                     {c.now.length > 0 && <p>Сейчас · {describe(c, c.now)}</p>}
                     <p>Excel · {describe(c, c.values)}</p>
-                    {c.status === 'same'
-                      ? null
-                      : c.reason || (
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={selected.has(i)}
-                              onChange={() => {
-                                const s = new Set(selected);
-                                const on = !s.has(i);
-                                review.changes.forEach((v, j) => {
-                                  if (j === i || (c.group && v.group === c.group)) {
-                                    if (on) s.add(j);
-                                    else s.delete(j);
-                                  }
-                                });
-                                pick(s);
-                              }}
-                            />
-                            {c.status === 'duplicate' ? 'Это отдельная запись' : 'Принять из Excel'}
-                          </label>
-                        )}
+                    {c.status === 'conflict'
+                      ? 'Изменено в бюджете. Перенесите правку в новую выгрузку.'
+                      : c.status === 'same'
+                        ? null
+                        : c.reason || (
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={selected.has(i)}
+                                onChange={() => {
+                                  const s = new Set(selected);
+                                  const on = !s.has(i);
+                                  review.changes.forEach((v, j) => {
+                                    if (j === i || (c.group && v.group === c.group)) {
+                                      if (on) s.add(j);
+                                      else s.delete(j);
+                                    }
+                                  });
+                                  pick(s);
+                                }}
+                              />
+                              {c.status === 'duplicate'
+                                ? 'Это отдельная запись'
+                                : 'Принять из Excel'}
+                            </label>
+                          )}
                   </article>
                 ))}
                 {page > 0 && <button onClick={() => move(page - 25)}>Предыдущие</button>}

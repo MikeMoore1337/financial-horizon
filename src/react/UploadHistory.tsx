@@ -8,9 +8,9 @@ type Item = {
   mine: boolean;
   at: string;
   created: number;
-  updated: number;
-  skipped: number;
-  errors: number;
+  updated: number | null;
+  skipped: number | null;
+  errors: number | null;
   reason: string;
 };
 type History = { rows: Item[]; revision: number; etag: string };
@@ -59,18 +59,19 @@ export function UploadHistory({
   }
   return (
     <fieldset disabled={busy} className="fh-auto">
-      <legend>История обновлений Excel</legend>
+      <legend>История импортов</legend>
       <button onClick={() => run('uploadHistory')}>Показать историю</button>
       <p role="status">{notice}</p>
-      {history?.rows.length === 0 && <p>Загрузок FH/2 пока нет.</p>}
+      {history?.rows.length === 0 && <p>Загрузок пока нет.</p>}
       {history?.rows.map((r) => (
         <details key={r.id}>
           <summary>
             {new Date(r.at).toLocaleString('ru-RU')} · {r.name}
           </summary>
           <p>
-            {r.mine ? 'Вы' : 'Участник семьи'} · Создано {r.created} · Изменено {r.updated} ·
-            Пропущено {r.skipped} · Ошибок {r.errors}
+            {r.mine ? 'Вы' : 'Участник семьи'} · Создано {r.created} · Изменено{' '}
+            {r.updated ?? 'нет данных'} · Пропущено {r.skipped ?? 'нет данных'} · Ошибок{' '}
+            {r.errors ?? 'нет данных'}
           </p>
           {r.reason || (
             <button onClick={() => run('uploadCheck', r.id)}>Проверить отмену · 30 дней</button>
