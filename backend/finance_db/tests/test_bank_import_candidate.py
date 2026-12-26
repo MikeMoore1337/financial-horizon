@@ -373,3 +373,23 @@ def test_public_transaction_reverse_keeps_import_batch_committed_but_voids_money
     assert private.body["rows"][0]["status"] == "committed"
     assert private.body["rows"][0]["source_key"] == bank["operations"][0]["source_key"]
     assert _counts(engine, scope)["bank_import_rows"] == 1
+
+def test_annotated_bank_row_blocks_whole_batch_undo(context):
+    engine,scope=context
+    account,_=add_account(engine,scope,opening=50000)
+    before=get_account_snapshot(engine,scope=scope)
+    payload=request_for(scope,(account,{account:before.body["entities"][0]["entity_revision"]}),before.body["revision"])
+    commit_bank_import_candidate(engine,scope=scope,request=payload,
+        if_match=before.etag,idempotency_key=payload["client_mutation_id"])
+    after=get_account_snapshot(engine,scope=scope)
+    with finance_transaction(engine,verified_user_id=scope.user_id,profile_id=scope.profile_id) as session:
+        session.execute(text('''INSERT INTO automation_records(profile_id,record_key,payload)
+            SELECT profile_id,'share:'||transaction_id::text,'{}'::jsonb
+            FROM bank_import_rows WHERE profile_id=:p'''),{"p":scope.profile_id})
+    undo=dict(schema_version=1,client_mutation_id=str(uuid4()),base_revision=after.body["revision"],
+              batch_key=payload["batch_key"],reason="Synthetic")
+    with pytest.raises(FinanceCommandError):
+        undo_bank_import_candidate(engine,scope=scope,request=undo,if_match=after.etag,
+                                   idempotency_key=undo["client_mutation_id"])
+    current=get_account_snapshot(engine,scope=scope)
+    assert current.etag==after.etag and current.body["entities"]==after.body["entities"]

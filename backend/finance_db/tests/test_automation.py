@@ -30,6 +30,20 @@ def test_cycle(context):
             if e["kind"] == "account"] == [60099]
     assert all(c["status"] == "same" for c in run("preview", x.decode(x.encode(*run("export", **args))))["changes"])
 
+    add_account(engine,scope,name="Отдельный",opening=700)
+    history=run("uploadHistory")
+    params=dict(id=reply["upload"], revision=history["revision"], etag=history["etag"])
+    check=run("uploadCheck",**params)
+    assert check["balances"][0]["delta"]==39901
+    with pytest.raises(ValueError):
+        run("uploadUndo",token="wrong",**params)
+    result=run("uploadUndo",token=check["token"],**params)
+    assert run("uploadUndo",token=check["token"],**params)==result
+    repeat=run("preview", upload)
+    assert repeat["changes"][ids[0]]["status"]=="duplicate"
+    assert sorted(e["data"]["balance_minor"] for e in snapshot(engine,scope)[1].values()
+                  if e["kind"]=="account")==[700,100000]
+
 
 def test_precision():
     assert x.number("1 500,09") == 150009
@@ -133,12 +147,19 @@ def test_correct_and_stale(context):
     selected,rows=prepare(b)
     sheet.cell(line,4,-170)
     other=prepare(b)
-    execute(engine,scope,selected,rows)
+    edited=execute(engine,scope,selected,rows)
     with pytest.raises(HTTPException):
         execute(engine,scope,*other)
     _,entities=snapshot(engine,scope)
     assert [v["data"]["balance_minor"] for v in entities.values() if v["kind"]=="account"]==[85000]
     assert sum(v["kind"]=="transaction" and v["data"]["kind"]=="reversal" for v in entities.values())==1
+
+    h=execute(engine,scope,dict(action="uploadHistory"),None)
+    undo=dict(id=edited["upload"],revision=h["revision"],etag=h["etag"])
+    preview=execute(engine,scope,dict(action="uploadCheck",**undo),None)
+    assert preview["balances"][0]["delta"]==5000
+    execute(engine,scope,dict(action="uploadUndo",token=preview["token"],**undo),None)
+    assert [v["data"]["balance_minor"] for v in snapshot(engine,scope)[1].values() if v["kind"]=="account"]==[90000]
 
 
 def test_group_atomic_selection_and_invalid_cell():

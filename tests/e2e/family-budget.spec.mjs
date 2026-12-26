@@ -410,6 +410,24 @@ test('family UI: two actors on two contexts each, scoped totals, forecast and la
       await expect(metrics(p)).toHaveText(['2 500,00 ₽','1 500,00 ₽','1 000,00 ₽']);
     }
     const reader=pages[1];
+    await view(page,'accounts-connected');
+    const activity=page.locator('.p6-family');
+    await activity.locator('summary').first().click();
+    await activity.getByText('Показать расходы и историю').click();
+    await activity.getByRole('button',{name:'Распределить',exact:true}).click();
+    await activity.locator('select[name=payer]').selectOption(owner.id);
+    for(const input of await activity.locator('input[type=checkbox][name]').all())await input.check();
+    await activity.getByText('Сохранить распределение').click();
+    await expect(activity).toContainText('Доли сохранены');
+    await expect(activity).toContainText('750,00 ₽');
+    await activity.screenshot({path:test.info().outputPath('shares.png')});
+    await view(reader,'accounts-connected');
+    const readerActivity=reader.locator('.p6-family');
+    await readerActivity.locator('summary').first().click();
+    await readerActivity.getByText('Показать расходы и историю').click();
+    await expect(readerActivity).toContainText('750,00 ₽');
+    await expect(readerActivity.getByText('Распределить',{exact:true})).toHaveCount(0);
+    await view(page,'analytics');
     await view(reader,'budgets');
     const budget=reader.locator('.fh-budgets');
     await expect(budget).toContainText('Категория семьи '+tag);

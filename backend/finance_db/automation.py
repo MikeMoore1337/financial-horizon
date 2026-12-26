@@ -53,9 +53,13 @@ class Batch:
         """), dict(p=self.p, k=key, v=json.dumps(data, ensure_ascii=False)))
 
     def find(self, kind, name):
-        keys = [k for k, e in self.entities.items() if e["kind"] == kind and
-                e["data"].get("name") == name and not e["data"].get("archived_at")
-                and not e["data"].get("archived")]
+        if not hasattr(self,"names"):
+            self.names = {}
+            for key, e in self.entities.items():
+                data = e["data"]
+                if e["kind"] in ("account","budget_category") and not data.get("archived_at") and not data.get("archived"):
+                    self.names.setdefault((e["kind"],data["name"]),[]).append(key)
+        keys = self.names.get((kind,name),[])
         x.require(len(keys) == 1, "Неоднозначный счёт или категория")
         return keys[0]
 
@@ -142,6 +146,7 @@ class Batch:
         self.entities[new] = dict(kind="transaction", data=data, entity_revision=1)
         if cat:
             self.assign(new, cat)
+        return new
 
     def validate(self, changes, meta, current):
         from collections import Counter, defaultdict
@@ -200,7 +205,9 @@ class Batch:
 
     def apply_rows(self, selected, current):
         groups = {}
+        targets = []
         for row in selected:
+            targets.append(None)
             sheet, ident, v = row["sheet"], row["id"], row["values"]
             if sheet == x.PLAN:
                 self.plan(v, ident)
@@ -208,7 +215,7 @@ class Batch:
                 self.run("budget.amend", dict(rule_id=ident, replacement_id=ident,
                          effective_from_month=v[2][:7], limit_minor=v[0]), ident)
             elif sheet == x.OPS:
-                self.operation(row)
+                targets[-1] = self.operation(row)
             elif sheet == x.PART:
                 matches = [k for k, r in current[x.OPS].items() if r["v"][8] == v[2] and r["write"]]
                 x.require(len(matches) == 1)
@@ -221,6 +228,7 @@ class Batch:
                     group.append(part)
         for key, parts in groups.items():
             self.assign(key, None, parts)
+        return targets
 
     def book(self, params, decoded):
         if not decoded:
@@ -248,32 +256,78 @@ class Batch:
         self.validate(changes, meta, current)
         preview = x.digest([self.scope.user_id, meta, self.rev, changes])
         if "preview" not in params:
-            return dict(preview=preview, revision=self.rev, changes=changes)
+            self.put("check:"+preview,
+                     dict(preview=preview,until=datetime.now(timezone.utc).timestamp()+900))
+            return dict(preview=preview, revision=self.rev, changes=changes,
+                        accounts=[r["v"][:5] for k,r in current["Счета и остатки"].items() if not self.entities[k]["data"].get("archived_at")])
         x.require(preview == params["preview"], "Бюджет изменился, повторите проверку")
+        check = self.get("check:"+preview)
+        if not check or check["preview"]!=preview or check["until"]<=datetime.now(timezone.utc).timestamp():
+            raise HTTPException(409, "Повторите сверку книги")
         indices = params["selected"]
         x.require(indices and len(set(indices)) == len(indices)
                   and all(type(i) is int and 0 <= i < len(changes) for i in indices))
         selected = [changes[i] for i in indices]
-        x.require(all(row["status"] in ("new","edit","duplicate","conflict") for row in selected))
+        x.require(all(row["status"] in ("new","edit","duplicate") for row in selected))
         groups = {r["group"] for r in selected if "group" in r}
         chosen = set(indices)
         x.require(all(i in chosen for i,r in enumerate(changes) if r.get("group") in groups))
-        self.apply_rows(selected, current)
+        from .import_history import record
+        expected = {}
+        for row in selected:
+            if row["sheet"] == x.OPS:
+                if row["id"] and all(row["values"][i]==row["now"][i] for i in (0,1,2,3,5,6)):
+                    continue
+                for values, direction in ((row["now"],-1),(row["values"],1)):
+                    if values:
+                        account = self.find("account",values[2])
+                        expected.setdefault(account,self.entities[account]["data"]["balance_minor"])
+                        expected[account] += direction * values[3]
+                        reserve = self.entities[account]["data"]["reserved_minor"]
+                        if reserve and expected[account] < reserve:
+                            raise HTTPException(409,"Средства уже зарезервированы")
+        targets = self.apply_rows(selected, current)
+        if expected:
+            balances = self.s.execute(text("""
+                SELECT a.id, a.opening_minor+COALESCE(SUM(t.signed_minor),0)
+                FROM accounts a LEFT JOIN ledger_postings t ON t.profile_id=a.profile_id AND t.account_id=a.id
+                WHERE a.profile_id=:p AND a.id=ANY(CAST(:ids AS uuid[]))
+                GROUP BY a.id,a.opening_minor
+            """),dict(p=self.p,ids=list(expected)))
+            x.require({str(k):int(v) for k,v in balances} == expected)
+        upload = record(self,selected,changes,meta,targets,params.get("name",""))
         used.update({r["key"]:True for r in selected if "key" in r})
         self.put("used:"+token, used)
-        return dict(applied=len(selected), revision=self.rev)
+        return dict(applied=len(selected), revision=self.rev, upload=upload)
 
 
 def execute(engine, scope, args, decoded, *, goals=False):
     revision, entities = snapshot(engine, scope)
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
-        if _profile_lock(session, scope.profile_id) != revision:
+        from .snapshot import _locked_profile
+        if args["action"] in ("familyActivity","uploadHistory"):
+            locked = _locked_profile(session,scope)["revision"]
+        else:
+            if args["action"]=="shareSave" and not session.scalar(text("SELECT finance.family_write_allowed()")):
+                raise HTTPException(403)
+            locked = _profile_lock(session,scope.profile_id)
+        if locked != revision:
             raise HTTPException(409)
-        if not session.scalar(text("""SELECT 1 FROM finance_profiles WHERE id=:p
-            AND (profile_type='personal' OR finance.family_write_allowed())"""), {"p":scope.profile_id}):
+        writable = bool(session.scalar(text("""SELECT 1 FROM finance_profiles WHERE id=:p
+            AND (profile_type='personal' OR finance.family_write_allowed())"""), {"p":scope.profile_id}))
+        if args["action"] in ("shareSave","familyActivity"):
+            from .family_shares import activity
+            return activity(Batch(session,scope,revision,entities),args,writable)
+        if args["action"]=="uploadHistory":
+            from .import_history import history
+            return history(Batch(session,scope,revision,entities),writable)
+        if not writable:
             raise HTTPException(403)
         batch = Batch(session, scope, revision, entities)
         action = args["action"]
+        if action in ("uploadCheck","uploadUndo"):
+            from .import_history import undo
+            return undo(batch,args)
         if action in ("quickOptions", "quickSave", "quickUndo"):
             from .quick import options, perform
             if decoded is not None:
@@ -362,7 +416,7 @@ def handle(engine, scope, body, *, goals=False, match=None):
                 decoded = x.isolated_decode(base64.b64decode(raw, validate=True))
             except Exception:
                 raise HTTPException(422, "Проверьте структуру XLSX, даты и формулы") from None
-        if args.get("action") in ("quickSave", "quickUndo") and (not match or match != args.get("etag")):
+        if args.get("action") in ("quickSave", "quickUndo", "uploadUndo", "uploadCheck", "shareSave") and (not match or match != args.get("etag")):
             raise HTTPException(412, "Проверьте версию бюджета")
         result = execute(engine, scope, args, decoded, goals=goals)
         if isinstance(result, tuple):

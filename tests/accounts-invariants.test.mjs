@@ -548,3 +548,50 @@ test('compensating linked expense in another month reduces expense, not creates 
     {incomeMinor: 0, expenseMinor: -500});
   assert.equal(totalBalanceMinor(state), 101000);
 });
+
+test('P6 #336: seeded transfers conserve money after every step and reload', () => {
+  let seed = 30906;
+  const balances = [100_001, 90_002, 80_003];
+  const ids = balances.map((_, i) => uuid(51 + i));
+  let state = ids.reduce((s, id, i) => create(s, id, balances[i]), emptyLedger(uuid(50)));
+  for (let step = 0; step < 60; step++) {
+    seed = Math.imul(1664525, seed) + 1013904223 >>> 0;
+    const source = seed % 3, target = (source + 1 + seed % 2) % 3, amount = seed % 999 + 1;
+    balances[source] -= amount;
+    balances[target] += amount;
+    state = JSON.parse(JSON.stringify(transfer(state, ids[source], ids[target], amount)));
+    assertLedgerState(state);
+    const label = 'seed=30906 step=' + step;
+    assert.deepEqual(ids.map(id => accountBalanceMinor(state, id)), balances, label);
+    assert.equal(totalBalanceMinor(state), 270006, label);
+  }
+});
+
+import { capitalSeries } from '../src/domain/analytics/insights.ts';
+import { compareScenario } from '../src/domain/cashflow/scenarios.ts';
+import { allowance } from '../src/domain/cashflow/planning.ts';
+import { daily } from '../src/domain/cashflow/assistant.ts';
+
+test('P6 #336: same profile, day and revision across ledger, capital, outlook and daily limit', () => {
+  const ledger = fixture();
+  const day = '2026-11-07';
+  const label = ledger.profileId + '/' + ledger.revision + '/' + day;
+  const frozen = JSON.stringify(ledger);
+  const flow = monthlyCashFlowMinor(ledger, day.slice(0,7));
+  assert.deepEqual(flow, {incomeMinor:0,expenseMinor:500},label);
+  const rows = ledger.postings.map(p=>({accountId:p.accountId,date:day,signedMinor:p.signedMinor}));
+  assert.equal(capitalSeries(ledger.accounts,rows,day,1).at(-1).assets,100500,label);
+  const basis = {cashflow:{openingDate:day,asOfDate:day,horizonMonths:1,reserves:[],
+    accounts:ledger.accounts.map(a=>({id:a.id,currency:'RUB',openingBalanceCents:a.openingMinor})),
+    plans:[{id:'bill',kind:'obligation',dueDate:'2026-11-09',amountCents:500},
+           {id:'pay',kind:'income',dueDate:'2026-11-12',amountCents:10000}],
+    actuals:[{id:'payment',kind:'expense',date:day,amountCents:flow.expenseMinor}]},
+    flows:[],goals:[],loans:[],loanFacts:[]};
+  const r=compareScenario(basis,[]).baseline;
+  assert.equal(r.confirmedAsOfBalanceCents,100500,label);
+  const cap=allowance(r,basis,['pay'],0);
+  assert.equal(cap.margin,100000,label);
+  assert.equal(cap.daily,20000,label);
+  assert.equal(daily(cap.margin,cap.days,day,[],new Set()).left,20000,label);
+  assert.equal(JSON.stringify(ledger),frozen,label);
+});

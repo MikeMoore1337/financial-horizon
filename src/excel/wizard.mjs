@@ -24,7 +24,7 @@ function action(label, fn) {
   b.onclick = fn;
   return b;
 }
-export async function choosePlan(file, signal, scope, done) {
+export async function choosePlan(file, signal, scope, done, identity) {
   const bytes = await file.arrayBuffer();
   const info = await readXlsxRows(bytes, null, true);
   if (signal.aborted) return;
@@ -71,12 +71,22 @@ export async function choosePlan(file, signal, scope, done) {
         'Не выбрано',
         ...Array.from({ length: width }, (_, i) => i + 1 + ' · ' + (titles[i] ?? 'Без названия')),
       ];
+      const normalized = titles.map(v=>String(v??'').trim().toLowerCase());
+      const key = identity && globalThis.crypto?.subtle ? 'fh:excel-map:v1:'+Array.from(new Uint8Array(
+        await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([identity,normalized,width,data.epoch1904]))))).join('.') : '';
+      if(token!==version || !d.open)return;
+      let saved;
+      try {saved=key&&JSON.parse(localStorage.getItem(key));}catch {saved=null;}
+      const aliases={title:['описание','назначение','название'],amount:['сумма','сумма, ₽','amount'],kind:['тип','направление'],date:['дата','date','дата начала'],category:['категория','category']};
       const mapping = {},
         grid = el('div'),
         review = el('div');
       grid.className = 'p3-grid';
       for (const [key, name] of Object.entries(fields)) {
         const s = select(name, cols);
+        const matches=normalized.flatMap((v,i)=>[name.toLowerCase(),...(aliases[key]??[])].includes(v)?[i+1]:[]);
+        const col=saved?.[key]??(matches.length===1?matches[0]:0);
+        if(Number.isInteger(col)&&col>=0&&col<=width)s.selectedIndex=col;
         mapping[key] = s;
         s.onchange = () => review.replaceChildren();
         grid.append(field(name, s));
@@ -189,7 +199,11 @@ export async function choosePlan(file, signal, scope, done) {
                 return;
               }
               cancel();
-              await done({ index, records, skipped: rows.length - records.length });
+              const columns=Object.fromEntries(Object.entries(mapping).map(([field,input])=>[field,+input.value]));
+              await done({ index, records, skipped: rows.length - records.length,remember(){
+                if(key)try{localStorage.setItem(key,JSON.stringify(columns));}catch{return false;}
+                return true;
+              }});
             }),
           );
         }),

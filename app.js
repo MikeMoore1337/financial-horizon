@@ -1,3 +1,6 @@
+import {accountViews,addDestination,resetSpaceForms} from './src/cloud/space-view.mjs';
+import {showExcelRowReview,readExcelRowReview} from './src/excel/row-review.mjs';
+import {bankReviewMatches,previewBankBalances} from './src/excel/bank-review.mjs';
 import {preferenceKey,saveDisplay} from './src/react/DisplayOptions.tsx';
 import {cents,rubles,numberInput,monthKey,shiftMonth,monthLabel,dayInMonth,loanLedger,previewLoanPayment,getMonthEvents,getReminderMonthEvents,monthTotals,createSampleState,isActive,emptyState,payoffMonths,MAX_QR_BYTES,validQrData,safePaymentUrl,upsertPaymentMethod,deletePaymentMethod,choosePrimaryPaymentMethod} from './finance.js';
 import {readState,updateState,replaceState,withStableImportSnapshot,askPersistentStorage,storageStatus,selectStateScope,revokeStateScope,captureStateScope,readAccountSyncLink,confirmAccountSyncLink} from './storage.js?rev=auth-scopes-v18';
@@ -233,12 +236,7 @@ function clearSpaceViews(){
  accountOnlyAbort.abort();accountOnlyAbort=new AbortController();
  pendingExcelImport=null;pendingCloudImport=null;cloudImportController?.abort();cloudImportController=null;
  ui.reserveSuggestions=[];ui.focusReserveId=null;ui.selectedLoan=null;ui.expandedEntry=null;
- for(const dialog of document.querySelectorAll('dialog:not(.fh-family-dialog)')){
-  if(dialog.open)dialog.close();
-  for(const form of dialog.querySelectorAll('form'))form.reset();
- }
- for(const id of ['excel-import-summary','excel-import-items','excel-import-warnings','cloud-import-comparison','cloud-import-summary','payment-methods-list','payment-preview','settlement-description'])document.getElementById(id)?.replaceChildren();
- for(const id of ['excel-file','cloud-import-file','restore-file','verify-backup-file']){const field=document.getElementById(id);if(field)field.value='';}
+ resetSpaceForms();
  restoreFile=null;verifyBackupFile=null;cloudImportFile=null;scheduleLoanId=null;lastDialogActivator=null;
  if(screenRoot){screenRoot.unmount();screenRoot=null;}
  if(backgroundSyncRoot){backgroundSyncRoot.unmount();backgroundSyncRoot=null;}
@@ -365,12 +363,11 @@ let addIntentSequence=0;
 function canOpenGlobalAdd(){return accountOnlyMode&&!familyUnavailable&&canLinkAccount()&&selectedFamily()?.writable!==false&&!busy&&!excelImportSubmitting&&!legacyReviewBusy&&!backgroundSyncRoot?.hasPending?.()&&!captureFinanceSpace()?.hasPendingWrite();}
 function openGlobalAdd(kind){
  if(!canOpenGlobalAdd()||navigator.onLine===false)return;
- const target=['expense','income','transfer'].includes(kind)?'accounts-connected':kind==='loan'?'loans':['planned','recurring','monthly-expense'].includes(kind)?'obligations':null;
+ const target=addDestination(kind);
  if(kind==='setup'){navigation('accounts-connected',{kind:'setup',token:++addIntentSequence});return;}
  if(target)navigation(target,{kind,token:++addIntentSequence});
 }
 function displayScope(){return accountOnlyMode&&canLinkAccount()?preferenceKey(activeUserId,selectedFamily()?.profileId??accountResetStatus?.profileId):'';}
-const accountViews=new Set(['overview','calendar','obligations','loans','settings','budgets','goals','cashflow','analytics','accounts-connected','bank-import']);
 function historyPosition(){
  return {scope:displayScope(),fhView:ui.view,month:ui.month,day:ui.selectedDate,journal:ui.addIntent?.kind==='journal',y:window.scrollY};
 }
@@ -1108,7 +1105,7 @@ async function handleAction(button){
     await choosePlan(file,signal,selectedFamily()?.name??'Личный бюджет',async plan=>{
      if(!valid())return;
      try{await previewExcelImport(file,null,plan);}catch(e){if(valid())fail(e);}
-    });
+    },[activeUserId,profile]);
    }catch(e){if(valid())fail(e);}
   };
   picker.click();return;
@@ -1204,69 +1201,6 @@ async function renderStorageStatus(){
   if(ui.view==='settings')toast('Не удалось проверить состояние хранилища','error');
  }
 }
-function showExcelRowReview(parsed){
- const summary=$('#excel-import-summary'),items=$('#excel-import-items'),warnings=$('#excel-import-warnings');
- summary.replaceChildren();items.replaceChildren();warnings.replaceChildren();
- const message=document.createElement('p');
- message.textContent='Проверьте строки без суммы и отметки об оплате. Для фактической оплаты требуется точная дата и сумма. Ни одна запись пока не сохранена.';
- summary.append(message);
- for(const draft of parsed.reviewRows){
-  const fieldset=document.createElement('fieldset');fieldset.dataset.excelReviewSource=draft.source;
-  const legend=document.createElement('legend');legend.textContent=draft.source+' · '+draft.title;fieldset.append(legend);
-  if(draft.note){const details=document.createElement('p');details.className='small-hint';details.textContent=draft.note;fieldset.append(details);}
-  const field=(title,input,name)=>{const label=document.createElement('label');label.className='field';
-   const span=document.createElement('span');span.textContent=title;input.dataset.field=name;
-   label.append(span,input);fieldset.append(label);return input;};
-  const select=(options,value)=>{const control=document.createElement('select');
-   for(const [key,text] of options){const option=document.createElement('option');option.value=key;option.textContent=text;control.append(option);}
-   control.value=value;return control;};
-  field('Действие',select([['','Выберите'],['keep-note','Сохранить с нулевой суммой и примечанием'],['add','Включить сумму в план'],['skip','Не импортировать']],''),
-   'action');
-  const amount=document.createElement('input');amount.inputMode='decimal';amount.value=draft.suggestedAmountCents?numberInput(draft.suggestedAmountCents):'';
-  field('Сумма платежа, ₽',amount,'amount');
-  const date=document.createElement('input');date.type='date';date.value=draft.date;field('Дата начала',date,'date');
-  field('Повторение',select([['monthly','Ежемесячно'],['yearly','Ежегодно'],['once','Один раз']],draft.recurrence),'recurrence');
-  const every=document.createElement('input');every.type='number';every.min='1';every.max='120';every.value='1';field('Интервал',every,'every');
-  items.append(fieldset);
- }
- for(const row of parsed.paymentReviewRows??[]){
-  const fieldset=document.createElement('fieldset');fieldset.dataset.excelPaymentSource=row.source;
-  const legend=document.createElement('legend');legend.textContent=row.source+' · '+row.title+' · ранее оплачено?';fieldset.append(legend);
-  const details=document.createElement('p');details.className='small-hint';
-  details.textContent=row.note+' · Период '+row.occurrence+'. Оплата будет сохранена без банковской проводки.';fieldset.append(details);
-  const field=(title,input,name)=>{const label=document.createElement('label');label.className='field';
-   const span=document.createElement('span');span.textContent=title;input.dataset.field=name;
-   label.append(span,input);fieldset.append(label);};
-  const action=document.createElement('select');
-  for(const [key,text] of [['note','Оставить только примечание'],['paid','Подтвердить историческую оплату']]){
-   const option=document.createElement('option');option.value=key;option.textContent=text;action.append(option);}
-  field('Отметка об оплате',action,'action');
-  const amount=document.createElement('input');amount.inputMode='decimal';amount.value=row.suggestedAmountCents?numberInput(row.suggestedAmountCents):'';
-  field('Оплачено, ₽',amount,'amount');
-  const date=document.createElement('input');date.type='date';date.max=parsed.asOfDate;field('Фактическая дата оплаты',date,'date');
-  items.append(fieldset);
- }
- const button=$('#excel-import-confirm');button.textContent='Подготовить предпросмотр';button.disabled=false;
- openDialog('#excel-import-dialog');
-}
-function readExcelRowReview(parsed){
- const rows=parsed.reviewRows.map(draft=>{
-  const fieldset=[...$('#excel-import-items').querySelectorAll('[data-excel-review-source]')].find(el=>el.dataset.excelReviewSource===draft.source);
-  if(!fieldset)throw Error('Строка предпросмотра недоступна');
-  const value=name=>fieldset.querySelector('[data-field="'+name+'"]').value;
-  const action=value('action');
-  return {source:draft.source,action,amountCents:action==='add'?cents(value('amount')):0,
-   date:value('date'),recurrence:value('recurrence'),recurrenceEvery:Number(value('every'))};
- });
- const payments=(parsed.paymentReviewRows??[]).map(row=>{
-  const fieldset=[...$('#excel-import-items').querySelectorAll('[data-excel-payment-source]')].find(el=>el.dataset.excelPaymentSource===row.source);
-  if(!fieldset)throw Error('Строка оплаты недоступна');
-  const value=name=>fieldset.querySelector('[data-field="'+name+'"]').value;
-  const action=value('action');
-  return {source:row.source,action,date:value('date'),amountCents:action==='paid'?cents(value('amount')):0};
- });
- return {rows,payments};
-}
 async function previewExcelImport(file,review=null,plan=review?.plan){
  if(!file)return;
  if(!/\.xlsx$/i.test(file.name))throw Error('Выберите файл XLSX. Старый формат XLS не поддерживается.');
@@ -1293,7 +1227,7 @@ async function previewExcelImport(file,review=null,plan=review?.plan){
   if(parsed.reviewRows.length||parsed.paymentReviewRows.length){
    if(signal.aborted||actor!==activeUserId||ui.view!=='settings')throw Error('Сеанс импорта изменился');
    pendingExcelImport={review:{file,plan,parsed,actor,profileId:status.profileId,generation}};
-   showExcelRowReview(parsed);return;
+   showExcelRowReview(parsed,openDialog);return;
   }
   account=await prepareAccountExcelImportCandidate({parsed,sheetIndex:plan?.index??0,fileBytes,verifiedActorUserId:actor,
    profileId:status.profileId,origin:window.location.origin,fetchImpl:window.fetch.bind(window),signal});
@@ -1314,7 +1248,7 @@ async function previewExcelImport(file,review=null,plan=review?.plan){
   // the existing expense import or silently reinterpret its recurrence.
   reserveHintWarning='Не удалось однозначно распознать накопления. Стандартный импорт сохранён без изменений.';
  }
- pendingExcelImport={parsed,name:file.name.slice(0,120),reservePreviews,account,generation};
+ pendingExcelImport={parsed,remember:plan?.remember,name:file.name.slice(0,120),reservePreviews,account,generation};
  const summary=$('#excel-import-summary'),items=$('#excel-import-items'),warnings=$('#excel-import-warnings');
  summary.replaceChildren();items.replaceChildren();warnings.replaceChildren();
  const paragraph=document.createElement('p');
@@ -1400,7 +1334,7 @@ async function confirmAccountExcelImport(data){
   pendingExcelImport=null;completed=true;dialog.close();
   ui.view='overview';render();
   window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
-  toast('Данные из Excel сохранены в аккаунте');
+  toast(data.remember?.()===false?'Данные сохранены, но запомнить колонки не удалось':'Данные из Excel сохранены в аккаунте');
   document.querySelector('[data-p3-receipt]')?.remove();const receipt=document.createElement('dialog');receipt.dataset.p3Receipt='';receipt.className='p3-dialog';
   const heading=document.createElement('h2');heading.textContent='Квитанция импорта Excel';
   const info=document.createElement('p'),diff=data.account.diff;
@@ -1670,44 +1604,6 @@ function renderCloudBankHistory(prepared,editable=false){
  add('Серверная банковская история',prepared.bankHistory.rows.map(row=>
   `Операция №${serverNumbers.get(row.transaction_id)}: ${row.occurred_on} · ${row.description||'Без описания'} · ${kind(row.kind)} · ${rubles(row.amount_minor)} · категория ${row.category||'нет'} · `+
   `счёт №${serverNumbers.get(row.account_id)} ${entities.get(row.account_id)?.data?.name||'Счёт'}${row.target_account_id?' → счёт №'+serverNumbers.get(row.target_account_id)+' '+(entities.get(row.target_account_id)?.data?.name||'Счёт'):''} · ${prepared.bankComparison.serverStatuses[row.transaction_id]==='cancelled'?'отменена':'сохранена'}`));
-}
-function bankReviewMatches(prepared,source,accountId,targetId){
- const transactions=prepared.serverEntities.filter(x=>x.kind==='transaction');
- const reversed=new Set(transactions.map(x=>x.data.reversed_transaction_id).filter(Boolean));
- const signed=source.kind==='income'?source.amountCents:-source.amountCents;
- return transactions.filter(item=>{
-  const d=item.data;
-  if(d.kind==='reversal'||reversed.has(item.id)||d.occurred_on!==source.date||!Array.isArray(d.postings))return false;
-  if(!d.postings.some(p=>(!accountId||p.account_id===accountId)&&p.signed_minor===signed))return false;
-  if(source.kind==='transfer')return d.kind==='transfer'&&(!targetId||
-   d.postings.some(p=>p.account_id===targetId&&p.signed_minor===source.amountCents));
-  return true;
- });
-}
-function previewBankBalances(prepared,decisions){
- const ledger=prepared.snapshot.bankStatements,entities=new Map(prepared.serverEntities.map(x=>[x.id,x]));
- const operations=new Map(decisions.operations.map(x=>[x.sourceKey,x]));
- const batches=new Map(ledger.batches.map(x=>[x.batchKey,x]));
- const rows=new Map(decisions.accounts.map(choice=>{
-  const source=ledger.accounts.find(x=>x.id===choice.sourceId),target=entities.get(choice.targetId)?.data;
-  const before=choice.action==='link'?target?.balance_minor:source?.openingMinor;
-  const reserved=choice.action==='link'?target?.reserved_minor:0;
-  if(!source||!Number.isSafeInteger(before)||!Number.isSafeInteger(reserved))
-   throw Error('Нельзя рассчитать итоговый остаток счёта');
-  return [source.id,{name:source.name,action:choice.action,before,after:before,reserved}];
- }));
- for(const op of ledger.operations){
-  if(operations.get(op.sourceKey)?.action!=='add'||batches.get(op.batchKey)?.cancelledStateRevision!==null)continue;
-  const account=rows.get(op.accountId),target=op.targetAccountId?rows.get(op.targetAccountId):null;
-  if(!account||(op.targetAccountId&&!target))throw Error('Не сопоставлены счета банковской операции');
-  account.after+=op.kind==='income'?op.amountCents:-op.amountCents;
-  if(target)target.after+=op.amountCents;
-  if(!Number.isSafeInteger(account.after)||(target&&!Number.isSafeInteger(target.after)))
-   throw Error('Превышен безопасный остаток счёта');
- }
- for(const row of rows.values())if(row.reserved>0&&row.after<row.reserved)
-  throw Error('После переноса остаток меньше уже зарезервированной суммы');
- return [...rows.values()];
 }
 function renderCloudImportComparison(prepared){
  const root=$('#cloud-import-comparison');root.replaceChildren();

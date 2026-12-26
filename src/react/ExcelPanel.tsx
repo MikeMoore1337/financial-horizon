@@ -1,5 +1,7 @@
 import { exportBlocked } from './Privacy';
-import { Workbook } from './Automation';
+import { workbook } from '../excel/workbook.mjs';
+import { UploadHistory } from './UploadHistory';
+import { automate, Workbook } from './Automation';
 import { useEffect, useRef, useState } from 'react';
 import { AccountOnlineController } from '../cloud/account-online-controller.mjs';
 import { AccountSnapshotError, exportBudget } from '../excel/export.mjs';
@@ -9,6 +11,7 @@ import { formatRubMinor } from './accounts-view-model';
 
 import { displayPrefs, preferenceKey, saveDisplay } from './DisplayOptions';
 export function ExcelPanel({
+  onChanged,
   openSetup = false,
   actor,
   cloud,
@@ -17,6 +20,7 @@ export function ExcelPanel({
   writable,
   canBudget,
 }: {
+  onChanged?: () => Promise<void>;
   openSetup?: boolean;
   actor: string;
   cloud: SyncState['cloud'];
@@ -121,8 +125,44 @@ export function ExcelPanel({
   return (
     <section className="surface p3-panel">
       <h2>Бюджет и Excel</h2>
+      <p>
+        {space} · Первую таблицу загрузите через сопоставление колонок. Для обновления используйте
+        выгрузку FH/2. Выписки банка доступны в операциях.
+      </p>
+      {writable && (
+        <div className="header-tools">
+          <button type="button" className="button-primary" data-action="map-excel">
+            Загрузить мою таблицу
+          </button>
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => {
+              const url = URL.createObjectURL(
+                workbook({
+                  План: [['Название', 'Сумма', 'Направление', 'Дата', 'Категория', 'Повтор']],
+                }),
+              );
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = 'Financial-Horizon-template.xlsx';
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 60000);
+            }}
+          >
+            Скачать шаблон
+          </button>
+        </div>
+      )}
+      {!writable && (
+        <UploadHistory
+          ctx={{ actor, profile: cloud.profileId, revision: cloud.revision }}
+          request={automate}
+        />
+      )}
       {writable && canBudget && (
         <Workbook
+          onChanged={onChanged}
           key={actor + cloud.profileId + cloud.revision}
           ctx={{ actor, profile: cloud.profileId, revision: cloud.revision }}
           from={from}
@@ -134,9 +174,6 @@ export function ExcelPanel({
           {empty && setup === 'start' && (
             <p>Начните с таблицы Excel или настройте бюджет вручную. Любой шаг можно пропустить.</p>
           )}
-          <button type="button" className="button-secondary" data-action="map-excel">
-            Импортировать XLSX
-          </button>
           {setup !== 'done' && (
             <details ref={wizard}>
               <summary>{setup === 'skip' ? 'Продолжить настройку' : 'Настроить вручную'}</summary>

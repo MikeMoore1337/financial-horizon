@@ -464,8 +464,16 @@ def undo_bank_import_candidate(
             _conflict()
         batch = session.execute(text("""
             SELECT status,committed_revision,operation_count FROM bank_import_batches
-            WHERE profile_id=:p AND id=:id FOR UPDATE
-        """), {"p":scope.profile_id,"id":batch_id}).mappings().one_or_none()
+            WHERE profile_id=:p AND id=:id
+              AND committed_at+interval '720 hours'>clock_timestamp()
+              AND (actor_user_id=:u OR EXISTS(SELECT 1 FROM finance_profiles f WHERE f.id=:p
+                 AND CASE WHEN f.profile_type='personal' THEN f.owner_user_id=:u
+                          ELSE finance.family_metadata()->>'role'='owner' END))
+              AND NOT EXISTS(SELECT 1 FROM bank_import_rows r JOIN automation_records a
+                ON a.profile_id=r.profile_id AND a.record_key='share:'||r.transaction_id::text
+                WHERE r.profile_id=:p AND r.batch_id=:id)
+            FOR UPDATE
+        """), {"p":scope.profile_id,"id":batch_id,"u":scope.user_id}).mappings().one_or_none()
         if batch is None or batch["status"]!="committed":
             _conflict()
         # A later financial command could have spent these funds. Do not guess
