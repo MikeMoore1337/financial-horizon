@@ -61,6 +61,24 @@ def history(b):
             reason=("Уже отменено" if r.get("undone") else "Истекли 30 дней" if not fresh else
                     "Нужен владелец или автор" if not (admin or mine) else
                     "Есть изменения планов, лимитов, категорий или частей покупки" if not r["supported"] else "")))
+    legacy = b.s.execute(text("""
+        SELECT id,actor_user_id,committed_at,operation_count,'Банковская выписка',status
+        FROM bank_import_batches WHERE profile_id=:p
+        UNION ALL
+        SELECT i.id,i.actor_user_id,i.committed_at,count(m.target_id),'Первичный перенос',i.status
+        FROM import_batches i LEFT JOIN import_record_map m
+          ON m.profile_id=i.profile_id AND m.source_sha256=i.source_sha256
+        WHERE i.profile_id=:p AND i.committed_at IS NOT NULL
+        GROUP BY i.id,i.profile_id,i.actor_user_id,i.committed_at,i.status
+        ORDER BY committed_at DESC LIMIT 100
+    """),dict(p=b.p))
+    for ident,actor,at,count,name,status in legacy:
+        bank = name=="Банковская выписка"
+        reason = ("Отменено" if status=="cancelled" else "Проверка отмены в разделе банковских выписок"
+                  if bank else "Нет обратимой истории всех связанных записей")
+        result.append(dict(id=str(ident),mine=actor==b.scope.user_id,name=name,at=at.isoformat(),
+                           created=count,updated=None,errors=None,skipped=None,reason=reason))
+    result.sort(key=lambda i:i["at"], reverse=True)
     return dict(rows=result, revision=b.rev, etag=_opaque_etag(b.p,b.rev))
 
 
@@ -84,7 +102,7 @@ def undo(b, args):
     balances = {}
     for item in r["items"]:
         ident, old = item["target"], item["old"]
-        if ident in b.parts or b.get("share:"+ident):
+        if ident in b.parts or b.get("share:"+ident) or (old and b.get("share:"+old)):
             raise HTTPException(409, "У покупки есть распределение")
         now = source(b,ident)
         prior = source(b,old,restoring=True) if old and old != ident else None
@@ -96,6 +114,8 @@ def undo(b, args):
                 raise HTTPException(409, "Счёт в архиве")
             entry = balances.setdefault(v["account"],dict(name=acc["name"],before=acc["balance_minor"],delta=0))
             entry["delta"] += sign * v["amount"] * (1 if v["kind"]=="income" else -1)
+        if prior and prior["category"] and b.entities[prior["category"]]["data"].get("archived"):
+            raise HTTPException(409,"Исходная категория в архиве")
         plan.append(dict(line=item["line"], before=now["amount"], after=prior["amount"] if prior else None))
     digest = x.digest([b.scope.user_id,key,b.rev,plan,balances])
     if args["action"] == "uploadCheck":

@@ -145,12 +145,19 @@ def test_correct_and_stale(context):
     selected,rows=prepare(b)
     sheet.cell(line,4,-170)
     other=prepare(b)
-    execute(engine,scope,selected,rows)
+    edited=execute(engine,scope,selected,rows)
     with pytest.raises(HTTPException):
         execute(engine,scope,*other)
     _,entities=snapshot(engine,scope)
     assert [v["data"]["balance_minor"] for v in entities.values() if v["kind"]=="account"]==[85000]
     assert sum(v["kind"]=="transaction" and v["data"]["kind"]=="reversal" for v in entities.values())==1
+
+    h=execute(engine,scope,dict(action="uploadHistory"),None)
+    undo=dict(id=edited["upload"],revision=h["revision"],etag=h["etag"])
+    preview=execute(engine,scope,dict(action="uploadCheck",**undo),None)
+    assert preview["balances"][0]["delta"]==5000
+    execute(engine,scope,dict(action="uploadUndo",token=preview["token"],**undo),None)
+    assert [v["data"]["balance_minor"] for v in snapshot(engine,scope)[1].values() if v["kind"]=="account"]==[90000]
 
 
 def test_group_atomic_selection_and_invalid_cell():

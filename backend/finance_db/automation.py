@@ -252,14 +252,19 @@ class Batch:
         self.validate(changes, meta, current)
         preview = x.digest([self.scope.user_id, meta, self.rev, changes])
         if "preview" not in params:
+            self.put("check:"+preview,
+                     dict(preview=preview,until=datetime.now(timezone.utc).timestamp()+900))
             return dict(preview=preview, revision=self.rev, changes=changes,
                         accounts=[r["v"][:5] for r in current["Счета и остатки"].values()])
         x.require(preview == params["preview"], "Бюджет изменился, повторите проверку")
+        check = self.get("check:"+preview)
+        if not check or check["preview"]!=preview or check["until"]<=datetime.now(timezone.utc).timestamp():
+            raise HTTPException(409, "Повторите сверку книги")
         indices = params["selected"]
         x.require(indices and len(set(indices)) == len(indices)
                   and all(type(i) is int and 0 <= i < len(changes) for i in indices))
         selected = [changes[i] for i in indices]
-        x.require(all(row["status"] in ("new","edit","duplicate","conflict") for row in selected))
+        x.require(all(row["status"] in ("new","edit","duplicate") for row in selected))
         groups = {r["group"] for r in selected if "group" in r}
         chosen = set(indices)
         x.require(all(i in chosen for i,r in enumerate(changes) if r.get("group") in groups))
