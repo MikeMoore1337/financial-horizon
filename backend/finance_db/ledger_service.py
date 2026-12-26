@@ -762,6 +762,17 @@ def _compound(session, scope, cmd, versions, revision, replacement=None):
            "signed_minor": -amount if original["kind"] == "expense" else amount,
            "note": original["note"]})
     changes[1][3]["corrects_transaction_id"] = str(old)
+    share = session.scalar(text("SELECT payload FROM automation_records WHERE profile_id=:p AND record_key=:k"),
+                           dict(p=p,k="share:"+str(old)))
+    if share:
+        from .family_shares import split
+        import json as share_json
+        if share.get("refundOf"):
+            raise _reject("Исправление связанного возврата недоступно")
+        updated=dict(share,amount=amount,portions=split(amount,share["weights"]))
+        session.execute(text("""
+            INSERT INTO automation_records(profile_id,record_key,payload) VALUES(:p,:k,CAST(:v AS jsonb))
+        """),dict(p=p,k="share:"+str(new),v=share_json.dumps(updated)))
     category = session.execute(text("""
         SELECT category_id FROM budget_assignments WHERE profile_id=:p AND transaction_id=:id
     """), {"p": p, "id": old}).scalar()
@@ -1856,6 +1867,9 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
     elif action == "transaction.reverse":
         _shape(payload, {"transaction_id", "reason"}, {"transaction_id", "reason"})
         original_id = _uuid(payload["transaction_id"])
+        if session.scalar(text("SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key=:k"),
+                          dict(p=p,k="refund-link:"+str(original_id))):
+            raise _reject("С покупкой связан возврат")
         reason = payload["reason"]
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
             raise _reject("Укажите причину отмены")

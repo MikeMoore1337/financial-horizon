@@ -8,6 +8,7 @@ type Entry = {
   kind: string;
   note?: string;
   amount?: number;
+  credit?: number;
   reversed: boolean;
   payer?: string;
   allocatedBy?: string;
@@ -18,12 +19,14 @@ type Report = {
   revision: number;
   etag: string;
   pending: number;
+  purchases: { id: string; day: string; left: number }[];
   items: Entry[];
   members: { id: string; name: string }[];
   totals: { name: string; paid: number; part: number }[];
 };
 const kinds: Record<string, string> = {
   income: 'Доход',
+  refund: 'Возврат',
   expense: 'Расход',
   transfer: 'Перевод',
   reversal: 'Отмена',
@@ -126,13 +129,41 @@ export function FamilyActivity({ ctx, today }: { ctx: Context; today: string }) 
             {items.slice(page, page + 20).map((t) => (
               <article key={t.id}>
                 <b>
-                  {t.day} · {kinds[t.kind] ?? 'Операция'}
+                  {t.day} · {t.id.slice(0, 8)} · {kinds[t.kind] ?? 'Операция'}
                   {t.reversed ? ' · отменено' : ''}
                 </b>
                 <p>
                   Автор · {t.author} {t.amount !== undefined && money(t.amount)}
                 </p>
                 {t.note && <p>{t.note}</p>}
+                {report.writable && t.credit !== undefined && report.purchases.length > 0 && (
+                  <details>
+                    <summary>Связать поступление {money(t.credit)} с покупкой</summary>
+                    <label>
+                      Исходный расход
+                      <select defaultValue="">
+                        <option value="">Выберите покупку</option>
+                        {report.purchases
+                          .filter((p) => p.day <= t.day && p.left >= (t.credit ?? 0))
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.day} · {money(p.left)} · {p.id.slice(0, 8)}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        const refundOf =
+                          e.currentTarget.parentElement?.querySelector('select')?.value;
+                        if (refundOf) void load({ id: t.id, refundOf });
+                      }}
+                    >
+                      Учесть как возврат по исходным долям
+                    </button>
+                  </details>
+                )}
                 {t.parts ? (
                   <details>
                     <summary>Оплатил · {t.payer}</summary>

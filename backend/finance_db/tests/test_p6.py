@@ -50,3 +50,20 @@ def test_family(context):
     assert result["pending"]==0
     assert {t["name"]:t["paid"]-t["part"] for t in result["totals"]}=={"Вы":1500000,"Участник "+str(sorted([owner,viewer]).index(viewer)+1):-1500000}
     assert snapshot(engine,scope)==initial
+
+    revision,entities=initial
+    with finance_transaction(engine,verified_user_id=owner,profile_id=profile) as s:
+        b=Batch(s,scope,revision,entities)
+        b.operation(dict(id=ids[0],now=["2026-12-01","Расход","Card",-5500000,"","","Shop"],
+                         values=["2026-12-01","Расход","Card",-5500001,"","Shop",""]))
+        income=b.operation(dict(id=None,values=["2027-01-03","Доход","Card",100001,"","Refund",""]))
+    changed=execute(engine,scope,args,None)
+    assert sum(t["part"] for t in changed["totals"])==8000001
+    original=next(t["id"] for t in changed["items"] if t.get("amount")==5500001)
+    link=dict(action="shareSave",id=income,refundOf=original,month="2027-01",
+              revision=changed["revision"],etag=changed["etag"])
+    execute(engine,scope,link,None)
+    credit=execute(engine,scope,dict(action="familyActivity",month="2027-01"),None)
+    assert sum(t["part"] for t in credit["totals"])==-100001
+    assert sum(t["part"]-t["paid"] for t in credit["totals"])==0
+    assert sum(t["part"] for t in execute(engine,scope,args,None)["totals"])==8000001
