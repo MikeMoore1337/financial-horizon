@@ -1,3 +1,4 @@
+import { Assistant } from './Assistant';
 import { useRef, type ReactNode } from 'react';
 import { formatSummaryMinor as money } from './accounts-view-model';
 import type { ReservesServerView } from './reserves-finance-gateway';
@@ -46,6 +47,7 @@ export function Amount({
 const date = (d: string) => d.split('-').reverse().join('.');
 export function Situation({
   fallback,
+  links = {},
   review,
   view,
   day,
@@ -59,6 +61,7 @@ export function Situation({
   space,
 }: {
   fallback: readonly { date: string; title: string; plannedCents: number; paidCents: number }[];
+  links?: Record<string, string>;
   review?: { reviewed_at: string; revision: number };
   view: ReservesServerView;
   day: string;
@@ -181,6 +184,18 @@ export function Situation({
       <div className="small-hint">
         Сегодня · {date(day)} · {space || 'Личный бюджет'}
       </div>
+      {a && projection && check && (
+        <Assistant
+          key={view.profileId + day + view.revision}
+          p={projection}
+          cap={a}
+          check={check}
+          selected={selected}
+          title={title}
+          links={links}
+          linked={new Set(view.ledger?.paymentLinks?.map((l) => l.transactionId))}
+        />
+      )}
       <div className="fh-top">
         <div>
           {a ? (

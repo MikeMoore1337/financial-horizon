@@ -1,5 +1,7 @@
 """Opt-in Web Push. The auth database contains delivery metadata only."""
 import asyncio
+import json
+from .assistant_alerts import Settings, signals, message
 import base64
 import logging
 import os
@@ -36,6 +38,61 @@ def initialize(db):
         profile TEXT NOT NULL, zone TEXT NOT NULL, hour INTEGER NOT NULL,
         last_day TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1,
         pending_until INTEGER NOT NULL DEFAULT 0, UNIQUE(session_hash,profile))""")
+
+
+    db.execute("""CREATE TABLE IF NOT EXISTS fh_alert_options(
+        endpoint TEXT PRIMARY KEY REFERENCES fh_web_push(endpoint) ON DELETE CASCADE,
+        options TEXT NOT NULL, seen TEXT NOT NULL DEFAULT '{}',pending TEXT NOT NULL DEFAULT '{}',
+        checked TEXT NOT NULL DEFAULT '', weekly TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 1)""")
+
+
+def dispatch(db, engine, store, send, entry, local, option):
+    endpoint,sid,profile,zone,hour,_,actor=entry
+    raw,seen,checked,weekly,version=option
+    cfg=Settings.model_validate_json(raw)
+    day=local.date()
+    regular=cfg.effective(hour)==local.hour and checked<str(day)
+    summary=("weekly" in cfg.types and day.weekday()==cfg.weekday and
+             cfg.effective(cfg.weeklyHour)==local.hour and weekly<str(day))
+    if not regular and not summary:
+        return
+    p=UUID(profile)
+    live=signals(engine,actor,p,day,cfg) if regular else {}
+    if summary:
+        live.update(signals(engine,actor,p,day,cfg,True))
+    old=json.loads(seen)
+    fresh={key:v for key,v in live.items() if key not in old}
+    kept={key:stamp for key,stamp in old.items()
+          if (stamp=="episode" and (not regular or key in live))
+          or (stamp!="episode" and stamp>=str(day-timedelta(days=35)))}
+    for key,(kind,_) in live.items():
+        kept[key]="episode" if kind in ("account","gap") else str(day)
+    until=int(store.now())+300
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        changed=db.execute("""UPDATE fh_alert_options SET seen=?,checked=?,weekly=?,version=version+1
+             WHERE endpoint=? AND version=? AND options=? AND EXISTS(
+             SELECT 1 FROM fh_web_push w JOIN sessions s ON s.hash=w.session_hash JOIN users u ON u.id=s.user_id
+             WHERE w.endpoint=? AND w.profile=? AND w.session_hash=? AND w.active=1 AND w.pending_until<=?
+             AND s.revoked_at IS NULL AND s.expires_at>? AND u.disabled=0
+             AND (u.verified_at IS NOT NULL OR EXISTS(SELECT 1 FROM oauth_identities o WHERE o.user_id=u.id)))""",
+             (json.dumps(kept),str(day) if regular else checked,str(day) if summary else weekly,
+              endpoint,version,raw,endpoint,profile,sid,int(store.now()),int(store.now())))
+        if changed.rowcount!=1 or not fresh:
+            db.commit()
+            return
+        db.execute("UPDATE fh_alert_options SET pending=? WHERE endpoint=?",
+                   (json.dumps(dict(keys=list(fresh),day=str(day),regular=regular,summary=summary)),endpoint))
+        db.execute("UPDATE fh_web_push SET pending_until=? WHERE endpoint=?",(until,endpoint))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    status=send(endpoint)
+    if status in (404,410):
+        db.execute("DELETE FROM fh_web_push WHERE endpoint=? AND session_hash=?",(endpoint,sid))
+    elif not 200<=status<300:
+        LOG.warning("push delivery rejected status=%d",status)
 
 
 def due(session, profile, today):
@@ -110,6 +167,10 @@ def tick(store, engine, send, now):
             try:
                 local = now.astimezone(ZoneInfo(zone))
                 day = local.date().isoformat()
+                option=db.execute("SELECT options,seen,checked,weekly,version FROM fh_alert_options WHERE endpoint=?",(endpoint,)).fetchone()
+                if option:
+                    dispatch(db,engine,store,send,(endpoint,sid,profile,zone,hour,last,actor),local,option)
+                    continue
                 if local.hour != hour or last >= day:
                     continue
                 p = UUID(profile)
@@ -153,13 +214,41 @@ def allow_display(store, engine, cookie_value, endpoint):
             return False
         profile = UUID(row[0])
         day = datetime.now(ZoneInfo(row[1])).date()
-        with finance_transaction(engine, verified_user_id=user["id"], profile_id=profile) as session:
-            if not due(session, profile, day):
+        option=db.execute("SELECT options,pending,version FROM fh_alert_options WHERE endpoint=?",(endpoint,)).fetchone()
+        body=None
+        if option:
+            cfg=Settings.model_validate_json(option[0])
+            pending=json.loads(option[1])
+            local=datetime.now(ZoneInfo(row[1]))
+            if pending.get("day")!=str(day) or cfg.effective(local.hour)!=local.hour:
                 return False
-        return db.execute("""UPDATE fh_web_push SET pending_until=0 WHERE session_hash=? AND endpoint=?
+            if pending.get("test"):
+                with finance_transaction(engine,verified_user_id=user["id"],profile_id=profile) as session:
+                    if not session.execute(text("SELECT 1 FROM finance_profiles WHERE id=:p"),{"p":profile}).scalar():
+                        return False
+                body="Проверочное уведомление."
+            else:
+                live={}
+                for flag in ("regular","summary"):
+                    if pending.get(flag):
+                        live.update(signals(engine,user["id"],profile,day,cfg,flag=="summary"))
+                valid={k:live[k] for k in pending.get("keys",[]) if k in live}
+                if not valid:
+                    return False
+                body=message(valid,cfg.amounts)
+            if db.execute("SELECT version FROM fh_alert_options WHERE endpoint=?",(endpoint,)).fetchone()[0]!=option[2]:
+                return False
+        else:
+            with finance_transaction(engine, verified_user_id=user["id"], profile_id=profile) as session:
+                if not due(session, profile, day):
+                    return False
+        claimed=db.execute("""UPDATE fh_web_push SET pending_until=0 WHERE session_hash=? AND endpoint=?
             AND profile=? AND active=1 AND pending_until>? AND EXISTS (
             SELECT 1 FROM sessions WHERE hash=? AND revoked_at IS NULL AND expires_at>?)""",
                           (sid, endpoint, row[0], int(store.now()), sid, int(store.now()))).rowcount == 1
+
+
+    return (body or True) if claimed else False
 
 
 def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
@@ -200,7 +289,7 @@ def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
         rate(request, "finance-write")
         if body.get("action") == "display":
             show = enabled and allow_display(store, engine, request.cookies.get(cookie), body.get("endpoint"))
-            return JSONResponse({"show": show}, headers={"Cache-Control": "private, no-store"})
+            return JSONResponse({"show": bool(show), **({"body":show} if isinstance(show,str) else {})}, headers={"Cache-Control": "private, no-store"})
         verified = scope(request)
         profile = str(verified.profile_id)
         if (request.headers.getlist("x-fh-expected-actor") != [verified.user_id] or
@@ -224,6 +313,14 @@ def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
                         ZoneInfo(zone)
                     except (ZoneInfoNotFoundError, ValueError):
                         raise HTTPException(422) from None
+                    cfg=None
+                    if "options" in body:
+                        try:
+                            cfg=Settings.model_validate(body["options"])
+                            if cfg.quiet and cfg.start==cfg.end:
+                                raise ValueError()
+                        except ValueError:
+                            raise HTTPException(422) from None
                     db.execute("BEGIN IMMEDIATE")
                     db.execute("""DELETE FROM fh_web_push WHERE endpoint=? AND NOT EXISTS (
                         SELECT 1 FROM sessions WHERE hash=fh_web_push.session_hash
@@ -234,16 +331,44 @@ def mount(app, router, store, engine, origin, scope, guard, rate, cookie):
                         raise HTTPException(409)
                     db.execute("DELETE FROM fh_web_push WHERE session_hash=? AND profile=? AND endpoint<>?",
                                (sid, profile, endpoint))
+                    db.execute("""DELETE FROM fh_alert_options WHERE endpoint=? AND NOT EXISTS
+                         (SELECT 1 FROM fh_web_push WHERE endpoint=? AND session_hash=? AND profile=?)""",(endpoint,endpoint,sid,profile))
                     db.execute("""INSERT INTO fh_web_push(endpoint,session_hash,profile,zone,hour)
                         VALUES(?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET
                         session_hash=excluded.session_hash,profile=excluded.profile,
                         zone=excluded.zone,hour=excluded.hour,active=1,pending_until=0,
                         last_day=CASE WHEN profile=excluded.profile THEN last_day ELSE '' END""", (endpoint, sid, profile, zone, hour))
+                    if cfg:
+                        db.execute("""INSERT INTO fh_alert_options(endpoint,options) VALUES(?,?)
+                            ON CONFLICT(endpoint) DO UPDATE SET options=excluded.options,
+                            pending='{}',version=version+1""",(endpoint,cfg.model_dump_json()))
                     db.commit()
+                elif op=="test":
+                    endpoint=body.get("endpoint")
+                    row=db.execute("""SELECT w.zone,o.options FROM fh_web_push w JOIN fh_alert_options o USING(endpoint)
+                        WHERE w.session_hash=? AND w.profile=? AND w.active=1 AND w.endpoint=? AND w.pending_until<=?""",
+                        (sid,profile,endpoint,int(store.now()))).fetchone()
+                    if not row:
+                        raise HTTPException(409)
+                    now=datetime.now(ZoneInfo(row[0]))
+                    if Settings.model_validate_json(row[1]).effective(now.hour)!=now.hour:
+                        raise HTTPException(422)
+                    if db.execute("""UPDATE fh_web_push SET pending_until=? WHERE endpoint=? AND active=1
+                        AND session_hash=? AND profile=? AND pending_until<=?""",
+                        (int(store.now())+300,endpoint,sid,profile,int(store.now()))).rowcount!=1:
+                        raise HTTPException(409)
+                    db.execute("UPDATE fh_alert_options SET pending=?,version=version+1 WHERE endpoint=?",
+                               (json.dumps(dict(day=str(now.date()),test=True)),endpoint))
+                    db.commit()
+                    if not 200<=send(endpoint)<300:
+                        raise HTTPException(502)
                 elif op != "status":
                     raise HTTPException(422)
                 row = db.execute("SELECT zone,hour,endpoint FROM fh_web_push WHERE active=1 AND session_hash=? AND profile=?",
                                  (sid, profile)).fetchone()
                 if row and row[2] == body.get("endpoint"):
                     result.update(enabled=True, zone=row[0], hour=row[1])
+                    opt=db.execute("SELECT options FROM fh_alert_options WHERE endpoint=?",(row[2],)).fetchone()
+                    if opt:
+                        result["options"]=json.loads(opt[0])
         return JSONResponse(result, headers={"Cache-Control": "private, no-store"})

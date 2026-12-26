@@ -42,6 +42,7 @@ type Review = {
   reviewed_at: string;
 };
 export type Ruleset = {
+  services?: import('../domain/cashflow/services').Selection;
   opening?: string | null;
   balances?: Record<string, number>;
   version: number;

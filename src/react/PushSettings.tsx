@@ -1,6 +1,35 @@
 import { useEffect, useState } from 'react';
 import { captureFinanceSpace, scopeFinanceTransport } from '../cloud/family-space.mjs';
-type Status = { publicKey: string | null; enabled: boolean; hour?: number; zone?: string };
+const signals = {
+  payment: 'Предстоящий платёж',
+  late: 'Просроченный платёж',
+  gap: 'Нехватка в бюджете',
+  account: 'Нехватка на счёте',
+  category: 'Приближение к лимиту',
+  budget: 'Превышение бюджета',
+  income: 'Доход ещё не отмечен',
+  renewal: 'Продление подписки',
+  goal: 'Достижение цели',
+  weekly: 'Еженедельная сводка',
+};
+const defaults = {
+  types: ['payment', 'late', 'gap', 'account'],
+  quiet: true,
+  start: 22,
+  end: 8,
+  lead: 1,
+  percent: 80,
+  amounts: false,
+  weekday: 0,
+  weeklyHour: 10,
+};
+type Status = {
+  options?: typeof defaults;
+  publicKey: string | null;
+  enabled: boolean;
+  hour?: number;
+  zone?: string;
+};
 export function PushSettings({
   actor,
   profile,
@@ -18,10 +47,30 @@ export function PushSettings({
     typeof Notification !== 'undefined' &&
     typeof PushManager !== 'undefined' &&
     'serviceWorker' in navigator;
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  async function change(action: 'status' | 'on' | 'off', signal?: AbortSignal) {
+  const [zone, setZone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const [options, tune] = useState(defaults);
+  const [receipt, report] = useState('');
+  function hours(key: 'start' | 'end' | 'weeklyHour', label: string) {
+    return (
+      <label>
+        {label}
+        <select
+          value={options[key]}
+          onChange={(e) => tune({ ...options, [key]: Number(e.target.value) })}
+        >
+          {Array.from({ length: 24 }, (_, i) => (
+            <option key={i} value={i}>
+              {i}:00
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  async function change(action: 'test' | 'status' | 'on' | 'off', signal?: AbortSignal) {
     wait(true);
     fail('');
+    report('');
     try {
       const space = captureFinanceSpace();
       if (space && (space.profileId !== profile || space.actor !== actor)) throw Error();
@@ -55,7 +104,13 @@ export function PushSettings({
           'X-FH-Expected-Actor': actor,
           'X-FH-Expected-Profile': profile,
         },
-        body: JSON.stringify({ action, endpoint: sub?.endpoint, zone, hour }),
+        body: JSON.stringify({
+          action,
+          endpoint: sub?.endpoint,
+          zone,
+          hour,
+          ...(action === 'on' ? { options } : {}),
+        }),
       });
       if (res.status === 409) {
         fail(
@@ -68,6 +123,9 @@ export function PushSettings({
       if (signal?.aborted || space?.signal.aborted) return;
       if (action === 'on' && !data.enabled) throw Error();
       set(data);
+      if (action === 'test') report('Push-сервис принял запрос. Проверьте устройство.');
+      if (data.zone) setZone(data.zone);
+      tune(data.options ?? defaults);
       if (data.hour !== undefined) choose(data.hour);
     } catch {
       if (!signal?.aborted)
@@ -108,9 +166,8 @@ export function PushSettings({
       {status?.publicKey && (
         <>
           <p>
-            На этом устройстве для одного выбранного бюджета. Сводка без сумм и названий по обычным
-            обязательствам в выбранные дни, в срок и на следующий день при просрочке. Кредиты
-            проверяйте в центре платежей.
+            На этом устройстве для одного выбранного бюджета. По умолчанию суммы и названия скрыты.
+            Для прогноза нужны сверенные остатки.
           </p>
           <label>
             Час отправки · {zone}{' '}
@@ -122,6 +179,102 @@ export function PushSettings({
               ))}
             </select>
           </label>
+          <details>
+            <summary>Типы уведомлений и тихие часы</summary>
+            <label>
+              Часовой пояс IANA
+              <input value={zone} onChange={(e) => setZone(e.target.value)} />
+            </label>
+            {Object.entries(signals).map(([id, title]) => (
+              <label key={id}>
+                <input
+                  type="checkbox"
+                  checked={options.types.includes(id)}
+                  onChange={(e) =>
+                    tune({
+                      ...options,
+                      types: e.target.checked
+                        ? [...options.types, id]
+                        : options.types.filter((t) => t !== id),
+                    })
+                  }
+                />
+                {title}
+              </label>
+            ))}
+            <label>
+              За сколько дней напомнить
+              <select
+                value={options.lead}
+                onChange={(e) => tune({ ...options, lead: Number(e.target.value) })}
+              >
+                {[1, 3, 7].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Порог категории, %
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={options.percent}
+                onChange={(e) => tune({ ...options, percent: Number(e.target.value) })}
+              />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={options.quiet}
+                onChange={(e) => tune({ ...options, quiet: e.target.checked })}
+              />
+              Тихие часы
+            </label>
+            {options.quiet && (
+              <>
+                {hours('start', 'Начало тишины')}
+                {hours('end', 'Конец тишины')}
+              </>
+            )}
+            {options.types.includes('weekly') && (
+              <>
+                <label>
+                  День сводки
+                  <select
+                    value={options.weekday}
+                    onChange={(e) => tune({ ...options, weekday: Number(e.target.value) })}
+                  >
+                    {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((l, i) => (
+                      <option key={i} value={i}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {hours('weeklyHour', 'Время сводки')}
+              </>
+            )}
+            <label>
+              <input
+                type="checkbox"
+                checked={options.amounts}
+                onChange={(e) => tune({ ...options, amounts: e.target.checked })}
+              />
+              Показывать суммы на экране блокировки
+            </label>
+            {status.options && (
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={busy}
+                onClick={() => void change('test')}
+              >
+                Проверить это устройство
+              </button>
+            )}
+            {receipt && <p role="status">{receipt}</p>}
+          </details>
           <div className="header-tools">
             <button
               className="button-primary"

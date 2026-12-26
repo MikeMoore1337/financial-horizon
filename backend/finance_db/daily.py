@@ -66,6 +66,7 @@ class Planning(BaseModel):
 
 
 class Rules(Planning):
+    services: dict[UUID, Literal["active","unwanted","paused","ended"]] = Field(default_factory=dict, max_length=256)
     kind: Literal["rules"]
     floor: int = Field(strict=True, ge=0, le=2**53-1)
     incomes: list[UUID] = Field(max_length=32)
@@ -95,6 +96,7 @@ def save_rules(session, p, edit):
     sources.update('loan:' + str(key) for key in session.execute(text(
         'SELECT id FROM loans WHERE profile_id=:p AND deleted_at IS NULL'), {'p':p}).scalars())
     if (any(flows.get(key) != 'income' for key in edit.incomes)
+            or any(flows.get(key) != "expense" for key in edit.services)
             or not set(edit.accounts).issubset(sources)
             or not accounts.issuperset(edit.liquid + list(edit.accounts.values()))
             or len(set(edit.liquid)) != len(edit.liquid)
@@ -112,6 +114,11 @@ def save_rules(session, p, edit):
         """), {"p": p, "opening": edit.opening}).all())
         if expected != edit.balances:
             raise HTTPException(409)
+    # Older clients omit the optional selection. Keep the existing map on update.
+    if edit.version and "services" not in edit.model_fields_set:
+        previous = session.execute(text("SELECT payload FROM planning_rules WHERE profile_id=:p"), {"p":p}).scalar_one_or_none()
+        if previous:
+            edit = edit.model_copy(update={"services":previous.get("services", {})})
     payload = edit.model_dump_json(exclude={'kind', 'version'})
     args = dict(p=p, payload=payload, version=edit.version)
     if edit.version:

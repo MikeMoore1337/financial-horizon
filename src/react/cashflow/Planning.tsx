@@ -1,3 +1,4 @@
+import { Services } from './Services';
 import { useEffect, useState, useMemo, Component, type ReactNode } from 'react';
 import { formatRubMinor as money, parseRubMinor } from '../accounts-view-model';
 import type { Ruleset, useDaily } from '../DailyTemplates';
@@ -226,6 +227,14 @@ export function Planning({
           источник в настройках или увеличьте горизонт.
         </p>
       )}
+      <Services
+        items={daily.value.obligations ?? []}
+        selection={rules.services ?? {}}
+        write={enabled}
+        r={r}
+        account={(id) => wallets.find((w) => w.id === rules.accounts[id])?.name ?? 'Счёт не задан'}
+        change={(services) => update({ services })}
+      />
       <details open={!saved && !rules.incomes.length}>
         <summary>Настройки расчёта</summary>
         <label>
@@ -655,6 +664,11 @@ export function Planning({
             void daily.load({
               ...rules,
               revision,
+              services: Object.fromEntries(
+                Object.entries(rules.services ?? {}).filter(([id]) =>
+                  daily.value?.obligations?.some((o) => o.id === id),
+                ),
+              ),
               kind: 'rules',
               opening: b.cashflow.openingDate,
               balances: Object.fromEntries(

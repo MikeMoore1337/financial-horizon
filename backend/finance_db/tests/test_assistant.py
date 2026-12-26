@@ -1,0 +1,51 @@
+"""Synthetic notification tests. No real subscription or network."""
+from datetime import datetime, timezone
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+from backend.finance_db import web_push as push
+from backend.finance_db.assistant_alerts import Settings, message
+
+
+def options():
+    return Settings(types=["gap","payment"],quiet=True,start=22,end=8,lead=1,
+                    amounts=False,percent=85,weekday=0,weeklyHour=9)
+
+
+def test_quiet_and_privacy():
+    cfg=options()
+    assert [cfg.effective(h) for h in (21,22,0,7,8)]==[21,8,8,8,8]
+    assert "123" not in message({"id":("gap",12300)},False)
+    assert "123,00" in message({"id":("gap",12300)},True)
+    with pytest.raises(ValueError):
+        Settings.model_validate({**cfg.model_dump(),"types":["marketing"]})
+
+
+def test_episode(monkeypatch):
+    db=sqlite3.connect(":memory:",isolation_level=None)
+    db.executescript("""
+      CREATE TABLE users(id,disabled,verified_at);
+      CREATE TABLE oauth_identities(user_id);
+      CREATE TABLE sessions(hash TEXT PRIMARY KEY,user_id,revoked_at,expires_at);
+      INSERT INTO users VALUES('actor',0,1);
+      INSERT INTO sessions VALUES('s','actor',NULL,2100000000);
+    """)
+    push.initialize(db)
+    p='10000000-0000-4000-8000-000000000001'
+    db.execute("INSERT INTO fh_web_push(endpoint,session_hash,profile,zone,hour) VALUES('demo','s',?,'UTC',9)",(p,))
+    db.execute("INSERT INTO fh_alert_options(endpoint,options) VALUES('demo',?)",(options().model_dump_json(),))
+    sent=[]
+    current={"example":("gap",12300)}
+    monkeypatch.setattr(push,"signals",lambda *a:current.copy())
+    for day in [1,1,2,3,4]:
+        if day==3:
+            current.clear()
+        if day==4:
+            current["example"]=("gap",12300)
+        now=datetime(2027,1,day,9,tzinfo=timezone.utc)
+        option=db.execute("SELECT options,seen,checked,weekly,version FROM fh_alert_options").fetchone()
+        push.dispatch(db,None,SimpleNamespace(now=now.timestamp),lambda endpoint:sent.append(day) or 201,
+                      ("demo","s",p,"UTC",9,"","actor"),now,option)
+    assert sent==[1,4]
+    db.close()

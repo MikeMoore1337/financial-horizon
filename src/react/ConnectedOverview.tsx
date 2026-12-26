@@ -261,6 +261,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         )}
         {props.cashflowEnabled && (
           <Situation
+            links={rules?.accounts}
             fallback={fallback}
             review={review}
             view={view}
