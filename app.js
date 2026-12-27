@@ -398,7 +398,14 @@ function navigation(view,addIntent=null,restoring=false){
  if(view==='accounts-connected')accountScreenVersion++;
  if(view==='calendar'&&ui.view!=='calendar')ui.calendarSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
  if(view==='overview'&&ui.view!=='overview')ui.overviewSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
- ui.addIntent=addIntent;ui.view=view;$('.sidebar')?.classList.remove('open');window.scrollTo({top:0,behavior:'instant'});render();if(view==='settings'){void renderStorageStatus();if(!guestMode)void refreshEmailSession();}}
+ ui.addIntent=addIntent;ui.view=view;$('.sidebar')?.classList.remove('open');window.scrollTo({top:0,behavior:'instant'});render();
+ // The shell can receive a tap while init() is selecting the local profile.
+ // Keep the requested view. Init verifies the session and renders it after the ledger is ready.
+ if(state&&view==='settings'){
+  void renderStorageStatus();
+  if(!guestMode)void refreshEmailSession();
+ }
+}
 function render(){
  if(!state)return;
  syncStorageContext();
