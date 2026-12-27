@@ -151,7 +151,7 @@ export function Settings({
         {accountOnly && (
           <SettingsCard id="account" icon="shield">
             <h2>Аккаунт</h2>
-            <p>Управление email, паролем и способами входа.</p>
+            <p>Почта, пароль и вход.</p>
             <div className="setting-actions">
               <a className="button-secondary" href="./account.html">
                 Управление аккаунтом
@@ -165,7 +165,7 @@ export function Settings({
         {accountOnly && (
           <SettingsCard id="preferences" icon="settings">
             <h2>Предпочтения</h2>
-            <p>Отображение приложения на этом устройстве.</p>
+            <p>Для этого устройства.</p>
             {displayScope && <DisplayOptions scope={displayScope} />}
             <div className="setting-actions">
               <button className="button-secondary" data-action="theme" data-theme="light">
@@ -180,7 +180,7 @@ export function Settings({
         {!accountOnly && showAnalyticsShortcut && (
           <SettingsCard id="finance-analytics" icon="chart">
             <h2>Финансовая аналитика</h2>
-            <p>Доходы, расходы, категории и исполнение бюджетов за выбранный период.</p>
+            <p>Сравнить доходы, расходы и бюджеты.</p>
             <div className="setting-actions">
               <button type="button" className="button-secondary" data-view="analytics">
                 <Icon name="chart" /> Аналитика
@@ -221,7 +221,7 @@ export function Settings({
         {accountOnly && (
           <SettingsCard id="account-budget" icon="layers">
             <h2>Справочники и напоминания</h2>
-            <p>Данные текущего бюджета сохраняются в аккаунте.</p>
+            <p>Сохраняются в аккаунте.</p>
             <div className="setting-actions">
               <button className="button-secondary" data-view="obligations">
                 Категории и напоминания
@@ -409,7 +409,7 @@ export function Settings({
               <h2>Импорт из Excel</h2>
               <p>
                 {accountOnly
-                  ? 'Выберите XLSX. После проверки записи будут добавлены в бюджет аккаунта. Существующие данные не заменяются.'
+                  ? 'Проверьте XLSX. Новые записи дополнят бюджет аккаунта без замены прежних.'
                   : 'Выберите XLSX для предварительного просмотра. Файл обрабатывается в браузере, текущие записи не заменяются.'}
               </p>
               <div className="setting-actions">
@@ -423,8 +423,7 @@ export function Settings({
                 )}
               </div>
               <p className="small-hint settings-footnote">
-                Поддерживается шаблон с доходами и кредитами. Перед импортом проверьте суммы, даты и
-                остатки.
+                Шаблон с доходами и кредитами. Сверьте суммы, даты и остатки.
               </p>
             </SettingsCard>
           </>
@@ -432,10 +431,7 @@ export function Settings({
         {showBankStatementImport && (
           <SettingsCard id="bank-statement-import" icon="sheet">
             <h2>Импорт банковской выписки</h2>
-            <p>
-              Загрузите CSV или XLSX, проверьте сопоставление колонок и исключите уже проведённые
-              операции. Оригинал файла остаётся в браузере.
-            </p>
+            <p>CSV или XLSX. Проверьте колонки и повторы. Файл остаётся в браузере.</p>
             <div className="setting-actions">
               <button type="button" className="button-secondary" data-view="bank-import">
                 <Icon name="upload" /> Импортировать выписку

@@ -179,6 +179,13 @@ function positiveShares(rows: CategorySummary[]): void {
   for (const share of shares) share.item.expenseShareBps = share.units + (remainder-- > 0 ? 1 : 0);
 }
 
+/** Classify the original posting, including when a later reversal is being displayed. */
+export function analyticsDirection(kind: string, signedMinor: number): 'income' | 'expense' | null {
+  if (kind === 'income' || (kind === 'payment' && signedMinor > 0)) return 'income';
+  if (kind === 'expense' || (kind === 'payment' && signedMinor < 0)) return 'expense';
+  return null;
+}
+
 /** Exact, pure financial aggregation; no IndexedDB, network, time-zone or UI dependencies. */
 export function buildAnalyticsReport(input: AnalyticsInput): AnalyticsReport {
   if (!input || !Array.isArray(input.transactions) || (input.categories && !Array.isArray(input.categories))
@@ -227,9 +234,7 @@ export function buildAnalyticsReport(input: AnalyticsInput): AnalyticsReport {
   for (const tx of transactions.values()) {
     if (tx.date < input.from || tx.date > input.to || tx.voidedAt != null) continue;
     const source = tx.kind === 'reversal' ? transactions.get(tx.reversedTransactionId!)! : tx;
-    const direction = source.kind === 'income' || (source.kind === 'payment' && source.signedMinor > 0)
-      ? 'income' : source.kind === 'expense' || (source.kind === 'payment' && source.signedMinor < 0)
-        ? 'expense' : null;
+    const direction = analyticsDirection(source.kind, source.signedMinor);
     if (!direction) continue; // Exclude transfers, reservations and pure balance adjustments.
     const row = monthMap.get(tx.date.slice(0, 7))!;
     const category = getCategory(source.categoryId ?? null);

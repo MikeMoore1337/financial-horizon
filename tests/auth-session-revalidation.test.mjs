@@ -209,3 +209,27 @@ test('link established in another tab prevents stale local form from remaining a
  assert.ok(s.events.includes('scope-revoked'));
  assert.ok(!s.events.includes('sync'));
 });
+
+test('Settings remembers an early tap without reading a pending profile, then revalidates after startup',()=>{
+ const first=source.indexOf('function navigation(');
+ const last=source.indexOf('\nfunction render(){',first);
+ assert.ok(first>0&&last>first);
+ const calls=[];
+ const ctx={
+  ui:{view:'overview'},state:null,guestMode:false,accountOnlyMode:false,
+  document:{querySelector:()=>null},window:{scrollTo(){}},$:()=>null,
+  hideBackgroundSync(){},render(){},
+  renderStorageStatus:()=>calls.push('storage'),
+  refreshEmailSession:()=>calls.push('verify'),
+ };
+ const navigate=runInNewContext(source.slice(first,last)+'\nnavigation',ctx);
+ navigate('settings');
+ assert.equal(ctx.ui.view,'settings');
+ assert.deepEqual(calls,[]);
+ ctx.state={entries:[]};
+ navigate('settings');
+ assert.deepEqual(calls,['storage','verify']);
+ ctx.guestMode=true;
+ navigate('settings');
+ assert.deepEqual(calls,['storage','verify','storage']);
+});

@@ -103,6 +103,12 @@ export function DailyPayments({
     }
   });
   const visible = paymentPeriod(filtered, period, day);
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const date = new Date(today + 'T12:00Z');
+    date.setUTCDate(date.getUTCDate() + i);
+    const key = date.toISOString().slice(0, 10);
+    return { key, date, events: filtered.filter((e) => e.date === key).length };
+  });
   const due = visible.reduce((sum, e) => sum + Math.max(0, e.plannedCents - e.paidCents), 0);
   const accounts = entities.filter(
     (x) => x.kind === 'account' && (x.data as { archived_at?: string | null }).archived_at === null,
@@ -209,8 +215,47 @@ export function DailyPayments({
         </>
       ) : (
         <>
-          <h3>Ближайшие платежи</h3>
-          <p>До конца следующего месяца</p>
+          <div className="payments-overview">
+            <h3>Ближайшие платежи</h3>
+            <p>
+              {day || (period ? period : 'До конца следующего месяца')}
+              {filter !== 'Все' ? ' · ' + filter : ''}
+            </p>
+            <div>
+              К оплате ·{' '}
+              <strong key={due}>
+                {Number.isSafeInteger(due) ? formatRubMinor(due) : 'Сумма вне диапазона'}
+              </strong>
+            </div>
+          </div>
+          {!calendar && !period && week.some((d) => d.events > 0) && (
+            <div className="plan-week" role="group" aria-label="Ближайшие семь дней">
+              {week.map(({ key, date, events }) => (
+                <button
+                  type="button"
+                  key={key}
+                  disabled={!events || confirming || !!loan || !!selected.length}
+                  aria-pressed={day === key}
+                  onClick={() => setDay(key === day ? '' : key)}
+                >
+                  <small>
+                    {date.toLocaleDateString('ru-RU', { weekday: 'short', timeZone: 'UTC' })}
+                  </small>
+                  <b>{date.getUTCDate()}</b>
+                  <span className="visually-hidden">
+                    {' '}
+                    ·{' '}
+                    {date.toLocaleDateString('ru-RU', {
+                      day: 'numeric',
+                      month: 'long',
+                      timeZone: 'UTC',
+                    })}{' '}
+                    · событий {events}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="setting-actions" role="group" aria-label="Вид платежей">
             {['Список', 'Календарь'].map((name, i) => (
               <button
@@ -301,10 +346,6 @@ export function DailyPayments({
               </div>
             </div>
           )}
-          <p>
-            {day && day + ' · '}К оплате ·{' '}
-            {Number.isSafeInteger(due) ? formatRubMinor(due) : 'Сумма вне диапазона'}
-          </p>
           {result.missing && <p>По части кредитов нет полного графика.</p>}
           {!result.missing && !visible.length && (
             <p>По выбранным условиям платежей нет. Измените фильтр или дату.</p>

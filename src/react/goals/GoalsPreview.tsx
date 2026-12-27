@@ -88,7 +88,7 @@ export function GoalsPreview({ model, rubles, formatDate, onSelect, connected = 
             ? <div className="surface goals-preview-empty">Накоплений пока нет.</div>
             : model.cards.map(goal => (
               <button type="button" key={goal.id}
-                className="surface goals-preview-item"
+                className="surface goals-preview-item" data-achieved={goal.status==='completed'}
                 aria-pressed={goal.id === chosen?.card.id}
                 disabled={!onSelect}
                 onClick={() => onSelect?.(goal.id)}>

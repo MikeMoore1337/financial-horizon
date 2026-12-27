@@ -34,6 +34,7 @@ export interface OverviewLoan {
 export interface OverviewProps {
   paidForMonth?: number;
   displayScope?: string;
+  analyticsEnabled?: boolean;
   goalsEnabled?: boolean;
   currentDate: string;
   monthTitle: string;
@@ -115,7 +116,7 @@ export function ConfirmedBalances({
           <div className="p1-balance-available">
             <div className="hero-label">{metrics.available}</div>
             <div className="p1-balance-amount">{rubles(view.availableMinor)}</div>
-            <p className="small-hint">Подтверждённые остатки за вычетом резервов.</p>
+            <p className="small-hint">Остатки за вычетом резервов.</p>
           </div>
           <div className="kpi-grid">
             <div className="kpi">
@@ -428,7 +429,7 @@ export function Overview({
         spaceName={spaceName}
         currentDate={currentDate}
         formatDate={formatDate}
-        subtitle={monthTitle + ' · план и фактически внесённые суммы'}
+        subtitle={monthTitle + ' · план и факт'}
       >
         <button className="button-secondary" data-action="prev-month" aria-label="Предыдущий месяц">
           <Icon name="chevron" />

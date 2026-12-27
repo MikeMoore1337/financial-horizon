@@ -18,7 +18,7 @@
 .fh-cf-warning h3{color:var(--red);font-size:15px;margin-bottom:4px}
 .fh-cf-warning p,.fh-cf-head small{color:var(--sub);font-size:12px;line-height:1.5}
 .fh-cf-warning button{color:var(--red);white-space:normal;max-width:100%}
-.fh-cf-workspace{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(285px,1fr);gap:14px;align-items:start}
+.fh-cf-workspace{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(362px,1fr);gap:14px;align-items:start}
 .fh-cf-head h2{font-size:18px}
 .fh-cf-chart{min-width:0}
 .fh-cf-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--sub);margin-top:14px}
@@ -69,5 +69,12 @@
 .fh-cf-confirm input{flex-shrink:0;width:20px;height:20px;accent-color:var(--accent)}
 .fh-cashflow :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 @media(max-width:1150px){.fh-cf-workspace{grid-template-columns:minmax(0,1fr)}.fh-cf-calendar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 16px}.fh-cf-calendar>.fh-cf-head{grid-column:1/-1}.fh-cf-detail{border-top:0;border-left:1px solid var(--line);padding:12px 0 0 14px}}
-@media(max-width:760px){.fh-cashflow{gap:11px}.fh-cashflow .page-header{display:grid;width:100%}.fh-cashflow .page-header h1{font-size:26px;line-height:1.14}.fh-cf-horizons{width:100%;min-width:0}.fh-cf-horizons button{flex:1;min-width:0;padding:8px 2px;font-size:12px}.fh-cf-summary,.fh-cf-planfact{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.fh-cf-planfact>.surface:last-child{grid-column:1/-1}.fh-cashflow .surface{padding:13px;border-radius:15px}.fh-cf-metric strong{font-size:20px}.fh-cf-metric small,.fh-cf-metric span{font-size:11px}.fh-cf-calendar{display:block}.fh-cf-detail{border-left:0;border-top:1px solid var(--line);padding:12px 0 0}.fh-cf-checkpoint-accounts{grid-template-columns:1fr}.fh-cf-days button{min-height:40px}.fh-cf-warning{align-items:flex-start}.fh-cf-date input{font-size:16px}.fh-cf-head h2{font-size:16px}.fh-cf-plot text{font-size:17px}}
+@media(max-width:760px){.fh-cashflow{gap:11px}.fh-cashflow .page-header{display:grid;width:100%}.fh-cashflow .page-header h1{font-size:26px;line-height:1.14}.fh-cf-horizons{width:100%;min-width:0}.fh-cf-horizons button{flex:1;min-width:0;padding:8px 2px;font-size:12px}.fh-cf-summary,.fh-cf-planfact{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.fh-cf-planfact>.surface:last-child{grid-column:1/-1}.fh-cashflow .surface{padding:13px;border-radius:15px}.fh-cf-metric strong{font-size:20px}.fh-cf-metric small,.fh-cf-metric span{font-size:11px}.fh-cf-calendar{display:block}.fh-cf-detail{border-left:0;border-top:1px solid var(--line);padding:12px 0 0}.fh-cf-checkpoint-accounts{grid-template-columns:1fr}.fh-cf-days button{min-height:44px}.fh-cf-warning{align-items:flex-start}.fh-cf-date input{font-size:16px}.fh-cf-head h2{font-size:16px}.fh-cf-plot text{font-size:17px}}
 @media(max-width:360px){.fh-cf-values{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.fh-cf-metric strong{font-size:18px}.fh-cf-head{gap:6px}.fh-cf-days{gap:1px}}
+@media(max-width:400px){
+ body .fh-cf-days{gap:0;min-width:308px;width:max(100%,308px);margin-inline:min(0px,calc((100% - 308px)/2))}
+ body .fh-cf-days button{padding-inline:0}
+}
+@media(min-width:761px) and (max-width:1150px){
+ body .fh-cf-calendar{grid-template-columns:minmax(330px,1fr) minmax(0,1fr)}
+}

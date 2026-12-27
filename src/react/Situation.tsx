@@ -1,3 +1,5 @@
+import { BalanceTimeline } from './FinanceCharts';
+import { Icon } from './Calendar';
 import { Horizon, Parts } from './Visuals';
 import { Assistant } from './Assistant';
 import { useRef, type ReactNode } from 'react';
@@ -22,7 +24,7 @@ export function Amount({
     <>
       <button type="button" className="fh-amount" onClick={() => ref.current?.showModal()}>
         {label}
-        <strong>{value}</strong>
+        <strong key={value}>{value}</strong>
       </button>
       <dialog className="fh-detail" ref={ref} aria-label={label}>
         <button type="button" className="button-text" onClick={() => ref.current?.close()}>
@@ -47,6 +49,7 @@ export function Amount({
 }
 const date = (d: string) => d.split('-').reverse().join('.');
 export function Situation({
+  activity,
   fallback,
   links = {},
   review,
@@ -61,6 +64,7 @@ export function Situation({
   incomplete,
   space,
 }: {
+  activity?: ReactNode;
   fallback: readonly { date: string; title: string; plannedCents: number; paidCents: number }[];
   links?: Record<string, string>;
   review?: { reviewed_at: string; revision: number };
@@ -183,191 +187,244 @@ export function Situation({
     </>
   );
   return (
-    <section className="surface fh-situation" aria-label="Финансовая ситуация">
-      <div className="small-hint">
-        Сегодня · {date(day)} · {space || 'Личный бюджет'}
-      </div>
-      {!incomplete && projection && check && (
-        <Assistant
-          key={view.profileId + day + view.revision}
-          p={projection}
-          cap={a ?? null}
-          check={check}
-          selected={selected}
-          title={title}
-          links={links}
-          linked={new Set(view.ledger?.paymentLinks?.map((l) => l.transactionId))}
-        />
-      )}
-      <div className="fh-top">
-        <h2>Ближайшие события</h2>
-        <div>
-          {a ? (
-            <>
+    <section className="fh-situation" aria-label="Финансовая ситуация">
+      <div className="situation-hero">
+        <div className="situation-numbers">
+          {accounts.length > 0 ? (
+            <div className="current-funds">
               <Amount
-                label={warning ? 'Не хватает до страхового остатка' : 'Можно потратить до дохода'}
-                value={money(Math.abs(a.margin))}
-              >
-                {breakdown}
-              </Amount>
-              <Amount
-                label={'В день · ' + a.days + ' дн. до ' + date(a.next)}
-                value={money(a.daily)}
+                label="Доступно сейчас"
+                value={money(view.availableMinor)}
+                target="accounts-connected"
               >
                 <p>
-                  {money(Math.max(0, a.margin))} / {a.days} дн. Округление вниз до копейки.
+                  {space || 'Личный бюджет'} · {date(day)}
+                </p>
+                <p>
+                  Остаток на счетах {money(view.totalMinor)} − резервы {money(view.reservedMinor)}
+                </p>
+                {accounts.map((w) => (
+                  <p key={w.id}>
+                    {w.name} · {money(w.availableMinor)}
+                  </p>
+                ))}
+              </Amount>
+            </div>
+          ) : (
+            <h2>Начните с первого счёта</h2>
+          )}
+          {!incomplete && projection && check && (
+            <Assistant
+              key={view.profileId + day + view.revision}
+              p={projection}
+              cap={a ?? null}
+              check={check}
+              selected={selected}
+              title={title}
+              links={links}
+              linked={new Set(view.ledger?.paymentLinks?.map((l) => l.transactionId))}
+            />
+          )}
+
+          {a ? (
+            <div className="until-income">
+              <Amount label={'До дохода ' + date(a.next).slice(0, 5)} value={money(a.minimum)}>
+                {breakdown}
+                <p>
+                  {warning ? 'Не хватает до страхового остатка' : 'Можно потратить до дохода'} ·{' '}
+                  {money(Math.abs(a.margin))}
+                </p>
+                <p>
+                  В день · {money(a.daily)} на {a.days} дн. Округление вниз до копейки.
                 </p>
               </Amount>
-            </>
+              <small>Минимум до зачисления</small>
+            </div>
           ) : (
-            <>
-              <h2>Лимит недоступен</h2>
+            <div className="complete-basics">
+              <strong>Лимит недоступен</strong>
               <button
                 className="button-text"
                 type="button"
                 data-view={accounts.length ? 'cashflow' : 'accounts-connected'}
               >
                 {missing}
+                <Icon name="chevron" />
               </button>
-            </>
+            </div>
           )}
-        </div>
-        <div>
-          {upcoming.map((o) =>
-            o.kind === 'income' ? (
-              <p key={o.planId + o.occurrenceDate}>
-                <span>
-                  {title(o.planId)}
-                  <small>{date(o.date)}</small>
-                </span>
-                <strong className="pos">+{money(o.remainingCents)}</strong>
+          <div className={'fh-signal ' + tone} role="status">
+            {danger && (
+              <p>
+                Дефицит бюджета ·{' '}
+                {view.availableMinor < 0
+                  ? date(day) + ' · ' + money(-view.availableMinor)
+                  : gap &&
+                    date(gap.date) +
+                      ' · ' +
+                      money(gap.projectedIncomeCents - gap.expectedAvailableCents)}
               </p>
-            ) : (
-              <button
-                type="button"
-                className="button-text"
-                data-action="open-server-payments"
-                key={o.planId + o.occurrenceDate}
-              >
-                <span>
-                  {title(o.planId)}
-                  <small>{date(o.date)}</small>
-                </span>
-                <strong>−{money(o.remainingCents)}</strong>
-              </button>
-            ),
-          )}
-          {!bills.length &&
-            (fallback[0] ? (
-              <button type="button" className="button-text" data-action="open-server-payments">
-                {fallback[0].title} · {date(fallback[0].date)} ·{' '}
-                {money(fallback[0].plannedCents - fallback[0].paidCents)}
-              </button>
-            ) : (
-              <p>{r ? 'Нет платежей до ' + date(r.endDate) : 'График недоступен'}</p>
-            ))}
-        </div>
-      </div>
-      <div className={'fh-signal ' + tone} role="status">
-        {danger && (
-          <p>
-            Дефицит бюджета ·{' '}
-            {view.availableMinor < 0
-              ? date(day) + ' · ' + money(-view.availableMinor)
-              : gap &&
-                date(gap.date) +
-                  ' · ' +
-                  money(gap.projectedIncomeCents - gap.expectedAvailableCents)}
-          </p>
-        )}
-        {late.map((e, i) => (
-          <p key={i}>
-            Просрочено · {e.title} · {date(e.date)} · {money(e.plannedCents - e.paidCents)}
-          </p>
-        ))}
-        {overdue.map((o) => (
-          <p key={o.planId}>
-            Просрочено · {title(o.planId)} · {date(o.date)} · {money(o.remainingCents)}
-          </p>
-        ))}
-        {risks.map((w) => (
-          <p key={w.id}>
-            Пополните счёт «{w.name}» к {date(w.first)} на{' '}
-            {money(-(w.lows.get(w.first) ?? w.available))}
-          </p>
-        ))}
-        {!!check?.unknown.length && <p>Уточните счета списания в прогнозе</p>}
-        {warning && (
-          <p>
-            До страхового остатка на {date(a.at)} не хватает {money(-a.margin)}
-          </p>
-        )}
-        {tone === 'green' && <p>На платежи до {date(until)} хватит</p>}
-        {!a && <p>Недостаточно данных для лимита</p>}
-        {(danger || !!attention || warning) && (
-          <button type="button" className="button-text" data-view="cashflow">
-            Проверить прогноз
-          </button>
-        )}
-      </div>
-      {a && r && (
-        <details className="atlas-forecast">
-          <summary>Прогноз до дохода · {date(a.next)}</summary>
-          <Horizon days={r.days.filter((d) => d.date >= day && d.date <= a.next)} />
-          <button type="button" className="button-text" data-view="cashflow">
-            Прогноз и сценарии
-          </button>
-        </details>
-      )}
-      {!!accounts.length && (
-        <details className="atlas-funds">
-          <summary>Из чего сложилась сумма</summary>
-          {a &&
-            a.margin >= 0 &&
-            a.current > 0 &&
-            a.current >= a.minimum &&
-            a.margin + a.floor === a.minimum && (
-              <>
-                <Parts values={[a.margin, a.current - a.minimum, a.floor]} />
-                <div className="atlas-key">
-                  <span>Можно потратить · {money(a.margin)}</span>
-                  <span>До минимума · {money(a.current - a.minimum)}</span>
-                  <span>Страховой остаток · {money(a.floor)}</span>
-                </div>
-              </>
             )}
-          <div className="fh-funds">
-            {(['balanceMinor', 'reservedMinor', 'availableMinor'] as const).map((field, i) => (
-              <Amount
-                key={field}
-                label={['Остаток на счетах', 'Зарезервировано', 'Доступно сейчас'][i]!}
-                value={money([view.totalMinor, view.reservedMinor, view.availableMinor][i]!)}
-                target="accounts-connected"
-              >
-                {accounts.map((w) => (
-                  <p key={w.id}>
-                    {w.name} · {money(w[field])}
-                  </p>
-                ))}
-                {i === 2 && (
-                  <p>
-                    {money(view.totalMinor)} − {money(view.reservedMinor)}
-                  </p>
-                )}
-              </Amount>
+            {late.map((e, i) => (
+              <p key={i}>
+                Просрочено · {e.title} · {date(e.date)} · {money(e.plannedCents - e.paidCents)}
+              </p>
             ))}
+            {overdue.map((o) => (
+              <p key={o.planId}>
+                Просрочено · {title(o.planId)} · {date(o.date)} · {money(o.remainingCents)}
+              </p>
+            ))}
+            {risks.map((w) => (
+              <p key={w.id}>
+                Пополните счёт «{w.name}» к {date(w.first)} на{' '}
+                {money(-(w.lows.get(w.first) ?? w.available))}
+              </p>
+            ))}
+            {!!check?.unknown.length && <p>Уточните счета списания в прогнозе</p>}
+            {warning && (
+              <p>
+                До страхового остатка на {date(a.at)} не хватает {money(-a.margin)}
+              </p>
+            )}
+            {tone === 'green' && (
+              <button type="button" className="button-text" data-view="cashflow">
+                На платежи до {date(until).slice(0, 5)} хватит <Icon name="chevron" />
+              </button>
+            )}
+
+            {(danger || !!attention || warning) && (
+              <button type="button" className="button-text" data-view="cashflow">
+                Проверить прогноз
+              </button>
+            )}
           </div>
+        </div>
+        {a && r && <BalanceTimeline key={day + a.next + view.revision} report={r} until={a.next} />}
+      </div>
+      <div className="situation-pair">
+        {activity}
+        {(upcoming.length > 0 || fallback.length > 0 || !!r) && (
+          <div className="surface fh-top">
+            <header>
+              <h2>Ближайшие события</h2>
+              <button className="button-text" type="button" data-view="obligations">
+                Планы <Icon name="chevron" />
+              </button>
+            </header>
+            <div>
+              {upcoming.map((o) =>
+                o.kind === 'income' ? (
+                  <p key={o.planId + o.occurrenceDate}>
+                    <span className="due-date" aria-hidden="true">
+                      <b>{o.date.slice(8)}</b>
+                      {new Date(o.date + 'T12:00Z')
+                        .toLocaleDateString('ru-RU', { month: 'short', timeZone: 'UTC' })
+                        .replace('.', '')}
+                    </span>
+                    <span>
+                      {title(o.planId)}
+                      <small>{date(o.date)}</small>
+                    </span>
+                    <strong className="pos">+{money(o.remainingCents)}</strong>
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    className="button-text"
+                    data-action="open-server-payments"
+                    key={o.planId + o.occurrenceDate}
+                  >
+                    <span className="due-date" aria-hidden="true">
+                      <b>{o.date.slice(8)}</b>
+                      {new Date(o.date + 'T12:00Z')
+                        .toLocaleDateString('ru-RU', { month: 'short', timeZone: 'UTC' })
+                        .replace('.', '')}
+                    </span>
+                    <span>
+                      {title(o.planId)}
+                      <small>{date(o.date)}</small>
+                    </span>
+                    <strong>−{money(o.remainingCents)}</strong>
+                  </button>
+                ),
+              )}
+              {!bills.length &&
+                (fallback[0] ? (
+                  <button type="button" className="button-text" data-action="open-server-payments">
+                    {fallback[0].title} · {date(fallback[0].date)} ·{' '}
+                    {money(fallback[0].plannedCents - fallback[0].paidCents)}
+                  </button>
+                ) : (
+                  <p>{r ? 'Нет платежей до ' + date(r.endDate) : 'График недоступен'}</p>
+                ))}
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="situation-notes">
+        {a && r && (
+          <details className="atlas-forecast">
+            <summary>Прогноз до дохода · {date(a.next)}</summary>
+            <Horizon days={r.days.filter((d) => d.date >= day && d.date <= a.next)} />
+            <button type="button" className="button-text" data-view="cashflow">
+              Прогноз и сценарии
+            </button>
+          </details>
+        )}
+        {!!accounts.length && (
+          <details className="atlas-funds">
+            <summary>Из чего сложилась сумма</summary>
+            {a &&
+              a.margin >= 0 &&
+              a.current > 0 &&
+              a.current >= a.minimum &&
+              a.margin + a.floor === a.minimum && (
+                <>
+                  <Parts values={[a.margin, a.current - a.minimum, a.floor]} />
+                  <div className="atlas-key">
+                    <span>Можно потратить · {money(a.margin)}</span>
+                    <span>До минимума · {money(a.current - a.minimum)}</span>
+                    <span>Страховой остаток · {money(a.floor)}</span>
+                  </div>
+                </>
+              )}
+            <div className="fh-funds">
+              {(['balanceMinor', 'reservedMinor', 'availableMinor'] as const).map((field, i) => (
+                <Amount
+                  key={field}
+                  label={['Остаток на счетах', 'Зарезервировано', 'Доступно сейчас'][i]!}
+                  value={money([view.totalMinor, view.reservedMinor, view.availableMinor][i]!)}
+                  target="accounts-connected"
+                >
+                  {accounts.map((w) => (
+                    <p key={w.id}>
+                      {w.name} · {money(w[field])}
+                    </p>
+                  ))}
+                  {i === 2 && (
+                    <p>
+                      {money(view.totalMinor)} − {money(view.reservedMinor)}
+                    </p>
+                  )}
+                </Amount>
+              ))}
+            </div>
+          </details>
+        )}
+        <details className="atlas-source">
+          <summary>Источник и сверка</summary>
+          <p>
+            С сервера · {received} ·{' '}
+            {review
+              ? 'Сверка ' +
+                new Date(review.reviewed_at).toLocaleString('ru-RU') +
+                (review.revision !== view.revision ? ' (данные изменились)' : '')
+              : 'Нет подтверждённой сверки'}{' '}
+            · {opening ? 'Начальные остатки на ' + date(opening) : 'Нет начальных остатков'} ·{' '}
+            {a ? 'Прогноз рассчитан' : 'Лимит недоступен'}
+          </p>
         </details>
-      )}
-      <div className="small-hint atlas-source">
-        С сервера · {received} ·{' '}
-        {review
-          ? 'Сверка ' +
-            new Date(review.reviewed_at).toLocaleString('ru-RU') +
-            (review.revision !== view.revision ? ' (данные изменились)' : '')
-          : 'Нет подтверждённой сверки'}{' '}
-        · {opening ? 'Начальные остатки на ' + date(opening) : 'Нет начальных остатков'} ·{' '}
-        {a ? 'Прогноз рассчитан' : 'Лимит недоступен'}
       </div>
     </section>
   );

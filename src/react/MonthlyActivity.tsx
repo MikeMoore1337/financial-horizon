@@ -1,0 +1,162 @@
+import { useMemo, useRef, useState } from 'react';
+import { buildServerAnalyticsReport } from '../domain/analytics/server-report';
+import type { Parts } from '../domain/portions';
+import type { AnalyticsReport } from '../domain/analytics/types';
+import type { ReservesServerView } from './reserves-finance-gateway';
+import type { useDaily } from './DailyTemplates';
+import { DailyJournal, journalRows } from './DailyJournal';
+import { CategoryIcon, expenseSlices, SpendingWheel } from './FinanceCharts';
+import { formatSummaryMinor as money } from './accounts-view-model';
+import { Icon } from './Calendar';
+
+type Entities = Parameters<typeof journalRows>[0];
+export function CategoryBreakdown({
+  report,
+  entities,
+  parts,
+  categories,
+}: {
+  report: AnalyticsReport;
+  entities?: readonly Entities[number][];
+  parts?: Parts;
+  categories: readonly { id: string; name: string }[];
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [selected, select] = useState('');
+  const rows = expenseSlices(report);
+  if (!rows.length) return null;
+  return (
+    <>
+      <SpendingWheel
+        rows={rows}
+        refunds={report.categories.some((c) => c.expenseMinor < 0)}
+        onSelect={
+          entities
+            ? (category) => {
+                select(category);
+                dialog.current?.showModal();
+              }
+            : undefined
+        }
+      />
+      {entities && (
+        <dialog
+          className="fh-detail category-dialog"
+          aria-label="Операции категории"
+          ref={dialog}
+          onClose={() => select('')}
+        >
+          <button type="button" className="button-text" onClick={() => dialog.current?.close()}>
+            Закрыть
+          </button>
+          <h2>{rows.find((row) => (row.id ?? 'none') === selected)?.name}</h2>
+          <p>
+            {report.period.from} — {report.period.to}
+          </p>
+          {selected && (
+            <DailyJournal
+              key={[selected, report.period.from, report.period.to].join(':')}
+              fixedPeriod
+              initial={{
+                start: report.period.from,
+                end: report.period.to,
+                categoryId: selected,
+              }}
+              parts={parts}
+              categories={[...categories]}
+              entities={[...entities]}
+              authors={{}}
+              canReverse={new Set()}
+              canPlan={false}
+            />
+          )}
+        </dialog>
+      )}
+    </>
+  );
+}
+
+export function MonthlyActivity({
+  view,
+  actor,
+  day,
+  directory,
+}: {
+  view: ReservesServerView;
+  actor: string;
+  day: string;
+  directory: ReturnType<typeof useDaily>['value'];
+}) {
+  const data = useMemo(() => {
+    if (!view.planningSnapshot || !directory) return null;
+    try {
+      const raw = view.planningSnapshot() as { entities: Entities };
+      const needsParts = raw.entities.some(
+        (e) =>
+          e.kind === 'budget_assignment' &&
+          (e.data as { category_id: unknown }).category_id === null,
+      );
+      if ((needsParts || directory.parts) && directory.partsRevision !== view.revision) return null;
+      const result = buildServerAnalyticsReport({
+        raw,
+        expectedProfileId: view.profileId,
+        verifiedActorUserId: actor,
+        from: day.slice(0, 7) + '-01',
+        to: day,
+        parts: directory.parts,
+      });
+      if (result.revision !== view.revision) return null;
+      const latest = journalRows(raw.entities)
+        .filter((r) => r.kind !== 'Начальный остаток')
+        .slice(0, 3);
+      return { ...result, entities: raw.entities, latest };
+    } catch {
+      return null;
+    }
+  }, [view, actor, day, directory]);
+  if (!data) return null;
+  const label = new Date(day + 'T12:00Z').toLocaleDateString('ru-RU', {
+    month: 'long',
+    timeZone: 'UTC',
+  });
+  return (
+    <>
+      {!!expenseSlices(data.report).length && (
+        <div className="surface month-spending">
+          <header>
+            <h2>Расходы · {label}</h2>
+            <button className="button-text" type="button" data-view="analytics">
+              Аналитика <Icon name="chevron" />
+            </button>
+          </header>
+          <CategoryBreakdown {...data} parts={directory?.parts} />
+        </div>
+      )}
+      {!!data.latest.length && (
+        <div className="surface latest-activity">
+          <header>
+            <h2>Последние операции</h2>
+            <button className="button-text" type="button" data-action="show-journal">
+              Все <Icon name="chevron" />
+            </button>
+          </header>
+          {data.latest.map((r) => (
+            <div key={r.id} className="recent-item">
+              <CategoryIcon name={r.transfer ? r.kind : r.category} />
+              <span>
+                {r.note || r.title || (r.categoryId ? r.category : r.kind)}
+                <small>
+                  {r.date} · {r.accounts.join(' → ')}
+                </small>
+              </span>
+              <b className={!r.transfer && r.amount > 0 ? 'pos' : ''}>
+                {r.transfer ? '↔ ' : r.amount > 0 ? '+' : ''}
+                {money(r.amount)}
+              </b>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}

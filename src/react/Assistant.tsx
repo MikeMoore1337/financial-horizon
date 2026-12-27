@@ -125,15 +125,23 @@ export function Assistant({
       return (
         <>
           {late && <p>Прошлое поступление не отмечено и исключено из прогноза.</p>}
-          <DayDial left={d.left} start={d.start} />
-          <small>
-            Потрачено {money(d.spent)} из {money(d.start)} · без обязательных платежей
-          </small>
-          {d.tomorrow !== null && (
-            <details>
-              <summary>Лимит на завтра</summary>Если больше не тратить, завтра {money(d.tomorrow)}
-            </details>
-          )}
+          <details className="day-summary">
+            <summary>
+              {d.left < 0 ? 'Перерасход сегодня' : 'Осталось сегодня'}
+              <strong className={d.left < 0 ? 'neg' : undefined} key={d.left}>
+                {money(Math.abs(d.left))}
+              </strong>
+            </summary>
+            <DayDial left={d.left} start={d.start} />
+            <small>
+              Потрачено {money(d.spent)} из {money(d.start)} · без обязательных платежей
+            </small>
+            {d.tomorrow !== null && (
+              <details>
+                <summary>Лимит на завтра</summary>Если больше не тратить, завтра {money(d.tomorrow)}
+              </details>
+            )}
+          </details>
         </>
       );
     } catch {

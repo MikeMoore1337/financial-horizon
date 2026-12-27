@@ -1,6 +1,9 @@
+import { analyticsDirection } from '../domain/analytics/engine';
+import { buildServerAnalyticsReport } from '../domain/analytics/server-report';
+import { CategoryIcon } from './FinanceCharts';
 import { exportBlocked } from './Privacy';
 import { Bulk, Regular, type Context } from './Automation';
-import { useRef, useState, useMemo, useEffect } from 'react';
+import { Fragment, useRef, useState, useMemo, useEffect } from 'react';
 import { formatRubMinor, parseRubMinor } from './accounts-view-model';
 import type { SyncState } from './OfflineSyncAccounts';
 import './daily.css';
@@ -44,6 +47,14 @@ export function journalRows(entities: Entities) {
     .filter((e) => e.kind === 'transaction')
     .map((e) => {
       const t = e.data as Tx;
+      const original =
+        t.kind === 'reversal'
+          ? (byId.get(t.reversed_transaction_id || '')?.data as Tx | undefined)
+          : t;
+      const direction =
+        original?.postings?.length === 1
+          ? analyticsDirection(original.kind, original.postings[0]!.signed_minor)
+          : null;
       const parts = [...t.postings].sort((a, b) => a.signed_minor - b.signed_minor);
       const accounts = parts.map(
         (p) => (byId.get(p.account_id)?.data as { name?: string })?.name || 'Архивный счёт',
@@ -62,6 +73,7 @@ export function journalRows(entities: Entities) {
         posted: t.posted_at,
         kind: labels[t.kind] || 'Операция',
         amount,
+        direction,
         transfer,
         accounts,
         parts,
@@ -115,9 +127,77 @@ export function journalCSV(rows: Row[]) {
   );
 }
 const previousFilters = new Map<string, Record<string, string>>();
+type JournalSnapshot = {
+  actor: string;
+  profileId: string;
+  revision: number;
+  serverAt: string | null;
+  today: string;
+};
+
+function JournalTotals({
+  snapshot,
+  entities,
+  parts,
+  start,
+  end,
+}: {
+  snapshot: JournalSnapshot;
+  entities: Entities;
+  parts: import('../domain/portions').Parts;
+  start: string;
+  end: string;
+}) {
+  const { actor, profileId, revision, serverAt, today } = snapshot;
+  const from = start || today.slice(0, 7) + '-01',
+    to = end || today;
+  const totals = useMemo(() => {
+    try {
+      return buildServerAnalyticsReport({
+        raw: {
+          schema_version: 1,
+          profile_id: profileId,
+          currency: 'RUB',
+          revision,
+          entities,
+          next_cursor: null,
+          server_at: serverAt,
+        },
+        expectedProfileId: profileId,
+        verifiedActorUserId: actor,
+        from,
+        to,
+        parts,
+      }).report.totals;
+    } catch {
+      return null;
+    }
+  }, [actor, profileId, revision, serverAt, entities, from, to, parts]);
+  if (!totals?.hasActual) return null;
+  const date = (day: string) => day.split('-').reverse().join('.');
+  return (
+    <section className="journal-totals" aria-label="Итоги периода">
+      <small>
+        {date(from)} – {date(to)}
+      </small>
+      <span>
+        Поступило
+        <strong className={totals.incomeMinor < 0 ? 'neg' : 'pos'}>
+          {formatRubMinor(totals.incomeMinor)}
+        </strong>
+      </span>
+      <span>
+        Потрачено<strong>{formatRubMinor(totals.expenseMinor)}</strong>
+      </span>
+    </section>
+  );
+}
+
 export function DailyJournal({
+  snapshot,
   filterScope,
   initial,
+  fixedPeriod = false,
   parts = {},
   automation,
   categories = [],
@@ -137,6 +217,8 @@ export function DailyJournal({
   corrections?: Record<string, string>;
   correct?: (id: string, account: string, amount: number) => void;
   initial?: { start: string; end: string; categoryId: string };
+  fixedPeriod?: boolean;
+  snapshot?: JournalSnapshot;
   filterScope?: string;
   entities: Entities;
   authors: Record<string, string>;
@@ -171,6 +253,9 @@ export function DailyJournal({
   useEffect(() => {
     if (filterScope && !initial) previousFilters.set(filterScope, filters);
   }, [filterScope, filters, initial]);
+  const filtered = Object.entries(defaults).some(
+    ([key, value]) => filters[key as keyof typeof filters] !== value,
+  );
   const [index, move] = useState(0),
     [selected, select] = useState('');
   const update = (key: string, value: string) => {
@@ -243,9 +328,7 @@ export function DailyJournal({
         links.has(r.id) ||
         (r.original && corrections[r.related || ''])) &&
       (!initial ||
-        ((r.original ? r.amount > 0 : r.amount < 0) &&
-          !r.transfer &&
-          ['Расход', 'Оплата', 'Компенсация'].includes(r.kind) &&
+        (r.direction === 'expense' &&
           (parts[r.original ? r.related || r.id : r.id]?.some(
             (p) => p.category === initial.categoryId,
           ) ??
@@ -308,48 +391,80 @@ export function DailyJournal({
     </label>
   );
   return (
-    <details className="daily" id="account-journal">
+    <details
+      className="daily"
+      id={initial ? undefined : 'account-journal'}
+      open={initial ? true : undefined}
+    >
       <summary>Журнал операций</summary>
+      {snapshot &&
+        !initial &&
+        !invalid &&
+        !!filters.start === !!filters.end &&
+        ![
+          filters.account,
+          filters.category,
+          filters.query,
+          filters.author,
+          filters.history,
+          filters.kind,
+          filters.min,
+          filters.max,
+          filters.exact,
+        ].some(Boolean) && (
+          <JournalTotals
+            snapshot={snapshot}
+            entities={entities}
+            parts={parts}
+            start={filters.start}
+            end={filters.end}
+          />
+        )}
+
       {excluded && <p role="status">Изменённая запись больше не соответствует фильтру.</p>}
-      <p>Только подтверждённые движения. Перевод показан один раз.</p>
-      <div className="setting-actions">
-        {['Сегодня', 'Неделя', 'Месяц'].map((t, k) => (
+      {(!fixedPeriod || filtered) && (
+        <div className="setting-actions journal-dates" data-filtered={filtered}>
+          {!fixedPeriod &&
+            ['Сегодня', 'Неделя', 'Месяц'].map((t, k) => (
+              <button
+                type="button"
+                className="button-secondary"
+                key={t}
+                onClick={() => period([1, 7, 31][k]!)}
+              >
+                {t}
+              </button>
+            ))}
           <button
             type="button"
             className="button-secondary"
-            key={t}
-            onClick={() => period([1, 7, 31][k]!)}
+            onClick={() => {
+              explain(false);
+              set(defaults);
+              move(0);
+              select('');
+              edit('');
+            }}
           >
-            {t}
+            Сбросить фильтры
           </button>
-        ))}
-        <button
-          type="button"
-          className="button-secondary"
-          onClick={() => {
-            explain(false);
-            set(defaults);
-            move(0);
-            select('');
-            edit('');
-          }}
-        >
-          Сбросить фильтры
-        </button>
-      </div>
+        </div>
+      )}
       {invalid && (
         <p role="alert">Проверьте суммы и даты. Нижняя граница не должна превышать верхнюю.</p>
       )}
-      <label>
-        Поиск
+      <label className="journal-search">
+        <span>Поиск</span>
         <input
           type="search"
+          placeholder="Поиск операций"
           value={filters.query}
           onChange={(e) => update('query', e.target.value)}
         />
       </label>
       <details className="quick-filters">
         <summary>Фильтры и экспорт</summary>
+        <p>Только подтверждённые движения. Перевод показан один раз.</p>
         <div className="daily-filters">
           {!privateMode &&
             (['exact', 'min', 'max'] as const).map((k, n) => (
@@ -366,22 +481,26 @@ export function DailyJournal({
           {Object.keys(authors).length > 0 && field('author', 'Участник', Object.values(authors))}
           {field('history', 'История', ['Исправленные'])}
 
-          <label>
-            С даты
-            <input
-              type="date"
-              value={filters.start}
-              onChange={(e) => update('start', e.target.value)}
-            />
-          </label>
-          <label>
-            По дату
-            <input
-              type="date"
-              value={filters.end}
-              onChange={(e) => update('end', e.target.value)}
-            />
-          </label>
+          {!fixedPeriod && (
+            <>
+              <label>
+                С даты
+                <input
+                  type="date"
+                  value={filters.start}
+                  onChange={(e) => update('start', e.target.value)}
+                />
+              </label>
+              <label>
+                По дату
+                <input
+                  type="date"
+                  value={filters.end}
+                  onChange={(e) => update('end', e.target.value)}
+                />
+              </label>
+            </>
+          )}
           <label>
             По счёту
             <select value={filters.account} onChange={(e) => update('account', e.target.value)}>
@@ -407,62 +526,76 @@ export function DailyJournal({
           </button>
         </div>
       </details>
-      {automation && (
-        <>
-          <Regular
-            key={automation.revision}
-            ctx={automation}
-            rows={all}
-            entities={entities}
-            dismissed={dismissed}
-          />
-          <Bulk
-            key={JSON.stringify([filters, automation.revision])}
-            ctx={automation}
-            rows={rows}
-            page={page}
-            categories={categories}
-            parts={parts}
-          />
-        </>
+      {!initial && (
+        <div className="journal-kinds" role="group" aria-label="Тип операции">
+          {['', 'Расход', 'Доход', 'Перевод'].map((k, i) => (
+            <button
+              type="button"
+              aria-pressed={filters.kind === k}
+              key={k}
+              onClick={() => update('kind', k)}
+            >
+              {['Все', 'Расходы', 'Доходы', 'Переводы'][i]}
+            </button>
+          ))}
+        </div>
       )}
       {!item ? (
         <p role="status">Нет подходящих операций</p>
       ) : (
         <div className={'daily-grid ' + (selected ? 'show-record' : '')}>
           <div>
-            {page.map((r) => (
-              <button
-                type="button"
-                className="button-secondary daily-row"
-                aria-pressed={r.id === item.id}
-                key={r.id}
-                onClick={(e) => {
-                  previous.current = e.currentTarget;
-                  select(r.id);
-                  requestAnimationFrame(() => detail.current?.focus());
-                }}
-              >
-                <span>
-                  <i className="atlas-direction" aria-hidden="true">
-                    {r.transfer ? '⇄' : r.amount > 0 ? '↙' : r.amount < 0 ? '↗' : '·'}
-                  </i>
-                  {r.title || r.note || r.kind}
-                  <small>
-                    {r.date} · {r.accounts.join(' → ')}
-                    {parts[r.original ? r.related || r.id : r.id]?.map((p) => (
-                      <span key={p.category}>
-                        {' '}
-                        · {categories.find((c) => c.id === p.category)?.name || 'Архив'}{' '}
-                        {formatRubMinor(p.amount)}
-                      </span>
-                    ))}
-                  </small>
-                </span>
-                <strong className={!r.transfer && r.amount > 0 ? 'pos' : undefined}>
-                  {amount(r)}
-                </strong>
-              </button>
+            {page.map((r, i) => (
+              <Fragment key={r.id}>
+                {filters.order !== 'По сумме' && page[i - 1]?.date !== r.date && (
+                  <time className="day-label" dateTime={r.date}>
+                    {new Date(r.date + 'T12:00Z').toLocaleDateString('ru-RU', {
+                      day: 'numeric',
+                      month: 'long',
+                      year: 'numeric',
+                      timeZone: 'UTC',
+                    })}
+                  </time>
+                )}
+                <button
+                  type="button"
+                  className="button-secondary daily-row"
+                  aria-pressed={r.id === item.id}
+                  onClick={(e) => {
+                    previous.current = e.currentTarget;
+                    select(r.id);
+                    requestAnimationFrame(() => detail.current?.focus());
+                  }}
+                >
+                  <span>
+                    <CategoryIcon name={r.transfer ? r.kind : r.category} />
+                    {r.title ||
+                      r.note ||
+                      (r.categoryId && !parts[r.original ? r.related || r.id : r.id]
+                        ? r.category
+                        : r.kind)}
+                    <small>
+                      {filters.order === 'По сумме' && r.date + ' · '}
+                      {r.accounts.join(' → ')}
+                      {(r.title || r.note) &&
+                      r.categoryId &&
+                      !parts[r.original ? r.related || r.id : r.id]
+                        ? ' · ' + r.category
+                        : ''}
+                      {parts[r.original ? r.related || r.id : r.id]?.map((p) => (
+                        <span key={p.category}>
+                          {' '}
+                          · {categories.find((c) => c.id === p.category)?.name || 'Архив'}{' '}
+                          {formatRubMinor(p.amount)}
+                        </span>
+                      ))}
+                    </small>
+                  </span>
+                  <strong className={!r.transfer && r.amount > 0 ? 'pos' : undefined}>
+                    {amount(r)}
+                  </strong>
+                </button>
+              </Fragment>
             ))}
             {rows.length > 25 && (
               <div>
@@ -507,9 +640,7 @@ export function DailyJournal({
             <p>
               {item.date} · {item.accounts.join(' → ')}
             </p>
-            <p>
-              {item.category} · {item.note}
-            </p>
+            <p>{[item.category, item.note].filter(Boolean).join(' · ')}</p>
             {automation &&
               correct &&
               !item.related &&
@@ -588,6 +719,7 @@ export function DailyJournal({
               (editing !== item.id ? (
                 <button
                   type="button"
+                  className="button-secondary"
                   onClick={() => {
                     edit(item.id);
                     change('');
@@ -646,6 +778,25 @@ export function DailyJournal({
             )}
           </article>
         </div>
+      )}
+      {automation && (
+        <>
+          <Regular
+            key={automation.revision}
+            ctx={automation}
+            rows={all}
+            entities={entities}
+            dismissed={dismissed}
+          />
+          <Bulk
+            key={JSON.stringify([filters, automation.revision])}
+            ctx={automation}
+            rows={rows}
+            page={page}
+            categories={categories}
+            parts={parts}
+          />
+        </>
       )}
     </details>
   );

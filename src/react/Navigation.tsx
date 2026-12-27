@@ -102,11 +102,11 @@ function AccountNavigation({
     action?: string;
     children: Destination[];
   }[] = [
-    { id: 'overview', label: 'Главная', icon: 'nav-overview', direct: 'overview', children: [] },
+    { id: 'overview', label: 'Главная', icon: 'vf-home', direct: 'overview', children: [] },
     {
       id: 'accounts',
       label: 'Операции',
-      icon: 'credit',
+      icon: 'vf-journal',
       action: 'show-journal',
       children: [
         {
@@ -136,7 +136,7 @@ function AccountNavigation({
     {
       id: 'analytics',
       label: 'Аналитика',
-      icon: 'nav-analytics',
+      icon: 'vf-chart',
       direct: 'analytics',
       children: [
         { label: 'Прогноз и сценарии', view: 'cashflow', enabled: !!options.cashflowEnabled },
@@ -145,7 +145,7 @@ function AccountNavigation({
     {
       id: 'more',
       label: 'Ещё',
-      icon: 'menu',
+      icon: 'vf-more',
       children: [
         {
           label: 'Счета и кошельки',
@@ -163,10 +163,18 @@ function AccountNavigation({
       : groups.find((g) => g.direct === view || g.children.some((c) => c.view === view))?.id;
   useEffect(() => setOpen(null), [view, current]);
   useEffect(() => {
-    if (open === 'more' && mobile) {
-      window.scrollTo(0, 0);
-      links.current?.focus();
-    }
+    if (open !== 'more' || !mobile) return;
+    const y = window.scrollY;
+    if (y) window.scrollTo(0, 0);
+    links.current?.focus({ preventScroll: true });
+    const query = window.matchMedia?.('(max-width:900px)');
+    const collapse = () => {
+      if (!query?.matches) setOpen(null);
+    };
+    query?.addEventListener('change', collapse);
+    return () => {
+      query?.removeEventListener('change', collapse);
+    };
   }, [open, mobile]);
   function close() {
     setOpen(current === 'more' ? 'closed' : null);
@@ -175,9 +183,10 @@ function AccountNavigation({
   return (
     <>
       {groups.map((g) => {
-        const active = g.id === current;
+        const active = open === 'more' ? g.id === 'more' : g.id === current;
         const extra = g.id === 'more';
-        const expanded = g.children.length > 0 && (open === null ? active : open === g.id);
+        const expanded =
+          g.children.length > 0 && (open === null ? active && !(mobile && extra) : open === g.id);
         const renderDestination = (c: Destination) => (
           <button
             key={c.label}
@@ -189,7 +198,17 @@ function AccountNavigation({
             aria-current={active && c.view === view ? 'page' : undefined}
             onClick={() => setOpen(null)}
           >
-            {c.label}
+            <Icon
+              name={
+                c.view
+                  ? (items.find((item) => item.view === c.view)?.icon ??
+                    (c.view === 'bank-import' ? 'vf-journal' : 'vf-card'))
+                  : c.action === 'open-reserves'
+                    ? 'vf-wallet'
+                    : 'download'
+              }
+            />
+            <span>{c.label}</span>
           </button>
         );
         const panel = expanded ? (
@@ -200,12 +219,26 @@ function AccountNavigation({
             role="group"
             aria-label={g.label}
             className={mobile ? 'p2-section-links' : 'p1-nav-destinations'}
+            data-section={g.id}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && extra) close();
             }}
           >
             {extra ? (
               <>
+                {mobile && (
+                  <header className="more-heading">
+                    <h2>Ещё</h2>
+                    <button
+                      className="tool-icon"
+                      type="button"
+                      aria-label="Закрыть меню"
+                      onClick={close}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  </header>
+                )}
                 <MoreGroup label="Деньги и данные">
                   {g.children.filter((c) => c.view !== 'settings').map(renderDestination)}
                 </MoreGroup>
@@ -238,7 +271,7 @@ function AccountNavigation({
               aria-expanded={extra ? expanded : undefined}
               aria-controls={expanded ? id : undefined}
               onClick={() =>
-                setOpen(extra ? (expanded ? (active ? 'closed' : null) : 'more') : null)
+                setOpen(extra ? (expanded ? (current === 'more' ? 'closed' : null) : 'more') : null)
               }
             >
               <Icon name={g.icon} />

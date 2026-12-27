@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Icon } from './Calendar';
+import { CategoryIcon } from './FinanceCharts';
 import { automate } from './Automation';
 import { useDaily, type Preset } from './DailyTemplates';
 import { calculate } from './quick-money';
@@ -51,7 +53,9 @@ const today = () => {
 const rub = (n: number) => String(n / 100).replace('.', ',');
 const hidden = () => document.body.dataset.privateMoney === 'true';
 const message = (e: unknown) =>
-  e instanceof Error ? e.message : 'Проверьте соединение и повторите запрос';
+  e instanceof Error && !(e instanceof TypeError) && /[А-Яа-яЁё]/.test(e.message)
+    ? e.message
+    : 'Нет связи с сервером. Проверьте подключение и повторите запрос.';
 export function QuickEntry({
   identity,
   enabled,
@@ -265,7 +269,7 @@ function Entry({
       window.visualViewport?.removeEventListener('scroll', resize);
     };
   }, [open, identity.actor, identity.profile]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (o) input.current?.focus({ preventScroll: true });
   }, [o]);
   let amount = 0,
@@ -445,6 +449,7 @@ function Entry({
     }
   }
   const [editing, edit] = useState<Preset>();
+  const [calculator, expandCalculator] = useState(false);
   return (
     <dialog
       className="quick-entry"
@@ -463,10 +468,18 @@ function Entry({
               ? 'Новый шаблон'
               : open.edit
                 ? 'Исправление'
-                : spaceName}
+                : 'Новая операция'}
+          {!open.edit && <small>{spaceName}</small>}
         </strong>
-        <button type="button" disabled={pending} className="button-secondary" onClick={close}>
-          Закрыть
+        <button
+          type="button"
+          disabled={pending}
+          className="tool-icon"
+          aria-label="Закрыть"
+          title="Закрыть"
+          onClick={close}
+        >
+          <Icon name="close" />
         </button>
       </div>
       {!enabled && <p role="alert">Запись недоступна. Проверьте сеть и права.</p>}
@@ -476,7 +489,11 @@ function Entry({
           Обновить без потери ввода
         </button>
       )}
-      {!o && !error && <p role="status">Обновляем счета…</p>}
+      {!o && !error && (
+        <p className="loading-overview" role="status">
+          Обновляем счета…
+        </p>
+      )}
       {o && !o.accounts.length && (
         <p>
           Нет доступного счёта.{' '}
@@ -489,7 +506,7 @@ function Entry({
         <>
           <fieldset disabled={pending || !enabled} className="quick-body">
             {!open.edit && !open.favorite && !editing && (
-              <div className="quick-tabs">
+              <div className="quick-tabs entry-kinds">
                 {(Object.keys(labels) as Kind[]).map((k) => (
                   <button
                     type="button"
@@ -513,74 +530,111 @@ function Entry({
                 ))}
               </div>
             )}
-            <small>
-              {open.edit ? spaceName + ' · ' : ''}
-              {o.accounts.find((a) => a.id === account)?.name || 'Выберите счёт'} ·{' '}
-              {day.split('-').reverse().join('.')}
-            </small>
-            <input
-              aria-label="Сумма в рублях"
-              ref={input}
-              inputMode="decimal"
-              autoComplete="off"
-              className="quick-amount"
-              placeholder="0 ₽"
-              value={value}
-              onChange={(e) => set(e.target.value)}
-            />
-            {value && (
+            {open.edit && <small>{spaceName}</small>}
+            <div className="entry-expression">
+              <input
+                aria-label="Сумма в рублях"
+                ref={input}
+                inputMode="decimal"
+                autoComplete="off"
+                className="quick-amount"
+                placeholder="0"
+                value={value}
+                onChange={(e) => set(e.target.value)}
+              />
+              <span className="entry-currency" aria-hidden="true">
+                ₽
+              </span>
+              <button
+                type="button"
+                title="Калькулятор"
+                aria-label="Калькулятор"
+                aria-expanded={calculator}
+                onClick={() => expandCalculator(!calculator)}
+              >
+                <Icon name="vf-calc" />
+              </button>
+            </div>
+            {value && (problem || privateMode || /[()+*/-]/.test(value)) && (
               <small role="status">
                 {problem || (privateMode ? 'Сумма скрыта' : 'К сохранению ' + money(amount))}
               </small>
             )}
             {kind === 'expense' && !parts.length && (
-              <div className="quick-chips">
-                {categories.slice(0, 3).map((c) => (
+              <div
+                className="quick-chips entry-categories"
+                role="group"
+                aria-label="Категории расходов"
+              >
+                {categories.slice(0, 5).map((c) => (
                   <button
                     type="button"
                     key={c.id}
                     aria-pressed={category === c.id}
                     onClick={() => choose(c.id)}
                   >
+                    <CategoryIcon name={c.name} />
                     {c.name}
                   </button>
                 ))}
-                <select
-                  aria-label="Категория"
-                  value={category}
-                  onChange={(e) => choose(e.target.value)}
-                >
-                  <option value="">Без категории</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                <label className="all-categories">
+                  <span>
+                    {categories.some((c) => c.id === category)
+                      ? categories.find((c) => c.id === category)?.name
+                      : 'Категория'}
+                  </span>
+                  <Icon name="chevron" />
+                  <select
+                    aria-label="Категория"
+                    value={category}
+                    onChange={(e) => choose(e.target.value)}
+                  >
+                    <option value="">Без категории</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
             )}
-            <div className="quick-tabs">
-              {['+', '-', '*', '/', '(', ')'].map((op) => (
-                <button
-                  key={op}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    const el = input.current!;
-                    el.setRangeText(
-                      op,
-                      el.selectionStart ?? value.length,
-                      el.selectionEnd ?? value.length,
-                      'end',
-                    );
-                    set(el.value);
-                    el.focus();
-                  }}
-                >
-                  {op}
-                </button>
-              ))}
-            </div>
+            {calculator && (
+              <div className="quick-tabs entry-math">
+                {['+', '-', '*', '/', '(', ')'].map((op) => (
+                  <button
+                    key={op}
+                    aria-label={
+                      (
+                        {
+                          '+': 'Плюс',
+                          '-': 'Минус',
+                          '*': 'Умножить',
+                          '/': 'Разделить',
+                          '(': 'Открыть скобку',
+                          ')': 'Закрыть скобку',
+                        } as Record<string, string>
+                      )[op]
+                    }
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      const el = input.current!;
+                      el.setRangeText(
+                        op,
+                        el.selectionStart ?? value.length,
+                        el.selectionEnd ?? value.length,
+                        'end',
+                      );
+                      set(el.value);
+                      el.focus();
+                    }}
+                  >
+                    {op}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="quick-pair">
               <label>
                 Счёт

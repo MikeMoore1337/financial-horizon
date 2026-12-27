@@ -180,9 +180,7 @@ export function PlannerPreferences({
           reminders={confirmed.data.payment_reminders.enabled}
         />
       )}
-      <p className="small-hint">
-        Подтверждённые категории и настройки напоминаний общие для подключённых устройств.
-      </p>
+      <p className="small-hint">Категории и напоминания общие для всех устройств.</p>
       <p>{confirmed.data.categories.join(', ') || 'Нет сохранённых категорий'}</p>
       <p>
         Напоминания: {confirmed.data.payment_reminders.enabled ? 'включены' : 'выключены'}.

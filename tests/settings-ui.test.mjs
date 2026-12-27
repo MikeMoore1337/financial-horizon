@@ -89,14 +89,14 @@ test('original PWA shell and revisioned assets remain compatible with older inst
  assert.ok(sw.includes('financial-horizon-shell-v25-theme-auth'));
 });
 
-test('approved primary button palettes in light/dark remain unchanged',()=>{
+test('settings and entry use the approved C1 primary colors in both themes',()=>{
  assert.match(settings,/className="button-primary" data-action="backup"/);
  assert.match(settings,/className="button-primary" type="submit">\s*Добавить/);
  assert.doesNotMatch(settings,/settings-cta|settings-highlight/);
  assert.doesNotMatch(css,/--settings-highlight|\.settings-grid \.settings-cta/);
- assert.match(css,/\.button-primary\{background:var\(--accent\);color:var\(--onaccent\);border:1px solid transparent\}/);
- assert.match(css,/body\[data-theme=dark\][^\n]*--accent:#6c9dff;[^\n]*--onaccent:#081625/);
- assert.match(css,/body\{margin:0;[^\n]*--accent:#3078fa;[^\n]*--onaccent:#fff/);
+ assert.match(css,/\.button-primary\{background:var\(--action\);color:var\(--onaccent\);border:1px solid transparent\}/);
+ assert.match(css,/body\[data-theme=dark\][^}]*--onaccent:#0a2254;--action:#95bcff/);
+ assert.match(css,/body\{--bg:#f1f5fb;[^}]*--onaccent:#fff;--action:#1e5ce0/);
 });
 
 
