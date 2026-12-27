@@ -53,7 +53,9 @@ const today = () => {
 const rub = (n: number) => String(n / 100).replace('.', ',');
 const hidden = () => document.body.dataset.privateMoney === 'true';
 const message = (e: unknown) =>
-  e instanceof Error ? e.message : 'Проверьте соединение и повторите запрос';
+  e instanceof Error && !(e instanceof TypeError) && /[А-Яа-яЁё]/.test(e.message)
+    ? e.message
+    : 'Нет связи с сервером. Проверьте подключение и повторите запрос.';
 export function QuickEntry({
   identity,
   enabled,

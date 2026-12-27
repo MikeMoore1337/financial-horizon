@@ -22,7 +22,7 @@ button,input,select{font:inherit}button{cursor:pointer}svg{width:20px;height:20p
 .settings-card p:last-child{margin-bottom:0}
 .settings-card .settings-footnote{margin:9px 0 0;font-size:12px}
 .setting-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.settings-grid .setting-actions .button-primary,.settings-grid .setting-actions .button-secondary{min-height:42px;padding:0 13px;border-radius:11px;font-size:13px}
+.settings-grid .setting-actions .button-primary,.settings-grid .setting-actions .button-secondary{min-height:44px;padding:0 13px;border-radius:11px;font-size:13px}
 .category-items{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 12px}
 .category-chip{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:0 4px 0 10px;display:inline-flex;gap:2px;align-items:center;font-size:12px;max-width:100%;min-height:42px}
 .category-name{min-width:0;overflow-wrap:anywhere}
@@ -731,7 +731,7 @@ body .cal-day .cal-number{font-variant-numeric:tabular-nums}
  body .fh-analytics .setting-actions[aria-label="Раздел отчёта"]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
  body .fh-analytics .setting-actions[aria-label="Раздел отчёта"] button{padding-inline:4px;font-size:14px}
 }
-@media(max-width:370px){
+@media(max-width:385px){
  body .calendar-grid,body .p2-month{width:calc(100vw - 12px);margin-inline:calc((100% - 100vw + 12px)/2);gap:0}
  body .p2-section-links[data-section=planning]{grid-template-columns:repeat(2,minmax(0,1fr))}
  body .calendar-grid .cal-day,body .p2-month button{padding-inline:0;min-width:44px}
@@ -756,6 +756,8 @@ body .goals-preview-item[data-achieved=true] .goals-preview-item-head small{colo
 body .goals-preview-item[data-achieved=true] .goals-preview-track span{background-color:var(--green)}
 body .goals-preview .goals-preview-item,body .goals-preview .goals-preview-detail{border-radius:var(--radius)}
 body :is(.fh-sync,.goals-preview,.fh-analytics,.fh-plan,.fh-settings) .page-header h1{letter-spacing:-.03em;text-wrap:balance}
+body .fh-bank-file label.button-secondary{min-height:46px}
+body .fh-bank-file label input[type=file]{min-height:44px}
 body .daily .payments-overview+.setting-actions>select{flex:1 1 124px;width:auto;min-width:0}
 body .daily .payments-overview+.setting-actions>button{padding-inline:10px}
 body .daily .payments-overview+.setting-actions+label{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px}

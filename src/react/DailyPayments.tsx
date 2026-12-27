@@ -235,16 +235,6 @@ export function DailyPayments({
                   type="button"
                   key={key}
                   disabled={!events || confirming || !!loan || !!selected.length}
-                  aria-label={
-                    date.toLocaleDateString('ru-RU', {
-                      weekday: 'long',
-                      day: 'numeric',
-                      month: 'long',
-                      timeZone: 'UTC',
-                    }) +
-                    ' · событий ' +
-                    events
-                  }
                   aria-pressed={day === key}
                   onClick={() => setDay(key === day ? '' : key)}
                 >
@@ -252,6 +242,16 @@ export function DailyPayments({
                     {date.toLocaleDateString('ru-RU', { weekday: 'short', timeZone: 'UTC' })}
                   </small>
                   <b>{date.getUTCDate()}</b>
+                  <span className="visually-hidden">
+                    {' '}
+                    ·{' '}
+                    {date.toLocaleDateString('ru-RU', {
+                      day: 'numeric',
+                      month: 'long',
+                      timeZone: 'UTC',
+                    })}{' '}
+                    · событий {events}
+                  </span>
                 </button>
               ))}
             </div>

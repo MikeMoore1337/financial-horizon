@@ -101,3 +101,4 @@
  .auth-card h2{font-size:22px}
  .auth-card .auth-modes button{font-size:13px}
 }
+.auth-card .auth-actions :is(a,button){min-width:44px;min-height:44px;line-height:1.35}
