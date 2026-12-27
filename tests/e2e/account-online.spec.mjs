@@ -1098,6 +1098,15 @@ test('P2 cross-check transfer and plan',async({page,context})=>{
  await expect(page.getByRole('region',{name:'Прогноз',exact:true})).toContainText(/75\s*000/)
  const assistant=page.locator('.fh-assistant')
  await expect(assistant).toContainText('Осталось сегодня')
+ const summary=assistant.locator('.day-summary > summary')
+ await summary.click()
+ await expect(assistant.getByText('Лимит на завтра')).toBeVisible()
+ await expect.poll(()=>page.evaluate(()=>{
+  const day=document.querySelector('.day-summary[open]')?.getBoundingClientRect()
+  const until=document.querySelector('.until-income')?.getBoundingClientRect()
+  return day && until && until.top>=day.bottom
+ })).toBe(true)
+ await summary.click()
  const revisionBeforePreview=(await ledger(context)).revision
  const graph=page.getByRole('slider',{name:'Доступно по дням'})
  await expect(graph).toHaveAttribute('aria-valuetext',/Сегодня · факт/)

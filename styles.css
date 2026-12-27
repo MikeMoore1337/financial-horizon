@@ -128,6 +128,8 @@ body[data-theme=light] .bottom-nav button:not(.active,[aria-current=page]){color
 }
 
 /* Read calendar date context without replacing the visible names. */
+/* The sticky toolbar already names these screens. Keep one heading for navigation. */
+.work-area:has(#toolbar-title) :is(.fh-bank-header h1,#fh-budget-title,#goals-preview-heading,h1:has(+.atlas-jump)),
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 /* #44 regression: long unbroken financial names must wrap within cards and table cells. */
@@ -798,7 +800,8 @@ body .loading-overview:after{background:var(--surface);height:160px}
  @keyframes vf-open{from{translate:0 12px}to{translate:0 0}}
  @keyframes vf-draw{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
  @keyframes vf-goal{from{box-shadow:0 0 0 3px var(--green)}to{box-shadow:0 0 0 0 transparent}}
- body :where(button,.button-primary,.button-secondary,.nav-item,summary,[role=switch]){transition:background-color 140ms ease,color 140ms ease,box-shadow 150ms ease,scale 120ms ease}
+ /* Foreground and surface switch together, including during a theme change. */
+ body :where(button,.button-primary,.button-secondary,.nav-item,summary,[role=switch]){transition:box-shadow 150ms ease,scale 120ms ease}
  body :where(button:not(:disabled),[role=switch],summary):active{scale:.98}
  body .page>:is(.fh-sync,.fh-situation,.page-header,.cal-layout,.surface),body .more-group,body details[open]>:not(summary){animation:vf-appear 180ms ease-out}
  body dialog[open],body .quick-notice{animation:vf-open 220ms ease-out}

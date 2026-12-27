@@ -111,14 +111,18 @@ function CategoryPanel({report,detail,initial='expense',focused=false}:{report:A
 }
 function BudgetPanel({data}:{data:ReportData}) {
   const b=summarizeAnalyticsBudgets(data.budgetComparison);
-  return <Panel title="План / факт по бюджетам" subtitle={b.months+' из '+b.selectedMonths+' полных месяцев с бюджетным отчётом'}>
+  return <Panel title="План / факт по бюджетам" subtitle={'Полных месяцев в отчёте · '+b.months+' из '+b.selectedMonths}>
     <div className="fh-an-budgetline"><strong>{money(b.spent)}</strong><span className="fh-an-sub">{b.limit===null?(b.months?'Нет полного общего лимита':'Нет сопоставимых месяцев'):'из '+money(b.limit)}</span></div>
     {b.limit!==null&&b.limit>0&&b.spent!==null&&<Track value={b.spent} max={b.limit}/>}
     <div className="fh-an-budgetline fh-an-note"><span>Исполнение: {percent(b.percent)}</span><span className={b.remaining!==null&&b.remaining<0?'neg':'pos'}>{b.remaining===null?'Остаток неизвестен':(b.remaining<0?'Перерасход ':'Осталось ')+money(Math.abs(b.remaining))}</span></div>
     <div className="fh-an-mini"><div><span>Перерасход категорий</span><strong className={b.categoryOverrun?'neg':undefined}>{money(b.categoryOverrun)}</strong></div>
       <div><span>Категории с лимитом</span><strong>{b.months?b.categories.length:'Нет данных'}</strong></div></div>
-    <p className="fh-an-note">Запланированные события: {money(b.planned)}. Это не лимит бюджета.</p>
-    <p className="fh-an-note">Возвраты учтены по правилам бюджета. Сравниваем только полные месяцы.</p>
+    {b.planned!==null&&<p className="fh-an-note">По плану событий · {money(b.planned)}</p>}
+    <details>
+      <summary>Как сравниваем</summary>
+      <p className="fh-an-note">Сравниваем только полные месяцы. Возвраты учитываем по правилам бюджета.</p>
+      <p className="fh-an-note">{b.planned===null?'Нет данных о запланированных событиях. ':'Суммы событий и лимиты могут отличаться. '}Лимит задаётся в бюджетах.</p>
+    </details>
   </Panel>;
 }
 function Details({data}:{data:ReportData}) {
@@ -199,13 +203,19 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
   const totals=data?.report.totals;
   const compare=data?.comparison.values;
   const detail=data&&<CategoryBreakdown key={[active.from,active.to,props.mode==='account'?props.revision:'guest'].join(':')} report={data.report} entities={props.mode==='account'?props.entities:undefined} parts={props.mode==='account'?props.parts:undefined} categories={data.categories}/>;
+  const exportButton=<button type="button" className={props.mode==='account'?'button-secondary':'button-primary'} aria-label="Экспортировать CSV" onClick={download} disabled={!data}><Icon name="download"/> CSV</button>;
   return <div className="fh-analytics">
-    <header className="page-header"><div><h1>Аналитика</h1><p className="subtitle">{props.mode==='guest'&&'Движение средств, бюджеты и накопления'}</p></div>
-      <button type="button" className="button-primary" aria-label="Экспортировать CSV" onClick={download} disabled={!data}><Icon name="download"/> CSV</button></header>
-    {props.mode==='account'&&<div className="setting-actions" role="group" aria-label="Раздел отчёта" data-reports="">
- {['Обзор','Доходы','Расходы','Прогноз','Кредиты'].map((title,i)=><button type="button" className={section===i?'button-primary':'button-secondary'} key={title} aria-pressed={section===i} data-view={i===3?'cashflow':undefined} onClick={()=>{if(i!==3)changeSection(i)}}>{title}</button>)}
- </div>}
- <div className="fh-an-filters">
+    {props.mode==='guest'?<header className="page-header">
+      <div><h1>Аналитика</h1><p className="subtitle">Движение средств, бюджеты и накопления</p></div>
+      {exportButton}
+    </header>:<>
+      <h1 className="visually-hidden">Аналитика</h1>
+      <div className="setting-actions" role="group" aria-label="Раздел отчёта" data-reports="">
+        {['Обзор','Доходы','Расходы','Прогноз','Кредиты'].map((title,i)=><button type="button" className={section===i?'button-primary':'button-secondary'} key={title} aria-pressed={section===i} data-view={i===3?'cashflow':undefined} onClick={()=>{if(i!==3)changeSection(i)}}>{title}</button>)}
+        {exportButton}
+      </div>
+    </>}
+    <div className="fh-an-filters">
       <div className="fh-an-segment" role="group" aria-label="Интервал">{horizons.map(n=><button type="button" key={n} aria-pressed={!custom&&horizon===n} onClick={()=>choose(n)}>{n} мес.</button>)}</div>
       <div className="fh-an-period">
         <button type="button" className="mini-action fh-an-prev" aria-label="Предыдущий период" onClick={()=>choose(horizon,offset+1)} disabled={custom!==null}><Icon name="chevron"/></button>
