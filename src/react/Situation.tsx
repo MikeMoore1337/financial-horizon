@@ -83,7 +83,7 @@ export function Situation({
     .filter((o) => o.remainingCents > 0)
     .sort((x, y) => x.date.localeCompare(y.date) || y.remainingCents - x.remainingCents);
   const bills = pending.filter((o) => o.kind !== 'income');
-  const next = bills[0];
+
   const title = (id: string) =>
     projection?.scenarioBasis.flows.find((f) => f.id === id)?.title ??
     projection?.scenarioBasis.loans.find((l) => l.planIds.includes(id))?.title ??
@@ -91,6 +91,8 @@ export function Situation({
   const income = pending.filter(
     (o) => o.kind === 'income' && selected.includes(source(o.planId)) && o.date === a?.next,
   );
+  const upcoming = pending.filter((o) => o.kind !== 'income' || income.includes(o)).slice(0, 3);
+  if (bills[0] && !upcoming.includes(bills[0])) upcoming.push(bills[0]);
   const overdue = bills.filter((o) => o.date < day);
   const risks = (check?.rows ?? [])
     .filter((w) => w.first && w.first <= until)
@@ -231,31 +233,39 @@ export function Situation({
           )}
         </div>
         <div>
-          {next ? (
-            <button type="button" className="button-text" data-action="open-server-payments">
-              <span>
-                {title(next.planId)}
-                <small>{date(next.date)}</small>
-              </span>
-              <strong>−{money(next.remainingCents)}</strong>
-            </button>
-          ) : fallback[0] ? (
-            <button type="button" className="button-text" data-action="open-server-payments">
-              {fallback[0].title} · {date(fallback[0].date)} ·{' '}
-              {money(fallback[0].plannedCents - fallback[0].paidCents)}
-            </button>
-          ) : (
-            <p>{r ? 'Нет платежей до ' + date(r.endDate) : 'График недоступен'}</p>
+          {upcoming.map((o) =>
+            o.kind === 'income' ? (
+              <p key={o.planId + o.occurrenceDate}>
+                <span>
+                  {title(o.planId)}
+                  <small>{date(o.date)}</small>
+                </span>
+                <strong className="pos">+{money(o.remainingCents)}</strong>
+              </p>
+            ) : (
+              <button
+                type="button"
+                className="button-text"
+                data-action="open-server-payments"
+                key={o.planId + o.occurrenceDate}
+              >
+                <span>
+                  {title(o.planId)}
+                  <small>{date(o.date)}</small>
+                </span>
+                <strong>−{money(o.remainingCents)}</strong>
+              </button>
+            ),
           )}
-          {income.map((o) => (
-            <p key={o.planId}>
-              <span>
-                {title(o.planId)}
-                <small>{date(o.date)}</small>
-              </span>
-              <strong className="pos">+{money(o.remainingCents)}</strong>
-            </p>
-          ))}
+          {!bills.length &&
+            (fallback[0] ? (
+              <button type="button" className="button-text" data-action="open-server-payments">
+                {fallback[0].title} · {date(fallback[0].date)} ·{' '}
+                {money(fallback[0].plannedCents - fallback[0].paidCents)}
+              </button>
+            ) : (
+              <p>{r ? 'Нет платежей до ' + date(r.endDate) : 'График недоступен'}</p>
+            ))}
         </div>
       </div>
       <div className={'fh-signal ' + tone} role="status">

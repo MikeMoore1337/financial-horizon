@@ -414,7 +414,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
           {[[allRows.length,'Всего строк'],[compared.ready,'Новые'],
             [compared.possibleDuplicates+compared.duplicates,'Совпадения'],
             [compared.invalid,'Ошибки']].map(([count,label])=>
-            <div key={label}><small>{label}</small><strong>{count}</strong></div>)}
+            <div key={label}><small>{label}</small><strong>{count}</strong>{label!=='Всего строк'&&allRows.length>0&&<progress className="atlas-meter" aria-label={String(label)} max={allRows.length} value={Number(count)}/>}</div>)}
         </div>
         <div className="fh-bank-tablewrap"><table className="fh-bank-table">
           <thead><tr><th>Дата</th><th>Описание</th><th>Счёт</th>

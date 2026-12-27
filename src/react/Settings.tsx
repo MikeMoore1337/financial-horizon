@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Icon, type CalendarProps } from './Calendar';
 import { LegacyQueueReview } from './LegacyQueueReview';
 
@@ -100,6 +100,19 @@ export function Settings({
   showBudgetShortcut = false,
   onAccountReset,
 }: SettingsProps) {
+  const jump = useRef<HTMLSelectElement>(null);
+  useLayoutEffect(() => {
+    const select = jump.current;
+    if (!select) return;
+    const cards = select.closest('main')?.querySelectorAll<HTMLElement>('[data-settings-card]');
+    const options = [new Option('Все настройки', '')];
+    cards?.forEach((card) => {
+      const label = card.querySelector('h2')?.textContent;
+      if (label && card.dataset.settingsCard && card.getClientRects().length)
+        options.push(new Option(label, card.dataset.settingsCard));
+    });
+    select.replaceChildren(...options);
+  });
   return (
     <>
       <header className="page-header">
@@ -110,19 +123,7 @@ export function Settings({
             <label>
               Перейти к разделу
               <select
-                defaultValue=""
-                onFocus={(e) => {
-                  const select = e.currentTarget;
-                  select.options.length = 1;
-                  select
-                    .closest('main')
-                    ?.querySelectorAll<HTMLElement>('[data-settings-card]')
-                    .forEach((card) => {
-                      const label = card.querySelector('h2')?.textContent;
-                      if (label && card.dataset.settingsCard && card.getClientRects().length)
-                        select.add(new Option(label, card.dataset.settingsCard));
-                    });
-                }}
+                ref={jump}
                 onChange={(e) => {
                   const target = e.currentTarget.value;
                   const card = Array.from(
@@ -134,9 +135,7 @@ export function Settings({
                   card?.focus({ preventScroll: true });
                   card?.scrollIntoView({ block: 'center' });
                 }}
-              >
-                <option value="">Все настройки</option>
-              </select>
+              />
             </label>
           </div>
         </div>

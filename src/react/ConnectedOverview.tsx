@@ -17,6 +17,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
   const [view, setView] = useState<ReservesServerView | null>(null);
   const [received, setReceived] = useState('');
   const [error, setError] = useState(false);
+  const [attemptNumber, retry] = useState(0);
   const [offline, setOffline] = useState(navigator.onLine === false);
   useEffect(() => {
     const controller = new AbortController();
@@ -86,7 +87,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     };
-  }, [gateway, props.actor, props.currentDate]);
+  }, [gateway, props.actor, props.currentDate, attemptNumber]);
   const settings = useDaily(
     props.actor,
     view && props.cashflowEnabled && !offline ? view.profileId : '',
@@ -213,8 +214,19 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       return null;
     }
   }, [view, rules, props.cashflowEnabled, settings.error, props.actor, props.currentDate]);
-  if (offline) return <p role="alert">Нет подключения. Финансовые данные недоступны.</p>;
-  if (error) return <p role="alert">Не удалось загрузить обзор аккаунта. Проверьте подключение.</p>;
+  if (offline || error)
+    return (
+      <section className="surface atlas-disconnected">
+        <p role="alert">
+          {offline
+            ? 'Нет подключения. Финансовые данные недоступны.'
+            : 'Не удалось загрузить обзор аккаунта. Проверьте подключение.'}
+        </p>
+        <button type="button" className="button-secondary" onClick={() => retry((x) => x + 1)}>
+          Проверить ещё раз
+        </button>
+      </section>
+    );
   if (!view) return <p role="status">Загрузка обзора аккаунта…</p>;
   try {
     const month = props.month ?? props.currentDate.slice(0, 7);

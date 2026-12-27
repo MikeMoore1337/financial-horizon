@@ -483,6 +483,8 @@ export function Accounts({
               <div className="hero-label">{metrics.balance}</div>
               <strong className="fh-accounts-amount">{formatRubMinor(model.totalMinor)}</strong>
               {model.totalMinor > 0 &&
+                model.reservedMinor >= 0 &&
+                model.availableMinor >= 0 &&
                 model.reservedMinor + model.availableMinor === model.totalMinor && (
                   <>
                     <Parts values={[model.availableMinor, model.reservedMinor]} />

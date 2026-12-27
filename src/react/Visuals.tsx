@@ -21,7 +21,9 @@ export function DayDial({ left, start }: { left: number; start: number }) {
         <strong data-long={money(Math.abs(left)).length > 9 || undefined}>
           {money(Math.abs(left))}
         </strong>
-        {start > 0 && left >= 0 && <small>{Math.floor(fraction * 100)}% лимита</small>}
+        {start > 0 && left >= 0 && (
+          <small>{String((BigInt(left) * 100n) / BigInt(start))}% лимита</small>
+        )}
       </div>
     </div>
   );
@@ -43,7 +45,7 @@ export function Ring({ percent }: { percent: number }) {
         />
       )}
       <text x="40" y="45" textAnchor="middle">
-        {Math.min(100, Math.floor(Math.max(0, percent)))}%
+        {percent.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}%
       </text>
     </svg>
   );

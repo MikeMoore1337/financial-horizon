@@ -484,3 +484,36 @@ body .goals-preview-item:has(.atlas-ring) .goals-preview-track{position:absolute
 .fh-top>div:last-child small{display:block;color:var(--sub)}
 .fh-top>div:last-child strong{font-variant-numeric:tabular-nums}
 body[data-private-money] :is(.atlas-direction,.atlas-key){display:none}
+
+body :is(.atlas-meter,.fh-an-metric progress,.credit-balance progress,.fh-account-card progress){display:block;width:100%;height:11px;border:0;border-radius:8px;overflow:hidden;margin:10px 0;accent-color:var(--accent-deep)}
+body .fh-an-metric:first-child progress{accent-color:var(--green)}
+body :is(.fh-sc-columns,.fh-bank-columns,.loan-comparison-metrics,.fh-center-grid,.p4-grid){gap:var(--atlas-gap)}
+body :is(.fh-sc-form,.fh-plan,.fh-center-payments,.fh-sync,.p5-options,.fh-bank-panel,.fh-an-panel,.fh-condition,.fh-account-card,.p4-box,.goal-workspace,.auth-card,.quick-body,.fh-reserves) :is(summary,legend){font-weight:650;overflow-wrap:anywhere;line-height:1.4}
+body :is(.fh-plan,.fh-sync,.fh-condition,.fh-account-card,.p4-box,.p5-options,.fh-an-panel,.fh-bank-panel) summary{color:var(--accent-deep);padding-block:12px;cursor:pointer}
+body :is(.fh-plan,.fh-sync,.fh-condition,.fh-account-card,.p4-box,.p5-options,.fh-an-panel,.fh-bank-panel) details{border-top:1px solid var(--line);margin-top:10px}
+body :is(.fh-bank-stats,.fh-bank-steps,.fh-sc-legend,.fh-sc-tabs,.fh-sc-actions,.loan-comparison-actions,.p5-options .setting-actions,.fh-center-actions){gap:10px;flex-wrap:wrap}
+body :is(.fh-bank-stats>div,.fh-cf-metric,.fh-an-metric,.p4-box,.fh-center-summary,.loan-comparison-metrics>div){border-radius:15px;overflow-wrap:anywhere;min-width:0}
+body :is(.p4-line,.fh-plan-line,.fh-sc-edit-row,.fh-center-event,.fh-family-row,.fh-bank-account,.fh-auto article){gap:10px;padding-block:12px;align-items:center}
+body :is(.p4-meter,.p4-bar,.p4-bar i,.fh-an-track,.progress-track,.fh-budget-usage progress){height:11px;border-radius:8px}
+body :is(.fh-sc-chart,.fh-sc-editor,.fh-bank-panel,.fh-sync,.fh-an-panel,.fh-auto,.fh-center-payments,.loan-comparison,.quick-entry,.fh-family-dialog,.fh-detail){border-radius:var(--atlas-radius);min-width:0}
+body .quick-entry .quick-tabs,body .auth-modes{padding:4px;background:var(--bg);border-radius:13px}
+body .quick-entry .quick-tabs button:not([aria-pressed=true]){background:transparent;color:var(--sub)}
+body .quick-entry .quick-amount{font-weight:700;letter-spacing:-.03em;color:var(--accent-deep);border-radius:12px;background:var(--bg)}
+body :is(.quick-entry,.fh-detail,.fh-family-dialog,.loan-comparison-dialog)::backdrop{background:#09193282}
+body .atlas-services>div{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere;padding-block:6px}
+body .atlas-services progress{margin:0 0 6px}
+body .atlas-disconnected{border-left:4px solid var(--red)}
+body .p1-nav-destinations .nav-item{border-radius:10px;padding-block:10px;line-height:1.3}
+body .p2-section-links button{min-height:44px;overflow-wrap:anywhere}
+body .p5-options [aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--accent-deep)}
+body[data-private-money] :is(main,dialog) :is(.p4-meter,.p4-bar,.fh-an-track,.goals-preview-track,.atlas-services progress){display:none!important}
+@media(min-width:1000px){
+ body .settings-grid{align-items:start}
+ body .fh-plan details[open]>.atlas-services{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px}
+}
+@media(max-width:760px){
+ body :is(.fh-bank-fields,.fh-sc-form,.fh-plan,.fh-sync,.fh-an-panel,.loan-comparison,.fh-center,.quick-entry,.p5-options) :is(input,select,textarea){font-size:16px}
+ body .quick-entry[open]{border-radius:20px 20px 0 0;margin-block:auto 0;padding-bottom:max(16px,env(safe-area-inset-bottom))}
+ body .quick-entry .quick-amount{font-size:clamp(23px,7vw,32px)}
+ body .fh-center-event-main, body .fh-bank-panel, body .p4-box, body .fh-sc-form{overflow-wrap:anywhere;min-width:0}
+}

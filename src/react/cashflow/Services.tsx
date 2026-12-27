@@ -63,6 +63,14 @@ export function Services({
   const active = options.filter((item) =>
     ['active', 'unwanted'].includes(selection[item.id] ?? ''),
   );
+  function monthlyTotal() {
+    try {
+      return equivalent(active).month;
+    } catch {
+      return 0;
+    }
+  }
+  const monthly = opened ? monthlyTotal() : 0;
   function total(list: Service[]) {
     try {
       const x = equivalent(list);
@@ -77,6 +85,30 @@ export function Services({
       {opened && report(active)}
       <p role="status">{message}</p>
       <p>По текущим ценам · {total(active)}</p>
+      {opened && active.length > 0 && (
+        <div className="atlas-services">
+          {active.map((item) => {
+            try {
+              const cost = equivalent([item]).month,
+                all = monthly;
+              return all > 0 && cost >= 0 ? (
+                <div key={item.id}>
+                  <span>{item.title}</span>
+                  <b>{money(cost)} / мес.</b>
+                  <progress
+                    className="atlas-meter"
+                    aria-label={item.title}
+                    max={all}
+                    value={cost}
+                  />
+                </div>
+              ) : null;
+            } catch {
+              return null;
+            }
+          })}
+        </div>
+      )}
       <p>Можно сэкономить · {total(active.filter((item) => selection[item.id] === 'unwanted'))}</p>
       <p>
         Выберите услуги из регулярных платежей. Отметки меняют только этот список. Для отмены услуги
