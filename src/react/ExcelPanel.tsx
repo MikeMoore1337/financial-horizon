@@ -125,10 +125,7 @@ export function ExcelPanel({
   return (
     <section className="surface p3-panel">
       <h2>Бюджет и Excel</h2>
-      <p>
-        {space} · Первую таблицу загрузите через сопоставление колонок. Для обновления используйте
-        выгрузку FH/2. Выписки банка доступны в операциях.
-      </p>
+      <p>{space} · Сначала сопоставьте колонки. Обновляйте через FH/2. Выписки — в операциях.</p>
       {writable && (
         <div className="header-tools">
           <button type="button" className="button-primary" data-action="map-excel">

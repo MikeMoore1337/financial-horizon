@@ -53,10 +53,7 @@
   .toolbar:has(.fh-family-toolbar) .toolbar-leading { grid-column: 1; grid-row: 1; }
   .toolbar-actions:has(.fh-family-toolbar) { display: contents; }
   .fh-family-toolbar { grid-column: 1 / -1; grid-row: 2; }
-  .toolbar:has(.fh-family-toolbar) #theme-toggle { grid-column: 2; grid-row: 1; }
-  .toolbar:has(.fh-family-toolbar) #account-entry-toolbar { grid-column: 3; grid-row: 1; }
-  .toolbar:has(.fh-family-toolbar) #account-logout-toolbar { grid-column: 4; grid-row: 1; }
-  .toolbar:has(.fh-family-toolbar) #top-add { grid-column: 5; grid-row: 1; }
+  .toolbar-actions > :is(button, a) { grid-row: 1; }
 }
 
 .toolbar:has(.fh-family-toolbar) .crumb { max-width: 16rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

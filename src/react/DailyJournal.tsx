@@ -1,6 +1,8 @@
+import { buildServerAnalyticsReport } from '../domain/analytics/server-report';
+import { CategoryIcon } from './FinanceCharts';
 import { exportBlocked } from './Privacy';
 import { Bulk, Regular, type Context } from './Automation';
-import { useRef, useState, useMemo, useEffect } from 'react';
+import { Fragment, useRef, useState, useMemo, useEffect } from 'react';
 import { formatRubMinor, parseRubMinor } from './accounts-view-model';
 import type { SyncState } from './OfflineSyncAccounts';
 import './daily.css';
@@ -115,7 +117,74 @@ export function journalCSV(rows: Row[]) {
   );
 }
 const previousFilters = new Map<string, Record<string, string>>();
+type JournalSnapshot = {
+  actor: string;
+  profileId: string;
+  revision: number;
+  serverAt: string | null;
+  today: string;
+};
+
+function JournalTotals({
+  snapshot,
+  entities,
+  parts,
+  start,
+  end,
+}: {
+  snapshot: JournalSnapshot;
+  entities: Entities;
+  parts: import('../domain/portions').Parts;
+  start: string;
+  end: string;
+}) {
+  const { actor, profileId, revision, serverAt, today } = snapshot;
+  const from = start || today.slice(0, 7) + '-01',
+    to = end || today;
+  const totals = useMemo(() => {
+    try {
+      return buildServerAnalyticsReport({
+        raw: {
+          schema_version: 1,
+          profile_id: profileId,
+          currency: 'RUB',
+          revision,
+          entities,
+          next_cursor: null,
+          server_at: serverAt,
+        },
+        expectedProfileId: profileId,
+        verifiedActorUserId: actor,
+        from,
+        to,
+        parts,
+      }).report.totals;
+    } catch {
+      return null;
+    }
+  }, [actor, profileId, revision, serverAt, entities, from, to, parts]);
+  if (!totals?.hasActual) return null;
+  const date = (day: string) => day.split('-').reverse().join('.');
+  return (
+    <section className="journal-totals" aria-label="Итоги периода">
+      <small>
+        {date(from)} – {date(to)}
+      </small>
+      <span>
+        Поступило
+        <strong className={totals.incomeMinor < 0 ? 'neg' : 'pos'}>
+          {formatRubMinor(totals.incomeMinor)}
+        </strong>
+      </span>
+      <span>
+        Потрачено<strong>{formatRubMinor(totals.expenseMinor)}</strong>
+      </span>
+    </section>
+  );
+}
+
 export function DailyJournal({
+  snapshot,
   filterScope,
   initial,
   parts = {},
@@ -137,6 +206,7 @@ export function DailyJournal({
   corrections?: Record<string, string>;
   correct?: (id: string, account: string, amount: number) => void;
   initial?: { start: string; end: string; categoryId: string };
+  snapshot?: JournalSnapshot;
   filterScope?: string;
   entities: Entities;
   authors: Record<string, string>;
@@ -308,11 +378,43 @@ export function DailyJournal({
     </label>
   );
   return (
-    <details className="daily" id="account-journal">
+    <details
+      className="daily"
+      id={initial ? undefined : 'account-journal'}
+      open={initial ? true : undefined}
+    >
       <summary>Журнал операций</summary>
+      {snapshot &&
+        !initial &&
+        !invalid &&
+        !!filters.start === !!filters.end &&
+        ![
+          filters.account,
+          filters.category,
+          filters.query,
+          filters.author,
+          filters.history,
+          filters.kind,
+          filters.min,
+          filters.max,
+          filters.exact,
+        ].some(Boolean) && (
+          <JournalTotals
+            snapshot={snapshot}
+            entities={entities}
+            parts={parts}
+            start={filters.start}
+            end={filters.end}
+          />
+        )}
+
       {excluded && <p role="status">Изменённая запись больше не соответствует фильтру.</p>}
-      <p>Только подтверждённые движения. Перевод показан один раз.</p>
-      <div className="setting-actions">
+      <div
+        className="setting-actions journal-dates"
+        data-filtered={Object.entries(defaults).some(
+          ([key, value]) => filters[key as keyof typeof filters] !== value,
+        )}
+      >
         {['Сегодня', 'Неделя', 'Месяц'].map((t, k) => (
           <button
             type="button"
@@ -340,16 +442,18 @@ export function DailyJournal({
       {invalid && (
         <p role="alert">Проверьте суммы и даты. Нижняя граница не должна превышать верхнюю.</p>
       )}
-      <label>
-        Поиск
+      <label className="journal-search">
+        <span>Поиск</span>
         <input
           type="search"
+          placeholder="Поиск операций"
           value={filters.query}
           onChange={(e) => update('query', e.target.value)}
         />
       </label>
       <details className="quick-filters">
         <summary>Фильтры и экспорт</summary>
+        <p>Только подтверждённые движения. Перевод показан один раз.</p>
         <div className="daily-filters">
           {!privateMode &&
             (['exact', 'min', 'max'] as const).map((k, n) => (
@@ -407,62 +511,76 @@ export function DailyJournal({
           </button>
         </div>
       </details>
-      {automation && (
-        <>
-          <Regular
-            key={automation.revision}
-            ctx={automation}
-            rows={all}
-            entities={entities}
-            dismissed={dismissed}
-          />
-          <Bulk
-            key={JSON.stringify([filters, automation.revision])}
-            ctx={automation}
-            rows={rows}
-            page={page}
-            categories={categories}
-            parts={parts}
-          />
-        </>
+      {!initial && (
+        <div className="journal-kinds" role="group" aria-label="Тип операции">
+          {['', 'Расход', 'Доход', 'Перевод'].map((k, i) => (
+            <button
+              type="button"
+              aria-pressed={filters.kind === k}
+              key={k}
+              onClick={() => update('kind', k)}
+            >
+              {['Все', 'Расходы', 'Доходы', 'Переводы'][i]}
+            </button>
+          ))}
+        </div>
       )}
       {!item ? (
         <p role="status">Нет подходящих операций</p>
       ) : (
         <div className={'daily-grid ' + (selected ? 'show-record' : '')}>
           <div>
-            {page.map((r) => (
-              <button
-                type="button"
-                className="button-secondary daily-row"
-                aria-pressed={r.id === item.id}
-                key={r.id}
-                onClick={(e) => {
-                  previous.current = e.currentTarget;
-                  select(r.id);
-                  requestAnimationFrame(() => detail.current?.focus());
-                }}
-              >
-                <span>
-                  <i className="atlas-direction" aria-hidden="true">
-                    {r.transfer ? '⇄' : r.amount > 0 ? '↙' : r.amount < 0 ? '↗' : '·'}
-                  </i>
-                  {r.title || r.note || r.kind}
-                  <small>
-                    {r.date} · {r.accounts.join(' → ')}
-                    {parts[r.original ? r.related || r.id : r.id]?.map((p) => (
-                      <span key={p.category}>
-                        {' '}
-                        · {categories.find((c) => c.id === p.category)?.name || 'Архив'}{' '}
-                        {formatRubMinor(p.amount)}
-                      </span>
-                    ))}
-                  </small>
-                </span>
-                <strong className={!r.transfer && r.amount > 0 ? 'pos' : undefined}>
-                  {amount(r)}
-                </strong>
-              </button>
+            {page.map((r, i) => (
+              <Fragment key={r.id}>
+                {filters.order !== 'По сумме' && page[i - 1]?.date !== r.date && (
+                  <time className="day-label" dateTime={r.date}>
+                    {new Date(r.date + 'T12:00Z').toLocaleDateString('ru-RU', {
+                      day: 'numeric',
+                      month: 'long',
+                      year: 'numeric',
+                      timeZone: 'UTC',
+                    })}
+                  </time>
+                )}
+                <button
+                  type="button"
+                  className="button-secondary daily-row"
+                  aria-pressed={r.id === item.id}
+                  onClick={(e) => {
+                    previous.current = e.currentTarget;
+                    select(r.id);
+                    requestAnimationFrame(() => detail.current?.focus());
+                  }}
+                >
+                  <span>
+                    <CategoryIcon name={r.transfer ? r.kind : r.category} />
+                    {r.title ||
+                      r.note ||
+                      (r.categoryId && !parts[r.original ? r.related || r.id : r.id]
+                        ? r.category
+                        : r.kind)}
+                    <small>
+                      {filters.order === 'По сумме' && r.date + ' · '}
+                      {r.accounts.join(' → ')}
+                      {(r.title || r.note) &&
+                      r.categoryId &&
+                      !parts[r.original ? r.related || r.id : r.id]
+                        ? ' · ' + r.category
+                        : ''}
+                      {parts[r.original ? r.related || r.id : r.id]?.map((p) => (
+                        <span key={p.category}>
+                          {' '}
+                          · {categories.find((c) => c.id === p.category)?.name || 'Архив'}{' '}
+                          {formatRubMinor(p.amount)}
+                        </span>
+                      ))}
+                    </small>
+                  </span>
+                  <strong className={!r.transfer && r.amount > 0 ? 'pos' : undefined}>
+                    {amount(r)}
+                  </strong>
+                </button>
+              </Fragment>
             ))}
             {rows.length > 25 && (
               <div>
@@ -646,6 +764,25 @@ export function DailyJournal({
             )}
           </article>
         </div>
+      )}
+      {automation && (
+        <>
+          <Regular
+            key={automation.revision}
+            ctx={automation}
+            rows={all}
+            entities={entities}
+            dismissed={dismissed}
+          />
+          <Bulk
+            key={JSON.stringify([filters, automation.revision])}
+            ctx={automation}
+            rows={rows}
+            page={page}
+            categories={categories}
+            parts={parts}
+          />
+        </>
       )}
     </details>
   );

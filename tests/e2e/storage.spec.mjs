@@ -61,7 +61,7 @@ test('theme, navigation and responsive widths do not overflow',async({page,conte
  const chosen=await page.locator('body').getAttribute('data-theme');
  expect(['dark','light']).toContain(chosen);
  expect(await page.locator('html').getAttribute('data-theme')).toBe(chosen);
- expect(await page.locator('#theme-color').getAttribute('content')).toBe(chosen==='dark'?'#172336':'#ffffff');
+ expect(await page.locator('#theme-color').getAttribute('content')).toBe(chosen==='dark'?'#192539':'#ffffff');
  await page.reload();
  await expect(page.locator('body')).toHaveAttribute('data-theme',chosen);
  expect(overflows,'Document overflow across all tested widths').toEqual([]);
@@ -78,10 +78,10 @@ test('theme changes meta chrome immediately and persists after a browser reload'
  const chosen=await page.locator('body').getAttribute('data-theme');
  expect(['dark','light']).toContain(chosen);
  await expect(page.locator('html')).toHaveAttribute('data-theme',chosen);
- await expect(page.locator('#theme-color')).toHaveAttribute('content',chosen==='dark'?'#172336':'#ffffff');
+ await expect(page.locator('#theme-color')).toHaveAttribute('content',chosen==='dark'?'#192539':'#ffffff');
  await page.reload();
  await expect(page.locator('body')).toHaveAttribute('data-theme',chosen);
- await expect(page.locator('#theme-color')).toHaveAttribute('content',chosen==='dark'?'#172336':'#ffffff');
+ await expect(page.locator('#theme-color')).toHaveAttribute('content',chosen==='dark'?'#192539':'#ffffff');
  await page.locator('#theme-toggle').click();
  await expect(page.locator('body')).not.toHaveAttribute('data-theme',chosen);
  watcher.assertClean();

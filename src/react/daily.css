@@ -24,3 +24,45 @@
   .daily .daily-filters>label:has(input[type=date]){grid-column:1/-1}
   .daily .daily-filters>label:only-of-type{grid-column:1/-1}
 }
+
+body .daily .day-label{display:block;color:var(--sub);margin-block:20px 4px;font-size:14px;font-weight:600}
+body .daily .journal-dates,body .daily .journal-kinds{display:flex;align-items:center;flex-wrap:wrap;gap:4px;background:var(--quiet);padding:4px;border-radius:14px}
+body .daily .journal-dates .button-secondary:not(:disabled),body .daily .journal-kinds button{background:none;color:var(--sub);flex:auto;border:0;min-height:44px;min-width:44px;padding:6px;font-size:14px;line-height:1.3;font-weight:600}
+body .daily .journal-kinds button[aria-pressed=true]{background:var(--surface);color:var(--ink);outline:0;border-radius:12px}
+body .daily .journal-kinds button:focus-visible{outline:2px solid var(--focus)}
+body .daily .journal-search{display:block;color:var(--sub);font-size:14px;font-weight:600}
+body .daily .journal-search input{margin-top:6px;padding:12px;font-weight:400;background:var(--surface)}
+body .daily .daily-row .category-icon{float:left;margin-right:10px}
+body .daily .daily-row[aria-pressed=true]{outline-color:var(--soft)}
+body .daily .daily-row:focus-visible{outline-color:var(--focus)}
+body .daily .daily-row strong{max-width:100%;font-size:16px;overflow-wrap:anywhere;white-space:normal}
+body .daily .daily-row:hover{color:var(--accent);background:var(--quiet)}
+body .daily .daily-row small{font-size:14px}
+body .daily .daily-row span{overflow-wrap:anywhere}
+body .daily .journal-kinds{margin-bottom:14px}
+body .daily .journal-dates .button-secondary:hover{color:var(--accent);background:var(--surface)}
+body .daily .journal-dates button:last-child{flex-grow:0;font-size:13px}
+body .daily .journal-dates button:last-child:only-child{width:100%}
+body .daily .daily-grid>article{background:var(--bg);border-radius:18px}
+@media(max-width:760px){body .daily .journal-kinds button{font-size:13px;padding:3px}body .daily .journal-dates button:last-child{flex:1 0 100%}}
+
+.journal-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 12px;margin:6px 0 16px}
+.journal-totals small{grid-column:1/-1;color:var(--sub);font-size:13px;font-variant-numeric:tabular-nums}
+.journal-totals span{font-size:14px;color:var(--sub)}
+.journal-totals span:last-child{text-align:right}
+.journal-totals strong{display:block;color:var(--ink);font-size:clamp(18px,2vw,26px);overflow-wrap:anywhere;letter-spacing:-.03em}
+body .page .daily .daily-grid button.daily-row.button-secondary:not(:disabled){background:transparent;color:var(--ink);border-radius:0}
+body .page .daily .daily-grid button.daily-row.button-secondary:is(:hover,[aria-pressed=true]):not(:disabled){background:var(--shade);border-radius:12px}
+body .page .daily .daily-grid .daily-row strong{color:var(--ink)}
+body .page .daily .daily-grid .daily-row strong.pos{color:var(--green)}
+body .daily .plan-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;max-width:560px;margin:12px auto}
+body .daily .plan-week button{background:transparent;border:none;min-width:0;min-height:60px;color:var(--ink);display:grid;justify-items:center;gap:4px;padding:4px 0}
+body .daily .plan-week small{font-size:13px;text-transform:capitalize;color:var(--sub)}
+body .daily .plan-week button:disabled{opacity:1;color:var(--sub)}
+body .daily .plan-week button:after{content:"";border-radius:50%;width:6px;height:6px}
+body .daily .plan-week button:enabled:after{background:var(--accent)}
+body .daily .plan-week button[aria-pressed=true]{background:var(--soft);outline:2px solid var(--accent)}
+@media(max-width:370px){
+ body .page .daily .plan-week{margin-inline:calc((100% - 308px)/2)}
+ body .page .daily.surface .payments-overview strong{display:block}
+}

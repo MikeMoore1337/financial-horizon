@@ -430,7 +430,7 @@ export function Accounts({
         <div>
           <div className="eyebrow">Личные финансы · фактические движения</div>
           <h1>Счета</h1>
-          <p className="subtitle">Подтверждённые остатки без плановых доходов и обязательств.</p>
+          <p className="subtitle">Остатки без плановых операций.</p>
         </div>
         <div className="header-tools">
           <button type="button" className="button-secondary" onClick={onBack}>
@@ -494,9 +494,7 @@ export function Accounts({
                     </div>
                   </>
                 )}
-              <p className="small-hint">
-                Начальные остатки + подтверждённые проводки. Это не прогноз.
-              </p>
+              <p className="small-hint">Учтены начальные остатки и проводки.</p>
             </div>
             <div className="fh-accounts-summary">
               <div className="surface fh-accounts-summary-item">

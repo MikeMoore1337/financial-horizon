@@ -35,17 +35,17 @@ test('theme is established before first CSS paint on ledger and account',()=>{
   assert.doesNotMatch(page,/apple-mobile-web-app-status-bar-style/);
  }
  assert.match(css,/html\{min-width:320px;background:#ffffff;color-scheme:light\}/);
- assert.match(css,/html\[data-theme=dark\]\{background:#172336;color-scheme:dark\}/);
- assert.match(css,/html\[data-theme=dark\] body\{--bg:#0e1624;--surface:#172336/);
+ assert.match(css,/html\[data-theme=dark\]\{background:#192539;color-scheme:dark\}/);
+ assert.match(css,/html\[data-theme=dark\] body\{--bg:#0e1625;--surface:#192539/);
 });
 
 test('saved preference and system fallback determine correct iOS theme color',()=>{
- assert.deepEqual(initialTheme({stored:'dark'}),{mode:'dark',color:'#172336'});
+ assert.deepEqual(initialTheme({stored:'dark'}),{mode:'dark',color:'#192539'});
  assert.deepEqual(initialTheme({stored:'light',systemDark:true}),{mode:'light',color:'#ffffff'});
- assert.deepEqual(initialTheme({stored:null,systemDark:true}),{mode:'dark',color:'#172336'});
+ assert.deepEqual(initialTheme({stored:null,systemDark:true}),{mode:'dark',color:'#192539'});
  assert.deepEqual(initialTheme({storageBlocked:true}),{mode:'light',color:'#ffffff'});
  assert.match(app,/document.documentElement.dataset.theme=mode;document.body.dataset.theme=mode/);
- assert.ok(app.includes("$('#theme-color').content=mode==='dark'?'#172336':'#ffffff'"));
+ assert.ok(app.includes("$('#theme-color').content=mode==='dark'?'#192539':'#ffffff'"));
 });
 
 test('iOS status bar is themed without a fixed element that covers the toolbar',()=>{
@@ -68,7 +68,7 @@ test('live theme toggles repeatedly sync root, body and iOS status bar meta',()=
  const stored={};
  const context={navRoots:null,document:{documentElement:root,body,querySelector(selector){return selector==='#theme-color'?meta:selector==='#theme-toggle'?toggle:null;}},localStorage:{setItem(k,v){stored[k]=v;}}};
  runInNewContext("const $ = sel => document.querySelector(sel); const svg = name => name; "+fn+"; this.applyTheme = themeSet;",context);
- for(const [mode,color] of [['dark','#172336'],['light','#ffffff'],['dark','#172336'],['light','#ffffff']]){
+ for(const [mode,color] of [['dark','#192539'],['light','#ffffff'],['dark','#192539'],['light','#ffffff']]){
   context.applyTheme(mode);
   assert.equal(root.dataset.theme,mode);
   assert.equal(body.dataset.theme,mode);
@@ -80,7 +80,7 @@ test('live theme toggles repeatedly sync root, body and iOS status bar meta',()=
 
 test('iOS status bar can sample an opaque theme surface without any top overlay',()=>{
  assert.match(css, /@supports \(-webkit-touch-callout:none\)\{@media\(max-width:760px\)\{\.toolbar\{background:var\(--surface\);-webkit-backdrop-filter:none;backdrop-filter:none\}\}\}/);
- assert.match(css, /body\[data-theme=dark\],html\[data-theme=dark\] body\{[^\n]*--surface:#172336/);
+ assert.match(css, /body\[data-theme=dark\],html\[data-theme=dark\] body\{[^\n]*--surface:#192539/);
  assert.match(css, /body\{[^\n]*--surface:#ffffff/);
  assert.match(css, /\.bottom-nav\{position:fixed;z-index:20;/);
 });

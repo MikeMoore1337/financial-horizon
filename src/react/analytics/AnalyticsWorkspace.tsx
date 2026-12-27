@@ -1,3 +1,4 @@
+import { CategoryBreakdown } from '../MonthlyActivity';
 import {exportBlocked} from '../Privacy';
 import {LoanStudy} from './LoanStudy'
 import { MonthCompare } from './MonthCompare';
@@ -88,23 +89,24 @@ function BalanceChart({title,points}:{title:string;points:readonly AnalyticsSnap
   </div>;
 }
 
-function CategoryPanel({report,initial='expense',focused=false}:{report:AnalyticsReport;initial?:'income'|'expense';focused?:boolean}) {
+function CategoryPanel({report,detail,initial='expense',focused=false}:{report:AnalyticsReport;detail?:ReactNode;initial?:'income'|'expense';focused?:boolean}) {
   const [direction,setDirection]=useState<'expense'|'income'>(initial);
   const rows=report.categories.filter(c=>c.hasActual&&(direction==='income'?c.incomeMinor!==0:c.expenseMinor!==0))
     .map(c=>({id:c.categoryId,name:c.name,archived:c.archived,amount:direction==='income'?c.incomeMinor:c.expenseMinor,share:direction==='expense'?c.expenseShareBps:null}))
     .sort((a,b)=>b.amount-a.amount);
   const max=Math.max(1,...rows.map(c=>Math.abs(c.amount)));
-  return <Panel title="Категории расходов и доходов" subtitle={rows.length+' категорий · '+money(report.totals.hasActual?(direction==='expense'?report.totals.expenseMinor:report.totals.incomeMinor):null)}>
+  return <Panel title="Категории расходов и доходов" subtitle={'Категорий · '+rows.length+' / '+money(report.totals.hasActual?(direction==='expense'?report.totals.expenseMinor:report.totals.incomeMinor):null)}>
     {!focused&&<div className="fh-an-segment fh-an-direction" role="group" aria-label="Вид операций">
       <button type="button" aria-pressed={direction==='expense'} onClick={()=>setDirection('expense')}>Расходы</button>
       <button type="button" aria-pressed={direction==='income'} onClick={()=>setDirection('income')}>Доходы</button>
     </div>}
+    {direction==='expense'&&detail}
     {!rows.length?<p className="fh-an-empty">Нет подтверждённых сумм по категориям.</p>:
       <div className="fh-an-categories">{rows.map(c=><div className="fh-an-category" key={c.id??'uncategorized'}>
         <span>{c.name}{c.archived?' (архив)':''}</span><b>{money(c.amount)}{c.share!==null?' · '+percent(c.share/100):''}</b>
         <Track value={Math.abs(c.amount)} max={max}/>
       </div>)}</div>}
-    {direction==='expense'&&<p className="fh-an-note">Доли рассчитаны от положительных итоговых расходов; возвраты показаны со знаком минус.</p>}
+    {direction==='expense'&&<p className="fh-an-note">Доли — по положительным итогам. Возвраты со знаком минус.</p>}
   </Panel>;
 }
 function BudgetPanel({data}:{data:ReportData}) {
@@ -116,7 +118,7 @@ function BudgetPanel({data}:{data:ReportData}) {
     <div className="fh-an-mini"><div><span>Перерасход категорий</span><strong className={b.categoryOverrun?'neg':undefined}>{money(b.categoryOverrun)}</strong></div>
       <div><span>Категории с лимитом</span><strong>{b.months?b.categories.length:'Нет данных'}</strong></div></div>
     <p className="fh-an-note">Запланированные события: {money(b.planned)}. Это не лимит бюджета.</p>
-    <p className="fh-an-note">Возвраты учитываются по правилам бюджета отдельно от денежного потока. Неполные месяцы не сравниваются с полным лимитом.</p>
+    <p className="fh-an-note">Возвраты учтены по правилам бюджета. Сравниваем только полные месяцы.</p>
   </Panel>;
 }
 function Details({data}:{data:ReportData}) {
@@ -196,10 +198,11 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
   }
   const totals=data?.report.totals;
   const compare=data?.comparison.values;
+  const detail=data&&<CategoryBreakdown key={[active.from,active.to,props.mode==='account'?props.revision:'guest'].join(':')} report={data.report} entities={props.mode==='account'?props.entities:undefined} parts={props.mode==='account'?props.parts:undefined} categories={data.categories}/>;
   return <div className="fh-analytics">
-    <header className="page-header"><div><h1>Аналитика</h1><p className="subtitle">{props.mode==='account'?'Верхний интервал задаёт период отчёта и CSV. Сравнение настраивается отдельно.':'Движение средств, бюджеты и накопления'}</p></div>
+    <header className="page-header"><div><h1>Аналитика</h1><p className="subtitle">{props.mode==='guest'&&'Движение средств, бюджеты и накопления'}</p></div>
       <button type="button" className="button-primary" aria-label="Экспортировать CSV" onClick={download} disabled={!data}><Icon name="download"/> CSV</button></header>
-    {props.mode==='account'&&<div className="setting-actions" role="group" aria-label="Раздел отчёта">
+    {props.mode==='account'&&<div className="setting-actions" role="group" aria-label="Раздел отчёта" data-reports="">
  {['Обзор','Доходы','Расходы','Прогноз','Кредиты'].map((title,i)=><button type="button" className={section===i?'button-primary':'button-secondary'} key={title} aria-pressed={section===i} data-view={i===3?'cashflow':undefined} onClick={()=>{if(i!==3)changeSection(i)}}>{title}</button>)}
  </div>}
  <div className="fh-an-filters">
@@ -223,36 +226,37 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
     {props.mode==='account'&&props.stale&&<p role="status" className="fh-an-notice">Офлайн или нет подтверждения сети: показан последний доступный подтверждённый снимок. {observation?'Дата снимка: '+labelDate(observation)+'.':'Дата снимка неизвестна; история остатков и сравнение недоступны.'}</p>}
     {message&&<section className="surface fh-an-empty" role="status"><h2>Отчёт недоступен</h2><p>{message}</p>
       {props.mode==='account'&&<button type="button" className="button-secondary" disabled={props.stale} onClick={props.onRefresh}>Обновить с сервера</button>}</section>}
-    {data&&(section===1||section===2)&&<CategoryPanel key={section} report={data.report} focused initial={section===1?'income':'expense'}/>}
+    {data&&(section===1||section===2)&&<CategoryPanel detail={detail} key={section} report={data.report} focused initial={section===1?'income':'expense'}/>}
     {section===4&&props.mode==='account'&&<>
     <button className="button-text" data-view="loans">Управлять кредитами</button>
     {!props.blocked&&!props.stale&&analyticsServerAsOf({server_at:props.serverAt})?<LoanStudy key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>:<p>Обновите данные для анализа кредитов.</p>}</>}
     {section===0&&data&&totals&&<>
-       {props.mode==="account" && !props.blocked && !props.stale && analyticsServerAsOf({server_at:props.serverAt}) && <>
-<MonthCompare key={'compare'+props.profileId+props.actor} source={props} today={asOf} periods={setIntervals}/>
-<LoanStudy intervals={intervals} key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>
-</>}
-
       {!totals.hasActual&&<p role="status" className="fh-an-notice">Нет подтверждённых доходов и расходов за выбранный период. Плановые записи не являются фактическими операциями.</p>}
+      <div className="fh-an-grid"><CategoryPanel detail={detail} report={data.report}/><BudgetPanel data={data}/></div>
       <section className="fh-an-metrics" aria-label="Итоги периода">
         <Metric maximum={Math.max(1,Math.abs(totals.incomeMinor),Math.abs(totals.expenseMinor))} title="Доходы" value={totals.hasActual?totals.incomeMinor:null} change={compare?.income}/>
         <Metric maximum={Math.max(1,Math.abs(totals.incomeMinor),Math.abs(totals.expenseMinor))} title="Расходы" value={totals.hasActual?totals.expenseMinor:null} change={compare?.expense}/>
         <Metric title="Чистый поток" value={totals.hasActual?totals.netMinor:null} change={compare?.net} net/>
       </section>
-      <div className="fh-an-grid"><CategoryPanel report={data.report}/><BudgetPanel data={data}/></div>
+       {props.mode==="account" && !props.blocked && !props.stale && analyticsServerAsOf({server_at:props.serverAt}) && <>
+<MonthCompare key={'compare'+props.profileId+props.actor} source={props} today={asOf} periods={setIntervals}/>
+<LoanStudy intervals={intervals} key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>
+</>}
+
+
       <div className="fh-an-grid">
         <Panel title="Динамика денежных потоков" subtitle="Фактические операции, без внутренних переводов"><CashChart report={data.report}/></Panel>
         <Panel title="Накопления и задолженность" subtitle="Подтверждённая история">
           <div className="fh-an-history"><BalanceChart title="Финансовые цели" points={data.report.savings}/><BalanceChart title="Обязательные резервы" points={data.report.reserves}/></div>
           <div className="fh-an-debt"><BalanceChart title="Задолженность" points={data.report.debt}/></div>
-          <p className="fh-an-note">Не подменяем остатки прогнозными значениями. История старого резерва без журнала недоступна.</p>
+          <p className="fh-an-note">Для истории резерва нужен журнал.</p>
           {data.history.goals.length>0&&<details><summary>Прогресс целей</summary><dl className="fh-an-pairs">{data.history.goals.map(g=><div key={g.goalId}><dt>{g.title}</dt><dd>{money(g.end.savedMinor)} / {money(g.end.targetMinor)} · {percent(g.end.progressBps/100)}</dd></div>)}</dl></details>}
         </Panel>
       </div>
       <Panel title="Сравнение с предыдущим периодом" subtitle={labelDate(data.comparison.period.from)+' – '+labelDate(data.comparison.period.to)}>
         {compare?<div className="fh-an-compare">{([['Доходы',compare.income],['Расходы',compare.expense],['Чистый поток',compare.net]] as const).map(([title,change])=>
           <div key={title}><span>{title}</span><strong>{changeLabel(change)}</strong><span>{money(change.previousMinor)} → {money(change.currentMinor)}</span></div>)}</div>
-          :<p className="fh-an-empty">Нет сопоставимой подтверждённой истории. Для процентного сравнения нужны два одинаковых по числу полных месяцев периода с фактическими операциями.</p>}
+          :<p className="fh-an-empty">Для сравнения нужны два равных периода с полными месяцами и операциями.</p>}
       </Panel>
       <Details data={data}/>
     </>}

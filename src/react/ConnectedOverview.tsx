@@ -1,5 +1,6 @@
 import { RULES_SAVED, useDaily } from './DailyTemplates';
 import { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
+import { MonthlyActivity } from './MonthlyActivity';
 import { Situation } from './Situation';
 import { allowance, risk } from '../domain/cashflow/planning';
 import { formatSummaryMinor } from './accounts-view-model';
@@ -227,7 +228,12 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         </button>
       </section>
     );
-  if (!view) return <p role="status">Загрузка обзора аккаунта…</p>;
+  if (!view)
+    return (
+      <p role="status" className="loading-overview">
+        Загрузка обзора аккаунта…
+      </p>
+    );
   try {
     const month = props.month ?? props.currentDate.slice(0, 7);
     const planner =
@@ -275,13 +281,6 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     const summary = loan ? projectOverviewLoan(loan, loanLedger(loan, planner.loanPayments)) : null;
     return (
       <>
-        <p className="small-hint">
-          {props.accountLinked
-            ? props.spaceName
-              ? 'Подтверждённый семейный бюджет.'
-              : 'Подтверждённый бюджет аккаунта.'
-            : 'Обзор данных аккаунта. Локальные записи доступны отдельно.'}
-        </p>
         {!props.accountLinked && view.planner.serverLoanCount > 0 && (
           <p className="small-hint">Серверные кредиты пока не показаны в обзоре.</p>
         )}
@@ -293,6 +292,18 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         )}
         {props.cashflowEnabled && (
           <Situation
+            activity={
+              props.analyticsEnabled &&
+              props.accountLinked &&
+              !settings.error && (
+                <MonthlyActivity
+                  actor={props.actor}
+                  view={view}
+                  day={props.currentDate}
+                  directory={settings.value}
+                />
+              )
+            }
             links={rules?.accounts}
             fallback={fallback}
             review={review}
@@ -308,6 +319,13 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
             space={props.spaceName}
           />
         )}
+        <p className="small-hint source-caption">
+          {props.accountLinked
+            ? props.spaceName
+              ? 'Подтверждённый семейный бюджет.'
+              : 'Подтверждённый бюджет аккаунта.'
+            : 'Обзор данных аккаунта. Локальные записи доступны отдельно.'}
+        </p>
         <Overview
           {...props}
           rubles={formatSummaryMinor}

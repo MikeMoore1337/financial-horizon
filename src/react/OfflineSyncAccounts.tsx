@@ -2223,7 +2223,27 @@ export function OfflineSyncAccounts({
     );
   });
   return (
-    <section className="fh-sync" data-online={accountOnly && !state.outbox.length}>
+    <section
+      className="fh-sync"
+      data-online={accountOnly && !state.outbox.length}
+      data-journal={(accountOnly && addIntent?.kind === 'journal') || undefined}
+      data-current={
+        (accountOnly &&
+          online &&
+          state.onlineVerified &&
+          !busy &&
+          !saving &&
+          !accountWriteBlocked &&
+          !state.onlinePending &&
+          !state.readOnly &&
+          !needsVerification &&
+          !state.outbox.length &&
+          !state.conflicts.length &&
+          state.status !== 'CONFLICT' &&
+          message === 'Данные аккаунта загружены.') ||
+        undefined
+      }
+    >
       {!accountOnly && !budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <p>
           Синхронизация счетов, переводов, отдельных доходов и расходов, обязательств и платежей по
@@ -2397,7 +2417,7 @@ export function OfflineSyncAccounts({
       {analyticsMode && accountOnly && !offlineOnly && (
         <button
           type="button"
-          className="button-text"
+          className="button-text cushion-link"
           data-view="cashflow"
           onClick={() => openSection('cushion')}
         >
@@ -2594,6 +2614,29 @@ export function OfflineSyncAccounts({
             )}
           {accountOnly && state.onlineVerified && online && !needsVerification && !plannerMode && (
             <DailyJournal
+              snapshot={
+                addIntent?.kind === 'journal' &&
+                !state.outbox.length &&
+                !state.conflicts.length &&
+                state.status !== 'CONFLICT' &&
+                !state.onlinePending &&
+                daily.value &&
+                (daily.value.partsRevision === state.cloud.revision ||
+                  (!daily.value.parts &&
+                    !state.cloud.entities.some(
+                      (e) =>
+                        e.kind === 'budget_assignment' &&
+                        (e.data as { category_id: string | null }).category_id === null,
+                    )))
+                  ? {
+                      actor,
+                      profileId: state.cloud.profileId,
+                      revision: state.cloud.revision,
+                      serverAt: state.confirmedServerAt ?? null,
+                      today: localCalendarDate(new Date()),
+                    }
+                  : undefined
+              }
               filterScope={JSON.stringify([actor, state.cloud.profileId])}
               parts={daily.value?.parts}
               canPlan={!!state.canPlanner}

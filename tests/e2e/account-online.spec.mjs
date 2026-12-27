@@ -825,7 +825,7 @@ test('Desktop v1 keeps the active section isolated across repeated navigation',a
  const group=page.locator('[data-nav-group=accounts]:visible');
  if(desktop)await expect(page.locator('.sidebar [data-nav-group=more] + .p1-nav-destinations')).toBeVisible();
  await expect(group).toHaveAttribute('data-action','show-journal');
- await page.locator('[data-action=show-journal]:visible').click();
+ await group.click();
  await expect(main.locator('#account-journal[open]')).toBeVisible();
  await expect(main.locator('#account-journal > summary')).toBeFocused();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(0);
@@ -1099,6 +1099,11 @@ test('P2 cross-check transfer and plan',async({page,context})=>{
  const assistant=page.locator('.fh-assistant')
  await expect(assistant).toContainText('Осталось сегодня')
  const revisionBeforePreview=(await ledger(context)).revision
+ const graph=page.getByRole('slider',{name:'Доступно по дням'})
+ await expect(graph).toHaveAttribute('aria-valuetext',/Сегодня · факт/)
+ await graph.press('End')
+ await expect(graph).toHaveAttribute('aria-valuetext',/до зачисления/)
+ await expect(page.locator('.balance-data')).toContainText('До зачисления')
  await assistant.getByRole('button',{name:'Проверить покупку'}).click()
  await assistant.locator('dialog input').first().fill('95000')
  await expect(assistant.locator('dialog')).toContainText('Не хватит денег')
@@ -1269,6 +1274,17 @@ test('#309 P3 quick expense and undo',async({page,context})=>{
  await form.getByRole('button',{name:'Сохранить доход'}).click();
  await expect(form).toHaveCount(0);
  await expect.poll(async()=> (await ledger(context)).revision).toBe(before.revision+3);
+ await page.locator('.repeat-entry').click();
+ const repeat=page.getByRole('dialog',{name:'Повторить операцию'});
+ await expect(repeat.locator('.recent-item')).toHaveCount(1);
+ const size=page.viewportSize();
+ await page.setViewportSize({width:size.width>900?393:1280,height:852});
+ await expect(repeat).toBeVisible();
+ await repeat.getByRole('button',{name:/P3-income/}).click();
+ await expect(value).toHaveValue('120');
+ await form.getByRole('button',{name:'Закрыть'}).click();
+ await page.setViewportSize(size);
+ expect((await ledger(context)).revision).toBe(before.revision+3);
  await view(page,'accounts-connected');
  const journal=page.locator('#account-journal');
  if(!await journal.evaluate(el=>el.open))await journal.locator(':scope > summary').click();

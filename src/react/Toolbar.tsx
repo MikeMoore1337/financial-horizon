@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom';
+import { RepeatEntry, RepeatTrigger } from './RepeatEntry';
 import { QuickEntry, type Identity } from './QuickEntry';
 import { Privacy } from './Privacy';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -88,15 +89,17 @@ function AccountAdd({
   useEffect(() => {
     if (!enabled && dialog.current?.open) dialog.current.close();
   }, [enabled]);
+  const [repeating, repeat] = useState(false);
   const [mobile, setMobile] = useState(false);
   useEffect(() => {
     if (!quickIdentity || !window.matchMedia) return;
-    const screen = window.matchMedia('(max-width:760px)');
+    const screen = window.matchMedia('(max-width:900px)');
     const update = () => setMobile(screen.matches);
     update();
     screen.addEventListener('change', update);
     return () => screen.removeEventListener('change', update);
   }, [!!quickIdentity]);
+  const rail = document.getElementById('sidebar-actions');
   const trigger = (
     <button
       title={!enabled ? 'Проверьте доступ к записи и сеть' : 'Добавить запись'}
@@ -136,8 +139,17 @@ function AccountAdd({
           setup={() => onSelect('setup')}
         />
       )}
-      {mobile && quickIdentity
-        ? createPortal(<div className="quick-dock">{trigger}</div>, document.body)
+      {quickIdentity && repeating && (
+        <RepeatEntry identity={quickIdentity} enabled={enabled} close={() => repeat(false)} />
+      )}
+      {quickIdentity && (mobile || rail)
+        ? createPortal(
+            <div className={mobile ? 'quick-dock' : 'quick-rail'}>
+              {trigger}
+              <RepeatTrigger enabled={enabled} launch={() => repeat(true)} />
+            </div>,
+            mobile ? document.body : rail!,
+          )
         : trigger}
       <dialog
         ref={dialog}
@@ -245,6 +257,13 @@ export function Toolbar({
         >
           <Icon name="menu" />
         </button>
+        <img
+          className="toolbar-symbol"
+          src="./assets/brand/symbol.svg"
+          alt=""
+          width="34"
+          height="34"
+        />
         <span className="crumb">{spaceName ?? 'Личные финансы'}</span>
         <span className="crumb-slash">/</span>
         <span id="toolbar-title">{title}</span>

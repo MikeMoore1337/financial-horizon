@@ -323,7 +323,7 @@ async function mutate(change,msg='Сохранено на устройстве',
 }
 function stampFormRevision(form){form.dataset.stateRevision=String(state.revision);}
 function revisionForForm(form){const revision=Number(form.dataset.stateRevision);if(!Number.isSafeInteger(revision)||revision<0)throw Error('Не удалось определить версию записи. Откройте форму повторно.');return revision;}
-function themeSet(mode){document.documentElement.dataset.theme=mode;document.body.dataset.theme=mode;try{localStorage.setItem('fh-theme',mode);}catch{};$('#theme-color').content=mode==='dark'?'#172336':'#ffffff';if(!navRoots){const toggle=$('#theme-toggle');if(toggle){toggle.innerHTML=svg(mode==='dark'?'sun':'moon');toggle.setAttribute('aria-label',mode==='dark'?'Включить светлую тему':'Включить тёмную тему');}}}
+function themeSet(mode){document.documentElement.dataset.theme=mode;document.body.dataset.theme=mode;try{localStorage.setItem('fh-theme',mode);}catch{};$('#theme-color').content=mode==='dark'?'#192539':'#ffffff';if(!navRoots){const toggle=$('#theme-toggle');if(toggle){toggle.innerHTML=svg(mode==='dark'?'sun':'moon');toggle.setAttribute('aria-label',mode==='dark'?'Включить светлую тему':'Включить тёмную тему');}}}
 function syncStorageContext(){
  if(accountOnlyMode){
   const labels=[['storage-context-chip','В аккаунте'],['storage-context-title','Бюджет аккаунта'],['storage-context-detail','Единые данные'],['storage-context-footnote','Финансовые данные сохраняются на сервере. Для изменений требуется интернет.']];
@@ -525,7 +525,7 @@ function render(){
    const loan=state.loans.find(isActive)||null;
    const snapshot=loan?loanLedger(loan,state.loanPayments):null;
    const loanSummary=projectOverviewLoan(loan,snapshot);
-   screenRoot.render({view:'overview',props:{goalsEnabled:financeGoalsEnabled,displayScope:displayScope(),spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,cashflowEnabled:financeCashflowEnabled&&financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
+   screenRoot.render({view:'overview',props:{analyticsEnabled:accountOnlyMode&&financeAnalyticsEnabled&&financeSyncEnabled&&financeAccountsEnabled,goalsEnabled:financeGoalsEnabled,displayScope:displayScope(),spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,cashflowEnabled:financeCashflowEnabled&&financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
   }else if(ui.view==='obligations'){
    const rows=projectObligationRows(state.entries,state.settlements,ui.month,ui.filter,dayInMonth);
    const totals=monthTotals(monthEvents()),currentDate=today();
@@ -616,7 +616,7 @@ function syncAccountControls(){
  const signedIn=Boolean(emailSession.userId);
  if(!navRoots)navRoots=createAppShellRoots($('.sidebar-nav'),$('.bottom-nav'),$('.toolbar'));
  navRoots.render(!accountOnlyMode&&(ui.view==='accounts-connected'||ui.view==='bank-import')?'settings':ui.view,{
-  title:titles[ui.view],theme:document.body.dataset.theme==='dark'?'dark':'light',
+  title:accountOnlyMode?(ui.addIntent?.kind==='journal'?'Операции':({overview:'Главная',obligations:'Планы'})[ui.view]??titles[ui.view]):titles[ui.view],theme:document.body.dataset.theme==='dark'?'dark':'light',
   signedIn,busy:Boolean(emailSession.busy),
   spaceName:selectedFamily()?.name??(familyUnavailable?'Выберите бюджет':undefined),
   familyActor:accountOnlyMode&&emailSession.financeFamilySpacesEnabled&&!guestMode&&signedIn?activeUserId:undefined,onSpaceSelect:changeFinancialSpace,onSpaceUnavailable:suspendFamilySpace,
@@ -2008,8 +2008,9 @@ function bindEvents(){
   await mutate(s=>{const loan=s.loans.find(x=>x.id===id);if(!loan)throw Error('Кредит не найден');loan.schedule=rows;loan.scheduleSource=file.name.slice(0,80);audit(s,'schedule',`Импортирован график из CSV: ${loan.title}, ${rows.length} строк`);},'График импортирован локально');}catch(e){fail(e);}
  });
  window.addEventListener('keydown',e=>{
-  if((e.metaKey||e.ctrlKey)&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){
-   if(e.key.toLowerCase()==='n'){e.preventDefault();if(usingAccountBudget())navigation('obligations');else openEntry();}
+  if(e.defaultPrevented||e.isComposing||document.querySelector('dialog[open]')||document.activeElement?.isContentEditable)return;
+  if((e.metaKey||e.ctrlKey)&&!e.altKey&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){
+   if(e.key.toLowerCase()==='n'){e.preventDefault();if(usingAccountBudget())$('#top-add')?.click();else openEntry();}
    const nums=['overview','calendar','obligations','loans','settings'];if(/^[1-5]$/.test(e.key)){e.preventDefault();navigation(nums[Number(e.key)-1]);}
   }
  });

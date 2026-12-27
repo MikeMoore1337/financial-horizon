@@ -24,10 +24,21 @@ test('approved #44 tablet view reuses existing editable mobile rows without clip
  assert.doesNotMatch(css,/overflow-x:hidden/);
 });
 
-test('approved #44 light palette has distinct contrast adjustments without changing dark mode',()=>{
- assert.match(css,/body\[data-theme=light\]\{--accent:#2870eb;--green:#0d8461\}/);
- assert.match(css,/body\[data-theme=light\] \.bottom-nav button:not\(\.active\)\{color:#41536c\}/);
- assert.match(css,/body\[data-theme=dark\],html\[data-theme=dark\] body\{[^\n]*--accent:#6c9dff;[^\n]*--onaccent:#081625/);
+test('Visual Finance text, actions and meaningful colors meet AA in both themes',()=>{
+ const luminance=hex=>{
+  const linear=hex.match(/../g).map(pair=>parseInt(pair,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+  return .2126*linear[0]+.7152*linear[1]+.0722*linear[2];
+ };
+ for(const [bg,ink,primary,on] of [['f1f5fb','152848','1e5ce0','fff'],['0e1625','f1f6ff','95bcff','0a2254']]){
+   const rule=css.split('body{--bg:#'+bg+';')[1].split('}')[0];
+   assert.ok(rule.includes('--ink:#'+ink+';')&&rule.includes('--action:#'+primary+';')&&rule.includes('--onaccent:#'+on+';'));
+   const colors=Object.fromEntries([...rule.matchAll(/--([\w-]+):#([\da-f]+);/g)].map(([,k,v])=>[k,v.length===3?v.replace(/./g,c=>c+c):v]));
+   for(const [a,b] of [['action','onaccent'],...['ink','sub','accent','red','green'].map(key=>[key,'surface'])]){
+     const [lo,hi]=[colors[a],colors[b]].map(luminance).sort((a,b)=>a-b);
+     assert.ok((hi+.05)/(lo+.05)>=4.5,a+' on '+b);
+   }
+ }
+ assert.ok(css.includes('button:not(.active,[aria-current=page]){color:var(--sub)}'));
 });
 
 test('approved #44 XLSX preview lists have keyboard focus and accessible region names',()=>{
