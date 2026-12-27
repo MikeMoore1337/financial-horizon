@@ -146,6 +146,13 @@ function Impact({ review, selected }: { review: Preview; selected: Set<number> }
               <p>
                 Остаток {money(balance)} → {money(balance + delta)}
               </p>
+              {balance > 0 && balance + delta >= 0 && delta < 0 && (
+                <progress
+                  aria-label="Доля остатка после списания"
+                  max={balance}
+                  value={balance + delta}
+                />
+              )}
               <p>
                 Доступно {money(available)} → {money(available + delta)} · Резерв {money(reserved)}
               </p>
@@ -275,16 +282,29 @@ export function Workbook({
             <h3>{confirm ? 'Подтверждение импорта' : 'Что изменилось · FH/2'}</h3>
             <div className="fh-stats">
               <span>Всего строк {review.changes.length}</span>
-              <span>Точные повторы {review.changes.filter((c) => c.matched).length}</span>
-              {Object.entries(names).map(([k, v]) => (
-                <span key={k}>
-                  <strong>
-                    {review.changes.filter((c) => c.status === k && !c.matched).length}
-                  </strong>
-                  {v}
-                </span>
-              ))}
+              {review.changes.some((c) => c.matched) && (
+                <span>Точные повторы {review.changes.filter((c) => c.matched).length}</span>
+              )}
+              {Object.entries(names).map(([k, v]) => {
+                const count = review.changes.filter((c) => c.status === k && !c.matched).length;
+                return count ? (
+                  <span key={k}>
+                    <strong>{count}</strong>
+                    {v}
+                    <progress aria-label={v} max={review.changes.length} value={count} />
+                  </span>
+                ) : null;
+              })}
             </div>
+            <details>
+              <summary>Полная сверка</summary>
+              <p>Точные повторы · {review.changes.filter((c) => c.matched).length}</p>
+              {Object.entries(names).map(([k, v]) => (
+                <p key={k}>
+                  {v} · {review.changes.filter((c) => c.status === k && !c.matched).length}
+                </p>
+              ))}
+            </details>
             {reserveConflict(review, selected) && (
               <p role="alert">Расход затронет зарезервированные средства. Измените выбор.</p>
             )}

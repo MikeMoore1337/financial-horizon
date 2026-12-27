@@ -64,6 +64,7 @@ function SettingsCard({
     <section
       className={'surface settings-card' + (install ? ' settings-install' : '')}
       data-settings-card={id}
+      tabIndex={-1}
     >
       <div className="settings-symbol" aria-hidden="true">
         <Icon name={icon} />
@@ -105,7 +106,39 @@ export function Settings({
         <div>
           <div className="eyebrow">{formatDate(currentDate)} · Личные финансы</div>
           <h1>Настройки</h1>
-          <p className="subtitle">Безопасность, данные и управление записями</p>
+          <div className="atlas-jump">
+            <label>
+              Перейти к разделу
+              <select
+                defaultValue=""
+                onFocus={(e) => {
+                  const select = e.currentTarget;
+                  select.options.length = 1;
+                  select
+                    .closest('main')
+                    ?.querySelectorAll<HTMLElement>('[data-settings-card]')
+                    .forEach((card) => {
+                      const label = card.querySelector('h2')?.textContent;
+                      if (label && card.dataset.settingsCard && card.getClientRects().length)
+                        select.add(new Option(label, card.dataset.settingsCard));
+                    });
+                }}
+                onChange={(e) => {
+                  const target = e.currentTarget.value;
+                  const card = Array.from(
+                    e.currentTarget
+                      .closest('main')
+                      ?.querySelectorAll<HTMLElement>('[data-settings-card]') ?? [],
+                  ).find((x) => x.dataset.settingsCard === target);
+                  e.currentTarget.value = '';
+                  card?.focus({ preventScroll: true });
+                  card?.scrollIntoView({ block: 'center' });
+                }}
+              >
+                <option value="">Все настройки</option>
+              </select>
+            </label>
+          </div>
         </div>
         <div className="header-tools">
           {!accountOnly && showLoansShortcut && (

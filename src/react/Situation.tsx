@@ -1,3 +1,4 @@
+import { Horizon, Parts } from './Visuals';
 import { Assistant } from './Assistant';
 import { useRef, type ReactNode } from 'react';
 import { formatSummaryMinor as money } from './accounts-view-model';
@@ -197,6 +198,7 @@ export function Situation({
         />
       )}
       <div className="fh-top">
+        <h2>Ближайшие события</h2>
         <div>
           {a ? (
             <>
@@ -231,7 +233,11 @@ export function Situation({
         <div>
           {next ? (
             <button type="button" className="button-text" data-action="open-server-payments">
-              {title(next.planId)} · {date(next.date)} · {money(next.remainingCents)}
+              <span>
+                {title(next.planId)}
+                <small>{date(next.date)}</small>
+              </span>
+              <strong>−{money(next.remainingCents)}</strong>
             </button>
           ) : fallback[0] ? (
             <button type="button" className="button-text" data-action="open-server-payments">
@@ -243,7 +249,11 @@ export function Situation({
           )}
           {income.map((o) => (
             <p key={o.planId}>
-              {title(o.planId)} · {date(o.date)} · +{money(o.remainingCents)}
+              <span>
+                {title(o.planId)}
+                <small>{date(o.date)}</small>
+              </span>
+              <strong className="pos">+{money(o.remainingCents)}</strong>
             </p>
           ))}
         </div>
@@ -290,30 +300,56 @@ export function Situation({
           </button>
         )}
       </div>
-      {!!accounts.length && (
-        <div className="fh-funds">
-          {(['balanceMinor', 'reservedMinor', 'availableMinor'] as const).map((field, i) => (
-            <Amount
-              key={field}
-              label={['Остаток на счетах', 'Зарезервировано', 'Доступно сейчас'][i]!}
-              value={money([view.totalMinor, view.reservedMinor, view.availableMinor][i]!)}
-              target="accounts-connected"
-            >
-              {accounts.map((w) => (
-                <p key={w.id}>
-                  {w.name} · {money(w[field])}
-                </p>
-              ))}
-              {i === 2 && (
-                <p>
-                  {money(view.totalMinor)} − {money(view.reservedMinor)}
-                </p>
-              )}
-            </Amount>
-          ))}
-        </div>
+      {a && r && (
+        <details className="atlas-forecast">
+          <summary>Прогноз до дохода · {date(a.next)}</summary>
+          <Horizon days={r.days.filter((d) => d.date >= day && d.date <= a.next)} />
+          <button type="button" className="button-text" data-view="cashflow">
+            Прогноз и сценарии
+          </button>
+        </details>
       )}
-      <div className="small-hint">
+      {!!accounts.length && (
+        <details className="atlas-funds">
+          <summary>Из чего сложилась сумма</summary>
+          {a &&
+            a.margin >= 0 &&
+            a.current > 0 &&
+            a.current >= a.minimum &&
+            a.margin + a.floor === a.minimum && (
+              <>
+                <Parts values={[a.margin, a.current - a.minimum, a.floor]} />
+                <div className="atlas-key">
+                  <span>Можно потратить · {money(a.margin)}</span>
+                  <span>До минимума · {money(a.current - a.minimum)}</span>
+                  <span>Страховой остаток · {money(a.floor)}</span>
+                </div>
+              </>
+            )}
+          <div className="fh-funds">
+            {(['balanceMinor', 'reservedMinor', 'availableMinor'] as const).map((field, i) => (
+              <Amount
+                key={field}
+                label={['Остаток на счетах', 'Зарезервировано', 'Доступно сейчас'][i]!}
+                value={money([view.totalMinor, view.reservedMinor, view.availableMinor][i]!)}
+                target="accounts-connected"
+              >
+                {accounts.map((w) => (
+                  <p key={w.id}>
+                    {w.name} · {money(w[field])}
+                  </p>
+                ))}
+                {i === 2 && (
+                  <p>
+                    {money(view.totalMinor)} − {money(view.reservedMinor)}
+                  </p>
+                )}
+              </Amount>
+            ))}
+          </div>
+        </details>
+      )}
+      <div className="small-hint atlas-source">
         С сервера · {received} ·{' '}
         {review
           ? 'Сверка ' +

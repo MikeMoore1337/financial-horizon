@@ -1,3 +1,4 @@
+import { Ring } from '../Visuals';
 import type { GoalsScreenModel } from '../../domain/goals/presentation.ts';
 import type { GoalEvent, GoalInstallment } from '../../domain/goals/types.ts';
 import './goals-preview.css';
@@ -91,7 +92,7 @@ export function GoalsPreview({ model, rubles, formatDate, onSelect, connected = 
                 aria-pressed={goal.id === chosen?.card.id}
                 disabled={!onSelect}
                 onClick={() => onSelect?.(goal.id)}>
-                <span className="goals-preview-item-head">
+                <Ring percent={goal.progressBasisPoints/100} /><span className="goals-preview-item-head">
                   <strong>{goal.title}</strong>
                   <small>{statusLabel[goal.status]}</small>
                 </span>

@@ -1,3 +1,4 @@
+import { Parts } from './Visuals';
 import { metrics } from '../domain/metric-labels.mjs';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Icon } from './Calendar';
@@ -481,6 +482,16 @@ export function Accounts({
             <div className="surface fh-accounts-total">
               <div className="hero-label">{metrics.balance}</div>
               <strong className="fh-accounts-amount">{formatRubMinor(model.totalMinor)}</strong>
+              {model.totalMinor > 0 &&
+                model.reservedMinor + model.availableMinor === model.totalMinor && (
+                  <>
+                    <Parts values={[model.availableMinor, model.reservedMinor]} />
+                    <div className="atlas-key">
+                      <span>{metrics.available}</span>
+                      <span>{metrics.reserved}</span>
+                    </div>
+                  </>
+                )}
               <p className="small-hint">
                 Начальные остатки + подтверждённые проводки. Это не прогноз.
               </p>

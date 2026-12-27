@@ -1,3 +1,4 @@
+import { Comparisons } from '../Visuals';
 import {exportBlocked} from '../Privacy';
 import {LoanStudy} from './LoanStudy'
 import { MonthCompare } from './MonthCompare';
@@ -239,6 +240,7 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
         <Metric title="Расходы" value={totals.hasActual?totals.expenseMinor:null} change={compare?.expense}/>
         <Metric title="Чистый поток" value={totals.hasActual?totals.netMinor:null} change={compare?.net} net/>
       </section>
+      {totals.hasActual && <Comparisons rows={[[ "Доходы", totals.incomeMinor ],[ "Расходы",totals.expenseMinor ]]} />}
       <div className="fh-an-grid"><CategoryPanel report={data.report}/><BudgetPanel data={data}/></div>
       <div className="fh-an-grid">
         <Panel title="Динамика денежных потоков" subtitle="Фактические операции, без внутренних переводов"><CashChart report={data.report}/></Panel>

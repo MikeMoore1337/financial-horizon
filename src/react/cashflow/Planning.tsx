@@ -1,3 +1,4 @@
+import { Ring } from '../Visuals';
 import {calculateCushion} from './cushion';
 import { Services } from './Services';
 import { useEffect, useState, useMemo, Component, type ReactNode } from 'react';
@@ -645,7 +646,7 @@ export function Planning({
         <label>Цель в месяцах<select value={goal} onChange={e=>setGoal(+e.target.value)}><option value={0}>Без цели</option>{Array.from({length:24},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}</select></label>
         {months&&used<rules.months&&<p role="status">Предварительная оценка. Полных месяцев: {used} из {rules.months}.</p>}
         {months&&row('Основные расходы в месяц',Math.round(months.required/used))}
-        {progress&&<>{row('Целевой запас',progress.goal)}{row('Осталось накопить',progress.remaining)}<p>Достигнуто {progress.progress}%</p></>}
+        {progress&&<>{progress.progress!==null&&<Ring percent={progress.progress}/>}{row('Целевой запас',progress.goal)}{row('Осталось накопить',progress.remaining)}{progress.progress===null?<p>Нет данных для расчёта</p>:<p>Достигнуто {progress.progress}%</p>}</>}
         {row('Ликвидные средства', Math.max(0, sum))}
         {months ? (
           <>
