@@ -1294,6 +1294,17 @@ test('#309 P3 quick expense and undo',async({page,context})=>{
  await form.getByRole('button',{name:'Закрыть'}).click();
  await page.setViewportSize(size);
  expect((await ledger(context)).revision).toBe(before.revision+3);
+ await page.locator('[data-nav-group=accounts]:visible').click();
+ const header=page.locator('#account-journal > summary');
+ await expect(header).toBeFocused();
+ await expect(page.locator('#account-journal .journal-totals')).toBeVisible();
+ await expect.poll(()=>header.evaluate(el=>{
+  const bounds=el.getBoundingClientRect();
+  const toolbar=document.querySelector('.toolbar').getBoundingClientRect();
+  return bounds.top>=toolbar.bottom && bounds.bottom<=innerHeight &&
+   el.contains(document.elementFromPoint(bounds.left+bounds.width/2,bounds.top+bounds.height/2));
+ })).toBe(true);
+ await view(page,'overview');
  await view(page,'accounts-connected');
  const journal=page.locator('#account-journal');
  if(!await journal.evaluate(el=>el.open))await journal.locator(':scope > summary').click();

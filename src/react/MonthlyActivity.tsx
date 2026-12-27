@@ -55,7 +55,8 @@ export function CategoryBreakdown({
           </p>
           {selected && (
             <DailyJournal
-              key={selected}
+              key={[selected, report.period.from, report.period.to].join(':')}
+              fixedPeriod
               initial={{
                 start: report.period.from,
                 end: report.period.to,

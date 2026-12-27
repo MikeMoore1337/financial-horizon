@@ -336,7 +336,10 @@ export function OfflineSyncAccounts({
       const focus = target instanceof HTMLDetailsElement ? target.querySelector('summary') : target;
       if (focus instanceof HTMLElement) {
         focus.focus({ preventScroll: true });
-        focus.scrollIntoView({ block: 'start' });
+        // A successful load moves the status panel below the journal. An offset
+        // measured before that layout change would scroll past its heading.
+        if (addIntent.kind === 'journal') window.scrollTo({ top: 0, behavior: 'instant' });
+        else focus.scrollIntoView({ block: 'start' });
       }
     });
     return () => cancelAnimationFrame(frame);

@@ -44,6 +44,7 @@ body .daily .journal-dates .button-secondary:hover{color:var(--accent);backgroun
 body .daily .journal-dates button:last-child{flex-grow:0;font-size:13px}
 body .daily .journal-dates button:last-child:only-child{width:100%}
 body .daily .daily-grid>article{background:var(--bg);border-radius:18px}
+body .daily .daily-grid>article>button{margin:8px 8px 0 0;max-width:100%;white-space:normal}
 @media(max-width:760px){body .daily .journal-kinds button{font-size:13px;padding:3px}body .daily .journal-dates button:last-child{flex:1 0 100%}}
 
 .journal-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 12px;margin:6px 0 16px}
