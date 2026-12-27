@@ -517,3 +517,4 @@ body[data-private-money] :is(main,dialog) :is(.p4-meter,.p4-bar,.fh-an-track,.go
  body .quick-entry .quick-amount{font-size:clamp(23px,7vw,32px)}
  body .fh-center-event-main, body .fh-bank-panel, body .p4-box, body .fh-sc-form{overflow-wrap:anywhere;min-width:0}
 }
+body .fh-top .button-text, body .fh-top .fh-amount { white-space: normal; min-width:0; max-width:100%; overflow-wrap:anywhere; }
