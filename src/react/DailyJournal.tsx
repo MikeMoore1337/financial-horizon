@@ -444,6 +444,9 @@ export function DailyJournal({
                 }}
               >
                 <span>
+                  <i className="atlas-direction" aria-hidden="true">
+                    {r.transfer ? '⇄' : r.amount > 0 ? '↙' : r.amount < 0 ? '↗' : '·'}
+                  </i>
                   {r.title || r.note || r.kind}
                   <small>
                     {r.date} · {r.accounts.join(' → ')}
@@ -456,7 +459,9 @@ export function DailyJournal({
                     ))}
                   </small>
                 </span>
-                <strong>{amount(r)}</strong>
+                <strong className={!r.transfer && r.amount > 0 ? 'pos' : undefined}>
+                  {amount(r)}
+                </strong>
               </button>
             ))}
             {rows.length > 25 && (

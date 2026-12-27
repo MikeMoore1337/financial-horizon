@@ -32,10 +32,10 @@ function Panel({title,subtitle,children,id}:{title:string;subtitle?:string;child
     <h2>{title}</h2>{subtitle&&<p className="fh-an-sub">{subtitle}</p>}{children}
   </section>;
 }
-function Metric({title,value,change,net=false}:{title:string;value:number|null;change?:ChangeSummary;net?:boolean}) {
+function Metric({title,value,change,net=false,maximum}:{maximum?:number;title:string;value:number|null;change?:ChangeSummary;net?:boolean}) {
   return <div className="surface fh-an-metric"><span>{title}</span>
     <strong className={net&&value!==null?(value<0?'neg':'pos'):undefined}>{money(value)}</strong>
-    <small>{change?changeLabel(change)+' к пред. периоду':'Нет сопоставимой истории'}</small>
+    {maximum!==undefined && value!==null && <progress aria-label={title+" · величина"} max={maximum} value={Math.abs(value)}/>}<small>{change?changeLabel(change)+' к пред. периоду':'Нет сопоставимой истории'}</small>
   </div>;
 }
 function Track({value,max}:{value:number;max:number}) {
@@ -235,8 +235,8 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
 
       {!totals.hasActual&&<p role="status" className="fh-an-notice">Нет подтверждённых доходов и расходов за выбранный период. Плановые записи не являются фактическими операциями.</p>}
       <section className="fh-an-metrics" aria-label="Итоги периода">
-        <Metric title="Доходы" value={totals.hasActual?totals.incomeMinor:null} change={compare?.income}/>
-        <Metric title="Расходы" value={totals.hasActual?totals.expenseMinor:null} change={compare?.expense}/>
+        <Metric maximum={Math.max(1,Math.abs(totals.incomeMinor),Math.abs(totals.expenseMinor))} title="Доходы" value={totals.hasActual?totals.incomeMinor:null} change={compare?.income}/>
+        <Metric maximum={Math.max(1,Math.abs(totals.incomeMinor),Math.abs(totals.expenseMinor))} title="Расходы" value={totals.hasActual?totals.expenseMinor:null} change={compare?.expense}/>
         <Metric title="Чистый поток" value={totals.hasActual?totals.netMinor:null} change={compare?.net} net/>
       </section>
       <div className="fh-an-grid"><CategoryPanel report={data.report}/><BudgetPanel data={data}/></div>

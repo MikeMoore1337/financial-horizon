@@ -1,3 +1,4 @@
+import { DayDial } from './Visuals';
 import { useRef, useState } from 'react';
 import { daily, simulate, timeline, delayed } from '../domain/cashflow/assistant';
 import { source, type allowance, type risk } from '../domain/cashflow/planning';
@@ -124,14 +125,15 @@ export function Assistant({
       return (
         <>
           {late && <p>Прошлое поступление не отмечено и исключено из прогноза.</p>}
-          <strong>
-            {d.left < 0 ? 'Перерасход' : 'Осталось сегодня'} · {money(d.left)}
-          </strong>
-          <progress aria-label="Расходы дня" max={Math.max(1, d.start)} value={d.spent} />
+          <DayDial left={d.left} start={d.start} />
           <small>
             Потрачено {money(d.spent)} из {money(d.start)} · без обязательных платежей
           </small>
-          {d.tomorrow !== null && <small>Если больше не тратить, завтра {money(d.tomorrow)}</small>}
+          {d.tomorrow !== null && (
+            <details>
+              <summary>Лимит на завтра</summary>Если больше не тратить, завтра {money(d.tomorrow)}
+            </details>
+          )}
         </>
       );
     } catch {

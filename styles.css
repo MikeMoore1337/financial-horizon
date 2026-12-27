@@ -375,3 +375,146 @@ body[data-private-money] :is(main,dialog) :is(form:has(input[inputmode=decimal])
  .toolbar:has(.toolbar-actions [aria-pressed]) .toolbar-leading{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
  .toolbar:has(.toolbar-actions [aria-pressed]) .toolbar-actions{width:100%;justify-content:space-between}
 }
+
+/* Atlas · shared surfaces and controls */
+html:not([data-theme=dark]) body:not([data-theme=dark]){
+ --bg:#f3f6fb;--ink:#112444;--sub:#556983;--line:#e1e8f1;--accent:#155bd7;--accent-deep:#1554bd;--soft:#eaf1ff;--green:#007865;--red:#b83831;
+}
+body{--shadow:none;--atlas-radius:19px;--atlas-gap:18px;font-variant-numeric:tabular-nums}
+body .sidebar,body .toolbar,body .bottom-nav{background:var(--surface)}
+body .nav-item.active,body .p1-nav-item[aria-current=page]{color:var(--accent-deep);background:var(--soft)}
+body :is(.nav-item,.p1-nav-item,.button-primary,.button-secondary,.tool-icon,.mini-action){border-radius:11px}
+body :is(.button-primary,.button-secondary,.button-text,.tool-icon,summary){min-height:44px;overflow-wrap:anywhere}
+body :is(.button-secondary,.mini-action):not(:disabled):not(.danger-zone):not([aria-pressed=true]){background:var(--soft);border-color:transparent;color:var(--accent-deep)}
+body :is(.surface,.fh-auto,.info-card,.goal-workspace-form,.auth-card,.quick-panel,.fh-detail){border-radius:var(--atlas-radius);box-shadow:none}
+body :is(.surface,.info-card,.fh-auto,.auth-card){border-color:var(--line)}
+body :is(h1,h2,h3){text-wrap:balance;letter-spacing:-.025em;overflow-wrap:anywhere}
+body :is(.page-header,.section-title){gap:12px;flex-wrap:wrap}
+body .page-header h1{font-size:clamp(24px,2.1vw,30px);letter-spacing:-.035em}
+body .page-header .eyebrow{display:none}
+body :is(.settings-grid,.overview-grid,.cal-layout,.daily-grid,.p2-ordered,.loan-grid,.fh-an-grid,.fh-budget-grid,.goals-preview-list,.p3-grid){gap:var(--atlas-gap)}
+body :is(.list-row,.daily-row,.fh-center-event,.fh-family-row,.archive-row,.fh-auto article,.fh-accounts-summary-item){border-color:var(--line);overflow-wrap:anywhere;min-width:0}
+body :is(.list-row,.fh-center-event,.archive-row,.fh-family-row){padding-block:14px}
+body :is(.list-icon,.settings-symbol,.fh-family-role){background:var(--soft);color:var(--accent-deep);border-radius:12px}
+body :is(.field,.daily,.fh-auto,.fh-detail,.auth-layout,.fh-family-dialog,.fh-assistant) :is(select,input:not([type=checkbox],[type=radio],[type=range],[type=file])){
+ min-width:0;max-width:100%;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--ink);padding:11px;min-height:44px
+}
+body :is(input,progress){accent-color:var(--accent-deep)}
+body :is(.daily,.fh-auto,.fh-situation,.p3-panel,.settings-card,.fh-an-grid,.fh-budget-usage,.fh-detail,.goal-workspace,.fh-accounts) summary{cursor:pointer;color:var(--accent-deep);padding-block:12px;font-weight:650}
+body :is(.daily,.p3-panel,.settings-card-body,.fh-detail,.fh-situation) details{border-top:1px solid var(--line)}
+body summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+body .daily .daily-row{margin:0;padding:14px 10px;background:var(--surface);color:var(--ink);border:0;border-bottom:1px solid var(--line);border-radius:0}
+body .daily .daily-row[aria-pressed=true]{background:var(--soft);color:var(--accent-deep);border-radius:12px}
+.daily-row>span:first-child{flex:1 1 135px;min-width:0}
+.daily-row small{color:var(--sub);margin-top:4px}
+body :is(.fh-stats,.fh-budget-metrics,.loan-stats,.fh-an-metrics,.account-totals){gap:12px}
+body :is(.fh-stats,.fh-budget-usage,.atlas-compare,.daily,.fh-auto) progress,body .progress-track{height:11px;width:100%;max-width:100%;border-radius:8px;overflow:hidden}
+body .fh-stats progress{display:block;margin-top:8px}
+body :is(.cal-day,.cal-blank){border-radius:12px}
+body .cal-day[aria-selected=true]{outline:2px solid var(--accent-deep);outline-offset:-2px}
+body .settings-card-body,body .settings-card-body>*{min-width:0;overflow-wrap:anywhere}
+body .settings-card-body p{line-height:1.45;margin-bottom:10px}
+body .settings-card-body h2{margin-bottom:10px}
+body .settings-card-body .setting-actions{gap:8px;flex-wrap:wrap}
+body .fh-family-row,body .fh-auto article{padding-block:14px}
+body .auth-layout .auth-card{padding:clamp(16px,3vw,34px)}
+body .fh-situation{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);align-items:start;gap:14px 28px;padding:24px}
+.fh-situation>*{min-width:0;grid-column:1}
+.fh-situation>.small-hint{grid-column:1/-1}
+.fh-situation>.fh-top{grid-column:2;grid-row:2 / span 2;display:flex;flex-direction:column;align-items:stretch;gap:12px;border-left:1px solid var(--line);padding-left:24px}
+.fh-top>h2{font-size:1.2rem;margin:0}
+.fh-top>div:first-of-type{order:2;border-top:1px solid var(--line);padding-top:12px}
+.fh-top>div:last-child>*{width:100%;text-align:left;padding-block:12px;margin:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;line-height:1.45}
+.fh-top .fh-amount strong,.fh-situation .fh-top .fh-amount:first-child strong{font-size:clamp(1.2rem,2vw,1.55rem);margin-top:4px}
+.fh-situation>.fh-signal:not(.green){grid-row:1;grid-column:1/-1}
+.fh-situation>.fh-signal.green{grid-column:2;grid-row:4;color:var(--green);background:var(--surface);border:0;padding:0}
+body .atlas-source{font-size:.83rem;color:var(--sub)}
+body .fh-situation>.atlas-funds{grid-column:1/-1}
+body .fh-assistant>.header-tools{display:flex;gap:10px}
+.fh-assistant>.header-tools>button{flex:1 1 145px}
+.fh-assistant>small{text-align:center;color:var(--sub)}
+.atlas-dial{position:relative;display:grid;place-items:end center;width:min(100%,324px);margin:0 auto 6px;text-align:center;container-type:inline-size}
+.atlas-dial>svg{width:100%;height:auto;stroke-width:21;grid-area:1/1}
+.atlas-dial>div{grid-area:1/1;max-width:76%;align-self:end;color:var(--sub);line-height:1.25}
+.fh-assistant .atlas-dial strong{display:block;color:var(--ink);letter-spacing:-.045em;font-size:clamp(1.3rem,12cqi,2.6rem);margin:4px 0}
+.atlas-dial.neg strong{color:var(--red)}
+.atlas-dial small{color:var(--green);font-weight:bold}
+.atlas-dial:has(strong){overflow-wrap:anywhere}
+.atlas-dial:has(strong[data-long])>svg{grid-area:1/1}
+.atlas-dial:has(strong[data-long])>div{grid-area:2/1;max-width:100%}
+body[data-private-money] .atlas-dial small{visibility:hidden}
+body .atlas-line{display:block;width:100%;height:auto;margin:8px auto;stroke:none}
+.atlas-line path{stroke-linejoin:round}
+.atlas-ends,.atlas-key{display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;margin:8px 0;font-size:.9rem}
+body .atlas-parts{width:100%;height:18px;stroke:none;border-radius:6px}
+.atlas-key span::before{display:inline-block;content:"";width:10px;height:10px;border-radius:3px;background:var(--accent);margin-right:6px}
+.atlas-key span:nth-child(2)::before{background:#83a5d6}
+.atlas-key span:nth-child(3)::before{background:#e8a344}
+body .atlas-ring{display:block;width:86px;height:86px;margin:8px auto;stroke-width:7}
+.atlas-ring text{fill:var(--ink);stroke:none;font-size:14px;font-weight:700}
+body .goals-preview-item:has(.atlas-ring) .goals-preview-track{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.atlas-compare{display:grid;gap:12px;margin:14px 0}
+.atlas-compare>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;min-width:0}
+.atlas-compare>div:first-child progress{accent-color:var(--green)}
+@media(max-width:900px){
+ body .fh-situation{grid-template-columns:minmax(0,1fr);padding:17px;gap:10px}
+ body .fh-situation>.fh-top,body .fh-situation>.fh-signal.green{grid-column:1;grid-row:auto;border:0;padding:0}
+ .fh-top>div:first-of-type{order:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px}
+ .fh-top>h2{order:1;margin-top:10px}
+ .fh-top>div:last-child{order:2}
+ .fh-situation>.fh-funds{display:block}
+ .fh-situation .fh-funds{grid-template-columns:1fr}
+ .fh-situation .fh-funds button{display:flex;justify-content:space-between;flex-wrap:wrap;width:100%}
+}
+@media(max-width:760px){
+ body{--atlas-gap:12px;--atlas-radius:16px}
+ body .bottom-nav{border-color:var(--line)}
+ body .bottom-nav .p1-nav-item{font-size:11px;min-height:48px}
+ body :is(.daily,.fh-auto,.settings-card,.fh-family-dialog,.fh-detail,.auth-layout,.field) :is(input,select,textarea){font-size:16px}
+ .atlas-dial{width:min(100%,270px)}
+ .fh-situation .fh-top .fh-amount:first-child strong{font-size:1.17rem}
+ body .daily .daily-row{padding-inline:6px}
+}
+
+.atlas-jump label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.88rem;color:var(--sub)}
+.atlas-jump select{padding:10px;max-width:100%;width:min(100%,290px);min-height:44px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:11px}
+.settings-card:focus-visible{outline:2px solid var(--accent)}
+.atlas-direction{display:inline-grid;place-items:center;float:left;margin-right:10px;width:34px;height:34px;border-radius:11px;background:var(--soft);color:var(--accent-deep);font-style:normal;font-size:18px}
+.fh-top>div:last-child>:has(>span){display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.fh-top>div:last-child small{display:block;color:var(--sub)}
+.fh-top>div:last-child strong{font-variant-numeric:tabular-nums}
+body[data-private-money] :is(.atlas-direction,.atlas-key){display:none}
+
+body :is(.atlas-meter,.fh-an-metric progress,.credit-balance progress,.fh-account-card progress){display:block;width:100%;height:11px;border:0;border-radius:8px;overflow:hidden;margin:10px 0;accent-color:var(--accent-deep)}
+body .fh-an-metric:first-child progress{accent-color:var(--green)}
+body :is(.fh-sc-columns,.fh-bank-columns,.loan-comparison-metrics,.fh-center-grid,.p4-grid){gap:var(--atlas-gap)}
+body :is(.fh-sc-form,.fh-plan,.fh-center-payments,.fh-sync,.p5-options,.fh-bank-panel,.fh-an-panel,.fh-condition,.fh-account-card,.p4-box,.goal-workspace,.auth-card,.quick-body,.fh-reserves) :is(summary,legend){font-weight:650;overflow-wrap:anywhere;line-height:1.4}
+body :is(.fh-plan,.fh-sync,.fh-condition,.fh-account-card,.p4-box,.p5-options,.fh-an-panel,.fh-bank-panel) summary{color:var(--accent-deep);padding-block:12px;cursor:pointer}
+body :is(.fh-plan,.fh-sync,.fh-condition,.fh-account-card,.p4-box,.p5-options,.fh-an-panel,.fh-bank-panel) details{border-top:1px solid var(--line);margin-top:10px}
+body :is(.fh-bank-stats,.fh-bank-steps,.fh-sc-legend,.fh-sc-tabs,.fh-sc-actions,.loan-comparison-actions,.p5-options .setting-actions,.fh-center-actions){gap:10px;flex-wrap:wrap}
+body :is(.fh-bank-stats>div,.fh-cf-metric,.fh-an-metric,.p4-box,.fh-center-summary,.loan-comparison-metrics>div){border-radius:15px;overflow-wrap:anywhere;min-width:0}
+body :is(.p4-line,.fh-plan-line,.fh-sc-edit-row,.fh-center-event,.fh-family-row,.fh-bank-account,.fh-auto article){gap:10px;padding-block:12px;align-items:center}
+body :is(.p4-meter,.p4-bar,.p4-bar i,.fh-an-track,.progress-track,.fh-budget-usage progress){height:11px;border-radius:8px}
+body :is(.fh-sc-chart,.fh-sc-editor,.fh-bank-panel,.fh-sync,.fh-an-panel,.fh-auto,.fh-center-payments,.loan-comparison,.quick-entry,.fh-family-dialog,.fh-detail){border-radius:var(--atlas-radius);min-width:0}
+body .quick-entry .quick-tabs,body .auth-modes{padding:4px;background:var(--bg);border-radius:13px}
+body .quick-entry .quick-tabs button:not([aria-pressed=true]){background:transparent;color:var(--sub)}
+body .quick-entry .quick-amount{font-weight:700;letter-spacing:-.03em;color:var(--accent-deep);border-radius:12px;background:var(--bg)}
+body :is(.quick-entry,.fh-detail,.fh-family-dialog,.loan-comparison-dialog)::backdrop{background:#09193282}
+body .atlas-services>div{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere;padding-block:6px}
+body .atlas-services progress{margin:0 0 6px}
+body .atlas-disconnected{border-left:4px solid var(--red)}
+body .p1-nav-destinations .nav-item{border-radius:10px;padding-block:10px;line-height:1.3}
+body .p2-section-links button{min-height:44px;overflow-wrap:anywhere}
+body .p5-options [aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--accent-deep)}
+body[data-private-money] :is(main,dialog) :is(.p4-meter,.p4-bar,.fh-an-track,.goals-preview-track,.atlas-services progress){display:none!important}
+@media(min-width:1000px){
+ body .settings-grid{align-items:start}
+ body .fh-plan details[open]>.atlas-services{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px}
+}
+@media(max-width:760px){
+ body :is(.fh-bank-fields,.fh-sc-form,.fh-plan,.fh-sync,.fh-an-panel,.loan-comparison,.fh-center,.quick-entry,.p5-options) :is(input,select,textarea){font-size:16px}
+ body .quick-entry[open]{border-radius:20px 20px 0 0;margin-block:auto 0;padding-bottom:max(16px,env(safe-area-inset-bottom))}
+ body .quick-entry .quick-amount{font-size:clamp(23px,7vw,32px)}
+ body .fh-center-event-main, body .fh-bank-panel, body .p4-box, body .fh-sc-form{overflow-wrap:anywhere;min-width:0}
+}
+body .fh-top .button-text, body .fh-top .fh-amount { white-space: normal; min-width:0; max-width:100%; overflow-wrap:anywhere; }

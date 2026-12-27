@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Icon, type CalendarProps } from './Calendar';
 import { LegacyQueueReview } from './LegacyQueueReview';
 
@@ -64,6 +64,7 @@ function SettingsCard({
     <section
       className={'surface settings-card' + (install ? ' settings-install' : '')}
       data-settings-card={id}
+      tabIndex={-1}
     >
       <div className="settings-symbol" aria-hidden="true">
         <Icon name={icon} />
@@ -99,13 +100,44 @@ export function Settings({
   showBudgetShortcut = false,
   onAccountReset,
 }: SettingsProps) {
+  const jump = useRef<HTMLSelectElement>(null);
+  useLayoutEffect(() => {
+    const select = jump.current;
+    if (!select) return;
+    const cards = select.closest('main')?.querySelectorAll<HTMLElement>('[data-settings-card]');
+    const options = [new Option('Все настройки', '')];
+    cards?.forEach((card) => {
+      const label = card.querySelector('h2')?.textContent;
+      if (label && card.dataset.settingsCard && card.getClientRects().length)
+        options.push(new Option(label, card.dataset.settingsCard));
+    });
+    select.replaceChildren(...options);
+  });
   return (
     <>
       <header className="page-header">
         <div>
           <div className="eyebrow">{formatDate(currentDate)} · Личные финансы</div>
           <h1>Настройки</h1>
-          <p className="subtitle">Безопасность, данные и управление записями</p>
+          <div className="atlas-jump">
+            <label>
+              Перейти к разделу
+              <select
+                ref={jump}
+                onChange={(e) => {
+                  const target = e.currentTarget.value;
+                  const card = Array.from(
+                    e.currentTarget
+                      .closest('main')
+                      ?.querySelectorAll<HTMLElement>('[data-settings-card]') ?? [],
+                  ).find((x) => x.dataset.settingsCard === target);
+                  e.currentTarget.value = '';
+                  card?.focus({ preventScroll: true });
+                  card?.scrollIntoView({ block: 'center' });
+                }}
+              />
+            </label>
+          </div>
         </div>
         <div className="header-tools">
           {!accountOnly && showLoansShortcut && (

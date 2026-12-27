@@ -1,3 +1,4 @@
+import { Comparisons } from './Visuals';
 import { useState } from 'react';
 import { automate, type Context } from './Automation';
 import { formatRubMinor as money } from './accounts-view-model';
@@ -94,9 +95,12 @@ export function FamilyActivity({ ctx, today }: { ctx: Context; today: string }) 
             {report.totals.map((t) => (
               <article key={t.name}>
                 <b>{t.name}</b>
-                <p>
-                  Оплачено {money(t.paid)} · Доля {money(t.part)}
-                </p>
+                <Comparisons
+                  rows={[
+                    ['Оплачено', t.paid],
+                    ['Доля', t.part],
+                  ]}
+                />
                 <strong>
                   Разница {t.paid > t.part ? '+' : ''}
                   {money(t.paid - t.part)}

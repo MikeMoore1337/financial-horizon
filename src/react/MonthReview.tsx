@@ -275,6 +275,14 @@ export function MonthReview({
               ? 'нет общего лимита'
               : money(budget.spent) + ' из ' + money(budget.limit)}
           </p>
+          {events.length > 0 && (
+            <progress
+              className="atlas-meter"
+              aria-label="Оплачено за месяц"
+              max={events.length}
+              value={events.length - open.length}
+            />
+          )}
           <p>
             По плану {events.length} · Оплачено {events.length - open.length} · Частично{' '}
             {open.filter((x) => x.paidCents > 0).length} · Не оплачено{' '}

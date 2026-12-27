@@ -85,6 +85,14 @@ export function UploadHistory({
               <h3>Отмена всей загрузки</h3>
               {plan.balances.map((a, i) => (
                 <p key={i}>
+                  {a.before > 0 && a.delta < 0 && a.before + a.delta >= 0 && (
+                    <progress
+                      className="atlas-meter"
+                      aria-label="Остаток после отмены"
+                      max={a.before}
+                      value={a.before + a.delta}
+                    />
+                  )}
                   {a.name} · {money(a.before)} → {money(a.before + a.delta)} · Изменение{' '}
                   {money(a.delta)}
                 </p>

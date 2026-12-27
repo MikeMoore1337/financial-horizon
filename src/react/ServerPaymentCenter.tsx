@@ -398,6 +398,14 @@ export function ServerPaymentCenter({
                         : 'Скоро'}
                     {row.partial ? ' · Частично оплачено' : ''}
                   </p>
+                  {row.partial && row.plannedCents > 0 && (
+                    <progress
+                      className="atlas-meter"
+                      aria-label="Внесено по обязательству"
+                      max={row.plannedCents}
+                      value={Math.max(0, row.paidCents)}
+                    />
+                  )}
                   <p className="fh-center-meta">
                     План: {rubles(row.plannedCents)} · внесено: {rubles(row.paidCents)} · осталось:{' '}
                     {rubles(row.remainingCents)}
