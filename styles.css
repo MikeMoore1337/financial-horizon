@@ -617,13 +617,16 @@ body :is(.page,.toolbar,dialog) :is(.pos,.positive){color:var(--green)}
  html:has(.quick-dock){scroll-padding-bottom:calc(124px + env(safe-area-inset-bottom,0px))}
  body .page :is(input,summary,button,a,select,textarea){scroll-margin-top:135px}
  body .page .surface{padding:var(--inset-x)}
- body .page .page-header{margin-block:4px 12px;gap:8px;align-items:center}
+ body .page .page-header{margin-block:4px 12px;gap:8px}
+ body .page .page-header>:has(>.atlas-jump){flex:1 1 100%;min-width:0}
+ body .page .atlas-jump select{flex:1 1 200px;min-width:0;font-size:16px}
+ body .page .page-header .header-tools:empty{display:none}
  body .page .page-header h1{font-size:21px;margin:0}
  body .page .page-header .subtitle{margin-top:4px;font-size:13px}
  body .page .section-title{margin-block:16px 8px;gap:8px}
  body .page .section-title h2,body .page .surface h2{font-size:17px}
  body .page .source-caption{font-size:13px;margin:8px 0 16px}
- body .page .source-caption+.page-header{display:grid;grid-template-columns:minmax(0,1fr) auto}
+ body .page .source-caption+.page-header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
  body .page .source-caption+.page-header .header-tools{gap:4px}
  body .page .source-caption+.page-header button{padding:0;width:44px}
  body .page :is(.settings-grid,.fh-budgets,.goals-preview,.fh-analytics,.fh-accounts-summary){gap:var(--panel-gap)}

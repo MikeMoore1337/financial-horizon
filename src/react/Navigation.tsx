@@ -123,9 +123,19 @@ function AccountNavigation({
       icon: 'calendar',
       direct: 'obligations',
       children: [
-        { label: 'Календарь всех событий', shortLabel: 'Календарь', view: 'calendar', enabled: true },
+        {
+          label: 'Календарь всех событий',
+          shortLabel: 'Календарь',
+          view: 'calendar',
+          enabled: true,
+        },
         { label: 'Бюджеты', view: 'budgets', enabled: !!options.budgetsEnabled },
-        { label: 'Финансовые цели', shortLabel: 'Цели', view: 'goals', enabled: !!options.goalsEnabled },
+        {
+          label: 'Финансовые цели',
+          shortLabel: 'Цели',
+          view: 'goals',
+          enabled: !!options.goalsEnabled,
+        },
         { label: 'Кредиты', view: 'loans', enabled: true },
         {
           label: 'Накопления и резервы',
