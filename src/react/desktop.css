@@ -1,0 +1,206 @@
+/* Desktop only. The mobile dock and its safe areas end at 900px. */
+@media (min-width: 901px) {
+  body {
+    --panel-gap: 14px;
+    --inset-x: clamp(16px, 1.35vw, 32px);
+    --radius: 16px;
+    --desk-pad: clamp(14px, 1.05vw, 20px);
+  }
+  body .toolbar, body .page, #section-links {
+    max-width: none;
+  }
+  body .sidebar {
+    width: clamp(202px, 14vw, 224px);
+    padding: 18px 14px 14px;
+    border-right: 1px solid var(--line);
+  }
+  body .brand { margin: 4px 6px 26px; }
+  body .brand strong { font-size: 17px; }
+  body .sidebar-nav { gap: 4px; }
+  body .sidebar .p1-nav-item { min-height: 44px; padding: 8px 10px; }
+  body .toolbar { min-height: 68px; padding-block: 10px; }
+  body .toolbar .fh-family-toolbar { flex: 0 1 auto; }
+  body .toolbar-leading { font-size: 25px; }
+  body .page { --panel-gap: 14px; padding-block: 4px 32px; }
+  body .page .surface { padding: var(--desk-pad); }
+  body .page .section-title h2, body .page .surface h2 { font-size: 19px; }
+  body .page .page-header { align-items: center; gap: 12px; margin-bottom: var(--panel-gap); }
+  body .page .page-header h1 { font-size: 23px; }
+  body .page .section-title { margin-block: 16px 10px; }
+  body .page .surface .section-title:first-child { margin-top: 0; }
+  body .page :is(.fh-amount, .kpi-num, .recent-item b, .fh-top strong, .wheel-legend b) {
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+
+  /* Overview */
+  body .fh-situation { margin-bottom: var(--panel-gap); }
+  body .situation-hero {
+    padding: var(--desk-pad);
+    border-radius: var(--radius);
+    gap: 20px;
+    min-width: 0;
+  }
+  body .situation-numbers { gap: 6px 14px; align-content: center; }
+  body .situation-numbers .fh-amount { padding-block: 0; }
+  body .situation-numbers .fh-amount strong { font-size: 22px; margin-block: 2px 0; }
+  body .current-funds .fh-amount strong {
+    font-size: clamp(34px, 2.6vw, 46px);
+    line-height: 1.14;
+    margin-top: 4px;
+  }
+  body .situation-numbers .day-summary > summary { padding-block: 0; }
+  body .situation-numbers .day-summary strong { font-size: 22px; margin-top: 2px; }
+  body .situation-numbers .fh-signal:has(.overdue-payments) > p { padding-top: 0; }
+  body .situation-numbers .overdue-payments > summary { min-height: 44px; }
+  body .balance-line h2 { margin: 0 0 12px; }
+  body .page .situation-pair .surface { padding-block: 10px; }
+  body .page .situation-pair header { margin: 0 0 4px; }
+  body .page .situation-pair header button { padding-inline: 8px 0; }
+  body .page .situation-pair :is(.recent-item, .fh-top > div > :is(button,p)) { padding-block: 7px; }
+  body .situation-pair .wheel { max-width: 174px; }
+  body .situation-notes { padding: 0 var(--desk-pad); gap: 4px 24px; }
+  body .page > .source-caption { margin: var(--panel-gap) 0; }
+  body .page > .page-header:has(+ [aria-labelledby=month-plan-title]) { margin: 0; }
+  body .page > .page-header:has(+ [aria-labelledby=month-plan-title]) > div:first-child {
+    display: flex;
+    align-items: baseline;
+    gap: 4px 14px;
+    flex-wrap: wrap;
+  }
+  body .page > .page-header:has(+ [aria-labelledby=month-plan-title]) .subtitle { margin: 0; }
+  body .page > [aria-labelledby=month-plan-title] > .section-title { margin-block: 8px 10px; }
+  body .page .plan-totals .surface { padding-block: 14px; }
+  body .page .plan-totals .kpi-num { font-size: clamp(24px, 1.7vw, 32px); }
+  body .page .plan-totals .fh-amount { padding: 0; font-size: 14px; }
+  body .page .plan-totals .fh-amount strong { font-size: clamp(24px, 1.7vw, 32px); }
+}
+@media (min-width: 1181px) {
+  body .page .situation-pair .distribution {
+    grid-template-columns: minmax(0, 0.76fr) minmax(0, 1.24fr);
+  }
+}
+@media (min-width: 901px) {
+  body .page .plan-totals :is(.hero-label,.kpi-label) { font-size: 15px; line-height: 1.4; }
+  body .page .plan-totals .p1-plan-summary .hero-foot { font-size: 14px; line-height: 1.42; }
+  body .page .plan-totals .fh-amount {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 10px;
+    color: var(--sub);
+  }
+  body .page .plan-totals .fh-amount strong { order: -1; color: var(--ink); margin-block: 10px; line-height: 1.2; letter-spacing: -.035em; }
+  body .page > [aria-labelledby=month-plan-title] > .small-hint { margin: 0 0 14px; }
+  body .page .situation-pair .distribution { gap: 16px; }
+  body .page .situation-notes .source-caption { margin: 0 0 0 auto; padding-block: 12px; }
+  body .page .situation-notes:has(details[open]) .source-caption { margin-left: 0; }
+  body .situation-pair { reading-flow: grid-order; }
+  body .page .plan-totals > .surface .hero-label { color: var(--sub); }
+  body .page .situation-numbers > h2 { margin: 0; }
+  body .page > [aria-labelledby=month-plan-title] > .fh-amount { margin-bottom: var(--panel-gap); }
+}
+@media (min-width: 1280px) {
+  body .situation-pair:has(.month-spending):has(.fh-top):has(.latest-activity) {
+    grid-template-columns: repeat(3, minmax(0,1fr));
+  }
+  body .page .situation-pair .latest-activity:not(:only-child) { grid-column: auto; }
+  body .page .situation-pair .fh-top { order: -1; }
+  body:not([data-private-money]) .situation-hero:has(.balance-line) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  /* Before setup there is no chart to the right of the balance. */
+  body .situation-hero:not(:has(.balance-line)) .situation-numbers:has(.complete-basics) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 26px;
+
+    & > :first-child { grid-area: 1 / 1 / 3; align-self: center; }
+    & .complete-basics { grid-area: 1 / 2; }
+    & .fh-signal { grid-area: 2 / 2; }
+  }
+  body .balance-plot { height: 110px; }
+  body .situation-numbers:has(.current-funds):has(.day-summary:not([open])) {
+    grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
+    gap: 10px 24px;
+
+    & .current-funds { grid-area: 1 / 1; }
+    & .day-summary { grid-area: 1 / 2; }
+    & .until-income { grid-area: 1 / 3; }
+    & .fh-signal { grid-area: 2 / 1 / 3 / -1; }
+    & .header-tools { grid-area: 3 / 1 / 4 / -1; }
+  }
+  /* Match the chart heading and disclosure to the adjacent balance and actions. */
+  body:not([data-private-money]) .situation-hero:has(.day-summary):not(:has(details[open])) {
+    align-items: stretch;
+
+    & .situation-numbers { align-content: space-between; }
+    & .balance-line { display: flex; flex-direction: column; align-self: stretch; }
+    & .balance-line h2 { font-size: 16px; line-height: 1.28; }
+    & .balance-data { margin-top: auto; }
+  }
+}
+
+@media (min-width: 901px) {
+  /* Journal, plans, analytics and settings */
+  body .page .fh-sync, body .page .settings-grid,
+  body .page .cal-layout, body .page .fh-budgets,
+  body .page .fh-analytics .fh-an-grid, body .page .fh-analytics .fh-an-metrics {
+    gap: var(--panel-gap);
+  }
+  body .page .fh-sync > details:not(.surface) { padding-block: 4px; }
+  body .page .fh-sync > .daily.surface { padding-block: 12px; }
+  body .page .fh-sync > :is(.fh-cashflow,.fh-analytics) .page-header { margin: 0; }
+  body .page .fh-cashflow .fh-plan { gap: 6px 20px; margin: 0; }
+  body .fh-plan > details { padding-top: 0; }
+  body .page .fh-budgets > .page-header { margin: 0; }
+  body .page .settings-card { gap: 12px; }
+  body .page .settings-symbol { width: 44px; height: 44px; }
+
+  body #account-journal .journal-search { display: flex; align-items: center; gap: 12px; }
+  body #account-journal .journal-search span { flex: none; }
+  body #account-journal .journal-search input { flex: 1; min-width: 0; margin-top: 0; }
+  body #account-journal .day-label { margin-block: 12px 4px; }
+  body #account-journal .day-label:first-child { margin-top: 2px; }
+  body #account-journal .daily-grid { gap: var(--panel-gap); }
+  body #account-journal .daily-grid .daily-row { padding-block: 8px; margin-block: 4px; }
+  body .page .fh-sync .daily.surface:has(.plan-week) { gap: 6px var(--panel-gap); }
+  body .page .daily.surface .payments-overview { padding: 14px 18px; }
+  body .page .daily.surface .payments-overview h3 { margin: 0; }
+  body .page .daily.surface .payments-overview p { margin: 4px 0; }
+  body .page .daily.surface .payments-overview strong { font-size: 26px; }
+  body .page .fh-sync .daily.surface .payment-line { padding-block: 6px; margin: 0; }
+  body .page .fh-sync .daily.surface .setting-actions:has(+.payments-overview) { margin-bottom: 6px; }
+  body .page .fh-analytics .fh-an-panel .wheel { max-width: 180px; }
+  body .page .fh-analytics .fh-an-panel .distribution { margin-block: 10px; }
+}
+@media (min-width: 1150px) {
+  /* Older browsers keep the stacked filter layout. */
+  @supports selector(details::details-content) {
+    body #account-journal :is(.journal-dates, .journal-kinds, .quick-filters, .daily-grid, .journal-totals) { margin: 0; }
+  }
+  body #account-journal[open]::details-content {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 10px var(--panel-gap);
+    align-items: center;
+  }
+  body #account-journal[open] > * { grid-column: 1 / -1; min-width: 0; }
+  body #account-journal[open] > :is(.journal-dates,.journal-search) { grid-column: auto; }
+  body #account-journal[open]:has(.quick-filters:not([open])) > .quick-filters { grid-column: 1; border: 0; }
+  body #account-journal[open]:has(.quick-filters:not([open])) > .journal-kinds { grid-column: 2; }
+  body .page .fh-sync .daily.surface:has(.plan-week) > .payments-overview { grid-row: auto; }
+  body .page .fh-sync .daily.surface .plan-week + .setting-actions { grid-column: 1; margin-block: 4px; }
+  body .page .fh-sync .daily.surface .plan-week + .setting-actions + label { grid-column: 2; margin-block: 4px; }
+  body .page .fh-analytics .fh-an-filters:not(:has(details[open])) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px var(--panel-gap);
+  }
+  body .page .fh-analytics .fh-an-filters .fh-an-custom:not([open]) { width: auto; flex: none; margin: 0 0 0 auto; border: 0; }
+  body .page .fh-cashflow .fh-plan { grid-template-columns: repeat(2, minmax(0,1fr)); align-items: start; }
+  body .page .fh-cashflow .fh-plan > :not(details),
+  body .page .fh-cashflow .fh-plan > details[open] { grid-column: 1/-1; }
+  body .page .fh-cashflow .fh-plan > .small-hint { margin: 0 0 8px; }
+}
+@media (min-width: 1620px) {
+  body .page .settings-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}

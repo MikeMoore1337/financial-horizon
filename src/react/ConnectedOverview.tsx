@@ -4,7 +4,7 @@ import { MonthlyActivity } from './MonthlyActivity';
 import { Situation } from './Situation';
 import { allowance, risk } from '../domain/cashflow/planning';
 import { formatSummaryMinor } from './accounts-view-model';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { getReminderMonthEvents, getMonthEvents, monthTotals, loanLedger } from '../../finance.js';
 import { Overview, type OverviewProps } from './Overview';
 import { projectPayPeriods } from '../domain/planner/pay-periods.mjs';
@@ -13,7 +13,16 @@ import { ReservesFinanceGateway, type ReservesServerView } from './reserves-fina
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
 import { clearForecastPreview, readForecastPreview } from './cashflow/forecast-preview';
 
+const desktopQuery =
+  typeof window !== 'undefined' ? window.matchMedia?.('(min-width: 901px)') : undefined;
+
+function subscribeDesktop(notify: () => void) {
+  desktopQuery?.addEventListener('change', notify);
+  return () => desktopQuery?.removeEventListener('change', notify);
+}
+
 function ServerOverview(props: OverviewProps & { actor: string }) {
+  const desktop = useSyncExternalStore(subscribeDesktop, () => desktopQuery?.matches ?? false);
   const gateway = useMemo(() => new ReservesFinanceGateway(), [props.actor]);
   const [view, setView] = useState<ReservesServerView | null>(null);
   const [received, setReceived] = useState('');
@@ -279,19 +288,20 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     const totals = monthTotals(events, planner, month);
     const loan = planner.loans.find((row) => row.openingCents > 0) ?? null;
     const summary = loan ? projectOverviewLoan(loan, loanLedger(loan, planner.loanPayments)) : null;
-    return (
+    const caption = (
+      <p className="small-hint source-caption">
+        {props.accountLinked
+          ? props.spaceName
+            ? 'Подтверждённый семейный бюджет.'
+            : 'Подтверждённый бюджет аккаунта.'
+          : 'Обзор данных аккаунта. Локальные записи доступны отдельно.'}
+      </p>
+    );
+    const situation = (
       <>
-        {!props.accountLinked && view.planner.serverLoanCount > 0 && (
-          <p className="small-hint">Серверные кредиты пока не показаны в обзоре.</p>
-        )}
-        {props.accountLinked && view.loanPlanner?.missing && (
-          <p className="small-hint">Часть кредитных расчётов недоступна без сверки условий.</p>
-        )}
-        {historyIncomplete && (
-          <p role="alert">История платежей неполна. Проверьте обязательства по месяцам.</p>
-        )}
         {props.cashflowEnabled && (
           <Situation
+            caption={desktop ? caption : null}
             activity={
               props.analyticsEnabled &&
               props.accountLinked &&
@@ -319,15 +329,24 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
             space={props.spaceName}
           />
         )}
-        <p className="small-hint source-caption">
-          {props.accountLinked
-            ? props.spaceName
-              ? 'Подтверждённый семейный бюджет.'
-              : 'Подтверждённый бюджет аккаунта.'
-            : 'Обзор данных аккаунта. Локальные записи доступны отдельно.'}
-        </p>
+        {(!desktop || !props.cashflowEnabled) && caption}
+      </>
+    );
+    return (
+      <>
+        {!props.accountLinked && view.planner.serverLoanCount > 0 && (
+          <p className="small-hint">Серверные кредиты пока не показаны в обзоре.</p>
+        )}
+        {props.accountLinked && view.loanPlanner?.missing && (
+          <p className="small-hint">Часть кредитных расчётов недоступна без сверки условий.</p>
+        )}
+        {historyIncomplete && (
+          <p role="alert">История платежей неполна. Проверьте обязательства по месяцам.</p>
+        )}
         <Overview
           {...props}
+          situation={situation}
+          planFirst={desktop}
           rubles={formatSummaryMinor}
           hasData={planner.entries.some((item) => !item.deletedAt) || planner.loans.length > 0}
           planResult={view.loanPlanner?.missing ? undefined : planResult}

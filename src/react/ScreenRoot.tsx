@@ -17,6 +17,7 @@ import { Budgets } from './Budgets';
 import { AnalyticsWorkspace, type AnalyticsWorkspaceProps } from './analytics/AnalyticsWorkspace';
 import { GoalWorkspace, type GoalWorkspaceProps } from './goals/GoalWorkspace';
 import { BankImport, type BankImportProps } from '../importers/bank-statements/BankImport';
+import './desktop.css';
 
 export type ScreenView =
   | { view: 'calendar'; props: CalendarProps }
