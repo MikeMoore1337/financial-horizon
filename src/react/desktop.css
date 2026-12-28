@@ -139,6 +139,10 @@
 }
 
 @media (min-width: 901px) {
+  /* Reserve the three 44px actions, their 5px margins and the cell padding. */
+  body .records-table th:first-child { width: auto; }
+  body .records-table th:last-child { width: calc(3 * (44px + 5px) + 2 * 12px); }
+
   /* Journal, plans, analytics and settings */
   body .page .fh-sync, body .page .settings-grid,
   body .page .cal-layout, body .page .fh-budgets,

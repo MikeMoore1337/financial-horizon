@@ -54,6 +54,17 @@ test('React obligations adapt table/cards at 320-2560px in both themes',async({p
    }));
    expect(result.scroll,'overflow '+width+'/'+theme).toBeLessThanOrEqual(result.width+1);
    expect(result.table).toBe(width>=1151);expect(result.cards).toBe(width<=1150);
+   if(result.table){
+    const row=page.locator('.records-table tbody tr').first();
+    const actions=await row.locator('.record-actions').evaluate(cell=>{
+     const {left,right}=cell.getBoundingClientRect();
+     return [...cell.querySelectorAll('button')].map(button=>{
+      const rect=button.getBoundingClientRect();
+      return rect.left>=left-1 && rect.right<=right+1 && rect.width>=44;
+     });
+    });
+    expect(actions,'all actions inside their cell at '+width+'/'+theme).toEqual([true,true,true]);
+   }
    const action=width<=1150?
     page.locator('.records-mobile .record-mobile-actions [data-action="edit-entry"]'):
     page.locator('.records-table .record-actions [data-action="edit-entry"]');
