@@ -69,7 +69,7 @@ function OverduePayments({
         {items.map((item, index) => (
           <li key={index}>
             <span>
-              {item.title}
+              <span>{item.title}</span>
               <time dateTime={item.date}>{date(item.date)}</time>
             </span>
             <strong>{money(item.remainingCents)}</strong>
@@ -196,6 +196,19 @@ export function Situation({
                 )
               ? 'Подтвердите или перенесите доход за сегодня'
               : 'Укажите дату следующего дохода';
+  const basics = (
+    <div className="complete-basics">
+      <strong>Лимит недоступен</strong>
+      <button
+        className="button-text"
+        type="button"
+        data-view={accounts.length ? 'cashflow' : 'accounts-connected'}
+      >
+        {missing}
+        <Icon name="chevron" />
+      </button>
+    </div>
+  );
   const danger = view.availableMinor < 0 || !!gap;
   const attention = overdue.length || risks.length || check?.unknown.length;
   const warning = a && a.margin < 0;
@@ -286,7 +299,10 @@ export function Situation({
               </Amount>
             </div>
           ) : (
-            <h2>Начните с первого счёта</h2>
+            <div className="setup-funds">
+              <h2>Начните с первого счёта</h2>
+              {!a && basics}
+            </div>
           )}
           {!incomplete && projection && check && (
             <Assistant
@@ -316,17 +332,7 @@ export function Situation({
               <small>Минимум до зачисления</small>
             </div>
           ) : (
-            <div className="complete-basics">
-              <strong>Лимит недоступен</strong>
-              <button
-                className="button-text"
-                type="button"
-                data-view={accounts.length ? 'cashflow' : 'accounts-connected'}
-              >
-                {missing}
-                <Icon name="chevron" />
-              </button>
-            </div>
+            accounts.length > 0 && basics
           )}
           <div className={'fh-signal ' + tone} role="status">
             {danger && (

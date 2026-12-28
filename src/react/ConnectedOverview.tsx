@@ -44,20 +44,25 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       }
       loading = true;
       const attempt = generation;
-      setView(null);
-      setError(false);
+      // Keep the current screen mounted during a same-scope read. Account,
+      // space and date changes remount ServerOverview with a different key.
       try {
         const next = ready
           ? await gateway.refresh(props.actor, props.currentDate, controller.signal)
           : await gateway.open(props.actor, props.currentDate, controller.signal);
         if (!controller.signal.aborted && Boolean(navigator.onLine) && attempt === generation) {
           ready = true;
+          setOffline(false);
           setReceived(new Date().toLocaleString('ru-RU'));
           setView(next);
           setError(false);
         }
       } catch {
-        if (!controller.signal.aborted && attempt === generation) setError(true);
+        if (!controller.signal.aborted && attempt === generation) {
+          setOffline(!navigator.onLine);
+          setView(null);
+          setError(true);
+        }
       } finally {
         loading = false;
         if (retryAfterLoad) {
@@ -72,29 +77,22 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     const goOffline = () => {
       clearForecastPreview();
       generation++;
+      retryAfterLoad = false;
       setOffline(true);
       setView(null);
     };
-    const goOnline = () => {
-      setOffline(false);
-      if (loading) retryAfterLoad = true;
-      else void load();
-    };
     setOffline(navigator.onLine === false);
+    setError(false);
     setView(null);
     void load();
-    window.addEventListener('focus', refresh);
+    // The shell coalesces focus, visibility and reconnect, then verifies
+    // the session and reset generation before emitting a single read signal.
     window.addEventListener('offline', goOffline);
-    window.addEventListener('online', goOnline);
-    document.addEventListener('visibilitychange', refresh);
     window.addEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     return () => {
       controller.abort();
       gateway.invalidate();
-      window.removeEventListener('focus', refresh);
       window.removeEventListener('offline', goOffline);
-      window.removeEventListener('online', goOnline);
-      document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     };
   }, [gateway, props.actor, props.currentDate, attemptNumber]);
@@ -102,6 +100,8 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     props.actor,
     view && props.cashflowEnabled && !offline ? view.profileId : '',
     view?.revision ?? 0,
+    false,
+    view,
   );
   // Saving planning rules does not increment the ledger revision. Reload this
   // mounted overview from its own authenticated space, without sharing balances.

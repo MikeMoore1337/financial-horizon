@@ -183,117 +183,127 @@ function LayoutEditor({
     <>
       <details className="p5-options">
         <summary>Вид обзора</summary>
-        <p>Только для этого бюджета и типа устройства. Предупреждения остаются видны.</p>
-        <div className="setting-actions">
-          {(['simple', 'standard', 'advanced'] as const).map((m, i) => (
-            <button
-              key={m}
-              type="button"
-              className="button-secondary"
-              aria-pressed={draft.mode === m}
-              disabled={busy}
-              onClick={() => update(preset(m))}
-            >
-              {['Простой', 'Стандартный', 'Расширенный'][i]}
-            </button>
-          ))}
-        </div>
-        {draft.order.map((k, i) => (
-          <div key={k} className="setting-actions">
-            <label>
-              <input
+        <div className="layout-editor">
+          <p className="small-hint">
+            Настройки для этого бюджета и устройства. Предупреждения видны всегда.
+          </p>
+          <div className="layout-presets" role="group" aria-label="Режим обзора">
+            {(['simple', 'standard', 'advanced'] as const).map((m, i) => (
+              <button
+                key={m}
+                type="button"
+                className="button-secondary"
+                aria-pressed={draft.mode === m}
                 disabled={busy}
-                type="checkbox"
-                checked={!draft.hidden.includes(k)}
-                onChange={(e) =>
-                  update({
-                    ...draft,
-                    hidden: e.target.checked
-                      ? draft.hidden.filter((x) => x !== k)
-                      : [...draft.hidden, k],
-                  })
-                }
-              />
-              {labels[k]}
-            </label>
-            <button
-              type="button"
-              className="tool-icon"
-              aria-label={'Выше · ' + labels[k]}
-              disabled={busy || !i}
-              onClick={() => move(i, -1)}
-            >
-              ↑
-            </button>
-            <button
-              type="button"
-              className="tool-icon"
-              aria-label={'Ниже · ' + labels[k]}
-              disabled={busy || i === blocks.length - 1}
-              onClick={() => move(i, 1)}
-            >
-              ↓
-            </button>
+                onClick={() => update(preset(m))}
+              >
+                {['Простой', 'Стандартный', 'Расширенный'][i]}
+              </button>
+            ))}
           </div>
-        ))}
-        <button
-          className="button-secondary"
-          type="button"
-          disabled={busy}
-          onClick={() => update(remote ? preset('standard') : preset('advanced'))}
-        >
-          Вернуть стандартный вид
-        </button>
-        {remote && (
-          <>
-            {onUpdate && (
+          {draft.order.map((k, i) => (
+            <div key={k} className="layout-row">
+              <label>
+                <input
+                  disabled={busy}
+                  type="checkbox"
+                  checked={!draft.hidden.includes(k)}
+                  onChange={(e) =>
+                    update({
+                      ...draft,
+                      hidden: e.target.checked
+                        ? draft.hidden.filter((x) => x !== k)
+                        : [...draft.hidden, k],
+                    })
+                  }
+                />
+                {labels[k]}
+              </label>
               <button
                 type="button"
-                className="button-text"
-                disabled={busy}
-                onClick={() => onUpdate(draft)}
+                className="tool-icon"
+                aria-label={'Выше · ' + labels[k]}
+                disabled={busy || !i}
+                onClick={() => move(i, -1)}
               >
-                Предпросмотр
+                <svg aria-hidden="true">
+                  <use href="#ico-chevron" />
+                </svg>
               </button>
-            )}
+              <button
+                type="button"
+                className="tool-icon"
+                aria-label={'Ниже · ' + labels[k]}
+                disabled={busy || i === blocks.length - 1}
+                onClick={() => move(i, 1)}
+              >
+                <svg aria-hidden="true">
+                  <use href="#ico-chevron" />
+                </svg>
+              </button>
+            </div>
+          ))}
+          <div className="layout-actions">
             <button
+              className="button-text"
               type="button"
-              className="button-primary"
-              disabled={busy || revision === null}
-              onClick={() =>
-                void request(active.current!.signal, true).catch(() =>
-                  setMessage('Бюджет изменился.'),
-                )
-              }
+              disabled={busy}
+              onClick={() => update(remote ? preset('standard') : preset('advanced'))}
             >
-              Сохранить
+              Вернуть стандартный вид
             </button>
-            {message && <p role="status">{message}</p>}
-            {backup && (
-              <button
-                type="button"
-                className="button-text"
-                disabled={busy || revision === null}
-                onClick={() => {
-                  update(backup);
-                  keep(null);
-                }}
-              >
-                Вернуть мой черновик
-              </button>
+            {remote && (
+              <>
+                {onUpdate && (
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    disabled={busy}
+                    onClick={() => onUpdate(draft)}
+                  >
+                    Предпросмотр
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="button-primary"
+                  disabled={busy || revision === null}
+                  onClick={() =>
+                    void request(active.current!.signal, true).catch(() =>
+                      setMessage('Бюджет изменился.'),
+                    )
+                  }
+                >
+                  Сохранить
+                </button>
+                {message && <p role="status">{message}</p>}
+                {backup && (
+                  <button
+                    type="button"
+                    className="button-text"
+                    disabled={busy || revision === null}
+                    onClick={() => {
+                      update(backup);
+                      keep(null);
+                    }}
+                  >
+                    Вернуть мой черновик
+                  </button>
+                )}
+                {(message || revision === null) && (
+                  <button
+                    type="button"
+                    className="button-text"
+                    disabled={busy}
+                    onClick={() => reload(retry + 1)}
+                  >
+                    Загрузить с сервера
+                  </button>
+                )}
+              </>
             )}
-            {(message || revision === null) && (
-              <button
-                type="button"
-                className="button-text"
-                disabled={busy}
-                onClick={() => reload(retry + 1)}
-              >
-                Загрузить с сервера
-              </button>
-            )}
-          </>
-        )}
+          </div>
+        </div>
       </details>
       {writable && (
         <button type="button" className="button-text" data-action="p5-setup">

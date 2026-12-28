@@ -1584,3 +1584,163 @@ test('desktop shows the month plan first, with funds, payments and activity in o
   await expect(overdue.locator('ul')).toBeHidden();
   watch.assertClean();
 });
+
+test('overview keeps scroll, disclosures and unsaved layout on verified tab return', async ({
+  page,
+  context,
+}) => {
+  test.skip(!enabled, 'requires account-only PostgreSQL');
+  const watch = await observe(context, page);
+  await page.clock.setFixedTime(new Date('2026-12-22T12:00:00Z'));
+  const session = await context.request.post('/__e2e__/personal-session?new_account=true');
+  expect(session.status()).toBe(200);
+  const actor = (await session.json()).user;
+  expect(
+    (
+      await context.request.post('/api/auth/email/finance/session', {
+        headers: { Origin: ORIGIN },
+        data: {},
+      })
+    ).status(),
+  ).toBe(200);
+  async function add(title, day, amount_minor) {
+    const read = await context.request.get('/api/finance/v1/state');
+    const snapshot = await read.json(),
+      mutation = randomUUID();
+    const payload = {
+      id: randomUUID(),
+      title,
+      direction: 'expense',
+      amount_minor,
+      starts_on: '2026-12-' + day,
+      timezone: 'UTC',
+      recurrence_unit: 'none',
+      recurrence_every: 1,
+      category: null,
+    };
+    const response = await context.request.post('/api/finance/v2/commands', {
+      headers: {
+        Origin: ORIGIN,
+        'If-Match': read.headers().etag,
+        'Idempotency-Key': mutation,
+        'X-FH-Offline-Sync': '1',
+        'X-FH-Expected-Actor': actor.id,
+        'X-FH-Expected-Profile': snapshot.profile_id,
+      },
+      data: {
+        schema_version: 2,
+        client_mutation_id: mutation,
+        base_revision: snapshot.revision,
+        action: 'planner.obligation.create',
+        expected_entity_revisions: {},
+        payload,
+      },
+    });
+    expect(response.status(), await response.text()).toBe(201);
+  }
+
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('/');
+  const overdue = page.locator('.overdue-payments'),
+    options = page.locator('.p5-options');
+  // The first payment changes the structure of the overview. The draft
+  // still belongs to this budget and should follow the editor.
+  await expect(page.getByText('В аккаунте пока нет обязательств')).toBeVisible();
+  await options.locator('summary').click();
+  await options.getByText('Расширенный', { exact: true }).click();
+  const firstDraft = options.getByLabel('Кредиты', { exact: true });
+  await firstDraft.uncheck();
+  await add('Платёж 1', '01', 120050);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(overdue.locator('.overdue-count')).toHaveText('1');
+  await expect(options).toHaveJSProperty('open', true, { timeout: 3500 });
+  await expect(firstDraft).not.toBeChecked();
+  await options.locator('summary').click();
+
+  for (let i = 2; i <= 10; i++) await add('Платёж ' + i, String(i).padStart(2, '0'), 120050);
+  await add('Будущий платёж', '26', 180050);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(overdue.locator('.overdue-count')).toHaveText('10');
+  await overdue.locator('summary').click();
+  const setup = page.locator('.setup-funds'),
+    events = page.locator('.fh-top');
+  for (const width of [1920, 2560, 3840]) {
+    await page.setViewportSize({ width, height: 1080 });
+    await expect(events).toBeInViewport();
+    await expect(overdue).toBeInViewport({ ratio: 0.99 });
+    const [a, b, c] = await Promise.all([setup, events, overdue].map((x) => x.boundingBox()));
+    expect(Math.abs(a.y - b.y)).toBeLessThan(2);
+    expect(a.height).toBeLessThan(200);
+    expect(c.width).toBeGreaterThan(a.width + b.width - 70);
+    expect(c.y).toBeGreaterThanOrEqual(a.y + a.height);
+  }
+  for (const width of [1280, 768, 430, 320, 393]) {
+    const mobile =
+      width === 430 &&
+      page.waitForResponse((r) => r.url().includes('/api/finance/v2/display/mobile'));
+    await page.setViewportSize({ width, height: 812 });
+    if (mobile) await mobile;
+    if (!(await options.evaluate((el) => el.open))) await options.locator('summary').click();
+    await options.getByText('Расширенный', { exact: true }).click();
+    await expect(options.getByLabel('Кредиты', { exact: true })).toBeChecked();
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    const geometry = await options.evaluate((root) => {
+      const rows = [...root.querySelectorAll('.layout-row')];
+      const arrows = rows.map((row) =>
+        [...row.querySelectorAll('button')].map((button) => button.getBoundingClientRect()),
+      );
+      return {
+        count: arrows.length,
+        aligned: arrows.every(
+          ([a, b]) =>
+            Math.abs(a.y - b.y) < 1 &&
+            a.width >= 44 &&
+            b.width >= 44 &&
+            a.right <= b.left + 1 &&
+            Math.abs(a.x - arrows[0][0].x) < 1 &&
+            Math.abs(b.x - arrows[0][1].x) < 1,
+        ),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    });
+    expect(geometry.count).toBe(5);
+    expect(geometry.aligned).toBe(true);
+    expect(geometry.overflow).toBeLessThanOrEqual(1);
+  }
+  const loans = options.getByLabel('Кредиты', { exact: true });
+  await loans.uncheck({ timeout: 5000 });
+  await options.evaluate((el) => scrollTo(0, el.getBoundingClientRect().top + scrollY - 80));
+  const anchor = await options.elementHandle();
+  const top = await page.evaluate(() => scrollY);
+  expect(top).toBeGreaterThan(0);
+  let reads = 0;
+  page.on('request', (req) => {
+    if (req.url().includes('/api/finance/v1/state?')) reads++;
+  });
+  const fresh = page.waitForResponse(
+    (r) => r.url().includes('/api/finance/v2/daily') && r.request().method() === 'GET',
+  );
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect((await fresh).ok()).toBe(true);
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  expect(reads).toBe(1);
+  expect(await anchor.evaluate((el) => el.isConnected)).toBe(true);
+  expect(Math.abs((await page.evaluate(() => scrollY)) - top)).toBeLessThanOrEqual(2);
+  await expect(overdue).toHaveJSProperty('open', true);
+  await expect(options).toHaveJSProperty('open', true);
+  await expect(loans).not.toBeChecked();
+  // A real write on the server must still be observed on return.
+  await add('Новый платёж', '11', 48000);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(overdue.locator('.overdue-count')).toHaveText('11');
+  await expect(overdue).toHaveJSProperty('open', true);
+  await expect(loans).not.toBeChecked();
+  watch.assertClean();
+});

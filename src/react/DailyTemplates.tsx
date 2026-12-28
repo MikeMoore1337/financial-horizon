@@ -107,7 +107,13 @@ type Directory = {
 };
 export const RULES_SAVED = 'fh:planning-rules-saved';
 
-export function useDaily(actor: string, profile: string, revision: number, positions = false) {
+export function useDaily(
+  actor: string,
+  profile: string,
+  revision: number,
+  positions = false,
+  overviewSnapshot?: object | null,
+) {
   const [state, set] = useState<{ key: string; value?: Directory; error?: string; busy?: boolean }>(
     { key: '' },
   );
@@ -130,7 +136,7 @@ export function useDaily(actor: string, profile: string, revision: number, posit
     set((prev) => ({
       key,
       busy: true,
-      value: (edit || positions) && prev.key === key ? prev.value : undefined,
+      value: (edit || positions || overviewSnapshot) && prev.key === key ? prev.value : undefined,
     }));
     try {
       const space = captureFinanceSpace();
@@ -188,6 +194,8 @@ export function useDaily(actor: string, profile: string, revision: number, posit
       if (active.current === controller) active.current = null;
     }
   }
+  // Daily rules can change without a new ledger revision. Revalidate them
+  // with the refreshed overview, retaining only an exact same-key result.
   useEffect(() => {
     if (profile) void load();
     const reload = () => {
@@ -199,7 +207,7 @@ export function useDaily(actor: string, profile: string, revision: number, posit
       active.current?.abort();
       active.current = null;
     };
-  }, [key]);
+  }, [key, overviewSnapshot]);
   return { ...(state.key === key ? state : {}), load };
 }
 type Draft = {
