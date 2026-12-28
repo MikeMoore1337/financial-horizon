@@ -107,14 +107,11 @@
   body .page .situation-pair .latest-activity:not(:only-child) { grid-column: auto; }
   body .page .situation-pair .fh-top { order: -1; }
   body:not([data-private-money]) .situation-hero:has(.balance-line) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-  /* Before setup there is no chart to the right of the balance. */
-  body .situation-hero:not(:has(.balance-line)) .situation-numbers:has(.complete-basics) {
+  body .situation-hero:has(.current-funds):not(:has(.balance-line)) .situation-numbers:has(.complete-basics) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 26px;
-
-    & > :first-child { grid-area: 1 / 1 / 3; align-self: center; }
-    & .complete-basics { grid-area: 1 / 2; }
-    & .fh-signal { grid-area: 2 / 2; }
+    align-items: center;
+    & > .current-funds, & > .complete-basics { grid-column: span 1; }
+    & > .fh-signal { grid-area: auto / 1 / auto / -1; }
   }
   body .balance-plot { height: 110px; }
   body .situation-numbers:has(.current-funds):has(.day-summary:not([open])) {

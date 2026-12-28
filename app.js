@@ -2038,6 +2038,8 @@ function bindEvents(){
    const updated=await readState(); // scopeEpoch protects logout and account switch
    if(!state||actor!==activeUserId)return;
    state=updated;render();
+   // The legacy planner can also display an authenticated server overview.
+   if(!guestMode&&ui.view==='overview')window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
   })();
   reminderRefresh=pending;
   void pending.catch(error=>{if(state)fail(error);}).finally(()=>{
