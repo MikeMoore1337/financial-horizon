@@ -48,6 +48,48 @@ export function Amount({
   );
 }
 const date = (d: string) => d.split('-').reverse().join('.');
+function OverduePayments({
+  items,
+  showForecast,
+}: {
+  items: readonly { title: string; date: string; remainingCents: number }[];
+  showForecast: boolean;
+}) {
+  const total = items.reduce((sum, item) => sum + item.remainingCents, 0);
+  return (
+    <details className="overdue-payments">
+      <summary>
+        <span className="overdue-label">
+          Просрочено <span className="overdue-count">{items.length}</span>
+        </span>
+        {Number.isSafeInteger(total) && <strong>{money(total)}</strong>}
+        <Icon name="chevron" />
+      </summary>
+      <ul>
+        {items.map((item, index) => (
+          <li key={index}>
+            <span>
+              {item.title}
+              <time dateTime={item.date}>{date(item.date)}</time>
+            </span>
+            <strong>{money(item.remainingCents)}</strong>
+          </li>
+        ))}
+      </ul>
+      <div className="overdue-actions">
+        <button type="button" className="button-text" data-action="open-server-payments">
+          Все платежи
+        </button>
+        {showForecast && (
+          <button type="button" className="button-text" data-view="cashflow">
+            Проверить прогноз
+          </button>
+        )}
+      </div>
+    </details>
+  );
+}
+
 export function Situation({
   activity,
   fallback,
@@ -95,9 +137,40 @@ export function Situation({
   const income = pending.filter(
     (o) => o.kind === 'income' && selected.includes(source(o.planId)) && o.date === a?.next,
   );
-  const upcoming = pending.filter((o) => o.kind !== 'income' || income.includes(o)).slice(0, 3);
-  if (bills[0] && !upcoming.includes(bills[0])) upcoming.push(bills[0]);
-  const overdue = bills.filter((o) => o.date < day);
+  const upcoming = pending
+    .filter((o) => o.date >= day && (o.kind !== 'income' || income.includes(o)))
+    .slice(0, 3);
+  const nextBill = bills.find((o) => o.date >= day);
+  if (nextBill && !upcoming.includes(nextBill)) upcoming.push(nextBill);
+  // Only the planner can supply dates when the forecast is unavailable.
+  const nextPlanned = fallback.find((e) => e.date >= day && e.plannedCents > e.paidCents);
+  const events = upcoming.map((o) => ({
+    key: o.planId + o.occurrenceDate,
+    title: title(o.planId),
+    date: o.date,
+    income: o.kind === 'income',
+    cents: o.remainingCents,
+  }));
+  if (!projection && nextPlanned) {
+    events.push({
+      key: 'next-planned',
+      title: nextPlanned.title,
+      date: nextPlanned.date,
+      income: false,
+      cents: nextPlanned.plannedCents - nextPlanned.paidCents,
+    });
+  }
+  const overdue = projection
+    ? bills
+        .filter((o) => o.date < day)
+        .map((o) => ({ title: title(o.planId), date: o.date, remainingCents: o.remainingCents }))
+    : fallback
+        .filter((e) => e.date < day && e.plannedCents > e.paidCents)
+        .map((e) => ({
+          title: e.title,
+          date: e.date,
+          remainingCents: e.plannedCents - e.paidCents,
+        }));
   const risks = (check?.rows ?? [])
     .filter((w) => w.first && w.first <= until)
     .sort((x, y) => x.first.localeCompare(y.first));
@@ -122,9 +195,9 @@ export function Situation({
               ? 'Подтвердите или перенесите доход за сегодня'
               : 'Укажите дату следующего дохода';
   const danger = view.availableMinor < 0 || !!gap;
-  const late = fallback.filter((e) => e.date < day);
-  const attention = late.length || overdue.length || risks.length || check?.unknown.length;
+  const attention = overdue.length || risks.length || check?.unknown.length;
   const warning = a && a.margin < 0;
+  const otherWarning = danger || !!risks.length || !!check?.unknown.length || !!warning;
   const tone = danger ? 'red' : attention ? 'orange' : warning ? 'yellow' : a ? 'green' : 'neutral';
   const records = (items: typeof pending) =>
     items.map((o) => (
@@ -265,16 +338,9 @@ export function Situation({
                       money(gap.projectedIncomeCents - gap.expectedAvailableCents)}
               </p>
             )}
-            {late.map((e, i) => (
-              <p key={i}>
-                Просрочено · {e.title} · {date(e.date)} · {money(e.plannedCents - e.paidCents)}
-              </p>
-            ))}
-            {overdue.map((o) => (
-              <p key={o.planId}>
-                Просрочено · {title(o.planId)} · {date(o.date)} · {money(o.remainingCents)}
-              </p>
-            ))}
+            {overdue.length > 0 && (
+              <OverduePayments key={view.profileId} items={overdue} showForecast={!otherWarning} />
+            )}
             {risks.map((w) => (
               <p key={w.id}>
                 Пополните счёт «{w.name}» к {date(w.first)} на{' '}
@@ -293,7 +359,7 @@ export function Situation({
               </button>
             )}
 
-            {(danger || !!attention || warning) && (
+            {otherWarning && (
               <button type="button" className="button-text" data-view="cashflow">
                 Проверить прогноз
               </button>
@@ -304,7 +370,7 @@ export function Situation({
       </div>
       <div className="situation-pair">
         {activity}
-        {(upcoming.length > 0 || fallback.length > 0 || !!r) && (
+        {(events.length > 0 || (!!r && !overdue.length)) && (
           <div className="surface fh-top">
             <header>
               <h2>Ближайшие события</h2>
@@ -313,51 +379,39 @@ export function Situation({
               </button>
             </header>
             <div>
-              {upcoming.map((o) =>
-                o.kind === 'income' ? (
-                  <p key={o.planId + o.occurrenceDate}>
+              {events.map((event) => {
+                const content = (
+                  <>
                     <span className="due-date" aria-hidden="true">
-                      <b>{o.date.slice(8)}</b>
-                      {new Date(o.date + 'T12:00Z')
+                      <b>{event.date.slice(8)}</b>
+                      {new Date(event.date + 'T12:00Z')
                         .toLocaleDateString('ru-RU', { month: 'short', timeZone: 'UTC' })
                         .replace('.', '')}
                     </span>
                     <span>
-                      {title(o.planId)}
-                      <small>{date(o.date)}</small>
+                      {event.title}
+                      <small>{date(event.date)}</small>
                     </span>
-                    <strong className="pos">+{money(o.remainingCents)}</strong>
-                  </p>
+                    <strong className={event.income ? 'pos' : undefined}>
+                      {event.income ? '+' : '−'}
+                      {money(event.cents)}
+                    </strong>
+                  </>
+                );
+                return event.income ? (
+                  <p key={event.key}>{content}</p>
                 ) : (
                   <button
                     type="button"
                     className="button-text"
                     data-action="open-server-payments"
-                    key={o.planId + o.occurrenceDate}
+                    key={event.key}
                   >
-                    <span className="due-date" aria-hidden="true">
-                      <b>{o.date.slice(8)}</b>
-                      {new Date(o.date + 'T12:00Z')
-                        .toLocaleDateString('ru-RU', { month: 'short', timeZone: 'UTC' })
-                        .replace('.', '')}
-                    </span>
-                    <span>
-                      {title(o.planId)}
-                      <small>{date(o.date)}</small>
-                    </span>
-                    <strong>−{money(o.remainingCents)}</strong>
+                    {content}
                   </button>
-                ),
-              )}
-              {!bills.length &&
-                (fallback[0] ? (
-                  <button type="button" className="button-text" data-action="open-server-payments">
-                    {fallback[0].title} · {date(fallback[0].date)} ·{' '}
-                    {money(fallback[0].plannedCents - fallback[0].paidCents)}
-                  </button>
-                ) : (
-                  <p>{r ? 'Нет платежей до ' + date(r.endDate) : 'График недоступен'}</p>
-                ))}
+                );
+              })}
+              {r && !bills.length && <p>Нет платежей до {date(r.endDate)}</p>}
             </div>
           </div>
         )}

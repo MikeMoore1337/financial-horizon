@@ -67,3 +67,62 @@ body .daily .plan-week button[aria-pressed=true]{background:var(--soft);outline:
  body .page .daily .plan-week{margin-inline:calc((100% - 308px)/2)}
  body .page .daily.surface .payments-overview strong{display:block}
 }
+
+.payment-line [data-action="edit-obligation"] svg { display: none; }
+@media (max-width: 760px) {
+  body .page .daily > .setting-actions { margin-bottom: 12px; }
+  body .page .daily.surface .payments-overview h3 { font-size: 18px; margin: 0; }
+  body .page .payments-overview p { margin: 4px 0 8px; }
+  body .page .daily .payments-overview strong { font-size: 23px; }
+  body .daily .plan-week { margin-block: 8px; }
+  body .daily .plan-week button { min-height: 52px; gap: 2px; }
+  body .page .daily .setting-actions[aria-label="Вид платежей"] {
+    display: grid; grid-template-columns: auto auto minmax(0, 1fr);
+    gap: 6px; margin-block: 12px 8px;
+  }
+  body .page .daily .setting-actions[aria-label="Вид платежей"] button { font-size: 14px; padding-inline: 8px; }
+  body .page .daily .setting-actions[aria-label="Вид платежей"] select { padding-inline: 8px; width: 100%; }
+  .daily .setting-actions[aria-label="Вид платежей"] .button-text { grid-column: 1 / -1; }
+  body .page .daily .payment-line {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    grid-template-areas: "title title" "date amount" "status action";
+    gap: 4px 8px; padding: 8px 0; align-items: center;
+  }
+  .daily .payment-line > span:first-child {
+    grid-area: title; min-width: 0; display: flex; align-items: center;
+    font-weight: 650; flex-wrap: wrap;
+  }
+  .payment-line .payment-name { flex: 1 1 0; min-width: 0; }
+  .daily .payment-line > span:first-child small { width: 100%; color: var(--sub); }
+  body .daily .payment-line input.batch-check { margin-left: -10px; }
+  .payment-line [data-action="edit-obligation"] { width: 44px; margin-right: -8px; padding: 0; }
+  .payment-line [data-action="edit-obligation"] span { display: none; }
+  .payment-line [data-action="edit-obligation"] svg { display: block; width: 18px; }
+  .payment-line > time { grid-area: date; color: var(--sub); font-size: 14px; }
+  .payment-line > time + span { grid-area: status; font-size: 14px; }
+  .payment-line > strong { grid-area: amount; font-size: 17px; }
+  .payment-line > button { grid-area: action; padding-inline: 12px; font-size: 14px; }
+  body #account-journal .journal-dates { gap: 4px; padding: 4px; margin-bottom: 8px; }
+  body #account-journal .journal-dates button:not(:last-child) { flex: 1; }
+  body #account-journal .journal-search > span {
+    position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
+  }
+  body #account-journal .journal-search input { margin-top: 0; padding-block: 8px; }
+  body #account-journal .quick-filters { border: 0; margin: 0; }
+  body #account-journal .quick-filters > summary { padding-block: 10px; font-size: 14px; }
+  body #account-journal .journal-kinds { margin-bottom: 8px; }
+  body #account-journal .daily-grid { margin-block: 8px; }
+  body #account-journal .day-label { margin-top: 12px; }
+  body #account-journal .daily-grid .daily-row {
+    display: grid; grid-template-columns: minmax(0,1fr) minmax(0,auto);
+    gap: 8px; padding: 10px 6px;
+  }
+  body #account-journal .daily-row > span { min-width: 0; }
+  body #account-journal .daily-row > strong { text-align: right; }
+  body #account-journal .daily-row .category-icon { margin-right: 8px; width: 36px; height: 36px; }
+}
+@media (max-width: 359px) {
+  body .page .daily .setting-actions[aria-label="Вид платежей"] { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  body .page .daily .setting-actions[aria-label="Вид платежей"] select { grid-column: 1 / -1; }
+  body #account-journal .journal-kinds { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+}

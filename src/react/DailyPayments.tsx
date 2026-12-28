@@ -1,4 +1,5 @@
-﻿import { metrics } from '../domain/metric-labels.mjs';
+﻿import { Icon } from './Calendar';
+import { metrics } from '../domain/metric-labels.mjs';
 import { useMemo, useState } from 'react';
 import { getReminderMonthEvents, previewLoanPayment, loanLedger } from '../../finance.js';
 import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.mjs';
@@ -494,17 +495,19 @@ export function DailyPayments({
                         }
                       />
                     ))}
-                  {e.title}
+                  <span className="payment-name">{e.title}</span>
                   {submit && canPlan && e.source === 'entry' && (
                     <button
                       type="button"
                       className="button-text"
                       disabled={disabled || confirming || !!loan || selected.length > 0}
                       data-action="edit-obligation"
+                      aria-label={'Изменить запись · ' + e.title}
                       data-id={e.id}
                       data-date={e.date}
                     >
-                      Изменить запись
+                      <Icon name="edit" />
+                      <span>Изменить запись</span>
                     </button>
                   )}
                   {e.paidCents > 0 && <small>Внесено {formatRubMinor(e.paidCents)}</small>}

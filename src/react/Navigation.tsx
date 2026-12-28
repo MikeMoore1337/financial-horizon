@@ -53,6 +53,7 @@ export interface AccountNavigationOptions {
 
 type Destination = {
   label: string;
+  shortLabel?: string;
   view?: FinanceView;
   action?: string;
   enabled: boolean;
@@ -122,12 +123,13 @@ function AccountNavigation({
       icon: 'calendar',
       direct: 'obligations',
       children: [
-        { label: 'Календарь всех событий', view: 'calendar', enabled: true },
+        { label: 'Календарь всех событий', shortLabel: 'Календарь', view: 'calendar', enabled: true },
         { label: 'Бюджеты', view: 'budgets', enabled: !!options.budgetsEnabled },
-        { label: 'Финансовые цели', view: 'goals', enabled: !!options.goalsEnabled },
+        { label: 'Финансовые цели', shortLabel: 'Цели', view: 'goals', enabled: !!options.goalsEnabled },
         { label: 'Кредиты', view: 'loans', enabled: true },
         {
           label: 'Накопления и резервы',
+          shortLabel: 'Резервы',
           action: 'open-reserves',
           enabled: !!options.reservesEnabled,
         },
@@ -192,6 +194,7 @@ function AccountNavigation({
             key={c.label}
             type="button"
             className="nav-item"
+            aria-label={mobile && c.shortLabel ? c.label : undefined}
             data-view={c.view}
             data-action={c.enabled ? c.action : undefined}
             disabled={!c.enabled}
@@ -208,7 +211,7 @@ function AccountNavigation({
                     : 'download'
               }
             />
-            <span>{c.label}</span>
+            <span>{mobile ? (c.shortLabel ?? c.label) : c.label}</span>
           </button>
         );
         const panel = expanded ? (

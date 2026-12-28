@@ -182,12 +182,13 @@
 
 
 .quick-dock,.quick-rail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.quick-dock{position:fixed;inset:auto 0 calc(66px + var(--fh-dock-bottom,0px));z-index:18;padding:8px var(--inset-x);background:var(--surface);box-shadow:0 -8px 18px #11244406}
+.quick-dock{position:fixed;inset:auto 0 calc(var(--fh-nav-height) + var(--fh-dock-bottom,0px));z-index:18;padding:6px var(--inset-x);gap:8px;background:var(--surface);box-shadow:0 -8px 18px #11244406}
 .quick-rail{grid-template-columns:minmax(0,1fr);margin:26px 0}
 :is(.quick-rail,.quick-dock) .toolbar-add,body .repeat-entry{display:flex;align-items:center;justify-content:center;gap:7px;min-height:48px;width:100%;border-radius:14px;padding:8px;font-size:15px}
 body :is(.quick-dock,.quick-rail) #top-add span{display:inline}
-body:has(.quick-dock) .page{padding-bottom:calc(154px + var(--fh-dock-bottom,0px))}
-body:has(.quick-dock) .quick-notice{bottom:calc(138px + var(--fh-dock-bottom,0px))}
+body .quick-dock :is(.toolbar-add,.repeat-entry){min-height:calc(var(--fh-actions-height) - 12px);border-radius:12px}
+body:has(.quick-dock) .page{padding-bottom:calc(var(--action-offset) + 8px)}
+body:has(.quick-dock) .quick-notice{bottom:var(--action-offset)}
 .quick-head strong{font-size:20px;letter-spacing:-.02em}
 .quick-head small{display:block;color:var(--sub);font-size:13px;font-weight:450;margin-top:3px}
 .quick-head .tool-icon{width:44px;min-width:44px}
@@ -213,9 +214,18 @@ body .quick-entry label{font-size:14px}
 body .quick-entry label :is(input,select){margin-top:5px}
 body .quick-entry summary{background:none;color:var(--accent);padding-block:12px}
 @media(max-width:760px){
- body .quick-entry[open]{padding-inline:clamp(12px,4vw,20px)}
+ body .quick-entry[open]{padding-inline:var(--inset-x);gap:8px}
+ body .quick-entry .quick-head{padding-inline:3px}
+ body .quick-entry .quick-head strong{font-size:19px}
+ body .quick-entry .quick-body{padding-top:2px}
+ body .quick-entry .quick-body .entry-expression{gap:4px;padding-inline:2px}
+ body .quick-entry .entry-expression .quick-amount:focus-visible{outline-offset:-2px}
+ body .quick-entry .entry-categories button{min-height:64px}
+ body .quick-entry .entry-categories select{font-size:16px}
+ body .quick-entry .quick-pair input{min-width:0;width:100%}
+ body .quick-entry>.button-primary{margin-inline:3px}
  body .quick-body .entry-kinds button{font-size:clamp(12px,3.3vw,14px);padding-inline:2px}
- body .quick-entry .quick-body{gap:10px}
+ body .quick-entry .quick-body{gap:8px}
 }
 @media(max-width:365px){body .quick-body .entry-kinds button{flex:1 1 27%}body .entry-categories button{font-size:13px}}
 @media(max-height:520px){body .quick-entry .quick-body{gap:4px}.quick-head small{display:none}.quick-entry[open]{gap:4px;padding-block:4px}}
