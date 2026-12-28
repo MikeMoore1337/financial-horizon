@@ -119,6 +119,17 @@ test('desktop shows the month plan first, with funds, payments and activity in o
     expect(Math.abs(bills.y - activity.y)).toBeLessThan(2);
     await checkWidth();
   }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole('button', { name: 'Скрыть суммы' }).click();
+  await expect(spending.locator('.wheel')).toBeHidden();
+  await expect(funds).not.toContainText('₽');
+  await expect(spending.locator('.wheel-legend')).toBeVisible();
+  const legend = await spending.locator('.wheel-legend').boundingBox();
+  const chart = await spending.locator('.distribution').boundingBox();
+  expect(Math.abs(chart.width - legend.width)).toBeLessThan(2);
+  await page.getByRole('button', { name: 'Показать суммы' }).click();
+  await expect(spending.locator('.wheel')).toBeVisible();
+
   const overdue = page.locator('.overdue-payments');
   await overdue.locator('summary').press('Enter');
   await expect(overdue.locator('ul')).toBeVisible();

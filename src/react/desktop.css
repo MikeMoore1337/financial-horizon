@@ -76,7 +76,7 @@
   body .page .plan-totals .fh-amount strong { font-size: clamp(24px, 1.7vw, 32px); }
 }
 @media (min-width: 1181px) {
-  body .page .situation-pair .distribution {
+  body:not([data-private-money]) .page .situation-pair .distribution {
     grid-template-columns: minmax(0, 0.76fr) minmax(0, 1.24fr);
   }
 }
