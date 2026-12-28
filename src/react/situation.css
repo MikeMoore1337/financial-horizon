@@ -49,6 +49,99 @@
   --signal: #159a70;
 }
 
+.fh-signal:has(.overdue-payments) {
+  padding: 0 12px;
+  border-inline-start-width: 3px;
+  border-radius: 12px;
+}
+.fh-signal:has(.overdue-payments) > p {
+  margin: 0;
+  padding-top: 8px;
+}
+body .fh-signal .overdue-payments {
+  border: 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+body .overdue-payments > summary {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 8px 26px 8px 0;
+  min-height: 48px;
+  list-style: none;
+  color: var(--ink);
+  font-size: 15px;
+}
+.overdue-payments > summary::-webkit-details-marker { display: none; }
+.overdue-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.overdue-count {
+  padding: 2px 6px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--signal) 20%, var(--surface));
+}
+.overdue-payments > summary svg {
+  position: absolute;
+  right: 0;
+  top: calc(50% - 9px);
+  width: 18px;
+  height: 18px;
+  color: var(--sub);
+  transform: rotate(90deg);
+}
+.overdue-payments[open] > summary svg { transform: rotate(-90deg); }
+.overdue-payments ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.overdue-payments li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 15px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.overdue-payments li > span { flex: 1 1 92px; }
+.overdue-payments li strong { margin-inline-start: auto; }
+.overdue-payments time {
+  display: block;
+  font-size: 13px;
+  color: var(--sub);
+}
+.overdue-payments strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.015em;
+  overflow-wrap: anywhere;
+}
+.overdue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 8px;
+  border-top: 1px solid var(--line);
+}
+body .overdue-actions button { padding-inline: 0; }
+@container (max-width: 285px) {
+  .overdue-label { width: 100%; }
+  .overdue-payments li { font-size: 14px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .overdue-payments > summary svg { transition: transform var(--fast) ease; }
+}
+
 .fh-situation{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--panel-gap);overflow-wrap:anywhere;margin-bottom:32px}
 .situation-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;background:var(--shade);padding:clamp(22px,2.2vw,34px);border-radius:26px}
 .situation-hero:not(:has(.balance-line)){grid-template-columns:minmax(0,1fr)}
@@ -161,3 +254,59 @@ body[data-theme=dark] .category-bus{color:#bfdeff;background:#284461}
  .situation-pair header{margin-bottom:4px}
 }
 @media(max-width:380px){.situation-hero{padding:16px}.situation-numbers .header-tools button{padding:6px}.fh-top>div>*{gap:7px}}
+
+@media (max-width: 900px) {
+  .fh-situation { margin-bottom: 0; }
+  .situation-numbers > h2 { margin: 0; font-size: 20px; line-height: 1.25; }
+  .complete-basics { font-size: 14px; gap: 4px; color: var(--sub); }
+  .complete-basics strong { font-weight: 500; }
+  body .complete-basics button { padding-inline: 0; font-size: 14px; gap: 4px; }
+  .current-funds .fh-amount { padding: 0; }
+  .current-funds .fh-amount strong { margin: 4px 0; font-size: clamp(32px, 9.5vw, 42px); }
+  body .page .fh-top { padding-block: 4px 8px; }
+  .situation-pair header { margin: 0; gap: 4px; }
+  .situation-pair header .button-text { padding-inline: 0; gap: 4px; }
+  .fh-top > div .due-date { width: 40px; padding-block: 4px; }
+  body .fh-top > div small { font-size: 13px; margin-top: 2px; }
+  .fh-top > div strong { text-align: right; }
+  body .situation-notes { display: grid; padding: 0 var(--inset-x); gap: 0; }
+  body .situation-notes details + details { border-top: 1px solid var(--line); }
+  body .situation-notes summary {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-block: 8px; list-style: none; gap: 8px;
+  }
+  .situation-notes summary::-webkit-details-marker { display: none; }
+  .situation-notes summary::after {
+    content: ''; width: 7px; height: 7px; flex: none; margin: 0 5px 3px 0;
+    border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+  }
+  .situation-notes details[open] > summary::after { transform: rotate(225deg); margin-block: 3px 0; }
+  .situation-notes details[open] { padding-bottom: 8px; }
+}
+@media (max-width: 639px) {
+  .plan-totals:has(.p1-plan-summary) {
+    background: var(--surface);
+    border-radius: var(--radius);
+    gap: 0;
+    padding-inline: var(--inset-x);
+  }
+  body .page .plan-totals:has(.p1-plan-summary) .surface {
+    box-shadow: none; border-radius: 0; padding: 12px 0; min-width: 0;
+  }
+  .plan-totals .p1-plan-summary { order: 1; border-top: 1px solid var(--line); }
+  .plan-totals .p1-plan-summary .fh-amount {
+    display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+    justify-content: space-between; width: 100%; font-size: 14px;
+  }
+  .plan-totals .p1-plan-summary .fh-amount strong { font-size: 20px; letter-spacing: -.025em; }
+  .plan-totals .p1-plan-summary .hero-foot { line-height: 1.4; }
+  .plan-totals .p1-plan-summary + .kpi-grid { gap: 12px; }
+  .plan-totals .p1-plan-summary + .kpi-grid .kpi {
+    display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 4px;
+  }
+  .plan-totals .kpi-label { margin: 0; }
+  body .page .plan-totals .kpi-num {
+    font-size: clamp(17px, 4.9vw, 22px); letter-spacing: -.03em; align-self: end;
+  }
+  body .page .plan-totals .small-hint { font-size: 13px; }
+}

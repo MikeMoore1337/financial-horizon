@@ -1390,3 +1390,55 @@ w.save(p)`,path,day]);
  await history.getByText('Подтвердить отмену всей загрузки').click();
  await expect.poll(balance).toBe(100000);
 });
+
+test('overdue payments are compact, private and keyboard accessible',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ const watch=await observe(context,page);
+ await page.clock.setFixedTime(new Date('2026-12-22T12:00:00Z'));
+ const session=await context.request.post('/__e2e__/personal-session?new_account=true');
+ expect(session.status()).toBe(200);
+ const actor=(await session.json()).user;
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+ for(const [title,day,amount_minor] of [['Аренда мастерской','01',3000000],['Электричество','13',10021],['Транспорт','22',50000]]){
+  const read=await context.request.get('/api/finance/v1/state');
+  const snapshot=await read.json(),mutation=randomUUID();
+  const payload={id:randomUUID(),title,direction:'expense',amount_minor,starts_on:'2026-12-'+day,timezone:'UTC',recurrence_unit:'none',recurrence_every:1,category:null};
+  const response=await context.request.post('/api/finance/v2/commands',{headers:{Origin:ORIGIN,'If-Match':read.headers().etag,'Idempotency-Key':mutation,'X-FH-Offline-Sync':'1','X-FH-Expected-Actor':actor.id,'X-FH-Expected-Profile':snapshot.profile_id},data:{schema_version:2,client_mutation_id:mutation,base_revision:snapshot.revision,action:'planner.obligation.create',expected_entity_revisions:{},payload}});
+  expect(response.status(),await response.text()).toBe(201);
+ }
+ const before=await ledger(context);
+ await page.goto('/');
+ const details=page.locator('.overdue-payments'),summary=details.locator('summary');
+ async function checkFoldedHeight(){
+  const height=await details.evaluate(el=>el.getBoundingClientRect().height);
+  expect(height).toBeGreaterThanOrEqual(44);
+  expect(height).toBeLessThanOrEqual(72);
+ }
+ await expect(summary).toBeVisible();
+ await expect(details).toHaveJSProperty('open',false);
+ await expect(summary.locator('.overdue-count')).toHaveText('2');
+ await expect(summary.locator('strong')).toHaveText('30 100,21 ₽');
+ await expect(details.locator('ul')).toBeHidden();
+ await checkFoldedHeight();
+ await expect(page.locator('.fh-top')).toContainText('Транспорт');
+ await expect(page.locator('.fh-top')).not.toContainText('Аренда');
+ await summary.click();
+ await expect(details.locator('li')).toHaveCount(2);
+ await expect(details.locator('li').first()).toContainText('Аренда мастерской');
+ await expect(details.locator('li').last()).toContainText('100,21 ₽');
+ await page.getByRole('button',{name:'Скрыть суммы'}).click();
+ await expect(details).not.toContainText('₽');
+ await page.getByRole('button',{name:'Показать суммы'}).click();
+ await expect(summary.locator('strong')).toHaveText('30 100,21 ₽');
+ await summary.press('Enter');
+ await expect(details).toHaveJSProperty('open',false);
+ await page.setViewportSize({width:320,height:680});
+ await checkFoldedHeight();
+ await summary.click();
+ await expect(details.locator('ul')).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+ await details.getByRole('button',{name:'Все платежи'}).click();
+ await expect(page.getByRole('region',{name:'Платежи',exact:true})).toBeVisible();
+ expect((await ledger(context)).revision).toBe(before.revision);
+ watch.assertClean();
+});
