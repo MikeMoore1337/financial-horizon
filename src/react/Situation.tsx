@@ -91,6 +91,7 @@ function OverduePayments({
 }
 
 export function Situation({
+  caption,
   activity,
   fallback,
   links = {},
@@ -106,6 +107,7 @@ export function Situation({
   incomplete,
   space,
 }: {
+  caption?: ReactNode;
   activity?: ReactNode;
   fallback: readonly { date: string; title: string; plannedCents: number; paidCents: number }[];
   links?: Record<string, string>;
@@ -479,6 +481,7 @@ export function Situation({
             {a ? 'Прогноз рассчитан' : 'Лимит недоступен'}
           </p>
         </details>
+        {caption}
       </div>
     </section>
   );

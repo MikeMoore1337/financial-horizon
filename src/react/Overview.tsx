@@ -5,7 +5,7 @@ import { metrics } from '../domain/metric-labels.mjs';
 import { displayPrefs, DisplayOptions } from './DisplayOptions';
 import { calculateGoal } from '../domain/goals/engine';
 
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { EventRow, Icon, type CalendarEvent, type CalendarProps } from './Calendar';
 import { ReserveHighlights } from './ReserveHighlights';
 import type { ReservesServerView } from './reserves-finance-gateway';
@@ -32,6 +32,8 @@ export interface OverviewLoan {
   percent: number;
 }
 export interface OverviewProps {
+  situation?: ReactNode;
+  planFirst?: boolean;
   paidForMonth?: number;
   displayScope?: string;
   analyticsEnabled?: boolean;
@@ -213,6 +215,8 @@ function ForecastAvailability({
 }
 
 export function Overview({
+  situation,
+  planFirst = false,
   month,
   planResult,
   currentDate,
@@ -285,6 +289,7 @@ export function Overview({
   if (!hasData) {
     return (
       <>
+        {situation}
         <PageHeader
           title="Обзор месяца"
           spaceName={spaceName}
@@ -422,8 +427,8 @@ export function Overview({
       </div>
     </div>
   );
-  return (
-    <>
+  const monthBlock = (
+    <Fragment key="month">
       <PageHeader
         title="Обзор месяца"
         spaceName={spaceName}
@@ -464,6 +469,13 @@ export function Overview({
       ) : (
         planSummary
       )}
+    </Fragment>
+  );
+  // Keep the DOM and keyboard order in sync without resetting open disclosures on resize.
+  const fundsBlock = <Fragment key="funds">{situation}</Fragment>;
+  return (
+    <>
+      {planFirst ? [monthBlock, fundsBlock] : [fundsBlock, monthBlock]}
       <div className="overview-grid">
         <div className="overview-column">
           {serverView && serverReserveView && (
