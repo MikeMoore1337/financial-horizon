@@ -253,6 +253,7 @@ export function Overview({
   const options =
     serverView && displayScope ? (
       <DisplayOptions
+        key={displayScope}
         scope={displayScope}
         writable={false}
         onUpdate={(value) => setChoice({ scope: displayScope, value })}

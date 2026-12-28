@@ -1639,12 +1639,27 @@ test('overview keeps scroll, disclosures and unsaved layout on verified tab retu
     expect(response.status(), await response.text()).toBe(201);
   }
 
-  for (let i = 1; i <= 10; i++) await add('Платёж ' + i, String(i).padStart(2, '0'), 120050);
-  await add('Будущий платёж', '26', 180050);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('/');
   const overdue = page.locator('.overdue-payments'),
     options = page.locator('.p5-options');
+  // The first payment changes the structure of the overview. The draft
+  // still belongs to this budget and should follow the editor.
+  await expect(page.getByText('В аккаунте пока нет обязательств')).toBeVisible();
+  await options.locator('summary').click();
+  await options.getByText('Расширенный', { exact: true }).click();
+  const firstDraft = options.getByLabel('Кредиты', { exact: true });
+  await firstDraft.uncheck();
+  await add('Платёж 1', '01', 120050);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(overdue.locator('.overdue-count')).toHaveText('1');
+  await expect(options).toHaveJSProperty('open', true, { timeout: 3500 });
+  await expect(firstDraft).not.toBeChecked();
+  await options.locator('summary').click();
+
+  for (let i = 2; i <= 10; i++) await add('Платёж ' + i, String(i).padStart(2, '0'), 120050);
+  await add('Будущий платёж', '26', 180050);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(overdue.locator('.overdue-count')).toHaveText('10');
   await overdue.locator('summary').click();
   const setup = page.locator('.setup-funds'),
