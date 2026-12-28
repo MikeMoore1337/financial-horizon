@@ -1409,11 +1409,17 @@ test('overdue payments are compact, private and keyboard accessible',async({page
  const before=await ledger(context);
  await page.goto('/');
  const details=page.locator('.overdue-payments'),summary=details.locator('summary');
+ async function checkFoldedHeight(){
+  const height=await details.evaluate(el=>el.getBoundingClientRect().height);
+  expect(height).toBeGreaterThanOrEqual(44);
+  expect(height).toBeLessThanOrEqual(72);
+ }
  await expect(summary).toBeVisible();
  await expect(details).toHaveJSProperty('open',false);
  await expect(summary.locator('.overdue-count')).toHaveText('2');
  await expect(summary.locator('strong')).toHaveText('30 100,21 ₽');
  await expect(details.locator('ul')).toBeHidden();
+ await checkFoldedHeight();
  await expect(page.locator('.fh-top')).toContainText('Транспорт');
  await expect(page.locator('.fh-top')).not.toContainText('Аренда');
  await summary.click();
@@ -1427,6 +1433,7 @@ test('overdue payments are compact, private and keyboard accessible',async({page
  await summary.press('Enter');
  await expect(details).toHaveJSProperty('open',false);
  await page.setViewportSize({width:320,height:680});
+ await checkFoldedHeight();
  await summary.click();
  await expect(details.locator('ul')).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);

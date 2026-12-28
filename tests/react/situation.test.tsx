@@ -42,6 +42,19 @@ it('summarises only unpaid, overdue amounts without repeating them in upcoming e
   rerender(<Situation {...base} fallback={fallback.slice(2)} />);
   expect(container.querySelector('.overdue-payments')).toBeNull();
 });
+it('keeps the disclosure open on refresh and folds it when the budget changes', () => {
+  const fallback = [{ title: 'Связь', date: '2026-12-21', plannedCents: 50000, paidCents: 0 }];
+  const budget = (profileId: string, revision: number) => (
+    <Situation {...base} fallback={fallback} view={{ ...base.view, profileId, revision }} />
+  );
+  const { container, rerender } = render(budget('personal', 1));
+  const disclosure = () => container.querySelector<HTMLDetailsElement>('.overdue-payments')!;
+  disclosure().open = true;
+  rerender(budget('personal', 2));
+  expect(disclosure().open).toBe(true);
+  rerender(budget('family', 2));
+  expect(disclosure().open).toBe(false);
+});
 it('keeps deficit alerts and forecast access outside the folded forecast payments', () => {
   const projection = {
     scenarioBasis: { flows: [{ id: 'rent', title: 'Аренда' }], loans: [] },
