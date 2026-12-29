@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { snapshotMessage } from '../cloud/complete-snapshot.mjs';
+import { snapshotErrorCode, snapshotMessage } from '../cloud/complete-snapshot.mjs';
 import { getMonthEvents, monthTotals } from '../../finance.js';
 import { Calendar, type CalendarProps } from './Calendar';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
@@ -27,6 +27,7 @@ function ServerCalendar(props: CalendarProps & { actor: string }) {
         }
       } catch (reason) {
         if (!controller.signal.aborted) {
+          if (snapshotErrorCode(reason) === 'locked') controller.abort();
           setView(null);
           setError(snapshotMessage(reason));
         }

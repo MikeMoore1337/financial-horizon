@@ -2,7 +2,7 @@ import { RULES_SAVED, useDaily } from './DailyTemplates';
 import { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
 import { MonthlyActivity } from './MonthlyActivity';
 import { Situation } from './Situation';
-import { snapshotMessage } from '../cloud/complete-snapshot.mjs';
+import { snapshotErrorCode, snapshotMessage } from '../cloud/complete-snapshot.mjs';
 import { allowance, risk } from '../domain/cashflow/planning';
 import { formatSummaryMinor } from './accounts-view-model';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -59,11 +59,16 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           setError('');
         }
       } catch (reason) {
-        if (!controller.signal.aborted && attempt === generation) {
-          setOffline(!navigator.onLine);
-          setView(null);
-          setError(snapshotMessage(reason));
-        }
+        if (controller.signal.aborted) return;
+        // A queued foreground read must not reopen a rejected session.
+        if (snapshotErrorCode(reason) === 'locked') {
+          controller.abort();
+          retryAfterLoad = false;
+          clearForecastPreview();
+        } else if (attempt !== generation) return;
+        setOffline(!navigator.onLine);
+        setView(null);
+        setError(snapshotMessage(reason));
       } finally {
         loading = false;
         if (retryAfterLoad) {

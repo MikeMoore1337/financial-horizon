@@ -3,14 +3,13 @@
  * authenticated PostgreSQL profile. An uncertain request is pinned in RAM
  * until its exact UUID is confirmed, rejected, or explicitly fenced. */
 import {captureFinanceSpace, scopeFinanceTransport, requireActiveFinanceSpace} from './family-space.mjs';
-import {boundedJson, readSnapshotPages, recoverSnapshot, snapshotIdentity, snapshotLimitExceeded, SnapshotError} from './complete-snapshot.mjs';
+import {boundedJson, financeResponseLimit, readSnapshotPages, recoverSnapshot, snapshotIdentity, snapshotLimitExceeded, SnapshotError} from './complete-snapshot.mjs';
 import {prepareOnlineFinanceCommandCandidate, verifyOnlineFinanceReceiptCandidate}
   from './encrypted-command-outbox-candidate.mjs';
 
 const USER = /^[a-f0-9]{32}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const META_LIMIT = 16_384;
-const FINANCE_LIMIT = 2_000_000;
 
 function hold(message, code = 'ACCOUNT_HOLD') {
   throw Object.assign(Error(message), {code});
@@ -116,8 +115,7 @@ export class AccountOnlineController {
         hold('Сервер временно недоступен. Результат не подтверждён','ACCOUNT_NETWORK');
       hold('Сервер не подтвердил запрос');
     }
-    const limit = snapshot && response.headers.get('x-fh-state-payment-metadata') === '1'
-      ? 8_000_000 : finance || snapshot ? FINANCE_LIMIT : META_LIMIT;
+    const limit = finance || snapshot ? financeResponseLimit(response,snapshot) : META_LIMIT;
     const parsed = await boundedJson(response,limit).catch(error => {
       if (snapshot) throw error;
       hold('Серверный ответ не подтверждён');

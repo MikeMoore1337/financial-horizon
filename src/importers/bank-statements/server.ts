@@ -5,7 +5,7 @@ import {
 import type { ExistingBankMovement } from './types.ts';
 import { BankCommitError } from './save.ts';
 import { captureFinanceSpace, scopeFinanceTransport } from '../../cloud/family-space.mjs';
-import { boundedJson, readSnapshotPages, recoverSnapshot, snapshotIdentity, snapshotLimitExceeded, SnapshotError } from '../../cloud/complete-snapshot.mjs';
+import { boundedJson, financeResponseLimit, readSnapshotPages, recoverSnapshot, snapshotIdentity, snapshotLimitExceeded, SnapshotError } from '../../cloud/complete-snapshot.mjs';
 
 interface BankRowWire {
   transaction_id: string;
@@ -83,7 +83,8 @@ async function requestJson(
   }
   if (!state && response.status !== 200)
     throw new BankCommitError('Неполный ответ', 'incomplete_snapshot', response.status);
-  const {body:payload,size} = await boundedJson(response,2_000_000).catch((error:unknown)=>{
+  const limit = financeResponseLimit(response,state);
+  const {body:payload,size} = await boundedJson(response,limit).catch((error:unknown)=>{
     throw new BankCommitError('Не удалось проверить финансовые данные',
       error instanceof SnapshotError ? error.code : 'invalid_snapshot',response.status);
   });

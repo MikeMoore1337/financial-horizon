@@ -20,7 +20,6 @@ import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.m
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ACTOR = /^[0-9a-f]{32}$/;
 const ETAG = /^"[^"\r\n]{1,254}"$/;
-const MAX_RESPONSE_BYTES = 2_000_000;
 // A page may mount several finance screens; reuse the verified binding in memory.
 // Every subsequent /state request still authenticates and checks the profile.
 type FinanceSession = {profile: string; paymentGuard: boolean};
@@ -335,7 +334,7 @@ interface ResponseEnvelope {
 }
 
 import {captureFinanceSpace,scopeFinanceTransport} from '../cloud/family-space.mjs';
-import {boundedJson, readSnapshotPages, recoverSnapshot, snapshotIdentity, snapshotLimitExceeded, SnapshotError} from '../cloud/complete-snapshot.mjs';
+import {boundedJson, financeResponseLimit, readSnapshotPages, recoverSnapshot, snapshotIdentity, snapshotLimitExceeded, SnapshotError} from '../cloud/complete-snapshot.mjs';
 
 export class ReservesFinanceGateway {
   private readonly space = captureFinanceSpace();
@@ -421,8 +420,7 @@ export class ReservesFinanceGateway {
     if ([410, 412, 428].includes(response.status)) throw new ReservesFinanceError('conflict', response.status);
     if (response.status === 429 || response.status >= 500) throw new ReservesFinanceError('offline');
     if (response.status !== 409 && !response.ok) throw new ReservesFinanceError('error');
-    const limit = snapshot && response.headers.get('x-fh-state-payment-metadata') === '1'
-      ? 8_000_000 : MAX_RESPONSE_BYTES;
+    const limit = financeResponseLimit(response,snapshot);
     const {body, size} = await boundedJson(response,limit).catch((error: unknown) => {
       throw new ReservesFinanceError('error',response.status,error instanceof SnapshotError ? error.code : undefined);
     });

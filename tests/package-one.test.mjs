@@ -67,6 +67,44 @@ const readers = {
 const cursor = '1:account:' + account;
 const page = () => reply({...snapshot(1),next_cursor:cursor},206);
 const empty = () => ({...snapshot(1),entities:[]});
+test('#354 only marked state pages share the bounded payment metadata allowance across all readers',async()=>{
+  const image=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(192*1024-8)]);
+  const data=snapshot(1);
+  for(let i=0;i<8;i++) data.entities.push({
+    id:uuid(2+i),kind:'obligation',entity_revision:1,data:{
+      title:'Synthetic monthly expense',direction:'expense',amount_minor:1200,
+      starts_on:'2026-11-12',timezone:'UTC',recurrence_unit:'month',recurrence_every:1,
+      category:'Housing',deleted_at:null,payment_methods:[{id:'qr'+i,type:'qr_image',
+        label:'Synthetic QR',primary:true,imageData:'data:image/png;base64,'+image.toString('base64')}],
+    },
+  });
+  const next_cursor='1:obligation:'+uuid(9);
+  const large=JSON.stringify({...data,next_cursor});
+  assert.ok(Buffer.byteLength(large)>2_000_000);
+  const marked=(body,status=200,extra={})=>new Response(body,{status,headers:{
+    'Content-Type':'application/json',ETag:tag(1),'X-FH-State-Payment-Metadata':'1',...extra,
+  }});
+  for(const [name,read] of Object.entries(readers)){
+    const calls=[];
+    const result=await read(api(next=>{
+      calls.push(next);
+      return next ? reply(empty()) : marked(large,206);
+    }));
+    assert.deepEqual(calls,[null,next_cursor],name);
+    assert.equal(result.revision,1,name);
+    if(name==='bank') assert.equal(result.plannerEntities.length,8);
+    assert.equal((await read(api(()=>marked(JSON.stringify(data))))).revision,1,name);
+    for (const invalid of [()=>reply(data),()=>marked(large,206,{'X-FH-State-Payment-Metadata':'0'}),
+      ()=>marked(JSON.stringify(snapshot(1)),200,{'Content-Length':'8000001'})]){
+      await assert.rejects(read(api(invalid)),
+        e=>(e.serverCode??e.code)==='snapshot_too_large',name);
+    }
+  }
+  for (const key of ['rows','history']){
+    const extra=()=>marked('{}',200,{'Content-Length':'2000001'});
+    await assert.rejects(readers.bank(api(()=>reply(snapshot(1)),{[key]:extra})),{code:'snapshot_too_large'});
+  }
+});
 for (const [name,read] of Object.entries(readers)) {
   test('#354 ' + name + ' discards stale pages and never retries more than once',async()=>{
     for (const conflict of [412,409,'changed','repeated']) {

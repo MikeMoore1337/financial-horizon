@@ -12,8 +12,12 @@ export class SnapshotError extends Error {
   }
 }
 
+export function snapshotErrorCode(error) {
+  return error?.serverCode ?? error?.kind ?? error?.code;
+}
+
 export function snapshotMessage(error) {
-  switch (error?.serverCode ?? error?.kind ?? error?.code) {
+  switch (snapshotErrorCode(error)) {
     case 'locked': return 'Доступ к бюджету изменился. Проверьте аккаунт и профиль.';
     case 'offline': return 'Нет связи с сервером. Проверьте подключение и повторите попытку.';
     case 'stale_revision':
@@ -21,6 +25,13 @@ export function snapshotMessage(error) {
     case 'snapshot_too_large': return 'Бюджет слишком большой для загрузки целиком.';
     default: return 'Не удалось получить весь бюджет. Обновите данные.';
   }
+}
+
+// Only successful /state pages can carry the server's extra allowance for
+// payment metadata. Bank rows, history and command responses keep the base cap.
+export function financeResponseLimit(response, state) {
+  return state && [200,206].includes(response.status) &&
+    response.headers.get('x-fh-state-payment-metadata') === '1' ? 8_000_000 : 2_000_000;
 }
 
 // Keep the journal's byte and chunk limits even for chunked responses. Never
