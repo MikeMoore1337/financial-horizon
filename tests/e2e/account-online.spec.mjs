@@ -1919,7 +1919,7 @@ test('#358 one chronology retains partial, income and next month, with one setup
   watch.assertClean();
 });
 
-test('#358 payment details stay open as the next event list grows and shrinks',async({page,context})=>{
+test('#358 payment details stay open across event updates and layout changes',async({page,context})=>{
   test.skip(!enabled,'requires account-only PostgreSQL');
   const {watch,due,create}=await startPackageTwo(page,context);
   await due('Первый платёж','2026-12-30',10000);
@@ -1941,6 +1941,20 @@ test('#358 payment details stay open as the next event list grows and shrinks',a
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await expect(rows).toHaveText([/Первый платёж/]);
   await expect(close).toBeFocused();
+  // Wait for the responsive layout itself, not just for the viewport resize.
+  for(const width of [901,900,901]){
+    await page.setViewportSize({width,height:900});
+    const plan=page.locator('#month-plan-title'), funds=page.locator('.setup-funds');
+    await expect.poll(async()=>(await plan.boundingBox()).y<(await funds.boundingBox()).y).toBe(width>900);
+    await expect(close).toBeFocused();
+    if(width===900){
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(settled).toBeFocused();
+      await settled.press('Enter');
+      await expect(close).toBeFocused();
+    }
+  }
   await close.press('Enter');
   await expect(settled).toBeFocused();
   watch.assertClean();

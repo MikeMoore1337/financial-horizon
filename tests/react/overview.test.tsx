@@ -1,5 +1,10 @@
 import { getMonthEvents, monthTotals } from '../../finance.js';
-import { PaymentTotals, paymentRecords, remainingPayments } from '../../src/react/PaymentTotals';
+import {
+  paymentPanels,
+  paymentRecords,
+  remainingPayments,
+  usePaymentDetails,
+} from '../../src/react/PaymentTotals';
 import { createGoal } from '../../src/domain/goals/engine';
 import { saveDisplay } from '../../src/react/DisplayOptions';
 import type { ReservesServerView } from '../../src/react/reserves-finance-gateway';
@@ -8,6 +13,16 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { ConfirmedBalances, Overview, type OverviewProps } from '../../src/react/Overview';
 import { createScreenRoot } from '../../src/react/ScreenRoot';
+
+function PaymentTotals(props: Parameters<typeof paymentPanels>[0]) {
+  const { totals, detail } = paymentPanels(props, usePaymentDetails());
+  return (
+    <>
+      {totals}
+      {detail}
+    </>
+  );
+}
 
 const empty: OverviewProps = {
   currentDate: '2026-11-07',

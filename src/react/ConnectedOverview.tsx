@@ -1,6 +1,11 @@
 import { RULES_SAVED, useDaily } from './DailyTemplates';
 import { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
-import { PaymentTotals, paymentRecords, remainingPayments } from './PaymentTotals';
+import {
+  paymentPanels,
+  paymentRecords,
+  remainingPayments,
+  usePaymentDetails,
+} from './PaymentTotals';
 import { MonthlyActivity } from './MonthlyActivity';
 import { Situation } from './Situation';
 import { snapshotErrorCode, snapshotMessage } from '../cloud/complete-snapshot.mjs';
@@ -31,6 +36,7 @@ function subscribeDesktop(notify: () => void) {
 
 function ServerOverview(props: OverviewProps & { actor: string }) {
   const desktop = useSyncExternalStore(subscribeDesktop, () => desktopQuery?.matches ?? false);
+  const paymentDetails = usePaymentDetails();
   const gateway = useMemo(() => new ReservesFinanceGateway(), [props.actor]);
   const [view, setView] = useState<ReservesServerView | null>(null);
   const [received, setReceived] = useState('');
@@ -317,17 +323,19 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       planner.entries.some((item) => !item.deletedAt) ||
       planner.loans.length > 0 ||
       planner.settlements.some((fact) => !fact.voidedAt);
-    const monthly = hasMonthlyData && (
-      <PaymentTotals
-        key={month}
-        month={month}
-        posted={totals.expensePaidCents}
-        settled={monthTotals(events).expensePaidCents}
-        remaining={remainingPayments(events)}
-        records={paymentRecords(planner, events, month)}
-        rubles={formatSummaryMinor}
-      />
-    );
+    const payments = hasMonthlyData
+      ? paymentPanels(
+          {
+            month,
+            posted: totals.expensePaidCents,
+            settled: monthTotals(events).expensePaidCents,
+            remaining: remainingPayments(events),
+            records: paymentRecords(planner, events, month),
+            rubles: formatSummaryMinor,
+          },
+          paymentDetails,
+        )
+      : null;
     const activity = props.analyticsEnabled && props.accountLinked && !settings.error && (
       <MonthlyActivity
         actor={props.actor}
@@ -339,13 +347,12 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       />
     );
     const payPeriods = projectPayPeriods(events, planner.entries, planner.loans);
-    // Keep the open payment dialog mounted when a refresh changes the feed size.
     // CSS pairs a single upcoming event with setup instead of moving the totals.
     const summaryInFeed = desktop && props.cashflowEnabled;
     const periodsInFeed = summaryInFeed && !view.accounts.some((a) => !a.archived);
-    const feedTotals = summaryInFeed && hasMonthlyData && (
+    const feedTotals = summaryInFeed && payments && (
       <>
-        {monthly}
+        {payments.totals}
         {periodsInFeed && <PeriodBudget payPeriods={payPeriods} rubles={formatSummaryMinor} />}
       </>
     );
@@ -402,7 +409,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           hasData={hasMonthlyData}
           planResult={view.loanPlanner?.missing ? undefined : planResult}
           totals={totals}
-          monthPayments={summaryInFeed ? null : monthly}
+          monthPayments={summaryInFeed ? null : payments?.totals}
           activity={!desktop && hasMonthlyData ? activity : null}
           payPeriods={periodsInFeed ? [] : payPeriods}
           categories={projectOverviewCategories(events)}
@@ -426,6 +433,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
               : null
           }
         />
+        {payments?.detail}
       </>
     );
   } catch {

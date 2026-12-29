@@ -87,23 +87,32 @@ const months = [
 ];
 const date = (value: string) => value.split('-').reverse().join('.');
 type Basis = 'posted' | 'settled';
-export function PaymentTotals({
-  month,
-  posted,
-  settled,
-  remaining,
-  records,
-  rubles,
-}: {
-  month: string;
-  posted: number;
-  settled?: number;
-  remaining: number;
-  records: Payment[];
-  rubles: OverviewProps['rubles'];
-}) {
+
+export function usePaymentDetails() {
   const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [basis, choose] = useState<Basis>('posted');
+  return { dialog, trigger, basis, choose };
+}
+
+export function paymentPanels(
+  {
+    month,
+    posted,
+    settled,
+    remaining,
+    records,
+    rubles,
+  }: {
+    month: string;
+    posted: number;
+    settled?: number;
+    remaining: number;
+    records: Payment[];
+    rubles: OverviewProps['rubles'];
+  },
+  { dialog, trigger, basis, choose }: ReturnType<typeof usePaymentDetails>,
+) {
   const name = new Date(month + '-01T12:00Z').toLocaleDateString('ru-RU', {
     month: 'long',
     timeZone: 'UTC',
@@ -140,7 +149,7 @@ export function PaymentTotals({
     </li>
   );
   const excluded = records.filter((row) => !row[basis]);
-  return (
+  const totals = (
     <section className="surface month-payments" aria-label={'Платежи за ' + name}>
       <header className="section-title">
         <h2>Платежи за {name}</h2>
@@ -159,6 +168,7 @@ export function PaymentTotals({
           return (
             <button
               key={key}
+              ref={key === basis ? trigger : null}
               type="button"
               disabled={item.value === undefined}
               aria-haspopup="dialog"
@@ -180,31 +190,47 @@ export function PaymentTotals({
           <strong>{rubles(remaining)}</strong>
         </div>
       </div>
-      <dialog className="fh-detail payment-detail" ref={dialog} aria-labelledby="payment-title">
-        <header>
-          <h2 id="payment-title">{info.title}</h2>
-          <button className="button-text" type="button" onClick={() => dialog.current?.close()}>
-            Закрыть
-          </button>
-        </header>
-        <p>
-          {info.reason} · {name} {month.slice(0, 4)}
-        </p>
-        <strong>{info.value === undefined ? 'Нет данных' : rubles(info.value)}</strong>
-        <p>
-          {basis === 'posted'
-            ? 'Здесь учтены деньги, списанные по обязательствам и кредитам в этом месяце.'
-            : 'Здесь учтены оплаты обязательств со сроком в этом месяце, даже если деньги списали раньше или позже.'}
-        </p>
-        {included.length ? <ul>{included.map(renderRow)}</ul> : <p>В этом итоге нет оплат.</p>}
-        {!!excluded.length && (
-          <>
-            <h3>Не вошли в итог</h3>
-            <ul>{excluded.map(renderRow)}</ul>
-          </>
-        )}
-        <p className="small-hint">Одна оплата может войти в оба итога. Повторного списания нет.</p>
-      </dialog>
     </section>
   );
+  // The card can change parents at the desktop breakpoint. Keep the dialog
+  // outside that layout and restore focus to the current copy of its button.
+  const detail = (
+    <dialog
+      key={month}
+      className="fh-detail payment-detail"
+      ref={dialog}
+      aria-labelledby="payment-title"
+      onClose={({ currentTarget }) => {
+        const active = document.activeElement;
+        if (!currentTarget.open && (active === document.body || currentTarget.contains(active))) {
+          trigger.current?.focus();
+        }
+      }}
+    >
+      <header>
+        <h2 id="payment-title">{info.title}</h2>
+        <button className="button-text" type="button" onClick={() => dialog.current?.close()}>
+          Закрыть
+        </button>
+      </header>
+      <p>
+        {info.reason} · {name} {month.slice(0, 4)}
+      </p>
+      <strong>{info.value === undefined ? 'Нет данных' : rubles(info.value)}</strong>
+      <p>
+        {basis === 'posted'
+          ? 'Здесь учтены деньги, списанные по обязательствам и кредитам в этом месяце.'
+          : 'Здесь учтены оплаты обязательств со сроком в этом месяце, даже если деньги списали раньше или позже.'}
+      </p>
+      {included.length ? <ul>{included.map(renderRow)}</ul> : <p>В этом итоге нет оплат.</p>}
+      {!!excluded.length && (
+        <>
+          <h3>Не вошли в итог</h3>
+          <ul>{excluded.map(renderRow)}</ul>
+        </>
+      )}
+      <p className="small-hint">Одна оплата может войти в оба итога. Повторного списания нет.</p>
+    </dialog>
+  );
+  return { totals, detail };
 }

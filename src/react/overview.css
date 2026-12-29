@@ -155,9 +155,9 @@ body .layout-actions > button { padding-inline: 4px; font-size: 14px; }
 }
 
 body .month-payments .payment-totals {display:grid;grid-template-columns:minmax(0,1fr);gap:0;padding:0}
-.month-payments header {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px;margin:0}
+.month-payments header,.payment-detail header {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px;margin:0}
 .month-payments header h2,.payment-detail h2 {margin:0;font-size:18px}
-.month-payments header button {padding-inline:0}
+.month-payments header button,.payment-detail header button {padding-inline:0}
 .payment-totals > * {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px;width:100%;padding:12px 0;font:inherit;color:inherit;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .payment-totals button {cursor:pointer}
 .payment-totals button:hover,.payment-totals button:focus-visible {color:var(--accent)}
