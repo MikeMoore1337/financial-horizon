@@ -104,6 +104,7 @@ export function Situation({
   projection,
   check,
   limit,
+  defaultFloor = 0,
   incomplete,
   space,
 }: {
@@ -120,6 +121,7 @@ export function Situation({
   projection?: ReturnType<typeof projectAuthorizedCashflow>;
   check?: ReturnType<typeof risk>;
   limit?: ReturnType<typeof allowance>;
+  defaultFloor?: number;
   incomplete: boolean;
   space?: string;
 }) {
@@ -309,6 +311,7 @@ export function Situation({
               key={view.profileId + day + view.revision}
               p={projection}
               cap={a ?? null}
+              defaultFloor={defaultFloor}
               check={check}
               selected={selected}
               title={title}

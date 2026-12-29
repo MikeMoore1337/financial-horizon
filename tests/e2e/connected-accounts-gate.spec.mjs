@@ -32,6 +32,9 @@ test('#33 server-backed accounts remain hidden to guests and are available only 
   await page.evaluate(() => sessionStorage.removeItem('fh-guest-session-v2'));
   await page.goto('/');
   await expect(page.locator('#toolbar-title')).toHaveText('Обзор');
+  // The initial shell already says "Обзор" while the new actor is being resolved.
+  await expect(page.locator('#save-indicator')).toHaveText('Локальная база готова');
+  await expect(page.locator('#main')).not.toContainText('Проверяем доступ');
   await view(page, 'settings');
   await expect(page.locator('[data-settings-card="finance-accounts"]')).toBeVisible();
   await expect(page.locator('[data-settings-card="bank-statement-import"]')).toHaveCount(0);

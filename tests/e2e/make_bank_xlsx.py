@@ -34,7 +34,7 @@ def date_serial(when: date) -> str:
 
 def main() -> None:
     if len(sys.argv) not in (2, 3):
-        raise SystemExit("usage: make_bank_xlsx.py OUTPUT [--bomb|--doctype|--external|--corrupt|--duplicate-row|--traversal|--encrypted-flag|--too-many-rows|--1904|--preamble]")
+        raise SystemExit("usage: make_bank_xlsx.py OUTPUT [--bomb|--doctype|--external|--corrupt|--duplicate-row|--traversal|--encrypted-flag|--too-many-rows|--1904|--preamble|--weekly]")
     path = Path(sys.argv[1])
     variant = sys.argv[2] if len(sys.argv) == 3 else ""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -85,6 +85,10 @@ def main() -> None:
             "Накопительный", "перевод", "", "SYN-004",
         ], numeric={1}),
     ]
+    if variant == "--weekly":
+        rows = [row(1, HEADERS), row(2, [
+            date_serial(date(2026, 12, 8)), "-1500.00", "Тренировка", "Карта", "", "", "", "SYN-08",
+        ], numeric={0, 1})]
     if variant == "--preamble":
         rows = [
             row(1, ["Синтетическая банковская выписка"]),

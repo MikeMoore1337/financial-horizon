@@ -3,16 +3,13 @@
  * authenticated PostgreSQL profile. An uncertain request is pinned in RAM
  * until its exact UUID is confirmed, rejected, or explicitly fenced. */
 import {captureFinanceSpace, scopeFinanceTransport, requireActiveFinanceSpace} from './family-space.mjs';
-import {verifyFinanceSnapshotPagesCandidate} from './verified-delta-candidate.mjs';
+import {boundedJson, financeResponseLimit, readSnapshotPages, recoverSnapshot, snapshotIdentity, snapshotLimitExceeded, SnapshotError} from './complete-snapshot.mjs';
 import {prepareOnlineFinanceCommandCandidate, verifyOnlineFinanceReceiptCandidate}
   from './encrypted-command-outbox-candidate.mjs';
 
 const USER = /^[a-f0-9]{32}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MAX_PAGES = 25;
-const MAX_SNAPSHOT_BYTES = 10_000_000;
 const META_LIMIT = 16_384;
-const FINANCE_LIMIT = 2_000_000;
 
 function hold(message, code = 'ACCOUNT_HOLD') {
   throw Object.assign(Error(message), {code});
@@ -22,35 +19,8 @@ function checkedTag(tag, revision) {
   if (!match || match[1] !== String(revision)) hold('Версия ответа сервера не подтверждена');
   return tag;
 }
-async function boundedBody(response, limit) {
-  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
-      !response.body?.getReader) hold('Некорректный финансовый ответ');
-  const announced = response.headers.get('content-length');
-  if (announced !== null && (!/^\d{1,10}$/.test(announced) || Number(announced) > limit))
-    hold('Слишком большой финансовый ответ');
-  const reader = response.body.getReader(), chunks = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      if (!ArrayBuffer.isView(part.value) || part.value.byteLength !== part.value.length ||
-          (size += part.value.byteLength) > limit || chunks.length >= 8192)
-        hold('Слишком большой или повреждённый финансовый ответ');
-      chunks.push(part.value);
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    return {body:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)), size};
-  } catch {
-    try { await reader.cancel(); } catch { /* Invalid stream must not be reused. */ }
-    hold('Серверный ответ не подтверждён');
-  } finally { reader.releaseLock(); }
-}
-
 export class AccountOnlineController {
-  #space; #actor; #scope; #origin; #fetch; #onClose; #identity = null; #capabilities = null;
+  #space; #actor; #origin; #fetch; #onClose; #identity = null; #capabilities = null;
   #abort = new AbortController(); #closed = false; #busy = false; #channel = null;
   #cloud = null; #pending = null; #onlineVerified = false; #connectivity = 0;
   #usedMutations = new Set();
@@ -68,7 +38,6 @@ export class AccountOnlineController {
         (globalThis.location?.origin && globalThis.location.origin !== origin))
       hold('Недопустимый сервер');
     this.#actor = verifiedActorUserId;
-    this.#scope = 'account:' + verifiedActorUserId;
     this.#origin = origin;
     this.#space = captureFinanceSpace();
     if (this.#space && this.#space.actor !== this.#actor) hold('Аккаунт изменился');
@@ -87,6 +56,7 @@ export class AccountOnlineController {
   }
 
   #active() {
+    if (this.#space !== captureFinanceSpace()) this.close();
     requireActiveFinanceSpace(this.#space);
     if (this.#closed || this.#abort.signal.aborted) hold('Войдите в аккаунт заново','ACCOUNT_AUTH');
   }
@@ -108,6 +78,10 @@ export class AccountOnlineController {
       return result;
     } catch (error) {
       this.#onlineVerified = false;
+      if (error instanceof SnapshotError && error.code === 'locked') {
+        this.close();
+        hold('Сессия или финансовый профиль изменились','ACCOUNT_AUTH');
+      }
       throw error;
     } finally { this.#busy = false; }
   }
@@ -134,14 +108,18 @@ export class AccountOnlineController {
       this.close();
       hold('Сессия или финансовый профиль изменились','ACCOUNT_AUTH');
     }
+    if (snapshot && response.status === 412) throw new SnapshotError('stale_revision');
+    if (snapshot && await snapshotLimitExceeded(response)) throw new SnapshotError('snapshot_too_large');
     if (!statuses.includes(response.status)) {
       if (response.status === 429 || response.status >= 500)
         hold('Сервер временно недоступен. Результат не подтверждён','ACCOUNT_NETWORK');
       hold('Сервер не подтвердил запрос');
     }
-    const limit = snapshot && response.headers.get('x-fh-state-payment-metadata') === '1'
-      ? 8_000_000 : finance || snapshot ? FINANCE_LIMIT : META_LIMIT;
-    const parsed = await boundedBody(response, limit);
+    const limit = finance || snapshot ? financeResponseLimit(response,snapshot) : META_LIMIT;
+    const parsed = await boundedJson(response,limit).catch(error => {
+      if (snapshot) throw error;
+      hold('Серверный ответ не подтверждён');
+    });
     this.#active();
     return {...parsed, status:response.status, etag:response.headers.get('etag')};
   }
@@ -158,38 +136,19 @@ export class AccountOnlineController {
   }
   async #pull(connectivity) {
     await this.#assertActor();
-    const pages = [];
-    let cursor = null, etag = null, total = 0;
-    for (let i = 0; i < MAX_PAGES; i++) {
-      const query = new URLSearchParams({limit_entities:'5000'});
-      if (cursor !== null) query.set('cursor', cursor);
-      const response = await this.#request('/api/finance/v1/state?' + query, {
-        statuses:[200,206], headers:this.#profileHeaders(), snapshot:true,
-      });
-      if ((total += response.size) > MAX_SNAPSHOT_BYTES ||
-          (etag !== null && etag !== response.etag)) hold('Снимок слишком большой или изменился');
-      const body = response.body;
-      etag = checkedTag(response.etag, body?.revision);
-      const next = body?.next_cursor ?? null;
-      if ((response.status === 206) !== (typeof next === 'string' && next.length > 0) ||
-          (next !== null && typeof next !== 'string') || (next !== null && next === cursor))
-        hold('Неполный финансовый снимок');
-      pages.push({cursorSent:cursor,body});
-      if (next === null) {
-        const verified = verifyFinanceSnapshotPagesCandidate(pages,this.#identity);
-        if (this.#cloud && (verified.revision < this.#cloud.revision ||
-            (verified.revision === this.#cloud.revision && etag !== this.#cloud.serverEtag)))
-          hold('Серверная версия не должна откатываться');
-        await this.#assertActor();
-        this.#assertConnectivity(connectivity);
-        this.#cloud = {...verified,schemaVersion:1,serverEtag:etag,
-          serverAt:typeof pages[0].body.server_at === 'string' ? pages[0].body.server_at : null};
-        this.#onlineVerified = true;
-        return this.read();
-      }
-      cursor = next;
-    }
-    hold('Сервер не предоставил полный финансовый снимок');
+    const {verified,etag,body} = await recoverSnapshot(() => readSnapshotPages(
+      this.#identity, () => this.#assertConnectivity(connectivity),
+      (path,headers) => this.#request(path,{statuses:[200,206,409,412],headers,snapshot:true}),
+    ));
+    if (this.#cloud && (verified.revision < this.#cloud.revision ||
+        (verified.revision === this.#cloud.revision && etag !== this.#cloud.serverEtag)))
+      hold('Серверная версия не должна откатываться');
+    await this.#assertActor();
+    this.#assertConnectivity(connectivity);
+    this.#cloud = {...verified,schemaVersion:1,serverEtag:etag,
+      serverAt:typeof body.server_at === 'string' ? body.server_at : null};
+    this.#onlineVerified = true;
+    return this.read();
   }
   async open() {
     return this.#exclusive(async connectivity => {
@@ -202,9 +161,8 @@ export class AccountOnlineController {
           body.sync_allowed_v1 !== true || body.payment_guard_v1 !== true ||
           body.sync_profile_fence_v1 !== true || body.sync_cancel_fence_v1 !== true ||
           body.planner_commands_v1 !== true) hold('Сервер не подтвердил доступ к бюджету аккаунта');
-      this.#identity = {scope:this.#scope, profileId:this.#space?.profileId ?? body.profile_id, generation:1,
-        familyProfile:this.#space?.type === 'family',
-        epoch:crypto.randomUUID().replaceAll('-',''),signal:this.#abort.signal};
+      this.#identity = snapshotIdentity(this.#actor,this.#space?.profileId ?? body.profile_id,
+        this.#space?.type === 'family',this.#abort.signal);
       this.#capabilities = {canBudget:body.budget_commands_v1 === true,
         canGoal:body.goal_commands_v1 === true, canPlanner:true, canCancel:true,
         readOnly:this.#space?.writable === false};

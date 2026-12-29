@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { snapshotErrorCode, snapshotMessage } from '../cloud/complete-snapshot.mjs';
 import { getMonthEvents, monthTotals } from '../../finance.js';
 import { Calendar, type CalendarProps } from './Calendar';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
@@ -7,7 +8,7 @@ import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-re
 function ServerCalendar(props: CalendarProps & { actor: string }) {
   const gateway = useMemo(() => new ReservesFinanceGateway(), [props.actor]);
   const [view, setView] = useState<ReservesServerView | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
     let ready = false;
@@ -22,10 +23,14 @@ function ServerCalendar(props: CalendarProps & { actor: string }) {
         if (!controller.signal.aborted) {
           ready = true;
           setView(next);
-          setError(false);
+          setError('');
         }
-      } catch {
-        if (!controller.signal.aborted) setError(true);
+      } catch (reason) {
+        if (!controller.signal.aborted) {
+          if (snapshotErrorCode(reason) === 'locked') controller.abort();
+          setView(null);
+          setError(snapshotMessage(reason));
+        }
       } finally {
         loading = false;
       }
@@ -47,8 +52,7 @@ function ServerCalendar(props: CalendarProps & { actor: string }) {
       window.removeEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     };
   }, [gateway, props.actor, props.currentDate]);
-  if (error)
-    return <p role="alert">Не удалось загрузить календарь аккаунта. Проверьте подключение.</p>;
+  if (error) return <p role="alert">{error}</p>;
   if (!view) return <p role="status">Загрузка календаря аккаунта…</p>;
   try {
     const planner =

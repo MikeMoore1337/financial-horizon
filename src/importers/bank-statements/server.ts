@@ -1,9 +1,11 @@
 /** #38: strictly authenticated, read-only finance snapshot and bank rows. */
 import {
-  decodeCompleteFinanceState, type AccountServerView,
+  decodeCompleteFinanceState, MAX_ACCOUNT_ENTITIES, type AccountServerView,
 } from '../../domain/accounts/server-snapshot.ts';
 import type { ExistingBankMovement } from './types.ts';
 import { BankCommitError } from './save.ts';
+import { captureFinanceSpace, scopeFinanceTransport } from '../../cloud/family-space.mjs';
+import { boundedJson, financeResponseLimit, readSnapshotPages, recoverSnapshot, snapshotIdentity, snapshotLimitExceeded, SnapshotError } from '../../cloud/complete-snapshot.mjs';
 
 interface BankRowWire {
   transaction_id: string;
@@ -30,6 +32,9 @@ export interface BankHistoryEntry {
 }
 export interface SignedBankSnapshot {
   profileId?: string;
+  actor?: string;
+  plannerEntities: readonly unknown[];
+  reservedPlans: readonly string[];
   accounts: ReadonlyArray<{ id: string; name: string; entityRevision: number; balanceMinor: number }>;
   movements: ExistingBankMovement[];
   batches: BankHistoryEntry[];
@@ -46,7 +51,8 @@ async function requestJson(
   url: string,
   options: RequestInit,
   transport: typeof fetch,
-): Promise<{ payload: unknown; revisionTag: string; status: number }> {
+): Promise<{ payload: unknown; revisionTag: string; status: number; size: number }> {
+  if (options.signal?.aborted) throw new BankCommitError('Загрузка отменена','locked',401);
   let response: Response;
   try {
     // Preserve receiver for native WebKit Window.fetch and test transports.
@@ -56,32 +62,34 @@ async function requestJson(
       mode: 'same-origin',
       cache: 'no-store',
       referrerPolicy: 'same-origin',
-      headers: { Accept: 'application/json', ...options.headers },
       ...options,
+      headers: { Accept: 'application/json', ...options.headers },
     });
   } catch {
     throw new BankCommitError('Не удалось получить финансовый снимок', 'offline', 0);
   }
-  if (!response.ok || response.redirected) {
-    throw new BankCommitError(
-      'Серверная сверка банковского импорта недоступна',
-      response.status === 404 ? 'feature_off' : 'finance_read_failed',
-      response.status,
-    );
+  if (response.redirected || (response.url && globalThis.location?.origin &&
+      new URL(response.url).origin !== globalThis.location.origin))
+    throw new BankCommitError('Некорректный ответ', 'invalid_snapshot', response.status);
+  const state = url.startsWith('/api/finance/v1/state?');
+  if (state && response.status === 412) throw new SnapshotError('stale_revision');
+  if ((state || url === '/api/finance/v2/bank-import/rows') && await snapshotLimitExceeded(response))
+    throw new SnapshotError('snapshot_too_large');
+  if (!response.ok && !(state && response.status === 409)) {
+    const code = [401,403].includes(response.status) ? 'locked' :
+      response.status === 404 ? 'feature_off' :
+      response.status >= 500 || response.status === 429 ? 'offline' : 'finance_read_failed';
+    throw new BankCommitError('Серверная сверка банковского импорта недоступна',code,response.status);
   }
-  if (!response.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
-    throw new BankCommitError('Сервер вернул неожиданные данные', 'invalid_snapshot', response.status);
-  }
-  const body = await response.text();
-  if (body.length > 2_000_000) {
-    throw new BankCommitError('Финансовый снимок превышает допустимый размер',
-      'snapshot_too_large', response.status);
-  }
-  let payload: unknown;
-  try { payload = JSON.parse(body); } catch {
-    throw new BankCommitError('Сервер вернул повреждённый JSON', 'invalid_snapshot', response.status);
-  }
-  return { payload, revisionTag: response.headers.get('etag') || '', status: response.status };
+  if (!state && response.status !== 200)
+    throw new BankCommitError('Неполный ответ', 'incomplete_snapshot', response.status);
+  const limit = financeResponseLimit(response,state);
+  const {body:payload,size} = await boundedJson(response,limit).catch((error:unknown)=>{
+    throw new BankCommitError('Не удалось проверить финансовые данные',
+      error instanceof SnapshotError ? error.code : 'invalid_snapshot',response.status);
+  });
+  if (options.signal?.aborted) throw new BankCommitError('Загрузка отменена','locked',401);
+  return { payload, size, revisionTag: response.headers.get('etag') || '', status: response.status };
 }
 
 /** Pure conversion for bank source identities and cancelled ledger entries. */
@@ -120,6 +128,8 @@ export function reconcileSignedBankMovements(
     }
     const saved = byTransaction.get(tx.id);
     if (saved && (saved.account_id !== first.accountId ||
+      saved.target_account_id !== (last?.accountId ?? null) ||
+      saved.occurred_on !== tx.occurredOn ||
       saved.amount_minor !== Math.abs(first.minor) ||
       saved.kind !== (tx.kind === 'payment' ? (first.minor > 0 ? 'income' : 'expense') : tx.kind))) {
       throw new BankCommitError('Несогласованная история импорта', 'invalid_snapshot', 422);
@@ -225,9 +235,12 @@ export async function loadOlderSignedBankHistory(
   if (!Number.isSafeInteger(cursor) || cursor < 1) {
     throw new BankCommitError('Неверный курсор', 'invalid_snapshot', 422);
   }
+  const headers: Record<string,string> = {};
+  if (current.actor) headers['X-FH-Expected-Actor'] = current.actor;
+  if (current.profileId) headers['X-FH-Expected-Profile'] = current.profileId;
   const response = await requestJson(
     '/api/finance/v2/bank-import/batches?limit=100&cursor=' + cursor,
-    { method: 'GET', signal }, transport,
+    { method: 'GET', signal, headers }, transport,
   );
   return validateSignedBankHistoryPage(
     response.payload, response.revisionTag, current.revision, current.etag, cursor,
@@ -235,8 +248,6 @@ export async function loadOlderSignedBankHistory(
 }
 
 /** Bootstrap same FH authenticated finance cookie; read all 3 revisions consistently. */
-import {captureFinanceSpace} from '../../cloud/family-space.mjs';
-
 export async function loadSignedBankSnapshot(
   verifiedActorUserId: string,
   transport: typeof fetch = fetch,
@@ -247,46 +258,71 @@ export async function loadSignedBankSnapshot(
   }
   const scope = captureFinanceSpace();
   if (scope && scope.actor !== verifiedActorUserId) throw new BankCommitError('Аккаунт изменился','locked',401);
+  const scoped = scopeFinanceTransport(transport,scope);
   const session = scope?.session ? {status:200,payload:scope.session} : await requestJson('/api/auth/email/finance/session', {
-    method: 'POST', headers: { Origin: globalThis.location?.origin || '' },
+    method: 'POST', headers: { Origin: globalThis.location?.origin || '', 'X-FH-Expected-Actor': verifiedActorUserId },
     body: '{}', signal,
-  }, transport);
-  if (session.status !== 200 || !plain(session.payload) ||
-      session.payload.ok !== true || typeof session.payload.profile_id !== 'string') {
+  }, scoped);
+  if (!plain(session.payload) || session.payload.ok !== true || typeof session.payload.profile_id !== 'string')
     throw new BankCommitError('Сессия финансов недоступна', 'locked', 401);
+  const profile = scope?.profileId ?? session.payload.profile_id;
+  const active = () => {
+    if (signal?.aborted || scope !== captureFinanceSpace() || scope?.signal.aborted)
+      throw new BankCommitError('Аккаунт изменился','locked',401);
+  };
+  const read = async (path:string, headers:Record<string,string>) => {
+    active();
+    const response = await requestJson(path,{method:'GET',signal,headers},scoped);
+    active();
+    return {body:response.payload,etag:response.revisionTag,status:response.status,size:response.size};
+  };
+  try {
+    const identity = snapshotIdentity(verifiedActorUserId,profile,scope?.type === 'family',signal);
+    return await recoverSnapshot(async () => {
+      const snapshot = await readSnapshotPages(identity,active,read,MAX_ACCOUNT_ENTITIES);
+      const server = decodeCompleteFinanceState(snapshot.body,profile,verifiedActorUserId);
+      const headers = {'X-FH-Expected-Actor':verifiedActorUserId,'X-FH-Expected-Profile':profile};
+      const rows = await read('/api/finance/v2/bank-import/rows',headers);
+      if (!plain(rows.body) || rows.body.schema_version !== 1 || !Array.isArray(rows.body.rows) ||
+          rows.body.rows.length > 5000 || rows.body.has_more || rows.body.next_cursor != null)
+        throw new SnapshotError();
+      if (rows.body.revision !== server.ledger.revision || rows.etag !== snapshot.etag)
+        throw new SnapshotError('stale_revision');
+      const history = await read('/api/finance/v2/bank-import/batches?limit=100',headers);
+      const historyPage = validateSignedBankHistoryPage(
+        history.body, history.etag, server.ledger.revision, snapshot.etag,
+      );
+      return bankSnapshot(server, rows.body.rows, historyPage, verifiedActorUserId, profile,
+        snapshot.etag, snapshot.body.entities);
+    });
+  } catch (error) {
+    if (error instanceof BankCommitError) throw error;
+    const code = error instanceof SnapshotError ? error.code : 'invalid_snapshot';
+    throw new BankCommitError('Не удалось проверить финансовые данные',code,code === 'stale_revision' ? 412 : 422);
   }
-  const snapshot = await requestJson('/api/finance/v1/state?limit_entities=5000',
-    { method: 'GET', signal }, transport);
-  if (snapshot.status !== 200 || !plain(snapshot.payload)) {
-    throw new BankCommitError('Для сверки необходим полный финансовый снимок',
-      'incomplete_snapshot', 412);
-  }
-  const server = decodeCompleteFinanceState(
-    snapshot.payload, scope?.profileId ?? session.payload.profile_id, verifiedActorUserId,
-  );
-  const rows = await requestJson('/api/finance/v2/bank-import/rows',
-    { method: 'GET', signal }, transport);
-  const history = await requestJson('/api/finance/v2/bank-import/batches?limit=100',
-    { method: 'GET', signal }, transport);
-  if (!plain(rows.payload) || !plain(history.payload) ||
-      rows.payload.schema_version !== 1 || history.payload.schema_version !== 1 ||
-      !Array.isArray(rows.payload.rows) || !Array.isArray(history.payload.batches) ||
-      rows.payload.revision !== server.ledger.revision ||
-      rows.revisionTag !== snapshot.revisionTag) {
-    throw new BankCommitError('История изменилась при чтении, повторите сверку',
-      'stale_revision', 412);
-  }
-  const bankRows = rows.payload.rows as BankRowWire[];
+}
+
+function bankSnapshot(server: AccountServerView, bankRows: BankRowWire[], historyPage: SignedBankHistoryPage,
+  actor:string, profileId:string, etag:string, entities:readonly unknown[]): SignedBankSnapshot {
   if (bankRows.some(row => !row || typeof row.transaction_id !== 'string' ||
-      typeof row.source_key !== 'string' || !safeNumber(row.amount_minor) ||
+      typeof row.source_key !== 'string' || !/^[0-9a-f]{64}$/.test(row.source_key) ||
+      typeof row.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(row.fingerprint) ||
+      !safeNumber(row.amount_minor) || row.amount_minor === 0 ||
       (row.status !== 'committed' && row.status !== 'cancelled'))) {
     throw new BankCommitError('Некорректные банковские операции', 'invalid_snapshot', 422);
   }
-  const historyPage = validateSignedBankHistoryPage(
-    history.payload, history.revisionTag, server.ledger.revision, snapshot.revisionTag,
-  );
+  const plannerEntities: unknown[] = [], reservedPlans: string[] = [];
+  for (const entity of entities) {
+    if (!plain(entity) || !plain(entity.data)) throw new SnapshotError();
+    if (entity.kind === 'obligation' || entity.kind === 'settlement') plannerEntities.push(entity);
+    // The ledger requires a dedicated reserve payment for an active savings cycle.
+    if (entity.kind === 'reserve' && entity.data.archived_at == null && entity.data.period_months != null) {
+      if (typeof entity.data.obligation_id !== 'string') throw new SnapshotError();
+      reservedPlans.push(entity.data.obligation_id);
+    }
+  }
   return {
-    profileId: scope?.profileId ?? session.payload.profile_id,
+    actor,profileId,etag,plannerEntities,reservedPlans,
     accounts: server.ledger.accounts.filter(a => a.archivedAt === null).map(account => ({
       id: account.id, name: account.name, entityRevision: account.entityRevision,
       balanceMinor: stateBalance(server, account.id),
@@ -295,7 +331,6 @@ export async function loadSignedBankSnapshot(
     batches: historyPage.batches,
     historyNextCursor: historyPage.historyNextCursor,
     revision: server.ledger.revision,
-    etag: snapshot.revisionTag,
   };
 }
 

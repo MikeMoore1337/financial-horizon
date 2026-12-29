@@ -245,6 +245,64 @@ export function risk(
   });
   return { rows, unknown: [...unknown] };
 }
+type PurchaseRisk = {
+  kind: 'existing' | 'new' | 'worsened' | 'account' | 'floor' | 'ok';
+  date: string;
+  shortfall: number;
+  increase: number;
+};
+
+/** Expenses precede projected income. A future purchase is made after that
+ * day's events, so it cannot cause a gap that already occurred before pay. */
+export function purchaseDecision(
+  r: CashflowResult, date: string, price: number, floor: number,
+  wallet?: ReturnType<typeof risk>['rows'][number],
+) {
+  if (!Number.isSafeInteger(price) || price <= 0 || price > 1_000_000_000_000 ||
+      !Number.isSafeInteger(floor) || floor < 0 || date < r.asOfDate || date > r.endDate)
+    throw RangeError();
+  let gap: PurchaseRisk | undefined, account: PurchaseRisk | undefined, cushion: PurchaseRisk | undefined;
+  let balance = wallet?.available ?? 0;
+  let conditional = false, projected = false, found = false;
+  for (const d of r.days) {
+    if (d.date < r.asOfDate) continue;
+    const buying = d.date === date;
+    const before = d.date < date;
+    if (buying) {
+      found = true;
+      conditional = d.projectedIncomeCents > 0;
+    }
+    projected ||= d.projectedIncomeCents > 0;
+    const start = d.date === r.asOfDate
+      ? Math.min(low(d), add(r.confirmedAsOfBalanceCents, -r.confirmedAsOfReservedCents))
+      : low(d);
+    const point = buying && d.date !== r.asOfDate ? d.expectedAvailableCents : start;
+    const after = before ? point : add(point, -price);
+    if (!gap && (before || (buying && conditional)) && start < 0) {
+      gap = {kind:'existing',date:d.date,shortfall:-start,increase:0};
+    }
+    if (!gap && after < 0) {
+      gap = {kind:point < 0 ? 'worsened' : 'new',date:d.date,shortfall:-after,
+        increase:-after - Math.max(0, -point)};
+    }
+    if (wallet && !account) {
+      const preCredit = wallet.lows.get(d.date) ?? balance;
+      balance = wallet.timeline.get(d.date) ?? balance;
+      const cash = buying && d.date !== r.asOfDate ? balance : Math.min(preCredit, balance);
+      const remaining = before ? cash : add(cash, -price);
+      const minimum = buying ? Math.min(preCredit, remaining) : remaining;
+      if (minimum < 0) account = {kind:'account',date:d.date,shortfall:-minimum,increase:0};
+    }
+    if (floor > 0 && !before && !cushion && after < floor) {
+      cushion = {kind:'floor',date:d.date,shortfall:add(floor,-after),increase:0};
+    }
+  }
+  if (!found) throw RangeError();
+  const first: PurchaseRisk = gap ?? account ?? cushion ??
+    {kind:'ok',date,shortfall:0,increase:0};
+  return {...first, conditional, projected, account, cushion};
+}
+
 export function purchase(
   b: ScenarioBasis,
   date: string,
@@ -263,6 +321,7 @@ export function purchase(
   );
   const rows = c.baseline.days.filter((d) => d.date >= date);
   if (rows[0]?.date !== date) throw RangeError();
+  const decision = purchaseDecision(c.baseline, date, price, floor, wallet);
   let first = '',
     base = '',
     deficit = 0,
@@ -290,9 +349,10 @@ export function purchase(
     const d = rows[i]!,
       v = d.expectedAvailableCents;
 
-    const point = i ? low(d) : v;
+    const point = i ? low(d) : date === today ? Math.min(low(d),
+      add(c.baseline.confirmedAsOfBalanceCents, -c.baseline.confirmedAsOfReservedCents)) : v;
     const cash = wallet
-      ? i
+      ? i || date === today
         ? (wallet.lows.get(d.date) ?? balances.get(d.date)!)
         : balances.get(d.date)!
       : 0;
@@ -326,6 +386,7 @@ export function purchase(
   )
     throw RangeError();
   return {
+    decision,
     immediate,
     firstBase,
     firstNew,

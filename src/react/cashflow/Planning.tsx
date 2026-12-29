@@ -1,4 +1,5 @@
 import { Ring } from '../Visuals';
+import { PurchasePrivacy, PurchaseResult } from '../PurchaseResult';
 import {calculateCushion} from './cushion';
 import { Services } from './Services';
 import { useEffect, useState, useMemo, Component, type ReactNode } from 'react';
@@ -161,21 +162,20 @@ export function Planning({
   const exclude=(excluded:string[])=>update({cushion:{...cushion,excluded}});
   const includeCredit=(credit:boolean)=>update({cushion:{...cushion,credit}});
   const setGoal=(goal:number)=>update({cushion:{...cushion,goal}});
+  const wallet = check.rows.find((w) => w.id === card);
+  const uncertain = !!card && (!wallet || check.unknown.length > 0);
   const result = useMemo(() => {
-    if (!price || !date || floor === null) return null;
+    if (!price || !date || floor === null || uncertain) return null;
     try {
-      return purchase(
-        b,
-        date,
-        parseRubMinor(price),
-        floor,
-        check.rows.find((w) => w.id === card),
-      );
+      return purchase(b, date, parseRubMinor(price), floor, wallet);
     } catch {
       return null;
     }
-  }, [price, date, b, floor, card, check]);
+  }, [price, date, b, floor, wallet, uncertain]);
   const title = (id: string) => titles.get(id) ?? 'Платёж';
+  const dueAtRisk = result?.first
+    ? expenses.filter((o) => o.date === result.first).map((o) => title(source(o.planId)))
+    : [];
   const options = wallets.map((w) => (
     <option key={w.id} value={w.id}>
       {w.name}
@@ -473,79 +473,73 @@ export function Planning({
       </details>
       <details id="fh-p2-buy">
         <summary>Могу ли я это купить?</summary>
-        <label>
-          Стоимость, ₽
-          <input inputMode="decimal" value={price} onChange={(e) => cost(e.target.value)} />
-        </label>
-        <label>
-          Дата после событий дня
-          <input
-            type="date"
-            min={today}
-            max={r.endDate}
-            value={date}
-            onChange={(e) => when(e.target.value)}
-          />
-        </label>
-        <label>
-          Счёт покупки
-          <select value={card} onChange={(e) => pay(e.target.value)}>
-            <option value="">Общий бюджет</option>
-            {options}
-          </select>
-        </label>
-        <p>Прогнозная оценка до {label(r.endDate)}. Покупка не проводится.</p>
-        {result ? (
-          <div role="status">
-            <h3>
-              {result.firstNew && result.firstNew === result.first
-                ? 'Покупка создаст дефицит'
-                : result.base
-                  ? 'Уже есть дефицит'
-                  : result.first
-                    ? 'Покупка создаст дефицит'
-                    : 'По выбранным данным хватает'}
-            </h3>
-            {result.firstBase && (
+        <PurchasePrivacy>
+          <label>
+            Стоимость, ₽
+            <input inputMode="decimal" value={price} onChange={(e) => cost(e.target.value)} />
+          </label>
+          <label>
+            Дата после событий дня
+            <input
+              type="date"
+              min={today}
+              max={r.endDate}
+              value={date}
+              onChange={(e) => when(e.target.value)}
+            />
+          </label>
+          <label>
+            Счёт покупки
+            <select value={card} onChange={(e) => pay(e.target.value)}>
+              <option value="">Общий бюджет</option>
+              {options}
+            </select>
+          </label>
+          <p>Прогнозная оценка до {label(r.endDate)}. Покупка не проводится.</p>
+          {uncertain ? (
+            <p>Для надёжного расчёта проверьте поступления и привязки счетов.</p>
+          ) : result ? (
+            <div role="status">
+              <PurchaseResult
+                decision={result.decision}
+                wallet={wallet?.name}
+                noIncome={!dates.some((d) => d > date && d <= r.endDate)}
+              />
+              {result.firstBase && (
+                <p>
+                  Первый риск без покупки · {label(result.firstBase)}
+                  {result.firstBase < date ? ' (до покупки)' : ''}
+                </p>
+              )}
+              {result.firstNew && result.firstNew !== result.decision.date && (
+                <p>Новый риск · {label(result.firstNew)}</p>
+              )}
+              {result.increased && result.increased !== result.decision.date && (
+                <p>
+                  Нехватка увеличится · {label(result.increased)} на {money(result.growth)}
+                </p>
+              )}
+              {row('Доступно сразу после', result.immediate)}
+              {row('Минимум без покупки', result.original)}
+              {row('Минимум с покупкой', result.minimum)}
+              {dueAtRisk.length > 0 && <p>{label(result.first)} · {dueAtRisk.join(', ')}</p>}
               <p>
-                Первый риск без покупки · {label(result.firstBase)}
-                {result.firstBase < date ? ' (до покупки)' : ''}
+                {result.safe
+                  ? 'Ближайшая дата по сумме: ' + label(result.safe)
+                  : 'В выбранном горизонте подходящей даты нет.'}
               </p>
-            )}
-            {result.firstNew && <p>Новый дефицит · {label(result.firstNew)}</p>}
-            {result.increased && (
-              <p>
-                Усиление дефицита · {label(result.increased)} на {money(result.growth)}
-              </p>
-            )}
-            {row('Доступно сразу после', result.immediate)}
-            {row('Минимум без покупки', result.original)}
-            {row('Минимум с покупкой', result.minimum)}
-            {result.first && (
-              <p className="neg">
-                {label(result.first)} · не хватает {money(result.deficit)} ·{' '}
-                {expenses
-                  .filter((o) => o.date === result.first)
-                  .map((o) => title(source(o.planId)))
-                  .join(', ') || 'покупка или резерв'}
-              </p>
-            )}
-            <p>
-              {result.safe
-                ? 'Ближайшая дата по сумме: ' + label(result.safe)
-                : 'В выбранном горизонте подходящей даты нет.'}
-            </p>
-            {!card && <p>Проверьте отдельно счёт оплаты.</p>}
-            {result.goals.map((g) => (
-              <p key={g.id}>
-                {g.title} · {g.scenarioDate ? label(g.scenarioDate) : 'дата неизвестна'}. Взносы не
-                меняются, при дефиците срок под риском.
-              </p>
-            ))}
-          </div>
-        ) : (
-          <p>Укажите положительную сумму и дату в пределах прогноза.</p>
-        )}
+              {!card && <p>Проверьте отдельно счёт оплаты.</p>}
+              {result.goals.map((g) => (
+                <p key={g.id}>
+                  {g.title} · {g.scenarioDate ? label(g.scenarioDate) : 'дата неизвестна'}. Взносы не
+                  меняются, при дефиците срок под риском.
+                </p>
+              ))}
+            </div>
+          ) : (
+            <p>Укажите положительную сумму и дату в пределах прогноза.</p>
+          )}
+        </PurchasePrivacy>
       </details>
 
       <details id="fh-p2-calendar">

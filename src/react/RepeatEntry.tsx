@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ReservesFinanceGateway } from './reserves-finance-gateway';
+import { snapshotMessage } from '../cloud/complete-snapshot.mjs';
 import { journalRows } from './DailyJournal';
 import { formatSummaryMinor as money } from './accounts-view-model';
 import { Icon } from './Calendar';
@@ -39,6 +40,8 @@ export function RepeatEntry({
   const [entries, load] = useState<{ rows: ReturnType<typeof journalRows>; revision: number }>();
   const [error, warn] = useState('');
   useEffect(() => {
+    load(undefined);
+    warn('');
     if (!enabled) {
       dialog.current?.close();
       return;
@@ -55,7 +58,11 @@ export function RepeatEntry({
       .open(identity.actor, day, controller.signal)
       .then((view) => {
         if (controller.signal.aborted) return;
-        if (view.profileId !== identity.profile || !view.planningSnapshot) throw Error();
+        if (view.profileId !== identity.profile) {
+          warn(snapshotMessage({ code: 'locked' }));
+          return;
+        }
+        if (!view.planningSnapshot) throw Error();
         const snapshot = view.planningSnapshot() as { entities: Parameters<typeof journalRows>[0] };
         const rows = journalRows(snapshot.entities)
           .filter(
@@ -68,9 +75,8 @@ export function RepeatEntry({
           .slice(0, 10);
         load({ rows, revision: view.revision });
       })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          warn('Не удалось получить операции. Проверьте сеть и откройте список снова.');
+      .catch((reason) => {
+        if (!controller.signal.aborted) warn(snapshotMessage(reason));
       });
     return () => {
       controller.abort();

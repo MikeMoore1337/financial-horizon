@@ -2,6 +2,7 @@ import { RULES_SAVED, useDaily } from './DailyTemplates';
 import { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
 import { MonthlyActivity } from './MonthlyActivity';
 import { Situation } from './Situation';
+import { snapshotErrorCode, snapshotMessage } from '../cloud/complete-snapshot.mjs';
 import { allowance, risk } from '../domain/cashflow/planning';
 import { formatSummaryMinor } from './accounts-view-model';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -26,7 +27,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
   const gateway = useMemo(() => new ReservesFinanceGateway(), [props.actor]);
   const [view, setView] = useState<ReservesServerView | null>(null);
   const [received, setReceived] = useState('');
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
   const [attemptNumber, retry] = useState(0);
   const [offline, setOffline] = useState(navigator.onLine === false);
   useEffect(() => {
@@ -55,14 +56,19 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           setOffline(false);
           setReceived(new Date().toLocaleString('ru-RU'));
           setView(next);
-          setError(false);
+          setError('');
         }
-      } catch {
-        if (!controller.signal.aborted && attempt === generation) {
-          setOffline(!navigator.onLine);
-          setView(null);
-          setError(true);
-        }
+      } catch (reason) {
+        if (controller.signal.aborted) return;
+        // A queued foreground read must not reopen a rejected session.
+        if (snapshotErrorCode(reason) === 'locked') {
+          controller.abort();
+          retryAfterLoad = false;
+          clearForecastPreview();
+        } else if (attempt !== generation) return;
+        setOffline(!navigator.onLine);
+        setView(null);
+        setError(snapshotMessage(reason));
       } finally {
         loading = false;
         if (retryAfterLoad) {
@@ -82,7 +88,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       setView(null);
     };
     setOffline(navigator.onLine === false);
-    setError(false);
+    setError('');
     setView(null);
     void load();
     // The shell coalesces focus, visibility and reconnect, then verifies
@@ -227,11 +233,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
   if (offline || error)
     return (
       <section className="surface atlas-disconnected">
-        <p role="alert">
-          {offline
-            ? 'Нет подключения. Финансовые данные недоступны.'
-            : 'Не удалось загрузить обзор аккаунта. Проверьте подключение.'}
-        </p>
+        <p role="alert">{offline ? 'Нет подключения. Финансовые данные недоступны.' : error}</p>
         <button type="button" className="button-secondary" onClick={() => retry((x) => x + 1)}>
           Проверить ещё раз
         </button>
@@ -322,6 +324,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
             received={received}
             opening={rules?.opening}
             selected={rules?.incomes ?? []}
+            defaultFloor={rules?.floor}
             projection={planning?.p}
             check={planning?.check}
             limit={planning?.spending}

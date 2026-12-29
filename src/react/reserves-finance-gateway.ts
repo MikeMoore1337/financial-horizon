@@ -4,7 +4,7 @@
  * No optimistic financial updates or new payment IDs on retry: receipt and
  * complete authenticated server snapshot must confirm the original command.
  */
-import { decodeCompleteFinanceState, type AccountServerView } from '../domain/accounts/server-snapshot.ts';
+import { decodeCompleteFinanceState, MAX_ACCOUNT_ENTITIES, type AccountServerView } from '../domain/accounts/server-snapshot.ts';
 import { pendingOnlinePayment } from '../../storage.js?rev=auth-scopes-v18';
 import { deriveAccountsView, type AccountViewRow } from './accounts-view-model.ts';
 import {
@@ -20,7 +20,6 @@ import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.m
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ACTOR = /^[0-9a-f]{32}$/;
 const ETAG = /^"[^"\r\n]{1,254}"$/;
-const MAX_RESPONSE_BYTES = 2_000_000;
 // A page may mount several finance screens; reuse the verified binding in memory.
 // Every subsequent /state request still authenticates and checks the profile.
 type FinanceSession = {profile: string; paymentGuard: boolean};
@@ -234,7 +233,7 @@ function decodeReserves(
   const totals = deriveAccountsView(
     accountState.ledger, profileId, accountState.reservedMinorByAccount,
   );
-  if (!object(raw) || !Array.isArray(raw.entities) || raw.entities.length > 10_000) {
+  if (!object(raw) || !Array.isArray(raw.entities) || raw.entities.length > MAX_ACCOUNT_ENTITIES) {
     throw new ReservesFinanceError('error');
   }
   const entities = raw.entities.map(asEntity);
@@ -328,12 +327,14 @@ function decodeReserves(
 }
 
 interface ResponseEnvelope {
+  readonly size: number;
   readonly status: number;
   readonly body: unknown;
   readonly etag: string | null;
 }
 
 import {captureFinanceSpace,scopeFinanceTransport} from '../cloud/family-space.mjs';
+import {boundedJson, financeResponseLimit, readSnapshotPages, recoverSnapshot, snapshotIdentity, snapshotLimitExceeded, SnapshotError} from '../cloud/complete-snapshot.mjs';
 
 export class ReservesFinanceGateway {
   private readonly space = captureFinanceSpace();
@@ -367,10 +368,14 @@ export class ReservesFinanceGateway {
     }
   }
 
-  get supportsPaymentGuard(): boolean { return this.space?.type !== 'family' && this.paymentGuard; }
+  private get scopeActive(): boolean {
+    return this.space === captureFinanceSpace() && !this.space?.signal.aborted;
+  }
+
+  get supportsPaymentGuard(): boolean { return this.scopeActive && this.space?.type !== 'family' && this.paymentGuard; }
 
   get writeBlocked(): boolean {
-    return this.space?.writable === false || this.uncertain || this.writing || !this.view;
+    return !this.scopeActive || this.space?.writable === false || this.uncertain || this.writing || !this.view;
   }
 
   invalidate(): void {
@@ -387,6 +392,7 @@ export class ReservesFinanceGateway {
   private async request(
     path: string, init: RequestInit, signal?: AbortSignal,
   ): Promise<ResponseEnvelope> {
+    if (!this.scopeActive || signal?.aborted) throw new ReservesFinanceError('locked');
     const url = new URL(path, this.origin);
     if (url.origin !== this.origin) throw new ReservesFinanceError('error');
     let response: Response;
@@ -407,63 +413,32 @@ export class ReservesFinanceGateway {
     if (response.redirected || (response.url && new URL(response.url).origin !== this.origin)) {
       throw new ReservesFinanceError('error');
     }
-    if (response.status === 401 || response.status === 403) throw new ReservesFinanceError('locked');
+    const snapshot = url.pathname === '/api/finance/v1/state';
+    if (response.status === 401 || response.status === 403) throw new ReservesFinanceError('locked',response.status);
+    if (snapshot && response.status === 412) throw new SnapshotError('stale_revision');
+    if (snapshot && await snapshotLimitExceeded(response)) throw new SnapshotError('snapshot_too_large');
     if ([410, 412, 428].includes(response.status)) throw new ReservesFinanceError('conflict', response.status);
     if (response.status === 429 || response.status >= 500) throw new ReservesFinanceError('offline');
-    if (response.status !== 409 && (response.status < 200 || response.status >= 300)) throw new ReservesFinanceError('error');
-    if (!response.headers.get('content-type')?.toLowerCase().startsWith('application/json') ||
-        !response.body) throw new ReservesFinanceError('error');
-    const responseLimit =
-      url.pathname === '/api/finance/v1/state' &&
-      response.headers.get('x-fh-state-payment-metadata') === '1' ? 8_000_000 : MAX_RESPONSE_BYTES;
-    const declared = response.headers.get('content-length');
-    if (declared !== null &&
-        (!/^[0-9]{1,10}$/.test(declared) || Number(declared) > responseLimit)) {
-      throw new ReservesFinanceError('error');
-    }
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    let body: unknown;
-    try {
-      for (;;) {
-        const part = await reader.read();
-        if (part.done) break;
-        if (!ArrayBuffer.isView(part.value) ||
-            !Number.isSafeInteger(part.value.length) ||
-            part.value.length !== part.value.byteLength) throw Error('Bad chunk');
-        total += part.value.byteLength;
-        if (total > responseLimit || chunks.length >= 8192) throw Error('Oversized response');
-        chunks.push(part.value);
-      }
-      const joined = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) {
-        joined.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(joined));
-    } catch {
-      try { await reader.cancel(); } catch { /* Already invalid. */ }
-      throw new ReservesFinanceError('error');
-    } finally {
-      reader.releaseLock();
-    }
-    if (response.status === 409) throw new ReservesFinanceError('conflict', 409,
+    if (response.status !== 409 && !response.ok) throw new ReservesFinanceError('error');
+    const limit = financeResponseLimit(response,snapshot);
+    const {body, size} = await boundedJson(response,limit).catch((error: unknown) => {
+      throw new ReservesFinanceError('error',response.status,error instanceof SnapshotError ? error.code : undefined);
+    });
+    if (!snapshot && response.status === 409) throw new ReservesFinanceError('conflict', 409,
       object(body) && typeof body.code === 'string' ? body.code : undefined);
-    return { status: response.status, body, etag: response.headers.get('etag') };
+    return { status: response.status, body, size, etag: response.headers.get('etag') };
   }
 
-  private async bootstrap(actor: string, force = false): Promise<FinanceSession> {
-    if (!force && this.space?.session && this.space.actor === actor)
+  private async bootstrap(actor: string): Promise<FinanceSession> {
+    if (this.space?.session && this.space.actor === actor)
       return {profile: this.space.profileId, paymentGuard: this.space.session.payment_guard_v1};
-    if (this.sharedSession && !force && sharedFinanceSession?.actor === actor) return sharedFinanceSession;
-    if (this.sharedSession && !force && pendingFinanceSession?.actor === actor) return pendingFinanceSession.promise;
+    if (this.sharedSession && sharedFinanceSession?.actor === actor) return sharedFinanceSession;
+    if (this.sharedSession && pendingFinanceSession?.actor === actor) return pendingFinanceSession.promise;
     const promise = (async () => {
       // Shared work is not tied to one component's abort signal; each caller
       // still checks its own generation before using the returned profile.
       const response = await this.request('/api/auth/email/finance/session', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-FH-Expected-Actor':actor }, body: '{}',
       });
       if (response.status !== 200 || !object(response.body) || response.body.ok !== true ||
           !UUID.test(String(response.body.profile_id))) throw new ReservesFinanceError('error');
@@ -484,29 +459,17 @@ export class ReservesFinanceGateway {
   async open(actor: string, asOfDate: string, signal?: AbortSignal): Promise<ReservesServerView> {
     this.invalidate();
     const epoch = this.generation;
-    if (!ACTOR.test(actor) || signal?.aborted) throw new ReservesFinanceError('locked');
+    if (!ACTOR.test(actor) || signal?.aborted || !this.scopeActive)
+      throw new ReservesFinanceError('locked');
     if (this.space && this.space.actor !== actor) throw new ReservesFinanceError('locked');
     this.actor = actor;
-    const cached = this.sharedSession && sharedFinanceSession?.actor === actor;
     const session = await this.bootstrap(actor);
+    if (epoch !== this.generation || signal?.aborted || !this.scopeActive)
+      throw new ReservesFinanceError('locked');
     this.profile = session.profile;
     this.paymentGuard = session.paymentGuard;
-    if (epoch !== this.generation || signal?.aborted) throw new ReservesFinanceError('locked');
     this.uncertain = false;
-    try {
-      return await this.load(actor, asOfDate, signal);
-    } catch (error) {
-      // A revoked or expired cookie is never trusted merely because the page
-      // remembers a profile. Re-bootstrap once against the real FH session.
-      if (!cached || !(error instanceof ReservesFinanceError) || error.kind !== 'locked' ||
-          epoch !== this.generation || signal?.aborted) throw error;
-      sharedFinanceSession = null;
-      const renewed = await this.bootstrap(actor, true);
-      this.profile = renewed.profile;
-      this.paymentGuard = renewed.paymentGuard;
-      if (epoch !== this.generation || signal?.aborted) throw new ReservesFinanceError('locked');
-      return this.load(actor, asOfDate, signal);
-    }
+    return this.load(actor, asOfDate, signal);
   }
 
   async refresh(actor: string, asOfDate: string, signal?: AbortSignal): Promise<ReservesServerView> {
@@ -521,33 +484,44 @@ export class ReservesFinanceGateway {
       throw new ReservesFinanceError('locked');
     }
     const read = ++this.reads;
-    const response = await this.request('/api/finance/v1/state?limit_entities=5000', {
-      method: 'GET',
-    }, signal);
-    if (epoch !== this.generation) throw new ReservesFinanceError('locked');
-    if (read !== this.reads || (this.writing && !internal)) {
-      throw new ReservesFinanceError('conflict');
-    }
-    // Partial 206 pages MUST NOT be shown as real account totals.
-    if (response.status !== 200 || !response.etag || !ETAG.test(response.etag)) {
-      throw new ReservesFinanceError('error');
-    }
-    let view: ReservesServerView;
+    const profile = this.profile;
+    const identity = snapshotIdentity(actor,profile,this.space?.type === 'family',signal);
+    const active = () => {
+      if (epoch !== this.generation || signal?.aborted || !this.scopeActive ||
+          actor !== this.actor || profile !== this.profile) throw new ReservesFinanceError('locked');
+      if (read !== this.reads || (this.writing && !internal)) throw new ReservesFinanceError('conflict');
+    };
     try {
-      view = decodeReserves(response.body, this.profile, actor, asOfDate);
-    } catch {
-      throw new ReservesFinanceError('error');
+      const response = await recoverSnapshot(() => readSnapshotPages(identity,active,
+        (path:string, headers:Record<string,string>) => this.request(path,{method:'GET',headers},signal),
+        MAX_ACCOUNT_ENTITIES));
+      active();
+      const view = decodeReserves(response.body,profile,actor,asOfDate);
+      if (this.view && (view.revision < this.view.revision ||
+          (view.revision === this.view.revision && this.etag !== response.etag)))
+        throw new ReservesFinanceError('conflict');
+      this.view = view;
+      this.etag = response.etag;
+      // A read alone must never reauthorize another debit after an ambiguous POST.
+      return view;
+    } catch (error) {
+      active();
+      const code = error instanceof SnapshotError ? error.code : undefined;
+      if (code === 'locked' || (error instanceof ReservesFinanceError && error.kind === 'locked')) {
+        if (this.sharedSession && sharedFinanceSession?.actor === actor) sharedFinanceSession = null;
+        this.invalidate();
+      } else {
+        this.view = null;
+        this.etag = null;
+      }
+      if (error instanceof ReservesFinanceError) throw error;
+      throw new ReservesFinanceError(code === 'stale_revision' ? 'conflict' : 'error',undefined,code);
     }
-    if (epoch !== this.generation || read !== this.reads ||
-        (this.writing && !internal)) throw new ReservesFinanceError('conflict');
-    this.view = view;
-    this.etag = response.etag;
-    // A read alone must never reauthorize another debit after an ambiguous POST.
-    return view;
   }
 
   /** Check only the currently selected local account's unresolved online request. */
   async hasPendingOnlinePayment(): Promise<boolean> {
+    if (!this.scopeActive) throw new ReservesFinanceError('locked');
     if (this.space?.type === 'family') return false;
     if (!this.actor || !this.profile) throw new ReservesFinanceError('locked');
     return (await pendingOnlinePayment(this.actor, 'read')) !== null;

@@ -78,7 +78,7 @@ class ReserveStub:
 
     @staticmethod
     def etag(revision):
-        return '"fh.1.' + str(revision) + '.synthetic-reserves"'
+        return '"fh.1.' + str(revision) + '.0123456789abcdef"'
 
     def snapshot(self, user_id):
         with self.lock:

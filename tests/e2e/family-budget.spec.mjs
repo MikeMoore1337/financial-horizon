@@ -4,11 +4,23 @@ import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {ORIGIN,view,observe,loginViaUi} from './helpers.mjs';
+import {assertBudgetReaders} from './package-one.mjs';
 
 const enabled=process.env.FH_E2E_REAL_FINANCE==='yes'&&
   process.env.FH_E2E_ACCOUNT_ONLY==='yes'&&process.env.FH_E2E_FAMILY==='yes';
 const prefix='/api/finance/v2';
 const headers={Origin:ORIGIN};
+
+test('#354/#357 all family readers use the same scoped pages and leave personal funds alone',async({page,context})=>{
+  test.skip(!enabled,'requires disposable family PostgreSQL fixture');
+  test.setTimeout(120000);
+  const watch=await observe(context,page);
+  await assertBudgetReaders(page,context,5000,45001,true);
+  const personal=await context.request.get('/api/finance/v1/state');
+  expect(personal.status()).toBe(200);
+  expect((await personal.json()).entities).toEqual([]);
+  watch.assertClean();
+});
 
 async function signed(context){
   const login=await context.request.post('/__e2e__/personal-session?new_account=true');

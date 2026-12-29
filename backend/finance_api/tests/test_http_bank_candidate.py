@@ -143,6 +143,88 @@ def test_bank_http_origin_scope_bad_payload_and_json_duplicates(bank_http):
                        content=b"not a bank statement").status_code==415
     assert snapshot(client).json()["revision"]==before.json()["revision"]
 
+
+def test_weekly_statement_rechecks_due_balance_replay_and_compensation(bank_http):
+    """#355/#357. A stale preview cannot settle the same occurrence twice."""
+    from sqlalchemy import text
+    from backend.finance_db.db import finance_transaction
+
+    uid, token = bank_http["first"]
+    client = bank_http["bank_client"](token)
+    other_device = bank_http["bank_client"](token)
+    account = bank_http["account"](uid, opening=5000000)
+    profile = bank_http["scope"](uid).profile_id
+    plan = str(uuid4())
+    with finance_transaction(bank_http["engine"], verified_user_id=uid, profile_id=profile) as db:
+        db.execute(text("""
+            INSERT INTO obligations (profile_id,id,title,direction,amount_minor,starts_on,
+                                     recurrence_unit,recurrence_every)
+            VALUES (:p,:id,'Synthetic weekly','expense',150000,'2026-12-01','week',1)
+        """), {"p": profile, "id": plan})
+
+    def pay(due, amount):
+        state = snapshot(other_device)
+        command = request(state, "settlement.payment.record", {
+            "account_id": account, "obligation_id": plan, "amount_minor": amount,
+            "paid_on": due, "occurrence_on": due,
+        }, revisions(state, account, plan))
+        result = post(other_device, state, command)
+        assert result.status_code == 201, result.text
+
+    def batch(state, *amounts):
+        result = _bank_body(state, account)
+        row = result["operations"][0]
+        result["operations"] = [
+            {**row, "kind": "expense", "occurred_on": "2026-12-08", "amount_minor": value,
+             "match": {"plan": plan, "due": "2026-12-08"}, "external_id": f"SYN-{i}",
+             "source_key": _hash(f"row-{i}"), "fingerprint": _hash(f"content-{i}")}
+            for i, value in enumerate(amounts)
+        ]
+        return result
+
+    pay("2026-12-01", 150000)
+    previous = snapshot(client)
+    stale = batch(previous, 150000)
+    pay("2026-12-08", 50000)
+    assert _write(client, "commit", previous, stale).status_code == 412
+    current = snapshot(client)
+    wrong = batch(current, 100000)
+    wrong["operations"][0]["match"]["due"] = "2026-12-09"
+    assert _write(client, "commit", current, wrong).status_code == 409
+    assert _write(client, "commit", current, batch(current, 60000, 40001)).status_code == 409
+    assert snapshot(client).json()["entities"] == current.json()["entities"]
+    body = batch(current, 60000, 40000)
+    done = _write(client, "commit", current, body)
+    assert done.status_code == 201, done.text
+    assert _write(client, "commit", current, body).status_code == 200
+    replay = _write(client, "commit", current, {**body, "client_mutation_id": str(uuid4())})
+    assert replay.status_code == 200 and replay.json()["new_operations"] == 0
+    saved = snapshot(client)
+    items = saved.json()["entities"]
+    assert items[0]["data"]["balance_minor"] == 4700000
+    facts = [e for e in items if e["kind"] == "settlement"
+             and e["data"]["occurrence_on"] == "2026-12-08"]
+    assert sorted(e["data"]["amount_minor"] for e in facts) == [40000, 50000, 60000]
+
+    # Batch cancellation must not reverse linked payments independently of their facts.
+    undo = {"schema_version": 1, "client_mutation_id": str(uuid4()),
+            "base_revision": saved.json()["revision"], "batch_key": body["batch_key"],
+            "reason": "Synthetic undo"}
+    assert _write(client, "undo", saved, undo).status_code == 409
+    fact = next(e["id"] for e in facts if e["data"]["amount_minor"] == 60000)
+    tx = next(e["id"] for e in items if e["data"].get("payment_link", {}).get("settlement_id") == fact)
+    void = request(saved, "settlement.payment.void", {
+        "account_id": account, "transaction_id": tx, "fact_id": fact, "reason": "Synthetic reversal",
+    }, revisions(saved, account, tx, fact))
+    result = post(client, saved, void)
+    assert result.status_code == 201, result.text
+    assert post(client, saved, void).status_code == 200
+    restored = snapshot(client).json()["entities"]
+    assert restored[0]["data"]["balance_minor"] == 4760000
+    assert next(e for e in restored if e["id"] == fact)["data"]["voided_at"] is not None
+    assert len(client.get("/api/finance/v2/bank-import/rows").json()["rows"]) == 2
+
+
 def test_bank_history_private_pagination_tracks_reversals(bank_http):
     _,token=bank_http["first"]
     client=bank_http["bank_client"](token)

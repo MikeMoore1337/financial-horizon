@@ -2881,7 +2881,7 @@ test('#138 online payment center survives a lost response and synchronizes two d
     expect(logout.status()).toBe(200);
     await page.locator('.sidebar-nav [data-view="overview"]').evaluate(button => button.click());
     await expect.poll(async () => page.url().includes('/account.html') ||
-      await page.getByRole('alert').filter({hasText:'Не удалось загрузить обзор аккаунта'}).isVisible()).toBe(true);
+      await page.getByRole('alert').filter({hasText:'Доступ к бюджету изменился'}).isVisible()).toBe(true);
     expect((await second.request.get(ORIGIN + '/api/finance/v1/state')).status()).toBe(200);
     expect(exceptions).toEqual([]);
   } finally {
@@ -3527,6 +3527,8 @@ test('#36 real reserve, partial payment, reversal and goal update recalculate wi
     page.on('dialog',d=>{alerts.push(d.type());void d.dismiss();});
     await page.clock.setFixedTime(now);
     await page.goto('/?fh_cashflow_e2e=1');
+    // The initial shell precedes the authenticated forecast navigation.
+    await expect(page.locator('.sidebar-nav [data-view="cashflow"]:visible, .bottom-nav [data-view="cashflow"]:visible').first()).toBeVisible();
     await view(page,'cashflow');
     await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH36 reserve test phrase');
     await page.getByRole('button',{name:'Создать копию'}).click();

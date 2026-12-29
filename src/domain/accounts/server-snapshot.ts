@@ -1,4 +1,4 @@
-/** #33 - authoritative, single-page PostgreSQL finance /state -> LedgerState.
+/** #33 - authoritative, complete PostgreSQL finance /state -> LedgerState.
  *
  * Feature OFF. This is a strict snapshot *adapter*, never a storage or
  * authorization layer. The calling host must authenticate FH session, verify
@@ -85,7 +85,9 @@ export interface AccountServerView {
   availableMinor: number;
 }
 
-/** Must receive one COMPLETE authenticated /state page (HTTP 200). */
+export const MAX_ACCOUNT_ENTITIES = 10_000;
+
+/** Only a complete authenticated state after its terminal HTTP 200. */
 export function decodeCompleteFinanceState(
   raw: unknown, expectedProfileId: string, verifiedActorUserId: string,
 ): AccountServerView {
@@ -99,7 +101,7 @@ export function decodeCompleteFinanceState(
   if (!object(raw) || raw.schema_version !== 1 ||
       raw.profile_id !== expectedProfileId || raw.currency !== 'RUB' ||
       !safeInt(raw.revision, 0, Number.MAX_SAFE_INTEGER) ||
-      !Array.isArray(raw.entities) || raw.entities.length > 10_000 ||
+      !Array.isArray(raw.entities) || raw.entities.length > MAX_ACCOUNT_ENTITIES ||
       raw.next_cursor !== undefined && raw.next_cursor !== null) {
     reject('Нет полного подтверждённого финансового снимка');
   }

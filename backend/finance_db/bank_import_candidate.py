@@ -606,7 +606,7 @@ def get_bank_import_rows(
             WHERE r.profile_id=:p ORDER BY r.transaction_id LIMIT 5001
         """), {"p":scope.profile_id}).mappings().all()
         if len(rows)>5000:
-            raise FinanceCommandError("service_unavailable",
+            raise FinanceCommandError("snapshot_too_large",
                                       "Требуется постраничная сверка импорта", 503)
         return FinanceResult(200,{
             "schema_version":1,"revision":int(revision),

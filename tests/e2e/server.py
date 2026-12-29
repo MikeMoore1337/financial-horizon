@@ -248,7 +248,7 @@ def local_app(directory):
             "profile_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
             "revision": 0, "currency": "RUB", "entities": [],
             "server_at": "2026-11-12T12:00:00+00:00",
-        }, headers={"ETag": '"fh.1.0.synthetic"',
+        }, headers={"ETag": '"fh.1.0.0123456789abcdef"',
                     "Cache-Control": "private, no-store"})
 
     @app.post("/api/finance/v2/commands")
