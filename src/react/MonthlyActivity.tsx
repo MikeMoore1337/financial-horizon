@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { buildServerAnalyticsReport } from '../domain/analytics/server-report';
 import type { Parts } from '../domain/portions';
-import type { AnalyticsReport } from '../domain/analytics/types';
+import type { AnalyticsReport, AnalyticsTransaction } from '../domain/analytics/types';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import type { useDaily } from './DailyTemplates';
 import { categoryIncludes, DailyJournal, journalRows } from './DailyJournal';
@@ -12,12 +12,14 @@ import { Icon } from './Calendar';
 type Entities = Parameters<typeof journalRows>[0];
 export function CategoryBreakdown({
   report,
+  guestExpenses,
   canExport = true,
   entities,
   parts,
   categories,
 }: {
   report: AnalyticsReport;
+  guestExpenses?: readonly AnalyticsTransaction[];
   canExport?: boolean;
   entities?: readonly Entities[number][];
   parts?: Parts;
@@ -33,6 +35,9 @@ export function CategoryBreakdown({
     select(id);
     dialog.current?.showModal();
   };
+  const guestRows = (id: string) =>
+    guestExpenses?.filter((row) => (row.categoryId ?? 'none') === id);
+  const canOpen = !!(entities || guestExpenses);
   const count =
     single && entities
       ? journalRows([...entities]).filter(
@@ -41,23 +46,23 @@ export function CategoryBreakdown({
             row.date <= report.period.to &&
             categoryIncludes(row, single.id ?? 'none', parts),
         ).length
-      : 0;
+      : (guestRows(single?.id ?? 'none')?.length ?? 0);
   const content = single && (
     <>
       <CategoryIcon name={single.name} />
       <span>
         {single.name}
-        {entities && <small>Операций · {count}</small>}
+        {canOpen && <small>Операций · {count}</small>}
       </span>
       <strong>{money(single.value)}</strong>
-      {entities && <Icon name="chevron" />}
+      {canOpen && <Icon name="chevron" />}
     </>
   );
   return (
     <>
       {single ? (
         <>
-          {entities ? (
+          {canOpen ? (
             <button
               type="button"
               className="single-category"
@@ -76,9 +81,9 @@ export function CategoryBreakdown({
           )}
         </>
       ) : (
-        <SpendingWheel rows={rows} refunds={refunds} onSelect={entities ? open : undefined} />
+        <SpendingWheel rows={rows} refunds={refunds} onSelect={canOpen ? open : undefined} />
       )}
-      {entities && (
+      {canOpen && (
         <dialog
           className="fh-detail category-dialog"
           aria-label="Операции категории"
@@ -92,7 +97,17 @@ export function CategoryBreakdown({
           <p>
             {report.period.from} — {report.period.to}
           </p>
-          {selected && (
+          {selected && guestExpenses && (
+            <dl className="fh-an-pairs">
+              {guestRows(selected)?.map((row) => (
+                <div key={row.id}>
+                  <dt>Расход · {row.date.split('-').reverse().join('.')}</dt>
+                  <dd>{money(-row.signedMinor)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {selected && entities && (
             <DailyJournal
               key={[selected, report.period.from, report.period.to].join(':')}
               canExport={canExport}

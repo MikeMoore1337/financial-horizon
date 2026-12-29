@@ -2112,6 +2112,9 @@ function bindEvents(){
  try{channel=new BroadcastChannel('financial-horizon-updates');channel.onmessage=async()=>{if(!state)return;try{if(accountOnlyMode){if(await refreshEmailSession())window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));return;}if(!guestMode&&activeUserId&&!await refreshAccountLinkBoundary())return;state=await readState();render();}catch(e){fail(e);}};}catch{}
 }
 async function init(){
+ // The compatibility shell still uses its native button. Account-only mode
+ // waits for the scoped quick-entry trigger before accepting a tap.
+ if(accountOnlyMode&&$('#top-add'))$('#top-add').hidden=true;
  try{themeSet(localStorage.getItem('fh-theme')||((window.matchMedia?.('(prefers-color-scheme: dark)').matches)?'dark':'light'));}catch{themeSet('light');}
  // Install native forms before attaching the unchanged delegated listeners.
  if(!financeFormRoots&&typeof createFinanceFormRoots==='function'&&$('#entry-dialog')){

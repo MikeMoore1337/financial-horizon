@@ -10,7 +10,7 @@ import { buildGuestAnalyticsReport } from '../../domain/analytics/guest.mjs';
 import { analyticsServerAsOf } from '../../domain/analytics/history.ts';
 import { buildAnalyticsTextAlternatives, formatKopecks } from '../../domain/analytics/text-alternatives.ts';
 import { exportAnalyticsCsv } from '../../domain/analytics/csv.ts';
-import type { AnalyticsReport, AnalyticsSnapshot, ChangeSummary } from '../../domain/analytics/types.ts';
+import type { AnalyticsReport, AnalyticsSnapshot, AnalyticsTransaction, ChangeSummary } from '../../domain/analytics/types.ts';
 import { horizons, presetPeriod, summarizeAnalyticsBudgets, validatePeriod, type AnalyticsPeriod, type Horizon } from './analytics-view-model.ts';
 import './analytics.css';
 
@@ -21,7 +21,7 @@ export type AnalyticsWorkspaceProps = {asOfDate:string;canExport?:boolean;positi
   {mode:'account';writable?:boolean;opening?:string|null;daily?:ReturnType<typeof import('../DailyTemplates').useDaily>;parts?:import('../../domain/portions').Parts;profileId:string;actor:string;revision:number;entities:readonly Entity[];
     serverAt:string|null;stale:boolean;blocked:boolean;onRefresh:()=>void}
 );
-type ReportData = ReturnType<typeof buildServerAnalyticsReport>;
+type ReportData = ReturnType<typeof buildServerAnalyticsReport> & {guestExpenses?:readonly AnalyticsTransaction[]};
 const money = formatKopecks;
 const labelMonth = (m:string) => new Intl.DateTimeFormat('ru-RU',{month:'short',year:'2-digit',timeZone:'UTC'})
   .format(new Date(m+'-01T00:00:00Z'));
@@ -210,7 +210,7 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
   }
   const totals=data?.report.totals;
   const compare=data?.comparison.values;
-  const detail=data&&<CategoryBreakdown canExport={props.canExport} key={[active.from,active.to,props.mode==='account'?props.revision:'guest'].join(':')} report={data.report} entities={props.mode==='account'?props.entities:undefined} parts={props.mode==='account'?props.parts:undefined} categories={data.categories}/>;
+  const detail=data&&<CategoryBreakdown guestExpenses={data.guestExpenses} canExport={props.canExport} key={[active.from,active.to,props.mode==='account'?props.revision:'guest'].join(':')} report={data.report} entities={props.mode==='account'?props.entities:undefined} parts={props.mode==='account'?props.parts:undefined} categories={data.categories}/>;
   const exportButton=props.canExport===false?null:<details className="report-actions"><summary>Действия отчёта</summary><button type="button" className={props.mode==='account'?'button-secondary':'button-primary'} aria-label="Экспортировать CSV" onClick={download} disabled={!data}><Icon name="download"/> Экспортировать CSV</button></details>;
   return <div className="fh-analytics">
     {props.mode==='guest'?<header className="page-header">

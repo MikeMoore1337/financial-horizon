@@ -34,7 +34,13 @@ test('#41 guest report is local, accurate, accessible, responsive and exports on
   await expect(screen.getByRole('heading',{name:'Аналитика',exact:true})).toBeVisible();
   await expect(screen.locator('.fh-an-metric strong')).toHaveText(['2 500,00 ₽','1 500,00 ₽','1 000,00 ₽']);
   await expect(screen.locator('#fh-an-months')).toContainText('1 500,00 ₽');
-  await expect(screen.locator('.fh-an-categories')).toContainText('Покупки');
+  const purchase=screen.getByRole('button',{name:/Покупки.*Операций · 1.*1\s?500 ₽/});
+  await purchase.press('Enter');
+  const dialog=screen.getByRole('dialog',{name:'Операции категории'});
+  await expect(dialog.locator('dt')).toHaveText(['Расход · 01.11.2026']);
+  await expect(dialog.locator('dd')).toHaveText(['1 500 ₽']);
+  await page.keyboard.press('Escape');
+  await expect(purchase).toBeFocused();
   await screen.getByRole('button',{name:'Доходы',exact:true}).click();
   await expect(screen.locator('.fh-an-categories')).toContainText('2 500,00 ₽');
   await screen.getByRole('button',{name:'Расходы',exact:true}).click();
