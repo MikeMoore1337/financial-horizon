@@ -177,7 +177,6 @@ body .situation-numbers .until-income small{display:block;font-size:12px;color:v
 .situation-pair .fh-top{order:1}
 .situation-pair .latest-activity{order:2}
 .situation-pair .month-spending{order:0}
-.situation-pair .surface{align-self:stretch}
 .situation-pair header,.fh-top>div>*{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .situation-pair header{flex-wrap:wrap;margin-bottom:12px}
 .situation-pair header h2{margin:0}

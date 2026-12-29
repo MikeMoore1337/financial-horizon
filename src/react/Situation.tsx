@@ -2,7 +2,7 @@ import { BalanceTimeline } from './FinanceCharts';
 import { Icon } from './Calendar';
 import { Horizon, Parts } from './Visuals';
 import { Assistant } from './Assistant';
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { formatSummaryMinor as money } from './accounts-view-model';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import type { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
@@ -98,17 +98,32 @@ type FeedRow = {
   cents: number;
   paid: number;
 };
+const previewSize = 3;
+
 export function EventFeed({ events, day, end }: { events: FeedRow[]; day: string; end?: string }) {
+  const [expanded, setExpanded] = useState(false);
   return (
     <div className="surface fh-top">
       <header>
         <h2>Ближайшие события</h2>
-        <button className="button-text" type="button" data-view="obligations">
-          Планы <Icon name="chevron" />
-        </button>
+        <span className="feed-actions">
+          {events.length > previewSize && (
+            <button
+              type="button"
+              className="button-text"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? 'Свернуть' : `Показать все (${events.length})`}
+            </button>
+          )}
+          <button className="button-text" type="button" data-view="obligations">
+            Планы <Icon name="chevron" />
+          </button>
+        </span>
       </header>
       <div>
-        {events.map((event) => {
+        {(expanded ? events : events.slice(0, previewSize)).map((event) => {
           const content = (
             <>
               <span className="due-date" aria-hidden="true">
@@ -273,7 +288,11 @@ export function Situation({
               : 'Укажите дату следующего дохода';
   const basics = (
     <div className="complete-basics">
-      <strong>Лимит недоступен</strong>
+      <strong>
+        {!accounts.length && !incomplete
+          ? 'Для расчёта лимита нужен остаток на счёте.'
+          : 'Лимит недоступен'}
+      </strong>
       <button
         className="button-text"
         type="button"
@@ -454,7 +473,7 @@ export function Situation({
       </div>
       <div className="situation-pair">
         {(events.length > 0 || (!!r && !overdue.length)) && (
-          <EventFeed events={events} day={day} end={r?.endDate} />
+          <EventFeed key={view.profileId} events={events} day={day} end={r?.endDate} />
         )}
         {monthly}
         {monthly && activity ? <div className="activity-stack">{activity}</div> : activity}

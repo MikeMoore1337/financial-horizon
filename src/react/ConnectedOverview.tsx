@@ -14,7 +14,7 @@ import {
   loanLedger,
   shiftMonth,
 } from '../../finance.js';
-import { Overview, type OverviewProps } from './Overview';
+import { Overview, PeriodBudget, type OverviewProps } from './Overview';
 import { projectPayPeriods } from '../domain/planner/pay-periods.mjs';
 import { projectOverviewCategories, projectOverviewLoan } from './OverviewModels';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
@@ -338,14 +338,29 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         directory={settings.value}
       />
     );
+    const payPeriods = projectPayPeriods(events, planner.entries, planner.loans);
+    const hasAccounts = view.accounts.some((a) => !a.archived);
+    // A single event fits next to setup. A longer feed belongs beside the monthly
+    // figures, below setup and warnings, even before the first account exists.
     const summaryInFeed =
-      desktop && props.cashflowEnabled && view.accounts.some((a) => !a.archived);
+      desktop &&
+      props.cashflowEnabled &&
+      (hasAccounts || fallback.filter((item) => item.date >= props.currentDate).length > 1);
+    const periodsInFeed = summaryInFeed && !hasAccounts && payPeriods.length > 0;
+    const feedTotals = periodsInFeed ? (
+      <>
+        {monthly}
+        <PeriodBudget payPeriods={payPeriods} rubles={formatSummaryMinor} />
+      </>
+    ) : (
+      monthly
+    );
     const situation = (
       <>
         {props.cashflowEnabled && (
           <Situation
             caption={desktop ? caption : null}
-            monthly={summaryInFeed ? monthly : null}
+            monthly={summaryInFeed ? feedTotals : null}
             activity={desktop || !hasMonthlyData ? activity : null}
             links={rules?.accounts}
             fallback={fallback}
@@ -395,7 +410,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           totals={totals}
           monthPayments={summaryInFeed ? null : monthly}
           activity={!desktop && hasMonthlyData ? activity : null}
-          payPeriods={projectPayPeriods(events, planner.entries, planner.loans)}
+          payPeriods={periodsInFeed ? [] : payPeriods}
           categories={projectOverviewCategories(events)}
           upcoming={fallback}
           loan={summary}

@@ -96,6 +96,7 @@
   body .page .situation-notes .source-caption { margin: 0 0 0 auto; padding-block: 12px; }
   body .page .situation-notes:has(details[open]) .source-caption { margin-left: 0; }
   body .situation-pair { reading-flow: grid-order; }
+  body .page .situation-pair .fh-top { order: -1; }
   body .page .plan-totals > .surface .hero-label { color: var(--sub); }
   body .page .situation-numbers > h2 { margin: 0; }
   body .page > [aria-labelledby=month-plan-title] > .fh-amount { margin-bottom: var(--panel-gap); }
@@ -105,7 +106,6 @@
     grid-template-columns: repeat(3, minmax(0,1fr));
   }
   body .page .situation-pair .latest-activity:not(:only-child) { grid-column: auto; }
-  body .page .situation-pair .fh-top { order: -1; }
   body:not([data-private-money]) .situation-hero:has(.balance-line) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
   body .situation-hero:has(.current-funds):not(:has(.balance-line)) .situation-numbers:has(.complete-basics) {
     grid-template-columns: repeat(2, minmax(0, 1fr));

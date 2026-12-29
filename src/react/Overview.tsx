@@ -216,6 +216,32 @@ function ForecastAvailability({
   );
 }
 
+export function PeriodBudget({
+  payPeriods = [],
+  rubles,
+}: Pick<OverviewProps, 'payPeriods' | 'rubles'>) {
+  if (!payPeriods.length) return null;
+  return (
+    <section className="surface period-budget" aria-label="Бюджет по поступлениям">
+      <h2>Бюджет по поступлениям</h2>
+      {payPeriods.map((period) => (
+        <div className="allocation-row" key={period.name}>
+          <div className="allocation-label">
+            <span>{period.name}</span>
+            <strong>{rubles(period.netCents)}</strong>
+          </div>
+          <p className="small-hint">
+            Доходы: {rubles(period.incomeCents)} · План: {rubles(period.expenseCents)}
+          </p>
+        </div>
+      ))}
+      <p className="small-hint">
+        Распределение исходных обязательств, не остаток счёта. Резервы показаны отдельно.
+      </p>
+    </section>
+  );
+}
+
 export function Overview({
   situation,
   planFirst = false,
@@ -487,25 +513,7 @@ export function Overview({
       <div className={serverView ? 'overview-grid account-overview' : 'overview-grid'}>
         <div className="overview-column">
           {showBalances && <ConfirmedBalances view={serverReserveView} rubles={rubles} />}
-          {payPeriods.length > 0 && (
-            <section className="surface period-budget" aria-label="Бюджет по поступлениям">
-              <h2>Бюджет по поступлениям</h2>
-              {payPeriods.map((period) => (
-                <div className="allocation-row" key={period.name}>
-                  <div className="allocation-label">
-                    <span>{period.name}</span>
-                    <strong>{rubles(period.netCents)}</strong>
-                  </div>
-                  <p className="small-hint">
-                    Доходы: {rubles(period.incomeCents)} · План: {rubles(period.expenseCents)}
-                  </p>
-                </div>
-              ))}
-              <p className="small-hint">
-                Распределение исходных обязательств, не остаток счёта. Резервы показаны отдельно.
-              </p>
-            </section>
-          )}
+          <PeriodBudget payPeriods={payPeriods} rubles={rubles} />
         </div>
         {serverView ? (
           <>

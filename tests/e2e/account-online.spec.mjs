@@ -1919,6 +1919,58 @@ test('#358 one chronology retains partial, income and next month, with one setup
   watch.assertClean();
 });
 
+test('#358 long plans do not stretch setup or bury overdue payments',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,due,create}=await startPackageTwo(page,context);
+  for(let n=1;n<=10;n++)await due('Долг '+n,'2026-12-'+(10+n),10000);
+  await create('planner.obligation.create',{id:randomUUID(),title:'Доход',direction:'income',
+    starts_on:'2026-12-30',amount_minor:1000000,note:'Расчётный период: Аванс',
+    timezone:'UTC',recurrence_unit:'none',recurrence_every:1,category:null});
+  for(let n=1;n<=20;n++)await due('Расход '+n,'2027-01-'+String(n).padStart(2,'0'),12000);
+  await page.setViewportSize({width:1920,height:1080});
+  await page.goto('/');
+  const setup=page.locator('.setup-funds'),overdue=page.locator('.overdue-payments');
+  const feed=page.locator('.fh-top'), rows=feed.locator(':scope > div > *');
+  const totals=page.locator('.month-payments');
+  await expect(overdue.locator('.overdue-count')).toHaveText('10');
+  for(const width of [1920,2560,5120,901,900,393,320]){
+    await page.setViewportSize({width,height:width>900?1080:852});
+    await expect(setup).toBeVisible();
+    await expect.poll(async()=>(await setup.boundingBox()).height).toBeLessThan(160);
+    await expect(overdue.locator('summary')).toBeInViewport({ratio:0.99});
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first()).toContainText('Доход');
+    await expect(totals).toHaveCount(1);
+    await expect(page.getByRole('region',{name:'Бюджет по поступлениям'})).toHaveCount(1);
+    if(width>900){
+      await expect(totals).toBeInViewport({ratio:0.99});
+      await expect(rows.first()).toBeInViewport({ratio:0.99});
+      expect(Math.abs((await feed.boundingBox()).y-(await totals.boundingBox()).y)).toBeLessThan(2);
+      expect((await overdue.boundingBox()).y).toBeLessThan((await feed.boundingBox()).y);
+    }
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  }
+  const toggle=feed.getByRole('button',{name:'Показать все (21)'});
+  await page.getByRole('button',{name:'Скрыть суммы'}).click();
+  await toggle.press('Enter');
+  await expect(rows).toHaveCount(21);
+  await expect(rows.last()).toContainText('Расход 20');
+  await expect(feed).not.toContainText('₽');
+  await page.getByRole('button',{name:'Показать суммы'}).click();
+  await expect(rows.last()).toContainText('₽');
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(feed.getByRole('button',{name:'Свернуть'})).toHaveAttribute('aria-expanded','true');
+  await feed.getByRole('button',{name:'Свернуть'}).press('Space');
+  await expect(toggle).toBeFocused();
+  await expect(rows).toHaveCount(3);
+  await view(page,'bank-import');
+  await page.setViewportSize({width:901,height:1080});
+  const review=page.locator('.fh-bank-aside section').filter({hasText:'Требует решения'});
+  await expect(review).toBeVisible();
+  expect((await review.boundingBox()).height).toBeLessThan(250);
+  watch.assertClean();
+});
+
 test('#358 a forecast payment beyond next month opens its own month and Back keeps the overview',async({page,context})=>{
   test.skip(!enabled,'requires account-only PostgreSQL');
   const {watch,account,due,actor,profile}=await startPackageTwo(page,context);
@@ -1937,6 +1989,7 @@ test('#358 a forecast payment beyond next month opens its own month and Back kee
   const feed=page.locator('.fh-top');
   await expect(feed.getByRole('button',{name:/Платёж/})).toHaveCount(3);
   await expect(page.locator('.month-payments')).toContainText('Платежи за декабрь');
+  await feed.getByRole('button',{name:'Показать все (5)'}).click();
   await feed.getByRole('button',{name:/Страховка/}).click();
   const month=page.getByLabel('Месяц платежей');
   const payments=page.getByRole('region',{name:'Платежи',exact:true});
