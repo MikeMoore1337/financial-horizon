@@ -2017,7 +2017,7 @@ test('#358 long plans do not stretch setup or bury overdue payments',async({page
 
 test('#358 expanded events beyond next month survive forecast revalidation',async({page,context})=>{
   test.skip(!enabled,'requires account-only PostgreSQL');
-  const {watch,account,due,actor,profile}=await startPackageTwo(page,context);
+  const {watch,account,due,create,actor,profile}=await startPackageTwo(page,context);
   const card=await account();
   for(const day of ['01','02','03','04'])await due('Взнос '+day,'2027-02-'+day,10000);
   const salary=await due('Зарплата','2027-02-10',200000,'income');
@@ -2026,12 +2026,33 @@ test('#358 expanded events beyond next month survive forecast revalidation',asyn
   const feed=page.locator('.fh-top'), rows=feed.locator(':scope > div > *');
   await feed.getByRole('button',{name:'Показать все (5)'}).press('Enter');
   await expect(rows).toHaveCount(5);
-  await due('Новый взнос','2027-02-05',12000);
+  const extra=await due('Новый взнос','2027-02-05',12000);
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await expect(rows).toHaveCount(6);
   await expect(rows.nth(4)).toContainText('Новый взнос');
   await expect(feed.getByRole('button',{name:'Свернуть'})).toHaveAttribute('aria-expanded','true');
   await expect(feed.getByRole('button',{name:'Свернуть'})).toBeFocused();
+
+  const plans=feed.getByRole('button',{name:'Планы'});
+  const payment=feed.getByRole('button',{name:/Новый взнос/});
+  await plans.focus();
+  await due('Связь','2027-02-06',15000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveCount(7);
+  await expect(plans).toBeFocused();
+
+  await payment.focus();
+  await due('Страхование','2027-02-01',25000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveCount(8);
+  await expect(rows.nth(5)).toContainText('Новый взнос');
+  await expect(payment).toBeFocused();
+
+  await create('planner.obligation.archive',{id:extra},[extra]);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveCount(7);
+  await expect(payment).toHaveCount(0);
+  await expect(plans).toBeFocused();
   watch.assertClean();
 });
 

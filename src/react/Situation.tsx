@@ -112,20 +112,26 @@ export function EventFeed({
   refreshing?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const actions = useRef<HTMLSpanElement>(null);
-  const restoreFocus = useRef(false);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const restoreFocus = useRef<string | null>(null);
   const trackButton = useCallback((button: HTMLButtonElement | null) => {
-    if (!button) return;
+    const target = button?.dataset.feedTarget;
+    if (!button || !target) return;
+    buttons.current.set(target, button);
     return () => {
-      if (button === document.activeElement) restoreFocus.current = true;
+      if (button === document.activeElement) restoreFocus.current = target;
+      buttons.current.delete(target);
     };
   }, []);
   useLayoutEffect(() => {
-    if (!restoreFocus.current || refreshing) return;
-    restoreFocus.current = false;
-    // The toggle may disappear along with the fourth event. Fall back to Plans
-    // only if the user hasn't focused another control during the refresh.
-    if (document.activeElement === document.body) actions.current?.querySelector('button')?.focus();
+    const target = restoreFocus.current;
+    if (!target || refreshing) return;
+    restoreFocus.current = null;
+    // Keep the same action even if rows moved. Use Plans only when that action
+    // disappeared and the user hasn't already moved focus elsewhere.
+    if (document.activeElement === document.body) {
+      (buttons.current.get(target) ?? buttons.current.get('plans'))?.focus();
+    }
   });
   // A new revision can temporarily leave no rows while forecast rules reload.
   // Keep the disclosure state mounted without displaying stale amounts.
@@ -134,11 +140,12 @@ export function EventFeed({
     <div className="surface fh-top">
       <header>
         <h2>Ближайшие события</h2>
-        <span className="feed-actions" ref={actions}>
+        <span className="feed-actions">
           {events.length > previewSize && (
             <button
               type="button"
               ref={trackButton}
+              data-feed-target="toggle"
               className="button-text"
               aria-expanded={expanded}
               onClick={() => setExpanded(!expanded)}
@@ -146,7 +153,13 @@ export function EventFeed({
               {expanded ? 'Свернуть' : `Показать все (${events.length})`}
             </button>
           )}
-          <button ref={trackButton} className="button-text" type="button" data-view="obligations">
+          <button
+            ref={trackButton}
+            data-feed-target="plans"
+            className="button-text"
+            type="button"
+            data-view="obligations"
+          >
             Планы <Icon name="chevron" />
           </button>
         </span>
@@ -183,6 +196,7 @@ export function EventFeed({
           ) : (
             <button
               ref={trackButton}
+              data-feed-target={'event:' + event.key}
               type="button"
               className="button-text"
               data-action="open-server-payments"
