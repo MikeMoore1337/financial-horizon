@@ -2,7 +2,7 @@ import { BalanceTimeline } from './FinanceCharts';
 import { Icon } from './Calendar';
 import { Horizon, Parts } from './Visuals';
 import { Assistant } from './Assistant';
-import { useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { formatSummaryMinor as money } from './accounts-view-model';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import type { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
@@ -100,16 +100,45 @@ type FeedRow = {
 };
 const previewSize = 3;
 
-export function EventFeed({ events, day, end }: { events: FeedRow[]; day: string; end?: string }) {
+export function EventFeed({
+  events,
+  day,
+  end,
+  refreshing = false,
+}: {
+  events: FeedRow[];
+  day: string;
+  end?: string;
+  refreshing?: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const actions = useRef<HTMLSpanElement>(null);
+  const restoreFocus = useRef(false);
+  const trackButton = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (button === document.activeElement) restoreFocus.current = true;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!restoreFocus.current || refreshing) return;
+    restoreFocus.current = false;
+    // The toggle may disappear along with the fourth event. Fall back to Plans
+    // only if the user hasn't focused another control during the refresh.
+    if (document.activeElement === document.body) actions.current?.querySelector('button')?.focus();
+  });
+  // A new revision can temporarily leave no rows while forecast rules reload.
+  // Keep the disclosure state mounted without displaying stale amounts.
+  if (!events.length && !end) return null;
   return (
     <div className="surface fh-top">
       <header>
         <h2>Ближайшие события</h2>
-        <span className="feed-actions">
+        <span className="feed-actions" ref={actions}>
           {events.length > previewSize && (
             <button
               type="button"
+              ref={trackButton}
               className="button-text"
               aria-expanded={expanded}
               onClick={() => setExpanded(!expanded)}
@@ -117,7 +146,7 @@ export function EventFeed({ events, day, end }: { events: FeedRow[]; day: string
               {expanded ? 'Свернуть' : `Показать все (${events.length})`}
             </button>
           )}
-          <button className="button-text" type="button" data-view="obligations">
+          <button ref={trackButton} className="button-text" type="button" data-view="obligations">
             Планы <Icon name="chevron" />
           </button>
         </span>
@@ -153,6 +182,7 @@ export function EventFeed({ events, day, end }: { events: FeedRow[]; day: string
             <p key={event.key}>{content}</p>
           ) : (
             <button
+              ref={trackButton}
               type="button"
               className="button-text"
               data-action="open-server-payments"
@@ -199,6 +229,7 @@ export function Situation({
   caption,
   activity,
   monthly,
+  refreshing,
   fallback,
   links = {},
   review,
@@ -217,6 +248,7 @@ export function Situation({
   caption?: ReactNode;
   activity?: ReactNode;
   monthly?: ReactNode;
+  refreshing?: boolean;
   fallback: readonly PlannedEvent[];
   links?: Record<string, string>;
   review?: { reviewed_at: string; revision: number };
@@ -472,9 +504,13 @@ export function Situation({
         {a && r && <BalanceTimeline key={day + a.next + view.revision} report={r} until={a.next} />}
       </div>
       <div className="situation-pair">
-        {(events.length > 0 || (!!r && !overdue.length)) && (
-          <EventFeed key={view.profileId} events={events} day={day} end={r?.endDate} />
-        )}
+        <EventFeed
+          key={view.profileId}
+          events={events}
+          day={day}
+          end={overdue.length ? undefined : r?.endDate}
+          refreshing={refreshing}
+        />
         {monthly}
         {monthly && activity ? <div className="activity-stack">{activity}</div> : activity}
       </div>

@@ -2015,13 +2015,50 @@ test('#358 long plans do not stretch setup or bury overdue payments',async({page
   watch.assertClean();
 });
 
-test('#358 a forecast payment beyond next month opens its own month and Back keeps the overview',async({page,context})=>{
+test('#358 expanded events beyond next month survive forecast revalidation',async({page,context})=>{
   test.skip(!enabled,'requires account-only PostgreSQL');
   const {watch,account,due,actor,profile}=await startPackageTwo(page,context);
   const card=await account();
+  for(const day of ['01','02','03','04'])await due('Взнос '+day,'2027-02-'+day,10000);
+  const salary=await due('Зарплата','2027-02-10',200000,'income');
+  await configureForecast(context,actor,profile,card,salary);
+  await page.goto('/');
+  const feed=page.locator('.fh-top'), rows=feed.locator(':scope > div > *');
+  await feed.getByRole('button',{name:'Показать все (5)'}).press('Enter');
+  await expect(rows).toHaveCount(5);
+  await due('Новый взнос','2027-02-05',12000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveCount(6);
+  await expect(rows.nth(4)).toContainText('Новый взнос');
+  await expect(feed.getByRole('button',{name:'Свернуть'})).toHaveAttribute('aria-expanded','true');
+  await expect(feed.getByRole('button',{name:'Свернуть'})).toBeFocused();
+  watch.assertClean();
+});
+
+test('#358 focus moves to plans when a refresh removes the event toggle',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,due,create}=await startPackageTwo(page,context);
   for(const day of ['29','30','31'])await due('Платёж '+day,'2026-12-'+day,10000);
-  const salary=await due('Зарплата','2027-01-10',200000,'income');
-  await due('Страховка','2027-02-01',30000);
+  const fourth=await due('Четвёртый','2027-01-02',12000);
+  await page.goto('/');
+  const feed=page.locator('.fh-top'), plans=feed.getByRole('button',{name:'Планы'});
+  const toggle=feed.locator('button[aria-expanded]');
+  for(const expanded of [false,true]){
+    const id=expanded ? await due('Ещё платёж','2027-01-03',13000) : fourth;
+    if(expanded)await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await toggle.focus();
+    if(expanded)await toggle.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded',String(expanded));
+    await expect(toggle).toBeFocused();
+    await create('planner.obligation.archive',{id},[id]);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(toggle).toHaveCount(0);
+    await expect(plans).toBeFocused();
+  }
+  watch.assertClean();
+});
+
+async function configureForecast(context,actor,profile,card,salary){
   const {revision}=await ledger(context);
   const rules=await context.request.post('/api/finance/v2/daily',{
     headers:{Origin:ORIGIN,'X-FH-Expected-Actor':actor,'X-FH-Expected-Profile':profile},
@@ -2029,6 +2066,17 @@ test('#358 a forecast payment beyond next month opens its own month and Back kee
       liquid:[card],opening:'2026-12-29',balances:{[card]:5000000}},
   });
   expect(rules.status()).toBe(200);
+  return revision;
+}
+
+test('#358 a forecast payment beyond next month opens its own month and Back keeps the overview',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,due,actor,profile}=await startPackageTwo(page,context);
+  const card=await account();
+  for(const day of ['29','30','31'])await due('Платёж '+day,'2026-12-'+day,10000);
+  const salary=await due('Зарплата','2027-01-10',200000,'income');
+  await due('Страховка','2027-02-01',30000);
+  const revision=await configureForecast(context,actor,profile,card,salary);
   await page.goto('/');
   const feed=page.locator('.fh-top');
   await expect(feed.getByRole('button',{name:/Платёж/})).toHaveCount(3);

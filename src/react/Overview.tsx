@@ -524,9 +524,7 @@ export function Overview({
                 {!!calendar.overdue.length && (
                   <OverduePayments items={calendar.overdue} showForecast={false} />
                 )}
-                {!!calendar.events.length && (
-                  <EventFeed events={calendar.events} day={currentDate} />
-                )}
+                <EventFeed events={calendar.events} day={currentDate} />
               </>
             )}
           </>

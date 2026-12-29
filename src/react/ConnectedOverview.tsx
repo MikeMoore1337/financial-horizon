@@ -361,6 +361,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         {props.cashflowEnabled && (
           <Situation
             caption={desktop ? caption : null}
+            refreshing={!settings.value && !settings.error}
             monthly={feedTotals}
             activity={desktop || !hasMonthlyData ? activity : null}
             links={rules?.accounts}
