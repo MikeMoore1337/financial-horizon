@@ -2015,6 +2015,38 @@ test('#358 long plans do not stretch setup or bury overdue payments',async({page
   watch.assertClean();
 });
 
+test('#358 calendar and forecast keep focus on the same payment and loan instalment',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,due,create,actor,profile}=await startPackageTwo(page,context);
+  const card=await account();
+  await due('Интернет','2026-12-30',10000);
+  const salary=await due('Зарплата','2027-01-10',200000,'income');
+  await create('planner.loan.create',{id:randomUUID(),title:'Автомобиль',opening_minor:100000,
+    payment_minor:10000,apr_basis_points:900,term_months:12,due_day:15,as_of_date:'2026-12-01'});
+  await due('Страховка','2027-02-01',30000);
+  await page.goto('/');
+  const feed=page.locator('.fh-top'), rows=feed.locator(':scope > div > *');
+  const payment=feed.getByRole('button',{name:/Интернет/});
+  const january=feed.getByRole('button',{name:/Автомобиль.*15.01.2027/});
+  await expect(rows).toHaveCount(3);
+  await payment.focus();
+  await configureForecast(context,actor,profile,card,salary);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  const toggle=feed.getByRole('button',{name:/Показать все/});
+  await expect(toggle).toBeVisible();
+  await expect(payment).toBeFocused();
+  await toggle.press('Enter');
+  await expect(feed.getByRole('button',{name:/Автомобиль.*15.02.2027/})).toBeVisible();
+  await january.focus();
+  await due('Новый платёж','2027-02-07',12000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(feed.getByRole('button',{name:/Новый платёж/})).toBeVisible();
+  await expect(january).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Месяц платежей')).toHaveValue('2027-01');
+  watch.assertClean();
+});
+
 test('#358 expanded events beyond next month survive forecast revalidation',async({page,context})=>{
   test.skip(!enabled,'requires account-only PostgreSQL');
   const {watch,account,due,create,actor,profile}=await startPackageTwo(page,context);

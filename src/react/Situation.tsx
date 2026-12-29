@@ -214,19 +214,24 @@ export function EventFeed({
 }
 type PlannedEvent = {
   id?: string;
+  source?: string;
   kind?: string;
   date: string;
   title: string;
   plannedCents: number;
   paidCents: number;
 };
+// Identify a payment by its original series and due date across the calendar
+// and forecast. A rescheduled date only changes its position in the feed.
+const feedKey = (series: string, occurrence: string) => JSON.stringify([series, occurrence]);
+
 export function calendarFeed(items: readonly PlannedEvent[], day: string) {
   const unpaid = items.filter((e) => e.plannedCents > e.paidCents);
   return {
     events: unpaid
       .filter((e) => e.date >= day)
       .map((e) => ({
-        key: (e.id ?? e.title) + e.date,
+        key: feedKey((e.source === 'loan' ? 'loan:' : '') + (e.id ?? e.title), e.date),
         title: e.title,
         date: e.date,
         income: e.kind === 'income',
@@ -295,7 +300,7 @@ export function Situation({
   const events = pending
     .filter((o) => o.date >= day)
     .map((o) => ({
-      key: o.planId + o.occurrenceDate,
+      key: feedKey(source(o.planId), o.occurrenceDate),
       title: title(o.planId),
       date: o.date,
       income: o.kind === 'income',
