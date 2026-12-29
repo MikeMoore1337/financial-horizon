@@ -159,6 +159,18 @@ export function QuickEntry({
     document.body,
   );
 }
+// The fieldset has an anonymous content box in Chromium. Give scrolling to a
+// separate flex item so expanded controls cannot paint behind the submit button.
+function EntryFields({ disabled, children }: { disabled: boolean; children: React.ReactNode }) {
+  return (
+    <div className="quick-scroll">
+      <fieldset className="quick-body" disabled={disabled}>
+        {children}
+      </fieldset>
+    </div>
+  );
+}
+
 function Entry({
   identity,
   enabled,
@@ -523,7 +535,7 @@ function Entry({
       {privateMode && <p role="status">Для ввода сначала покажите суммы.</p>}
       {o && o.accounts.length > 0 && !privateMode && (
         <>
-          <fieldset disabled={pending || !enabled} className="quick-body">
+          <EntryFields disabled={pending || !enabled}>
             {!open.edit && !open.favorite && !editing && (
               <div className="quick-tabs entry-kinds">
                 {(Object.keys(labels) as Kind[])
@@ -887,7 +899,7 @@ function Entry({
                 </button>
               )}
             </details>
-          </fieldset>
+          </EntryFields>
           {open.favorite || editing ? (
             <button
               className="button-primary"

@@ -588,7 +588,16 @@ test('#248 P1 account add is read-only until submit and remains accessible in bo
     expect(checks.violations).toEqual([]);
    }
    await quick.getByText('Дополнительно').click();
-   await quick.getByText('Другие действия и обязательства').click();
+   const more=quick.getByRole('button',{name:'Другие действия и обязательства'});
+   await more.scrollIntoViewIfNeeded();
+   await expect.poll(()=>more.evaluate(button=>{
+     const dialog=button.closest('dialog'),save=dialog.querySelector(':scope > .button-primary');
+     const rect=button.getBoundingClientRect();
+     return rect.bottom<=save.getBoundingClientRect().top+1 &&
+       document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)?.closest('button')===button;
+   }),{message:'Команда дополнительных действий должна быть доступна над кнопкой сохранения'}).toBe(true);
+   if(width===768&&theme==='light')await page.screenshot({path:test.info().outputPath('quick-expanded.png')});
+   await more.click();
    const dialog=page.locator('.p1-add-dialog');
    await expect(dialog).toBeVisible();
    await expect(dialog.locator('.p1-add-row')).toHaveCount(6);
@@ -1347,7 +1356,11 @@ test('#309 P3 quick expense and undo',async({page,context})=>{
  await form.getByRole('button',{name:'Закрыть'}).click();
  await page.locator('#top-add').click();
  await form.getByText('Дополнительно').click();
- await form.getByRole('button',{name:/☆ P3-favorite/}).click();
+ const favorite=form.getByRole('button',{name:/☆ P3-favorite/});
+ await favorite.scrollIntoViewIfNeeded();
+ await expect.poll(()=>favorite.evaluate(button=>button.getBoundingClientRect().bottom<=
+   button.closest('dialog').querySelector(':scope > .button-primary').getBoundingClientRect().top+1)).toBe(true);
+ await favorite.click();
  await expect(value).toHaveValue('120');
  // Simulate response loss after the real server commits, including under a controlling SW.
  await page.evaluate(()=>{

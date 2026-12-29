@@ -118,7 +118,7 @@ export function EventFeed({ events, day, end }: { events: FeedRow[]; day: string
                   .replace('.', '')}
               </span>
               <span>
-                {event.title}
+                <span>{event.title}</span>
                 <small>
                   {event.date === day ? 'Сегодня' : date(event.date)}
                   {event.paid > 0

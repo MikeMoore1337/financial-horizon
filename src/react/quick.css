@@ -35,14 +35,17 @@
 .quick-head strong {
   overflow-wrap: anywhere;
 }
+.quick-entry .quick-scroll {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 .quick-entry .quick-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  overflow: auto;
-  overscroll-behavior: contain;
   min-width: 0;
-  min-height: 0;
   border: 0;
   padding: 0 3px 4px;
   margin: 0;
