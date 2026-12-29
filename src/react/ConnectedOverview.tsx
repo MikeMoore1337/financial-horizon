@@ -339,28 +339,22 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       />
     );
     const payPeriods = projectPayPeriods(events, planner.entries, planner.loans);
-    const hasAccounts = view.accounts.some((a) => !a.archived);
-    // A single event fits next to setup. A longer feed belongs beside the monthly
-    // figures, below setup and warnings, even before the first account exists.
-    const summaryInFeed =
-      desktop &&
-      props.cashflowEnabled &&
-      (hasAccounts || fallback.filter((item) => item.date >= props.currentDate).length > 1);
-    const periodsInFeed = summaryInFeed && !hasAccounts && payPeriods.length > 0;
-    const feedTotals = periodsInFeed ? (
+    // Keep the open payment dialog mounted when a refresh changes the feed size.
+    // CSS pairs a single upcoming event with setup instead of moving the totals.
+    const summaryInFeed = desktop && props.cashflowEnabled;
+    const periodsInFeed = summaryInFeed && !view.accounts.some((a) => !a.archived);
+    const feedTotals = summaryInFeed && hasMonthlyData && (
       <>
         {monthly}
-        <PeriodBudget payPeriods={payPeriods} rubles={formatSummaryMinor} />
+        {periodsInFeed && <PeriodBudget payPeriods={payPeriods} rubles={formatSummaryMinor} />}
       </>
-    ) : (
-      monthly
     );
     const situation = (
       <>
         {props.cashflowEnabled && (
           <Situation
             caption={desktop ? caption : null}
-            monthly={summaryInFeed ? feedTotals : null}
+            monthly={feedTotals}
             activity={desktop || !hasMonthlyData ? activity : null}
             links={rules?.accounts}
             fallback={fallback}

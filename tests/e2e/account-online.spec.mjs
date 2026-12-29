@@ -1919,6 +1919,33 @@ test('#358 one chronology retains partial, income and next month, with one setup
   watch.assertClean();
 });
 
+test('#358 payment details stay open as the next event list grows and shrinks',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,due,create}=await startPackageTwo(page,context);
+  await due('Первый платёж','2026-12-30',10000);
+  await page.setViewportSize({width:1920,height:1080});
+  await page.goto('/');
+  const rows=page.locator('.fh-top > div > *');
+  await expect(rows).toHaveText([/Первый платёж/]);
+  const settled=page.getByRole('button',{name:/Оплачено за декабрь/});
+  const dialog=page.getByRole('dialog',{name:'Оплачено за декабрь'});
+  const close=dialog.getByRole('button',{name:'Закрыть'});
+  await settled.press('Enter');
+  await expect(close).toBeFocused();
+  const second=await due('Второй платёж','2026-12-31',20000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveText([/Первый платёж/,/Второй платёж/]);
+  await expect(dialog).toBeVisible();
+  await expect(close).toBeFocused();
+  await create('planner.obligation.archive',{id:second},[second]);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveText([/Первый платёж/]);
+  await expect(close).toBeFocused();
+  await close.press('Enter');
+  await expect(settled).toBeFocused();
+  watch.assertClean();
+});
+
 test('#358 long plans do not stretch setup or bury overdue payments',async({page,context})=>{
   test.skip(!enabled,'requires account-only PostgreSQL');
   const {watch,due,create}=await startPackageTwo(page,context);
@@ -1958,10 +1985,13 @@ test('#358 long plans do not stretch setup or bury overdue payments',async({page
   await expect(feed).not.toContainText('₽');
   await page.getByRole('button',{name:'Показать суммы'}).click();
   await expect(rows.last()).toContainText('₽');
+  await due('Новый платёж','2027-01-21',16000);
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveCount(22);
+  await expect(rows.last()).toContainText('Новый платёж');
   await expect(feed.getByRole('button',{name:'Свернуть'})).toHaveAttribute('aria-expanded','true');
   await feed.getByRole('button',{name:'Свернуть'}).press('Space');
-  await expect(toggle).toBeFocused();
+  await expect(feed.getByRole('button',{name:'Показать все (22)'})).toBeFocused();
   await expect(rows).toHaveCount(3);
   await view(page,'bank-import');
   await page.setViewportSize({width:901,height:1080});

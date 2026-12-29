@@ -22,8 +22,14 @@ body .situation-numbers:has(.setup-funds) > .fh-signal { grid-row: auto; }
     }
     & .setup-funds .complete-basics strong { color: var(--sub); font-weight: 500; }
     & .setup-funds .button-text { padding-right: 0; }
-    &:has(.fh-top:only-child > div > :only-child) .setup-funds { grid-area: 1 / 1; }
-    & .situation-pair:has(.fh-top:only-child > div > :only-child) { grid-area: 1 / 2; }
+    &:has(.fh-top > div > :only-child) {
+      & .setup-funds { grid-area: 1 / 1; }
+      & .situation-pair { display: contents; }
+      & .fh-top { grid-area: 1 / 2; }
+      & .situation-pair:not(:has(.period-budget, .activity-stack:not(:empty))) .month-payments {
+        grid-column: 1 / -1;
+      }
+    }
     & .fh-signal:has(.overdue-payments) { padding-inline: var(--desk-pad); }
   }
   body .overdue-payments > summary { justify-content: flex-start; gap: 16px; }
@@ -192,5 +198,7 @@ body .fh-top small { overflow-wrap: anywhere; }
   .fh-top:has(header [aria-expanded=true]) > div > :nth-child(2) { border-top: 0; }
 }
 @media (min-width: 901px) and (max-width: 1200px) {
-  .situation-pair:not(:has(.fh-top [aria-expanded=true])) > .period-budget { grid-column: 1 / -1; }
+  .situation-pair:has(.fh-top > div > :nth-child(2)):not(:has(.fh-top [aria-expanded=true])) > .period-budget {
+    grid-column: 1 / -1;
+  }
 }
