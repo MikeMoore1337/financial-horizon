@@ -26,6 +26,12 @@ test('#355 late personal selection must not discard a bank preview after reload'
   test.skip(!enabled,'requires disposable family PostgreSQL fixture');
   const watch=await observe(context,page);
   const id=await openFixture(page,context,'bank');
+  // Exercise an actual preview before reload. The first page must finish its reads
+  // before the test delays only the next page's space list.
+  await expect(page.locator('.fh-family-role:visible')).toHaveText('Личный бюджет');
+  const firstChoice=await previewStatement(page);
+  await expect(firstChoice.locator('option').nth(1)).toHaveAttribute('value',id+'|2026-12-08');
+  await expect(firstChoice).toBeEnabled();
   await page.addInitScript(()=>{
     const send=window.fetch;
     const ready=new Promise(resolve=>{window.releaseSpaces=resolve;});
