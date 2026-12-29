@@ -68,19 +68,23 @@ const cursor = '1:account:' + account;
 const page = () => reply({...snapshot(1),next_cursor:cursor},206);
 const empty = () => ({...snapshot(1),entities:[]});
 test('#354 only marked state pages share the bounded payment metadata allowance across all readers',async()=>{
-  const image=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(192*1024-8)]);
+  // Keep eight images inside the profile-wide QR cap, while the complete
+  // HTTP response (including the obligations) exceeds the ordinary page cap.
+  const image=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(187_440-8)]);
+  const imageData='data:image/png;base64,'+image.toString('base64');
+  assert.ok(imageData.length*8<=2_000_000);
   const data=snapshot(1);
   for(let i=0;i<8;i++) data.entities.push({
     id:uuid(2+i),kind:'obligation',entity_revision:1,data:{
       title:'Synthetic monthly expense',direction:'expense',amount_minor:1200,
       starts_on:'2026-11-12',timezone:'UTC',recurrence_unit:'month',recurrence_every:1,
       category:'Housing',deleted_at:null,payment_methods:[{id:'qr'+i,type:'qr_image',
-        label:'Synthetic QR',primary:true,imageData:'data:image/png;base64,'+image.toString('base64')}],
+        label:'Synthetic QR',primary:true,imageData}],
     },
   });
   const next_cursor='1:obligation:'+uuid(9);
   const large=JSON.stringify({...data,next_cursor});
-  assert.ok(Buffer.byteLength(large)>2_000_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(data))>2_000_000);
   const marked=(body,status=200,extra={})=>new Response(body,{status,headers:{
     'Content-Type':'application/json',ETag:tag(1),'X-FH-State-Payment-Metadata':'1',...extra,
   }});
