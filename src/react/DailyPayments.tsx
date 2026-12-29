@@ -70,6 +70,8 @@ export function DailyPayments({
     setAccount('');
     setValue('');
   }
+  // A deep link can point beyond the reminder window. Extend it only for that selection.
+  const linkedMonth = period === initialPeriod ? initialPeriod : '';
   const result = useMemo(() => {
     try {
       const planner = projectServerPaymentPlanner(entities),
@@ -79,9 +81,9 @@ export function DailyPayments({
         today.slice(0, 7),
         true,
       );
-      if (initialPeriod && !events.some((e) => e.date.startsWith(initialPeriod))) {
+      if (linkedMonth && !events.some((e) => e.date.startsWith(linkedMonth))) {
         events.push(
-          ...getMonthEvents({ ...planner, ...loans }, initialPeriod).filter(
+          ...getMonthEvents({ ...planner, ...loans }, linkedMonth).filter(
             (e) => e.kind === 'expense',
           ),
         );
@@ -101,7 +103,7 @@ export function DailyPayments({
     } catch {
       return null;
     }
-  }, [entities, today, initialPeriod]);
+  }, [entities, today, linkedMonth]);
   const paid = (e: Event) => e.paidCents >= e.plannedCents;
   const filtered = (result?.all ?? []).filter((e) => {
     switch (filter) {
@@ -319,7 +321,14 @@ export function DailyPayments({
             >
               <option value="">Все месяцы</option>
               {Array.from(
-                new Set([month, today.slice(0, 7), ...result.all.map((e) => e.date.slice(0, 7))]),
+                new Set(
+                  [
+                    month,
+                    initialPeriod,
+                    today.slice(0, 7),
+                    ...result.all.map((e) => e.date.slice(0, 7)),
+                  ].filter(Boolean),
+                ),
               )
                 .sort()
                 .map((m) => (
@@ -334,7 +343,9 @@ export function DailyPayments({
           </label>
           {calendar && (
             <div>
-              {!period && <p>Сетка за текущий месяц. В итог входят все месяцы.</p>}
+              {!period && (
+                <p>Сетка за текущий месяц. В списке — платежи до конца следующего месяца.</p>
+              )}
               <div className="p2-month">
                 {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((d) => (
                   <small key={d}>{d}</small>
