@@ -1986,8 +1986,20 @@ test('#360 #361 category details, report dates and journal filters survive same-
   const download=page.waitForEvent('download');
   await report.getByRole('button',{name:'Экспортировать CSV'}).click();
   expect((await download).suggestedFilename()).toMatch(/2026-12-01_2026-12-29/);
+  // Focus the search as soon as the panel opens, before the next animation frame.
+  await page.evaluate(()=>{
+    const opened=new MutationObserver(()=>{
+      const input=document.querySelector('#account-journal input[type=search]');
+      if(!input)return;
+      opened.disconnect();
+      input.focus();
+    });
+    opened.observe(document.body,{childList:true,subtree:true});
+  });
   await page.locator('[data-nav-group=accounts]:visible').click();
   const journal=page.locator('#account-journal'),search=journal.getByLabel('Поиск');
+  await expect(journal.locator('.journal-totals')).toBeVisible();
+  await expect(search).toBeFocused();
   await search.fill('Кафе');
   await expect(journal.locator('.daily-row')).toHaveCount(1);
   const tab=label=>page.getByRole('tab',{name:label,exact:true});

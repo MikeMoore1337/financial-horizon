@@ -338,7 +338,11 @@ export function OfflineSyncAccounts({
       if (!target.isConnected) return;
       focusedIntent.current = addIntent.token;
       if (target instanceof HTMLDetailsElement) target.open = true;
-      if (addIntent.kind === 'journal' && document.activeElement?.getAttribute('role') === 'tab')
+      if (
+        addIntent.kind === 'journal' &&
+        (document.activeElement?.getAttribute('role') === 'tab' ||
+          target.contains(document.activeElement))
+      )
         return;
       const focus = target instanceof HTMLDetailsElement ? target.querySelector('summary') : target;
       if (focus instanceof HTMLElement) {
