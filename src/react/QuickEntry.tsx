@@ -629,6 +629,17 @@ function Entry({
                 </label>
               </div>
             )}
+            {daily.error && (
+              <p role="alert">
+                {kind === 'expense' &&
+                  !daily.value?.categories &&
+                  'Не удалось загрузить категории. '}
+                {daily.error}{' '}
+                <button type="button" onClick={() => void daily.load()}>
+                  Обновить
+                </button>
+              </p>
+            )}
             {calculator && (
               <div className="quick-tabs entry-math">
                 {['+', '-', '*', '/', '(', ')'].map((op) => (
@@ -816,14 +827,6 @@ function Entry({
                     </>
                   )}
                 </>
-              )}
-              {daily.error && (
-                <p role="alert">
-                  {daily.error}{' '}
-                  <button type="button" onClick={() => void daily.load()}>
-                    Обновить
-                  </button>
-                </p>
               )}
               {!open.edit && !open.favorite && !privateMode && !!daily.value?.templates.length && (
                 <>

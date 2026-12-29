@@ -2006,6 +2006,13 @@ test('#360 #361 category details, report dates and journal filters survive same-
   await tab('Журнал').press('ArrowRight');
   await expect(tab('Счета')).toBeFocused();
   await expect(journal).toHaveCount(0);
+  await page.goBack();
+  await expect(tab('Журнал')).toHaveAttribute('aria-selected','true');
+  await expect(tab('Журнал')).toBeFocused();
+  await expect(search).toHaveValue('Кафе');
+  await page.goForward();
+  await expect(tab('Счета')).toHaveAttribute('aria-selected','true');
+  await expect(tab('Счета')).toBeFocused();
   const history=page.locator('.fh-accounts').getByRole('button',{name:'История',exact:true}).first();
   await history.press('Enter');
   await expect(page.locator('.fh-accounts-history')).toContainText('370');
@@ -2028,6 +2035,41 @@ test('#360 #361 category details, report dates and journal filters survive same-
   await tab('Счета').press('Home');
   await expect(tab('Журнал')).toBeFocused();
   await expect(search).toHaveValue('Кафе');
+  watch.assertClean();
+});
+
+test('#362 category load error and retry stay visible without expanding extras',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,create}=await startPackageTwo(page,context);
+  await account();
+  await create('budget.category.create',{id:randomUUID(),name:'Транспорт'});
+  const before=await ledger(context);
+  await page.goto('/');
+  await expect(page.locator('.current-funds')).toBeVisible();
+  await page.evaluate(()=>{
+    const send=window.fetch;
+    window.fetch=async(...args)=>{
+      const response=await send(...args);
+      if(response.ok&&response.url.endsWith('/api/finance/v2/daily')&&document.querySelector('.quick-entry[open]')){
+        window.fetch=send;
+        throw new TypeError('Synthetic daily response loss');
+      }
+      return response;
+    };
+  });
+  await page.locator('#top-add[title="Добавить запись"]').click();
+  const quick=page.locator('.quick-entry'),amount=quick.getByLabel('Сумма в рублях');
+  await amount.fill('370');
+  const alert=quick.getByRole('alert');
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText('категории');
+  await expect(quick.getByText('Дополнительно').locator('..')).not.toHaveAttribute('open','');
+  await alert.getByRole('button',{name:'Обновить'}).click();
+  await expect(quick.getByRole('button',{name:'Транспорт',exact:true})).toBeVisible();
+  await expect(alert).toHaveCount(0);
+  await expect(amount).toHaveValue('370');
+  await quick.getByRole('button',{name:'Закрыть'}).click();
+  expect((await ledger(context)).revision).toBe(before.revision);
   watch.assertClean();
 });
 

@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Calendar';
 
 export type FinanceView =
@@ -278,8 +278,19 @@ function AccountNavigation({
 }
 
 export function AccountTabs({ journal }: { journal: boolean }) {
+  const tablist = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // Back and Forward can switch panels while focus remains on the previous tab.
+    const list = tablist.current;
+    if (list?.contains(document.activeElement)) {
+      list
+        .querySelector<HTMLButtonElement>('[aria-selected="true"]')
+        ?.focus({ preventScroll: true });
+    }
+  }, [journal]);
   return (
     <div
+      ref={tablist}
       role="tablist"
       aria-label="Операции и счета"
       className="account-tabs"
