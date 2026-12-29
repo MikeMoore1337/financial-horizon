@@ -126,6 +126,17 @@ export function EventFeed({
   useLayoutEffect(() => {
     const target = restoreFocus.current;
     if (!target || refreshing) return;
+    // An earlier event may have pushed the focused payment below the preview.
+    // Reveal it, then use its newly mounted button in the next layout pass.
+    if (
+      !expanded &&
+      document.activeElement === document.body &&
+      !buttons.current.has(target) &&
+      events.some((event) => !event.income && 'event:' + event.key === target)
+    ) {
+      setExpanded(true);
+      return;
+    }
     restoreFocus.current = null;
     // Keep the same action even if rows moved. Use Plans only when that action
     // disappeared and the user hasn't already moved focus elsewhere.
@@ -148,7 +159,11 @@ export function EventFeed({
               data-feed-target="toggle"
               className="button-text"
               aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
+              onClick={(event) => {
+                // Pointer activation in WebKit can leave focus on a row being hidden.
+                event.currentTarget.focus({ preventScroll: true });
+                setExpanded(!expanded);
+              }}
             >
               {expanded ? 'Свернуть' : `Показать все (${events.length})`}
             </button>

@@ -2088,6 +2088,27 @@ test('#358 expanded events beyond next month survive forecast revalidation',asyn
   watch.assertClean();
 });
 
+test('#358 a focused payment remains reachable when it moves past the preview',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,due}=await startPackageTwo(page,context);
+  for(const day of ['01','02','03','04'])await due('Взнос '+day,'2027-01-'+day,10000);
+  await page.goto('/');
+  const feed=page.locator('.fh-top'), rows=feed.locator(':scope > div > *');
+  const payment=feed.getByRole('button',{name:/Взнос 03/});
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(2)).toContainText('Взнос 03');
+  await payment.focus();
+  await due('До января','2026-12-31',12000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows.first()).toContainText('До января');
+  await expect(rows.nth(3)).toContainText('Взнос 03');
+  await expect(payment).toBeFocused();
+  await feed.getByRole('button',{name:'Свернуть'}).click();
+  await expect(rows).toHaveCount(3);
+  await expect(feed.getByRole('button',{name:'Показать все (5)'})).toBeFocused();
+  watch.assertClean();
+});
+
 test('#358 focus moves to plans when a refresh removes the event toggle',async({page,context})=>{
   test.skip(!enabled,'requires account-only PostgreSQL');
   const {watch,due,create}=await startPackageTwo(page,context);

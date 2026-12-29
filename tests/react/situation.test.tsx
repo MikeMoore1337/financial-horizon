@@ -1,5 +1,5 @@
 import { afterEach, it, expect } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Situation } from '../../src/react/Situation';
 import type { ComponentProps } from 'react';
 afterEach(cleanup);
@@ -54,6 +54,40 @@ it('keeps the disclosure open on refresh and folds it when the budget changes', 
   expect(disclosure().open).toBe(true);
   rerender(budget('family', 2));
   expect(disclosure().open).toBe(false);
+});
+it('respects a new focus during refresh and resets the event list for a different budget', () => {
+  const rows = ['24', '25', '26', '27'].map((day) => ({
+    id: day,
+    title: 'Взнос ' + day,
+    date: '2026-12-' + day,
+    plannedCents: 50000,
+    paidCents: 0,
+  }));
+  const budget = (profileId: string, refreshing = false) => (
+    <>
+      <button>Другое действие</button>
+      <Situation
+        {...base}
+        fallback={refreshing ? [] : rows}
+        refreshing={refreshing}
+        view={{ ...base.view, profileId }}
+      />
+    </>
+  );
+  const { rerender } = render(budget('personal'));
+  fireEvent.click(screen.getByRole('button', { name: 'Показать все (4)' }));
+  screen.getByRole('button', { name: /Взнос 27/ }).focus();
+  rerender(budget('personal', true));
+  expect(screen.queryByText('Взнос 27')).toBeNull();
+  const other = screen.getByRole('button', { name: 'Другое действие' });
+  other.focus();
+  rerender(budget('personal'));
+  expect(screen.getByText('Взнос 27')).toBeTruthy();
+  expect(document.activeElement).toBe(other);
+  rerender(budget('family'));
+  expect(screen.queryByText('Взнос 27')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Показать все (4)' })).toBeTruthy();
+  expect(document.activeElement).toBe(other);
 });
 it('keeps deficit alerts and forecast access outside the folded forecast payments', () => {
   const projection = {
