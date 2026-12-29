@@ -312,8 +312,12 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           : 'Обзор данных аккаунта. Локальные записи доступны отдельно.'}
       </p>
     );
-    const hasPlan = planner.entries.some((item) => !item.deletedAt) || planner.loans.length > 0;
-    const monthly = hasPlan && (
+    // Keep the month selector and posted amounts after the last obligation is archived.
+    const hasMonthlyData =
+      planner.entries.some((item) => !item.deletedAt) ||
+      planner.loans.length > 0 ||
+      planner.settlements.some((fact) => !fact.voidedAt);
+    const monthly = hasMonthlyData && (
       <PaymentTotals
         key={month}
         month={month}
@@ -342,7 +346,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           <Situation
             caption={desktop ? caption : null}
             monthly={summaryInFeed ? monthly : null}
-            activity={desktop || !hasPlan ? activity : null}
+            activity={desktop || !hasMonthlyData ? activity : null}
             links={rules?.accounts}
             fallback={fallback}
             review={review}
@@ -386,11 +390,11 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           situation={situation}
           planFirst={desktop}
           rubles={formatSummaryMinor}
-          hasData={hasPlan}
+          hasData={hasMonthlyData}
           planResult={view.loanPlanner?.missing ? undefined : planResult}
           totals={totals}
           monthPayments={summaryInFeed ? null : monthly}
-          activity={!desktop && hasPlan ? activity : null}
+          activity={!desktop && hasMonthlyData ? activity : null}
           payPeriods={projectPayPeriods(events, planner.entries, planner.loans)}
           categories={projectOverviewCategories(events)}
           upcoming={fallback}

@@ -141,6 +141,7 @@ export function EventFeed({ events, day, end }: { events: FeedRow[]; day: string
               type="button"
               className="button-text"
               data-action="open-server-payments"
+              data-month={event.date.slice(0, 7)}
               key={event.key}
             >
               {content}

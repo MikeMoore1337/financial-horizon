@@ -378,10 +378,11 @@ function positionKey(view,intent){return view==='accounts-connected'&&intent?.ki
 function historyPosition(){
  return {scope:displayScope(),scopeVersion:ui.scopeVersion,fhView:ui.view,month:ui.month,day:ui.selectedDate,journal:ui.addIntent?.kind==='journal',y:ui.menuY??window.scrollY};
 }
+function validMonth(value){return /^\d{4}-(0[1-9]|1[0-2])$/.test(value);}
 function restorePosition(record){
  if(!state||!accountOnlyMode||!activeUserId||!record||!record.scope||record.scope!==displayScope()||(record.scopeVersion??0)!==ui.scopeVersion||!accountViews.has(record.fhView))return;
  const previous=[ui.month,ui.selectedDate];
- if(/^\d{4}-(0[1-9]|1[0-2])$/.test(record.month))ui.month=record.month;
+ if(validMonth(record.month))ui.month=record.month;
  if(/^\d{4}-\d{2}-\d{2}$/.test(record.day))ui.selectedDate=record.day;
  navigation(record.fhView,record.journal&&record.fhView==='accounts-connected'?{kind:'journal',token:++addIntentSequence}:null,true);
  if(ui.view!==record.fhView){[ui.month,ui.selectedDate]=previous;return}
@@ -1078,7 +1079,14 @@ async function handleAction(button){
  if(type==='edit-loan'){openLoan(id);return;}
  if(type==='pay'){openPayment(id);return;}
  if(type==='edit-payment'){const p=state.loanPayments.find(x=>x.id===id&&!x.voidedAt);if(p)openPayment(p.loanId,id);return;}
- if(type==='open-server-payments'){if(financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId){ui.obligationsSection='due';ui.paymentSource='server';navigation('obligations',button.dataset.month===ui.month?{kind:'payment-month',date:ui.month,token:++addIntentSequence}:null);}return;}
+ if(type==='open-server-payments'){
+  if(financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId){
+   const month=button.dataset.month;
+   ui.obligationsSection='due';ui.paymentSource='server';
+   navigation('obligations',validMonth(month)?{kind:'payment-month',date:month,token:++addIntentSequence}:null);
+  }
+  return;
+ }
  if(type==='settle'){openSettlement(id,button.dataset.month||ui.month);return;}
  if(type==='edit-settlement'){const p=state.settlements.find(x=>x.id===id&&!x.voidedAt);if(p)openSettlement(p.entryId,p.occurrence,id);return;}
  if(type==='expand-entry'){ui.expandedEntry=ui.expandedEntry===id?null:id;render();return;}

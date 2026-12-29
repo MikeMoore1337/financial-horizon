@@ -1891,7 +1891,7 @@ async function startPackageTwo(page,context,day='2026-12-29'){
   }
   const pay=(account_id,obligation_id,amount_minor,occurrence_on,paid_on=occurrence_on)=>
     create('settlement.payment.record',{account_id,obligation_id,amount_minor,occurrence_on,paid_on},[account_id,obligation_id]);
-  return {watch,account,create,due,pay};
+  return {watch,account,create,due,pay,actor,profile};
 }
 
 test('#358 one chronology retains partial, income and next month, with one setup prompt',async({page,context})=>{
@@ -1916,6 +1916,58 @@ test('#358 one chronology retains partial, income and next month, with one setup
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
     await expect(feed.getByText('Зарплата',{exact:false})).toBeVisible();
   }
+  watch.assertClean();
+});
+
+test('#358 a forecast payment beyond next month opens its own month and Back keeps the overview',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,due,actor,profile}=await startPackageTwo(page,context);
+  const card=await account();
+  for(const day of ['29','30','31'])await due('Платёж '+day,'2026-12-'+day,10000);
+  const salary=await due('Зарплата','2027-01-10',200000,'income');
+  await due('Страховка','2027-02-01',30000);
+  const {revision}=await ledger(context);
+  const rules=await context.request.post('/api/finance/v2/daily',{
+    headers:{Origin:ORIGIN,'X-FH-Expected-Actor':actor,'X-FH-Expected-Profile':profile},
+    data:{kind:'rules',revision,version:0,floor:0,months:3,incomes:[salary],accounts:{},
+      liquid:[card],opening:'2026-12-29',balances:{[card]:5000000}},
+  });
+  expect(rules.status()).toBe(200);
+  await page.goto('/');
+  const feed=page.locator('.fh-top');
+  await expect(feed.getByRole('button',{name:/Платёж/})).toHaveCount(3);
+  await expect(page.locator('.month-payments')).toContainText('Платежи за декабрь');
+  await feed.getByRole('button',{name:/Страховка/}).click();
+  await expect(page.getByLabel('Месяц платежей')).toHaveValue('2027-02');
+  const payments=page.getByRole('region',{name:'Платежи',exact:true});
+  await expect(payments.locator('.payment-name')).toHaveText(['Страховка']);
+  await expect(payments.locator('time[datetime="2027-02-01"]')).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('.month-payments')).toContainText('Платежи за декабрь');
+  expect((await ledger(context)).revision).toBe(revision);
+  watch.assertClean();
+});
+
+test('#359 an archived obligation retains its actual debit without restoring the plan',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,due,pay,create}=await startPackageTwo(page,context,'2027-01-03');
+  const card=await account(),bill=await due('Архивный счёт','2026-12-25',500000);
+  await pay(card,bill,500000,'2026-12-25','2027-01-02');
+  await create('planner.obligation.archive',{id:bill},[bill]);
+  const saved=await ledger(context);
+  await page.goto('/');
+  const totals=page.locator('.payment-totals button');
+  await expect(totals.first()).toContainText(/Списано в январе.*5\s?000 ₽/);
+  await expect(totals.last()).toContainText(/Оплачено за январь[\s\S]*платежа\s*0 ₽/);
+  await totals.first().click();
+  await expect(page.locator('.payment-detail li')).toHaveText([/Архивный счёт.*5\s?000 ₽.*25.12.2026.*02.01.2027/]);
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Предыдущий месяц').first().click();
+  await expect(totals.first()).toContainText(/Списано в декабре[\s\S]*оплаты\s*0 ₽/);
+  await page.getByLabel('Следующий месяц').first().click();
+  await expect(totals.first()).toContainText(/Списано в январе.*5\s?000 ₽/);
+  await expect(page.locator('.fh-top')).toHaveCount(0);
+  expect((await ledger(context)).revision).toBe(saved.revision);
   watch.assertClean();
 });
 
