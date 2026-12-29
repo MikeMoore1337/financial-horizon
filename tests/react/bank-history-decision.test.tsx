@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { BankImport, type BankImportProps } from '../../src/importers/bank-statements/BankImport';
+import { normalizeBankStatement } from '../../src/importers/bank-statements/index.ts';
 
 const ACCOUNT = vi.hoisted(() => '11111111-1111-4111-8111-111111111111');
 const PLAN = vi.hoisted(() => '22222222-2222-4222-8222-222222222222');
@@ -200,13 +201,19 @@ it.each([0, 150000])(
     ).toBeTruthy();
     daily.payments.push({ obligation_id: PLAN, occurrence_on: '2026-12-08', amount_minor: 100000 });
     fireEvent.click(screen.getByRole('button', { name: 'Обновить' }));
-    const alert = await screen.findByRole('alert');
+    const stale = (await screen.findByLabelText('Связать строку 2')) as HTMLSelectElement;
+    expect(
+      vi
+        .mocked(normalizeBankStatement)
+        .mock.calls.map(([, options]) => options.accounts.map((account) => account.id)),
+    ).toEqual([[ACCOUNT], [ACCOUNT]]);
+    const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('Сумма строк больше остатка платежа');
     expect(
       (screen.getByRole('button', { name: /Подтвердить импорт/ }) as HTMLButtonElement).disabled,
     ).toBe(true);
-    const stale = screen.getByLabelText('Связать строку 2') as HTMLSelectElement;
     expect(stale.value).toBe(PLAN + '|2026-12-08');
+    expect(stale.selectedOptions[0]?.disabled).toBe(true);
     fireEvent.change(stale, { target: { value: PLAN + '|2026-12-15' } });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(

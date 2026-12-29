@@ -59,7 +59,6 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
   const [order,setOrder]=useState<'DMY'|'MDY'>('DMY');
   const [numberFormat,setNumberFormat]=useState<'auto'|'dot-decimal'|'comma-decimal'>('auto');
   const [transferDirection,setTransferDirection]=useState<'signed-source'|'from-to'>('signed-source');
-  const [preview,setPreview]=useState<BankImportPreview|null>(null);
   const [decisions,setDecisions]=useState<Record<string,'include'|'skip'|'reviewed'>>({});
   const [server,setServer]=useState<SignedBankSnapshot|null>(null);
   const [serverBusy,setServerBusy]=useState(false);
@@ -107,16 +106,22 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
   const existing=useMemo<import('./types').ExistingBankMovement[]>(()=>mode==='guest'
     ?guestBankMovements(guest):serverMovements||[],[mode,guest,serverMovements]);
 
+  // Never reconcile an earlier preview with a new ledger, even for one render
+  // before the normalization effect runs. A refresh has no accounts in flight.
+  const input=useMemo(()=>table&&accounts.length?{
+    table,options:{mapping,accounts,defaultAccountId:defaultAccount||undefined,
+      dateOrder:order,numberFormat,transferDirection},
+  }:null,[table,mapping,accounts,defaultAccount,order,numberFormat,transferDirection]);
+  const [normalized,setPreview]=useState<{input:NonNullable<typeof input>;data:BankImportPreview}|null>(null);
+  const preview=normalized?.input===input?normalized.data:null;
   useEffect(()=>{
-    if(!table){setPreview(null);return;}
-    let active=true;setPreview(null);
-    void normalizeBankStatement(table,{mapping,accounts,
-      defaultAccountId:defaultAccount||undefined,dateOrder:order,
-      numberFormat,transferDirection}).then(data=>{
-      if(active)setPreview(data);
+    if(!input){setPreview(null);return;}
+    let active=true;
+    void normalizeBankStatement(input.table,input.options).then(data=>{
+      if(active)setPreview({input,data});
     }).catch(()=>{if(active)setError('Не удалось распознать строки');});
     return ()=>{active=false;};
-  },[table,mapping,accounts,defaultAccount,order,numberFormat,transferDirection]);
+  },[input]);
   const daily=useDaily(verifiedActorUserId||'',mode==='account'?server?.profileId||'':'',server?.revision||0);
   function describePayment(id:string){
     const paid=daily.value?.payments?.find(p=>p.transaction_id===id);
