@@ -44,6 +44,10 @@ test('#355/#357 matching a statement is explicit and reimport cannot debit twice
   const saved=await ledger(context);
   expect(saved.entities.filter(e=>e.kind==='settlement').map(e=>e.data.occurrence_on)).toEqual(['2026-12-08']);
   expect(saved.entities.find(e=>e.kind==='account').data.balance_minor).toBe(4850000);
+  // Complete the post-commit snapshot and its daily read before navigating away.
+  await expect(page.locator('.fh-bank-history')).toHaveCount(1);
+  await expect(page.locator('.fh-bank-history')).toContainText('Сохранено');
+  await expect(page.locator('summary').filter({hasText:'Правила категорий'})).toBeVisible();
   await page.reload();
   await previewStatement(page);
   await expect(page.locator('.fh-bank-table')).toContainText('Уже учтена');
