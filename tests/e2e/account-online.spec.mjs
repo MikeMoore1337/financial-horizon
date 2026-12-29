@@ -1481,6 +1481,9 @@ test('overdue payments are compact, private and keyboard accessible',async({page
  await page.goto('/');
  const details=page.locator('.overdue-payments'),summary=details.locator('summary');
  async function checkFoldedHeight(){
+  // Wait for the overview's entrance translation to finish. Fractional
+  // viewport coordinates during vf-appear can turn 44px into 43.99997px.
+  await expect(page.locator('.fh-situation').filter({has:details})).toHaveCSS('translate','none');
   const height=await details.evaluate(el=>el.getBoundingClientRect().height);
   expect(height).toBeGreaterThanOrEqual(44);
   expect(height).toBeLessThanOrEqual(72);

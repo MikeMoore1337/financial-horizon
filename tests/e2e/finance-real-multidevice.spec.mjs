@@ -3527,6 +3527,8 @@ test('#36 real reserve, partial payment, reversal and goal update recalculate wi
     page.on('dialog',d=>{alerts.push(d.type());void d.dismiss();});
     await page.clock.setFixedTime(now);
     await page.goto('/?fh_cashflow_e2e=1');
+    // The initial shell precedes the authenticated forecast navigation.
+    await expect(page.locator('.sidebar-nav [data-view="cashflow"]:visible, .bottom-nav [data-view="cashflow"]:visible').first()).toBeVisible();
     await view(page,'cashflow');
     await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH36 reserve test phrase');
     await page.getByRole('button',{name:'Создать копию'}).click();
