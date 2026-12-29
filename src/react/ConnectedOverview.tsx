@@ -36,7 +36,6 @@ function subscribeDesktop(notify: () => void) {
 
 function ServerOverview(props: OverviewProps & { actor: string }) {
   const desktop = useSyncExternalStore(subscribeDesktop, () => desktopQuery?.matches ?? false);
-  const paymentDetails = usePaymentDetails();
   const gateway = useMemo(() => new ReservesFinanceGateway(), [props.actor]);
   const [view, setView] = useState<ReservesServerView | null>(null);
   const [received, setReceived] = useState('');
@@ -122,6 +121,9 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     false,
     view,
   );
+  const refreshing = !!props.cashflowEnabled && !settings.value && !settings.error;
+  const paymentDetails = usePaymentDetails(refreshing);
+  const { feedFallback } = paymentDetails;
   // Saving planning rules does not increment the ledger revision. Reload this
   // mounted overview from its own authenticated space, without sharing balances.
   useEffect(() => {
@@ -361,7 +363,8 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         {props.cashflowEnabled && (
           <Situation
             caption={desktop ? caption : null}
-            refreshing={!settings.value && !settings.error}
+            refreshing={refreshing}
+            pendingFallback={feedFallback.pending}
             monthly={feedTotals}
             activity={desktop || !hasMonthlyData ? activity : null}
             links={rules?.accounts}
@@ -404,6 +407,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         )}
         <Overview
           {...props}
+          feedFallback={feedFallback}
           situation={situation}
           planFirst={desktop}
           rubles={formatSummaryMinor}

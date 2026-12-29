@@ -1,6 +1,7 @@
 import './overview.css';
 import { period } from '../domain/cashflow/planning';
 import { Amount, calendarFeed, OverduePayments, EventFeed } from './Situation';
+import type { usePaymentDetails } from './PaymentTotals';
 import { openSection } from './cashflow/intent';
 import { metrics } from '../domain/metric-labels.mjs';
 import { displayPrefs, DisplayOptions } from './DisplayOptions';
@@ -34,6 +35,7 @@ export interface OverviewLoan {
 }
 export interface OverviewProps {
   situation?: ReactNode;
+  feedFallback?: ReturnType<typeof usePaymentDetails>['feedFallback'];
   planFirst?: boolean;
   monthPayments?: ReactNode;
   activity?: ReactNode;
@@ -244,6 +246,7 @@ export function PeriodBudget({
 
 export function Overview({
   situation,
+  feedFallback,
   planFirst = false,
   month,
   planResult,
@@ -384,7 +387,11 @@ export function Overview({
               </p>
             )}
             {serverView ? (
-              <button className="button-primary" data-action="open-server-payments">
+              <button
+                ref={feedFallback?.payments}
+                className="button-primary"
+                data-action="open-server-payments"
+              >
                 Открыть центр оплат
               </button>
             ) : (
@@ -524,7 +531,11 @@ export function Overview({
                 {!!calendar.overdue.length && (
                   <OverduePayments items={calendar.overdue} showForecast={false} />
                 )}
-                <EventFeed events={calendar.events} day={currentDate} />
+                <EventFeed
+                  events={calendar.events}
+                  day={currentDate}
+                  pendingFallback={feedFallback?.pending}
+                />
               </>
             )}
           </>

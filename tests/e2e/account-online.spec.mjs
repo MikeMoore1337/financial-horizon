@@ -2132,6 +2132,49 @@ test('#358 focus moves to plans when a refresh removes the event toggle',async({
   watch.assertClean();
 });
 
+test('#358 keyboard focus follows the event and payment controls across the layout breakpoint',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,create}=await startPackageTwo(page,context);
+  await create('planner.obligation.create',{id:randomUUID(),title:'Еженедельный взнос',starts_on:'2027-01-05',amount_minor:11000,direction:'expense',timezone:'UTC',recurrence_unit:'week',recurrence_every:1,category:null});
+  await page.setViewportSize({width:901,height:900});
+  await page.goto('/');
+  const toggle=page.getByRole('button',{name:'Показать все (4)'});
+  const payments=page.locator('.month-payments');
+  const plan=page.locator('#month-plan-title'), funds=page.locator('.setup-funds');
+  for(const control of [toggle,payments.getByRole('button',{name:'Все платежи'}),payments.getByRole('button',{name:/Списано в декабре/}),payments.getByRole('button',{name:/Оплачено за декабрь/})]){
+    await control.focus();
+    for(const width of [900,901]){
+      await page.setViewportSize({width,height:900});
+      await expect.poll(async()=>(await plan.boundingBox()).y<(await funds.boundingBox()).y).toBe(width>900);
+      await expect(control).toBeFocused();
+    }
+  }
+  watch.assertClean();
+});
+
+for(const overdue of [true,false]){
+  test('#358 focus moves to the payment centre when all events disappear '+(overdue?'with an overdue payment':'in an empty budget'),async({page,context})=>{
+    test.skip(!enabled,'requires account-only PostgreSQL');
+    const {watch,due,create}=await startPackageTwo(page,context);
+    if(overdue)await due('Просроченный платёж','2026-12-01',10000);
+    const id=randomUUID();
+    await create('planner.obligation.create',{id,title:'Еженедельный взнос',starts_on:'2027-01-05',amount_minor:11000,direction:'expense',timezone:'UTC',recurrence_unit:'week',recurrence_every:1,category:null});
+    await page.goto('/');
+    const feed=page.locator('.fh-top'), toggle=feed.locator('button[aria-expanded]');
+    await expect(toggle).toHaveText('Показать все (4)');
+    await toggle.focus();
+    if(!overdue)await toggle.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded',String(!overdue));
+    await expect(toggle).toBeFocused();
+    await create('planner.obligation.archive',{id},[id]);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(feed).toHaveCount(0);
+    const payments=overdue?page.locator('.month-payments'):page.locator('.empty-panel');
+    await expect(payments.getByRole('button',{name:overdue?'Все платежи':'Открыть центр оплат'})).toBeFocused();
+    watch.assertClean();
+  });
+}
+
 async function configureForecast(context,actor,profile,card,salary){
   const {revision}=await ledger(context);
   const rules=await context.request.post('/api/finance/v2/daily',{

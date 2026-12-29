@@ -2,7 +2,14 @@ import { BalanceTimeline } from './FinanceCharts';
 import { Icon } from './Calendar';
 import { Horizon, Parts } from './Visuals';
 import { Assistant } from './Assistant';
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { formatSummaryMinor as money } from './accounts-view-model';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import type { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
@@ -105,27 +112,36 @@ export function EventFeed({
   day,
   end,
   refreshing = false,
+  pendingFallback,
 }: {
   events: FeedRow[];
   day: string;
   end?: string;
   refreshing?: boolean;
+  pendingFallback?: RefObject<boolean>;
 }) {
   const [expanded, setExpanded] = useState(false);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const restoreFocus = useRef<string | null>(null);
-  const trackButton = useCallback((button: HTMLButtonElement | null) => {
-    const target = button?.dataset.feedTarget;
-    if (!button || !target) return;
-    buttons.current.set(target, button);
-    return () => {
-      if (button === document.activeElement) restoreFocus.current = target;
-      buttons.current.delete(target);
-    };
-  }, []);
+  const trackButton = useCallback(
+    (button: HTMLButtonElement | null) => {
+      const target = button?.dataset.feedTarget;
+      if (!button || !target) return;
+      buttons.current.set(target, button);
+      return () => {
+        if (button === document.activeElement) {
+          restoreFocus.current = target;
+          if (pendingFallback) pendingFallback.current = true;
+        }
+        buttons.current.delete(target);
+      };
+    },
+    [pendingFallback],
+  );
   useLayoutEffect(() => {
     const target = restoreFocus.current;
     if (!target || refreshing) return;
+    if (pendingFallback && buttons.current.size) pendingFallback.current = false;
     // An earlier event may have pushed the focused payment below the preview.
     // Reveal it, then use its newly mounted button in the next layout pass.
     if (
@@ -264,6 +280,7 @@ export function Situation({
   activity,
   monthly,
   refreshing,
+  pendingFallback,
   fallback,
   links = {},
   review,
@@ -283,6 +300,7 @@ export function Situation({
   activity?: ReactNode;
   monthly?: ReactNode;
   refreshing?: boolean;
+  pendingFallback?: RefObject<boolean>;
   fallback: readonly PlannedEvent[];
   links?: Record<string, string>;
   review?: { reviewed_at: string; revision: number };
@@ -544,6 +562,7 @@ export function Situation({
           day={day}
           end={overdue.length ? undefined : r?.endDate}
           refreshing={refreshing}
+          pendingFallback={pendingFallback}
         />
         {monthly}
         {monthly && activity ? <div className="activity-stack">{activity}</div> : activity}

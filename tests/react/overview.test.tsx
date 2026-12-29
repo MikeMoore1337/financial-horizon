@@ -121,6 +121,49 @@ describe('React Overview screen', () => {
     ).toEqual(['300₽', '300₽', '300₽']);
   });
 
+  it('restores focus after the last calendar row disappears only within the same budget', () => {
+    function Budget({ active = false, refreshing = false }) {
+      const { feedFallback } = usePaymentDetails(refreshing);
+      return (
+        <Overview
+          {...empty}
+          serverView
+          hasData={active}
+          feedFallback={feedFallback}
+          upcoming={
+            active
+              ? [
+                  {
+                    id: 'bill',
+                    kind: 'expense',
+                    source: 'entry',
+                    title: 'Взнос',
+                    date: empty.currentDate,
+                    category: 'Связь',
+                    plannedCents: 50000,
+                    paidCents: 0,
+                  },
+                ]
+              : []
+          }
+        />
+      );
+    }
+    const { rerender } = render(<Budget key="personal" active />);
+    const bill = () => screen.getByRole('button', { name: /Взнос/ });
+    const centre = () => screen.getByRole('button', { name: 'Открыть центр оплат' });
+    bill().focus();
+    rerender(<Budget key="personal" refreshing />);
+    expect(document.activeElement).not.toBe(centre());
+    rerender(<Budget key="personal" />);
+    expect(document.activeElement).toBe(centre());
+    rerender(<Budget key="personal" active />);
+    bill().focus();
+    rerender(<Budget key="personal" refreshing />);
+    rerender(<Budget key="family" />);
+    expect(document.activeElement).not.toBe(centre());
+  });
+
   it('keeps empty guest calls-to-action delegated once in StrictMode', () => {
     const actions: string[] = [];
     const listener = (event: MouseEvent) => {

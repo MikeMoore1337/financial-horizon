@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { dayInMonth, entryDueDate } from '../../finance.js';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import type { CalendarEvent } from './Calendar';
@@ -87,12 +87,40 @@ const months = [
 ];
 const date = (value: string) => value.split('-').reverse().join('.');
 type Basis = 'posted' | 'settled';
+type PaymentAction = Basis | 'centre';
 
-export function usePaymentDetails() {
+export function usePaymentDetails(refreshing = false) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const [basis, choose] = useState<Basis>('posted');
-  return { dialog, trigger, basis, choose };
+  const buttons = useRef<Partial<Record<PaymentAction, HTMLButtonElement>>>({});
+  const restore = useRef<PaymentAction | null>(null);
+  const pending = useRef(false);
+  // The totals change parents at the desktop breakpoint. Track each action
+  // separately so a resize also preserves focus before the dialog is opened.
+  const refs = useMemo(() => {
+    const track = (action: PaymentAction) => (button: HTMLButtonElement | null) => {
+      if (!button) return;
+      buttons.current[action] = button;
+      return () => {
+        if (document.activeElement === button) restore.current = action;
+        delete buttons.current[action];
+      };
+    };
+    return { centre: track('centre'), posted: track('posted'), settled: track('settled') };
+  }, []);
+  // EventFeed first restores its own controls after a refresh. If the entire
+  // feed disappeared, the payment centre also exists in the empty budget.
+  useLayoutEffect(() => {
+    const action = restore.current;
+    const { centre } = buttons.current;
+    if (!action && (!pending.current || (refreshing && centre))) return;
+    restore.current = null;
+    pending.current = false;
+    if (document.activeElement === document.body) {
+      (buttons.current[action ?? 'centre'] ?? centre)?.focus();
+    }
+  });
+  return { dialog, buttons, refs, basis, choose, feedFallback: { pending, payments: refs.centre } };
 }
 
 export function paymentPanels(
@@ -111,7 +139,7 @@ export function paymentPanels(
     records: Payment[];
     rubles: OverviewProps['rubles'];
   },
-  { dialog, trigger, basis, choose }: ReturnType<typeof usePaymentDetails>,
+  { dialog, buttons, refs, basis, choose }: ReturnType<typeof usePaymentDetails>,
 ) {
   const name = new Date(month + '-01T12:00Z').toLocaleDateString('ru-RU', {
     month: 'long',
@@ -154,6 +182,7 @@ export function paymentPanels(
       <header className="section-title">
         <h2>Платежи за {name}</h2>
         <button
+          ref={refs.centre}
           className="button-text"
           type="button"
           data-action="open-server-payments"
@@ -168,7 +197,7 @@ export function paymentPanels(
           return (
             <button
               key={key}
-              ref={key === basis ? trigger : null}
+              ref={refs[key]}
               type="button"
               disabled={item.value === undefined}
               aria-haspopup="dialog"
@@ -203,7 +232,7 @@ export function paymentPanels(
       onClose={({ currentTarget }) => {
         const active = document.activeElement;
         if (!currentTarget.open && (active === document.body || currentTarget.contains(active))) {
-          trigger.current?.focus();
+          buttons.current[basis]?.focus();
         }
       }}
     >
