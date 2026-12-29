@@ -68,7 +68,7 @@ def _guard_origin(request: Request, origin: str) -> None:
         raise HTTPException(status_code=403, detail="Запрос с другого сайта")
 
 
-def _finance_response(result, *, payment_snapshot: bool = False) -> JSONResponse:
+def _finance_response(result, *, payment_snapshot: bool = False, bank_rows: bool = False) -> JSONResponse:
     # Keep the original 2 MB financial-response budget. Only state pages can
     # carry the additional bounded, already-scoped payment metadata.
     encoded = len(json.dumps(result.body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
@@ -81,7 +81,8 @@ def _finance_response(result, *, payment_snapshot: bool = False) -> JSONResponse
             if entity["kind"] == "obligation" and "payment_methods" in entity["data"]
         )
     if encoded > 8_000_000 or encoded - min(payment_bytes, 6_000_000) > 2_000_000:
-        raise FinanceCommandError("service_unavailable", "Ответ превышает лимит", 503)
+        code = "snapshot_too_large" if payment_snapshot or bank_rows else "service_unavailable"
+        raise FinanceCommandError(code, "Ответ превышает лимит", 503)
     return JSONResponse(
         result.body,
         status_code=result.status,
@@ -246,6 +247,9 @@ def mount_finance_routes(
 
     def scope(request: Request) -> VerifiedFinanceScope:
         actor = require_user(request, finance_cookie=True)
+        expected_actor = request.headers.getlist("x-fh-expected-actor")
+        if expected_actor and expected_actor != [actor]:
+            raise HTTPException(status_code=403, detail="Аккаунт изменился")
         family = request.headers.getlist("x-fh-family-profile")
         if family:
             if not enable_family_candidate or len(family) != 1:
@@ -253,7 +257,7 @@ def mount_finance_routes(
             try:
                 selected = UUID(family[0])
                 if (str(selected) != family[0] or
-                    request.headers.getlist("x-fh-expected-actor") != [actor] or
+                    expected_actor != [actor] or
                     request.headers.getlist("x-fh-expected-profile") != [family[0]]):
                     raise ValueError("Invalid profile selector")
                 from .family_service import family_metadata
@@ -432,10 +436,10 @@ def mount_finance_routes(
         raw_token = request.cookies.get(AUTH_COOKIE)
         user_id = require_user(request, finance_cookie=False)
         try:
+            actor_headers = request.headers.getlist("x-fh-expected-actor")
+            if actor_headers and actor_headers != [user_id]:
+                raise HTTPException(status_code=403, detail="Аккаунт изменился")
             if enable_account_reset_candidate:
-                actor_headers = request.headers.getlist("x-fh-expected-actor")
-                if actor_headers and actor_headers != [user_id]:
-                    raise HTTPException(status_code=403, detail="Аккаунт изменился")
                 from .ledger_service import provision_verified_profile
                 verified = provision_verified_profile(engine, current_scope(user_id))
             else:
@@ -1062,7 +1066,7 @@ def mount_finance_routes(
                         raise FinanceCommandError(
                             "invalid_command", "Недопустимые параметры сверки", 422
                         )
-                    return _finance_response(get_bank_import_rows(engine, scope=verified))
+                    return _finance_response(get_bank_import_rows(engine, scope=verified), bank_rows=True)
                 except FinanceCommandError as exc:
                     return _finance_error(exc)
                 except SQLAlchemyError:

@@ -1,4 +1,5 @@
 import { DayDial } from './Visuals';
+import { PurchasePrivacy, PurchaseResult } from './PurchaseResult';
 import { useRef, useState } from 'react';
 import { daily, simulate, timeline, delayed } from '../domain/cashflow/assistant';
 import { source, type allowance, type risk } from '../domain/cashflow/planning';
@@ -9,6 +10,7 @@ import './assistant.css';
 export function Assistant({
   p,
   cap,
+  defaultFloor,
   check,
   selected,
   title,
@@ -17,6 +19,7 @@ export function Assistant({
 }: {
   p: ReturnType<typeof projectAuthorizedCashflow>;
   cap: ReturnType<typeof allowance>;
+  defaultFloor: number;
   check: ReturnType<typeof risk>;
   selected: string[];
   title: (id: string) => string;
@@ -53,12 +56,16 @@ export function Assistant({
   );
   const first = period.find((d) => d.low < 0);
   function comparison() {
-    if (!cap) return <p>Уточните следующую дату дохода для сравнения.</p>;
     if (!cost) return <p>Введите стоимость или выражение, например 2500 + 300.</p>;
     if (id && (!w || check.unknown.length))
       return <p>Для надёжного расчёта проверьте поступления и привязки счетов.</p>;
     try {
-      const f = floor && floor !== '0' ? calculate(floor) : floor === '0' ? 0 : cap.floor;
+      const f =
+        floor && floor !== '0'
+          ? calculate(floor)
+          : floor === '0'
+            ? 0
+            : (cap?.floor ?? defaultFloor);
       const price = calculate(cost);
       const v = simulate(
         r,
@@ -72,8 +79,12 @@ export function Assistant({
       );
       return (
         <div aria-live="polite">
-          <h3>{v.status}</h3>
-          {v.conditional && <p>Только после зачисления дохода в выбранный день.</p>}
+          <PurchaseResult
+            decision={v.decision}
+            wallet={w?.name}
+            noIncome={!v.n}
+            belowTarget={v.status === 'Ниже выбранного лимита'}
+          />
           <p>
             Доступно сейчас {money(v.current)} → {money(v.now)}
           </p>
@@ -90,15 +101,16 @@ export function Assistant({
           <p>
             Минимум с даты покупки {money(v.low)} → {money(v.minimum)}
           </p>
-          <p>
-            Страховой остаток {money(f)} · {v.minimum < f ? 'затронут' : 'сохранён'}
-          </p>
+          {f > 0 && (
+            <p>
+              Страховой остаток {money(f)} · {v.minimum < f ? 'затронут' : 'сохранён'}
+            </p>
+          )}
           {w && (
             <p>
               Минимум на счёте {money(v.cash)} → {money(v.cash - price)}
             </p>
           )}
-          {v.first && <p>Первая нехватка после покупки · {v.first}</p>}
           {v.safe ? (
             v.safe.date !== date && (
               <p>
@@ -107,9 +119,9 @@ export function Assistant({
                 в день {money(v.safe.average)}. Последующие платежи учтены до {r.endDate}.
               </p>
             )
-          ) : (
+          ) : v.n ? (
             <p>До {r.endDate} подходящая дата не подтверждена.</p>
-          )}
+          ) : null}
           <small>Проверка не создаёт операцию.</small>
         </div>
       );
@@ -165,7 +177,7 @@ export function Assistant({
         </button>
         <h2>{mode}</h2>
         {mode === 'Проверить покупку' ? (
-          <>
+          <PurchasePrivacy>
             <label>
               Стоимость, ₽
               <input inputMode="decimal" value={cost} onChange={(e) => edit(e.target.value)} />
@@ -205,14 +217,14 @@ export function Assistant({
                 Страховой остаток, ₽
                 <input
                   inputMode="decimal"
-                  placeholder={money(cap?.floor ?? 0)}
+                  placeholder={money(cap?.floor ?? defaultFloor)}
                   value={floor}
                   onChange={(e) => protect(e.target.value)}
                 />
               </label>
             </details>
             {comparison()}
-          </>
+          </PurchasePrivacy>
         ) : (
           <>
             <p>

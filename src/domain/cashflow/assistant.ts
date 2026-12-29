@@ -1,6 +1,6 @@
 import { addCents as add } from './adapters.ts';
 import { dayNumber } from './calendar.ts';
-import { boundaries, source, type risk } from './planning.ts';
+import { boundaries, purchaseDecision, source, type risk } from './planning.ts';
 import type { CashflowResult, BookedFlowDto } from './types.ts';
 import type { ScenarioBasis } from './scenarios.ts';
 
@@ -61,6 +61,7 @@ export function simulate(
   if (![price, floor, target].every((n) => Number.isSafeInteger(n) && n >= 0) || price === 0)
     throw RangeError();
   const dates = boundaries(r, b, selected);
+  const decision = purchaseDecision(r, date, price, floor, wallet);
   const days = timeline(r);
   const current = add(r.confirmedAsOfBalanceCents, -r.confirmedAsOfReservedCents);
   let balance = wallet?.available ?? 0;
@@ -91,19 +92,6 @@ export function simulate(
     const after = add(before, -price);
     const average = n ? Math.floor(Math.max(0, after) / n) : 0;
     prior = !!earlier && earlier <= d.date;
-    const status = !n
-      ? 'Нужна следующая дата дохода'
-      : minimum < 0
-        ? 'Не хватит денег'
-        : prior
-          ? 'Сначала устраните более ранний дефицит'
-          : wallet && cash < price
-            ? 'Недостаточно на счёте'
-            : minimum < floor
-              ? 'Будет затронут страховой остаток'
-              : average < target
-                ? 'Ниже выбранного лимита'
-                : 'Покупка укладывается в план';
     if (n && !prior && minimum >= floor && (!wallet || cash >= price) && average >= target)
       safe = {
         date: d.date,
@@ -111,8 +99,17 @@ export function simulate(
         average,
         conditional: d.projectedIncomeCents > 0,
       };
-    if (d.date === date)
+    if (d.date === date) {
+      const status = {
+        existing: 'Дефицит был и без покупки',
+        new: 'Покупка создаст дефицит',
+        worsened: 'Покупка увеличит дефицит',
+        account: 'Недостаточно на счёте',
+        floor: 'Будет затронут страховой остаток',
+        ok: n && average < target ? 'Ниже выбранного лимита' : 'Покупка укладывается в план',
+      }[decision.kind];
       return {
+        decision,
         status,
         first,
         safe,
@@ -128,6 +125,7 @@ export function simulate(
         current,
         now: date === r.asOfDate ? add(current, -price) : current,
       };
+    }
     if (income.has(d.date)) {
       next = d.date;
       period = Infinity;

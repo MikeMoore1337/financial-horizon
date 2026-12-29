@@ -4,11 +4,43 @@ import { StrictMode } from 'react';
 import { BankImport, type BankImportProps } from '../../src/importers/bank-statements/BankImport';
 
 const ACCOUNT = vi.hoisted(() => '11111111-1111-4111-8111-111111111111');
+const PLAN = vi.hoisted(() => '22222222-2222-4222-8222-222222222222');
+
+const daily = vi.hoisted(() => ({
+  categories: [],
+  obligations: [
+    {
+      id: PLAN,
+      title: 'Тренировка',
+      direction: 'expense',
+      starts_on: '2026-12-01',
+      recurrence_unit: 'week',
+      recurrence_every: 1,
+      amount_minor: 150000,
+    },
+  ],
+  payments: [] as { obligation_id: string; occurrence_on: string; amount_minor: number }[],
+}));
+vi.mock('../../src/react/DailyTemplates', () => ({ useDaily: () => ({ value: daily }) }));
 
 vi.mock('../../src/importers/bank-statements/server.ts', () => ({
   loadSignedBankSnapshot: vi.fn(async () => ({
     revision: 101,
     etag: '"synthetic-strong-etag"',
+    plannerEntities: [
+      ...daily.obligations.map(({ id, ...data }) => ({
+        kind: 'obligation',
+        id,
+        entity_revision: 1,
+        data,
+      })),
+      ...daily.payments.map((payment, i) => ({
+        kind: 'settlement',
+        id: '44444444-4444-4444-8444-44444444444' + i,
+        entity_revision: 1,
+        data: { ...payment, paid_on: payment.occurrence_on, voided_at: null },
+      })),
+    ],
     accounts: [{ id: ACCOUNT, name: 'Основной', entityRevision: 1, balanceMinor: 100000 }],
     movements: [],
     batches: [],
@@ -55,8 +87,8 @@ vi.mock('../../src/importers/bank-statements/index.ts', () => ({
           fingerprint: 'b'.repeat(64),
           accountId: ACCOUNT,
           targetAccountId: null,
-          date: '2026-11-07',
-          amountCents: 12345,
+          date: '2026-12-08',
+          amountCents: 100000,
           kind: 'expense',
           description: 'Synthetic sample',
           category: null,
@@ -90,7 +122,10 @@ vi.mock('../../src/importers/bank-statements/save.ts', () => ({
   undoConfirmedBankBatch: vi.fn(),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  daily.payments = [];
+  cleanup();
+});
 
 const props: BankImportProps = {
   mode: 'account',
@@ -139,3 +174,43 @@ it('#38: old history pagination cannot restore explicitly excluded bank operatio
   expect((decision as HTMLSelectElement).value).toBe('skip');
   expect((save as HTMLButtonElement).disabled).toBe(true);
 });
+
+it.each([0, 150000])(
+  '#355 offers 8 December separately when paid on 1 December = %i',
+  async (paid) => {
+    daily.payments = [
+      ...(paid ? [{ obligation_id: PLAN, occurrence_on: '2026-12-01', amount_minor: paid }] : []),
+      { obligation_id: PLAN, occurrence_on: '2026-12-08', amount_minor: 50000 },
+    ];
+    render(<BankImport {...props} />);
+    await screen.findByRole('button', { name: 'Загрузить более ранние партии' });
+    fireEvent.change(document.querySelector('.fh-bank-file input')!, {
+      target: {
+        files: [{ name: 'synthetic.csv', size: 1, arrayBuffer: async () => new ArrayBuffer(1) }],
+      },
+    });
+    const choice = (await screen.findByLabelText('Связать строку 2')) as HTMLSelectElement;
+    expect(choice.value).toBe('');
+    expect(choice.options[1]?.value).toBe(PLAN + '|2026-12-08');
+    expect(choice.options[1]?.text).toMatch(/1\s?000/);
+    expect(Array.from(choice.options).some((o) => o.value === PLAN + '|2026-12-01')).toBe(!paid);
+    fireEvent.change(choice, { target: { value: PLAN + '|2026-12-08' } });
+    expect(
+      screen.getByText('08.12.2026 · 1 000 ₽ · Тренировка', { selector: 'small' }),
+    ).toBeTruthy();
+    daily.payments.push({ obligation_id: PLAN, occurrence_on: '2026-12-08', amount_minor: 100000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Обновить' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Сумма строк больше остатка платежа');
+    expect(
+      (screen.getByRole('button', { name: /Подтвердить импорт/ }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    const stale = screen.getByLabelText('Связать строку 2') as HTMLSelectElement;
+    expect(stale.value).toBe(PLAN + '|2026-12-08');
+    fireEvent.change(stale, { target: { value: PLAN + '|2026-12-15' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(
+      (screen.getByRole('button', { name: /Подтвердить импорт/ }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  },
+);

@@ -49,7 +49,7 @@ function snapshot(revision=1, allocated=3000) {
   };
 }
 
-function json(body,status=200,etag='"fh.1.1.example"') {
+function json(body,status=200,etag='"fh.1.1.0123456789abcdef"') {
   return new Response(JSON.stringify(body),{
     status,
     headers:{'content-type':'application/json','etag':etag},
@@ -98,8 +98,8 @@ test('#6 allocate reserves without bank debit and only after exact receipt + sta
   const fetcher=transport(
     json({ok:true,profile_id:PROFILE}),
     json(snapshot()),
-    json(receipt,201,'"fh.1.2.example"'),
-    json(snapshot(2,5000),200,'"fh.1.2.example"'),
+    json(receipt,201,'"fh.1.2.0123456789abcdef"'),
+    json(snapshot(2,5000),200,'"fh.1.2.0123456789abcdef"'),
   );
   const gateway=new ReservesFinanceGateway(fetcher,'https://fh.example',()=>MUTATION);
   await gateway.open(ACTOR,DATE);
@@ -119,7 +119,7 @@ test('#6 allocate reserves without bank debit and only after exact receipt + sta
   });
   assert.equal(command.actor_id,undefined);
   assert.equal(command.profile_id,undefined);
-  assert.equal(fetcher.calls[2][1].headers['If-Match'],'"fh.1.1.example"');
+  assert.equal(fetcher.calls[2][1].headers['If-Match'],'"fh.1.1.0123456789abcdef"');
   assert.equal(fetcher.calls[2][1].headers['Idempotency-Key'],MUTATION);
   assert.equal(gateway.writeBlocked,false);
 });
@@ -188,9 +188,9 @@ test('#6 a valid receipt and advanced ETag do NOT prove a missing reserve alloca
   const fake={...snapshot(),revision:2}; // Profile changed, funds did not.
   const fetcher=transport(
     json({ok:true,profile_id:PROFILE}),json(snapshot()),
-    json(receipt,201,'"fh.1.2.example"'),
-    json(fake,200,'"fh.1.2.example"'),
-    json(fake,200,'"fh.1.2.example"'),
+    json(receipt,201,'"fh.1.2.0123456789abcdef"'),
+    json(fake,200,'"fh.1.2.0123456789abcdef"'),
+    json(fake,200,'"fh.1.2.0123456789abcdef"'),
   );
   const gateway=new ReservesFinanceGateway(fetcher,'https://fh.example',()=>MUTATION);
   await gateway.open(ACTOR,DATE);

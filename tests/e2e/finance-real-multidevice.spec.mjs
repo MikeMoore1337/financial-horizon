@@ -2881,7 +2881,7 @@ test('#138 online payment center survives a lost response and synchronizes two d
     expect(logout.status()).toBe(200);
     await page.locator('.sidebar-nav [data-view="overview"]').evaluate(button => button.click());
     await expect.poll(async () => page.url().includes('/account.html') ||
-      await page.getByRole('alert').filter({hasText:'Не удалось загрузить обзор аккаунта'}).isVisible()).toBe(true);
+      await page.getByRole('alert').filter({hasText:'Доступ к бюджету изменился'}).isVisible()).toBe(true);
     expect((await second.request.get(ORIGIN + '/api/finance/v1/state')).status()).toBe(200);
     expect(exceptions).toEqual([]);
   } finally {

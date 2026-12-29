@@ -3,7 +3,10 @@ import {useDaily} from '../../react/DailyTemplates';
 import {BankRules} from '../../react/BankRules';
 import {suggestions} from '../../excel/suggestions.mjs';
 import {Icon} from '../../react/Calendar';
-import {formatRubMinor,parseRubMinor} from '../../react/accounts-view-model';
+import {formatRubMinor,formatSummaryMinor,parseRubMinor} from '../../react/accounts-view-model';
+import {projectServerPaymentPlanner} from '../../react/reserves-finance-gateway';
+import {snapshotMessage} from '../../cloud/complete-snapshot.mjs';
+import {statementSchedule,validStatementBindings} from './occurrences.ts';
 import {readBankStatementFile,suggestColumnMapping,normalizeBankStatement,
   reconcileBankStatement,draftBankImportBatch} from './index.ts';
 import {loadSignedBankSnapshot,loadOlderSignedBankHistory,type SignedBankSnapshot} from './server.ts';
@@ -72,17 +75,25 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
   useEffect(()=>{
     if(mode==='guest'){setServer(null);setServerBusy(false);return;}
     const controller=new AbortController();
-    if(!verifiedActorUserId){setError('Не подтверждена авторизация');return;}
+    setServer(null);
+    if(!verifiedActorUserId||scope!==captureFinanceSpace()||scope?.signal.aborted){
+      setServerBusy(false);setError(snapshotMessage({code:'locked'}));return;
+    }
+    const invalidate=()=>{
+      controller.abort();setServer(null);setServerBusy(false);
+      setError(snapshotMessage({code:'locked'}));
+    };
+    scope?.signal.addEventListener('abort',invalidate);
     setServerBusy(true);
-    void loadSignedBankSnapshot(verifiedActorUserId,transport,controller.signal).then(view=>{
+    void loadSignedBankSnapshot(verifiedActorUserId,fetch,controller.signal).then(view=>{
       if(!controller.signal.aborted){setServer(view);setError('');setServerBusy(false);}
-    }).catch(()=>{
-      if(!controller.signal.aborted){setServer(null);setServerBusy(false);
-        setError('Серверный импорт недоступен или финансовый снимок устарел. Повторите загрузку.');
+    }).catch(reason=>{
+      if(!controller.signal.aborted){
+        setServerBusy(false);setError(snapshotMessage(reason));
       }
     });
-    return ()=>controller.abort();
-  },[mode,verifiedActorUserId,refresh,transport]);
+    return ()=>{controller.abort();scope?.signal.removeEventListener('abort',invalidate);};
+  },[mode,verifiedActorUserId,refresh,scope]);
 
   // Paging the audit must not recreate financial selectors or clear the
   // user's exclusion/review decisions for already-visible statement rows.
@@ -93,7 +104,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     ?guest.accounts.map(a=>({id:a.id,name:a.name,currency:'RUB' as const}))
     :(serverAccounts||[]).map(a=>({id:a.id,name:a.name,currency:'RUB' as const})),
     [mode,guest,serverAccounts]);
-  const existing=useMemo(()=>mode==='guest'
+  const existing=useMemo<import('./types').ExistingBankMovement[]>(()=>mode==='guest'
     ?guestBankMovements(guest):serverMovements||[],[mode,guest,serverMovements]);
 
   useEffect(()=>{
@@ -113,25 +124,15 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     return plan&&paid?plan.title+' · '+paid.occurrence_on:'Платёж · '+id.slice(-6);
   }
   const [bindings,bind]=useState<Record<string,string>>({});
-  const candidates=(op:import('./types').NormalizedBankOperation)=>{
-    const date=new Date(op.date+'T00:00:00Z'), month=op.date.slice(0,7);
-    const payments=daily.value?.payments||[];
-    return (daily.value?.obligations||[]).flatMap(plan=>{
-      const start=new Date(plan.starts_on+'T00:00:00Z');
-      const delta=(date.getUTCFullYear()-start.getUTCFullYear())*12+date.getUTCMonth()-start.getUTCMonth();
-      if(delta<0||(plan.recurrence_unit==='none'?delta!==0:delta%(plan.recurrence_every*(plan.recurrence_unit==='year'?12:1))!==0))return [];
-      const day=Math.min(start.getUTCDate(),new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate());
-      const due=month+'-'+String(day).padStart(2,'0');
-      const history=payments.filter(p=>p.obligation_id===plan.id);
-      const left=plan.amount_minor-history.filter(p=>p.occurrence_on.startsWith(month)).reduce((n,p)=>n+p.amount_minor,0);
-      if(left<op.amountCents)return [];
-      const reasons=[left===op.amountCents?'весь остаток':'часть платежа'];
-      if(Math.abs(day-date.getUTCDate())<=3)reasons.push('близкая дата');
-      if(op.description.toLowerCase().includes(plan.title.toLowerCase()))reasons.push('назначение');
-      if(history.some(p=>p.account_id===op.accountId&&p.description===op.description))reasons.push('ранее связывали с этим счётом');
-      return [{id:plan.id+'|'+due,title:plan.title+' · '+due+' · '+money(left)+' · '+reasons.join(', '),score:reasons.length}];
-    }).sort((a,b)=>b.score-a.score);
-  };
+  const candidates=useMemo(()=>{
+    try{
+      return statementSchedule(projectServerPaymentPlanner(server?.plannerEntities??[]),server?.reservedPlans);
+    }catch{return null;}
+  },[server?.plannerEntities,server?.reservedPlans]);
+  const paid=useMemo(()=>new Set(existing.filter(m=>m.linkedPaymentId&&!m.sourceKey&&!m.voidedAt)
+    .map(m=>m.id)),[existing]);
+  const describe=(c:{due:string;left:number;title:string})=>
+    c.due.split('-').reverse().join('.')+' · '+formatSummaryMinor(c.left)+' · '+c.title;
   const [picked,pick]=useState<Record<string,string>>({});
   useEffect(()=>pick({}),[preview,server?.revision,daily.value]);
   const original:ReconciliationResult|null=useMemo(()=>
@@ -151,7 +152,9 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
       return row;
     })};
   },[original,preview,picked,daily.value,existing,mode]);
-  useEffect(()=>{setDecisions({});bind({})},[original]);
+  // A stale revision must not silently turn an intended payment into a new debit.
+  useEffect(()=>{setDecisions({});bind({})},
+    [table,mapping,defaultAccount,order,numberFormat,transferDirection,verifiedActorUserId,mode]);
   const allRows=compared?.rows||[];
   const selected=allRows.filter(row=>row.operation&&(
     row.status==='ready'&&decisions[row.operation.sourceKey]!=='skip'||
@@ -166,12 +169,13 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     else acc.transfer+=op.amountCents;
     return acc;
   },{income:0,expense:0,transfer:0});
-  const canSave=scope?.writable!==false&&!!table&&!!compared&&selected.length>0&&selected.length<=1000&&
+  const validLinks=!!candidates&&validStatementBindings(selected,bindings,candidates,paid);
+  const canSave=validLinks&&scope?.writable!==false&&!!table&&!!compared&&selected.length>0&&selected.length<=1000&&
     !busy&&!daily.busy&&!serverBusy&&(mode==='guest'||!!server);
 
   async function parse(options:{sheet?:string;header?:number;codec?:string;separator?:string;name?:string}={}){
     if(!bytes.current)return;
-    setBusy(true);setError('');
+    setBusy(true);setError('');setPreview(null);
     try{
       const next=await readBankStatementFile(bytes.current,{
         filename:options.name||filename,
@@ -193,7 +197,10 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
       file.size>(/\.csv$/i.test(file.name)?4_000_000:6_000_000)){
       setError('Выберите CSV до 4 МБ или XLSX до 6 МБ');return;
     }
-    bytes.current=new Uint8Array(await file.arrayBuffer());
+    // Hide the previous file's choices before the asynchronous XLSX reader starts.
+    setBusy(true);setTable(null);setPreview(null);bytes.current=null;
+    try{bytes.current=new Uint8Array(await file.arrayBuffer());}
+    catch{setError('Не удалось прочитать файл.');setBusy(false);return;}
     setFilename(file.name.slice(0,160));setCodec('auto');setSeparator('auto');
     setHeader('');setDecisions({});setNotice('');
     await parse({name:file.name});
@@ -264,13 +271,16 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
       }
       setServer(previous=>{
         if(!previous||previous.revision!==current.revision||
+          previous.profileId!==current.profileId||previous.actor!==current.actor||
           previous.etag!==current.etag||
           previous.historyNextCursor!==current.historyNextCursor)return previous;
         return {...previous,batches:[...previous.batches,...page.batches],
           historyNextCursor:page.historyNextCursor};
       });
-    }catch{
-      setError('Не удалось проверить предыдущую страницу истории. Обновите сверку.');
+    }catch(reason){
+      if((reason as {code?:string})?.code==='locked'){
+        setServer(null);setError(snapshotMessage(reason));
+      }else setError('Не удалось проверить предыдущую страницу истории. Обновите сверку.');
     }finally{setHistoryBusy(false);}
   }
   async function addAccount(){
@@ -309,6 +319,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     </nav>
     {error&&<p className="fh-bank-error" role="alert">{error}</p>}
     {notice&&<p className="fh-bank-notice" role="status">{notice}</p>}
+    {!candidates&&<p className="fh-bank-error" role="alert">{snapshotMessage(null)}</p>}
     {mode==='account'&&server?.profileId&&scope?.writable!==false&&<BankRules key={server.profileId} daily={daily} blocked={busy||serverBusy}/>}
     <div className="fh-bank-columns"><div className="fh-bank-main">
       <section className="surface fh-bank-panel">
@@ -422,6 +433,11 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
           <tbody>{allRows.map((row,index)=>{
             const op=row.operation;
             const hints=suggestions(op,daily.value?.rules,daily.value?.categories);
+            const options=op&&row.status==='ready'&&candidates?candidates(op):[];
+            const link=op&&bindings[op.sourceKey];
+            const chosen=options.find(c=>c.key===link);
+            const payments=row.existingIds.filter(id=>paid.has(id));
+            const stale=link&&!chosen&&!payments.some(id=>link==='paid|'+id);
             const choice=op?decisions[op.sourceKey]||
               (row.status==='ready'?'include':'skip'):'skip';
             return <tr key={op?.sourceKey||'invalid-'+index}>
@@ -435,11 +451,14 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
                     setDecisions(old=>({...old,[op.sourceKey]:row.status==='ready'?'include':value?'reviewed':'skip'}));
                   }}>
                   <option value="">Независимая операция</option>
-                  {row.status==='ready'&&candidates(op).map(c=><option key={c.id} value={c.id}>{c.title}</option>)}
-                  {row.existingIds.map(id=>existing.find((m:import('./types').ExistingBankMovement)=>m.id===id)).filter(m=>m?.linkedPaymentId&&!m.sourceKey).map(m=>
-                    <option key={m!.id} value={'paid|'+m!.id}>Уже оплачено · {describePayment(m!.id)} · {m!.date} · списание 0 ₽</option>)}
+                  {stale&&<option disabled value={link}>Платёж изменился. Выберите связь снова.</option>}
+                  {options.map(c=><option key={c.key} value={c.key}>{describe(c)}</option>)}
+                  {payments.map(id=><option key={id} value={'paid|'+id}>
+                    Уже оплачено · {describePayment(id)} · {existing.find(m=>m.id===id)?.date} · списание 0 ₽
+                  </option>)}
                 </select>
-                {bindings[op.sourceKey]&&<small>Связь будет подтверждена вместе с импортом. Отмена оплаты через журнал.</small>}
+                {chosen&&<small>{describe(chosen)}</small>}
+                {link&&!stale&&<small>Связь будет подтверждена вместе с импортом. Отмена оплаты через журнал.</small>}
                 {!bindings[op.sourceKey]&&<>
                 {new Set(hints.map(h=>h.name)).size>1&&<small>Несколько совпадений. Выберите категорию вручную.</small>}
                 {hints.map((h,i)=><small key={i}>{h.name} · {h.reason}</small>)}
@@ -484,6 +503,8 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
           <div className="total"><dt>Изменение остатка</dt><dd>
             {money(summary.income-summary.expense)}</dd></div>
         </dl>
+        {candidates&&!validLinks&&<p role="alert" className="fh-bank-error">
+          Сумма строк больше остатка платежа. Измените связь или исключите строку.</p>}
         <button type="button" className="button-primary fh-bank-submit"
           disabled={!canSave} onClick={()=>void save()}>Подтвердить импорт {keys.length} операций</button>
         {keys.length>1000&&<p role="alert" className="fh-bank-error">

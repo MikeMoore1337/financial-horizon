@@ -3,9 +3,80 @@ import AxeBuilder from '@axe-core/playwright';
 import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
+import {assertBudgetReaders, openFixture, previewStatement, setupPurchase, openForecast} from './package-one.mjs';
 import {ORIGIN,observe,view,loginViaUi,scopedState,mailToken,TEST_PASSWORD,logoutViaUi} from './helpers.mjs';
 
 const enabled=process.env.FH_E2E_REAL_FINANCE==='yes'&&process.env.FH_E2E_ACCOUNT_ONLY==='yes';
+
+for (const [size, rubles] of [[4999,45002],[5000,45001],[5001,45000]]) {
+  test('#354/#357 complete budget at '+size+' entities', async({page,context})=>{
+    test.skip(!enabled,'requires account-only PostgreSQL');
+    test.setTimeout(120000);
+    const watch=await observe(context,page);
+    await assertBudgetReaders(page,context,size,rubles);
+    await assertNoFinancialDatabase(page);
+    watch.assertClean();
+  });
+}
+
+test('#355/#357 matching a statement is explicit and reimport cannot debit twice',async({page,context},testInfo)=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const watch=await observe(context,page);
+  const id=await openFixture(page,context,'bank');
+  const start=await ledger(context);
+  const choice=await previewStatement(page);
+  await expect(choice).toHaveValue('');
+  await expect(choice.locator('option').nth(1)).toHaveAttribute('value',id+'|2026-12-08');
+  const options=await choice.locator('option').allTextContents();
+  const xlsx=testInfo.outputPath('weekly.xlsx');
+  execFileSync(process.env.FH_E2E_PYTHON,['tests/e2e/make_bank_xlsx.py',xlsx,'--weekly']);
+  await page.locator('.fh-bank-file input').setInputFiles(xlsx);
+  await expect(page.locator('.fh-bank-file')).toContainText('weekly.xlsx');
+  await expect(page.locator('.fh-bank-file small')).toContainText('· XLSX');
+  await expect(choice.locator('option')).toHaveText(options);
+  await expect(choice).toHaveValue('');
+  await choice.selectOption(id+'|2026-12-08');
+  await expect(choice).toHaveValue(id+'|2026-12-08');
+  await expect(page.locator('.fh-bank-table td small').filter({hasText:'08.12.2026'})).toContainText(/1\s?500 ₽/);
+  expect((await ledger(context)).revision).toBe(start.revision);
+  await page.locator('.fh-bank-submit').press('Enter');
+  await expect(page.locator('.fh-bank-notice')).toContainText('Импорт подтверждён');
+  const saved=await ledger(context);
+  expect(saved.entities.filter(e=>e.kind==='settlement').map(e=>e.data.occurrence_on)).toEqual(['2026-12-08']);
+  expect(saved.entities.find(e=>e.kind==='account').data.balance_minor).toBe(4850000);
+  await page.reload();
+  await previewStatement(page);
+  await expect(page.locator('.fh-bank-table')).toContainText('Уже учтена');
+  await expect(page.locator('.fh-bank-submit')).toBeDisabled();
+  await page.locator('.fh-bank-file input').setInputFiles(xlsx);
+  await expect(page.locator('.fh-bank-file')).toContainText('weekly.xlsx');
+  await expect(page.locator('.fh-bank-file small')).toContainText('· XLSX');
+  await expect(page.locator('.fh-bank-table')).toContainText('Уже учтена');
+  await expect(page.locator('.fh-bank-submit')).toBeDisabled();
+  expect((await ledger(context)).revision).toBe(saved.revision);
+  watch.assertClean();
+});
+
+test('#356/#357 purchase has one read-only result on both screens',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const watch=await observe(context,page);
+  await openFixture(page,context,'purchase');
+  const dialog=await setupPurchase(page);
+  const original=await ledger(context);
+  const heading='9 января не хватит 9 000 ₽';
+  await expect(dialog.locator('h3')).toHaveText(heading);
+  await expect(dialog).toContainText('Для дневного лимита нужна следующая дата дохода');
+  const buy=await openForecast(page);
+  await expect(buy.locator('h3')).toHaveText(heading);
+  await expect(buy).toContainText('Для дневного лимита нужна следующая дата дохода');
+  await page.getByRole('button',{name:'Скрыть суммы'}).first().click();
+  await expect(buy.getByText('Сначала покажите суммы.')).toBeVisible();
+  await expect(buy.locator('input,h3')).toHaveCount(0);
+  await expect(buy).not.toContainText(/9\s?000|51\s?000/);
+  expect((await ledger(context)).entities).toEqual(original.entities);
+  expect((await ledger(context)).revision).toBe(original.revision);
+  watch.assertClean();
+});
 const databases=['financial-horizon-browser-v1','financial-horizon-encrypted-atomic-candidate-v1','financial-horizon-protected-staging-v1'];
 async function assertNoFinancialDatabase(page){
  const existing=await page.evaluate(async names=>{
@@ -1115,7 +1186,7 @@ test('P2 cross-check transfer and plan',async({page,context})=>{
  await expect(page.locator('.balance-data')).toContainText('До зачисления')
  await assistant.getByRole('button',{name:'Проверить покупку'}).click()
  await assistant.locator('dialog input').first().fill('95000')
- await expect(assistant.locator('dialog')).toContainText('Не хватит денег')
+ await expect(assistant.locator('dialog h3')).toHaveText(/\d+ .+ не хватит 10\s?000 ₽/)
  await assistant.getByRole('button',{name:'Закрыть'}).click()
  await assistant.getByRole('button',{name:'Все события'}).click()
  await expect(assistant.locator('dialog')).toContainText('Аренда')

@@ -140,11 +140,28 @@ def test_family_scope_http_viewer_and_forged_selector():
             assert response.status_code == 200
             assert response.json()["profile_id"] == str(profile)
             assert client.get(path, headers={**headers, "x-fh-expected-profile": str(uuid4())}).status_code == 403
+            # #354: a valid cursor cannot confer access after revocation.
+            account = uuid4()
+            with finance_transaction(engine, verified_user_id=owner, profile_id=profile) as tx:
+                tx.execute(text("""
+                    INSERT INTO finance.accounts(profile_id,id,name,kind,opening_minor)
+                    VALUES (:p,:a,'Synthetic','cash',100)
+                """), {"p": profile, "a": account})
+            first = client.get(path, headers=headers, params={"limit_entities": 1})
+            assert first.status_code == 206
+            cursor = first.json()["next_cursor"]
+            assert cursor == f"{profile}:{first.json()['revision']}:account:{account}"
+            page = {"limit_entities": 1, "cursor": cursor}
+            last = client.get(path, headers=headers, params=page)
+            assert last.status_code == 200 and last.json()["entities"] == []
+            assert last.headers["etag"] == first.headers["etag"]
             client.cookies.set("fh_finance_session", outsider)
             assert client.get(path, headers=headers).status_code == 403
+            assert client.get(path, headers={**headers, "x-fh-expected-actor": outsider}, params=page).status_code == 403
             client.cookies.set("fh_finance_session", viewer)
             manage_family(engine, actor=owner, profile_id=profile, action="remove", target_user=viewer)
             assert client.get(path, headers=headers).status_code == 403
+            assert client.get(path, headers=headers, params=page).status_code == 403
     finally:
         engine.dispose()
 

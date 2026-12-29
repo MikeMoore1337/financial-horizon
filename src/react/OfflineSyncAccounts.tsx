@@ -23,6 +23,7 @@ import {
 import { formatRubMinor, isValidLedgerDate, parseRubMinor } from './accounts-view-model';
 import { FinanceSyncController } from '../cloud/finance-sync-controller.mjs';
 import { AccountOnlineController } from '../cloud/account-online-controller.mjs';
+import { SnapshotError, snapshotMessage } from '../cloud/complete-snapshot.mjs';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
 import './offline-sync.css';
 import { Budgets } from './Budgets';
@@ -519,6 +520,10 @@ export function OfflineSyncAccounts({
         return;
       }
       const code = (error as { code?: string } | null)?.code;
+      if (error instanceof SnapshotError) {
+        setMessage(snapshotMessage(error));
+        return;
+      }
       if (code === 'ACCOUNT_CONFLICT') {
         setMessage(
           (error as { staleRevision?: boolean }).staleRevision
@@ -714,7 +719,11 @@ export function OfflineSyncAccounts({
       if (mounted.current && onlineController.current === current) {
         onlineController.current = null;
         current.close();
-        setMessage('Не удалось открыть бюджет аккаунта. Проверьте подключение и доступ.');
+        setMessage(
+          error instanceof SnapshotError
+            ? snapshotMessage(error)
+            : 'Не удалось открыть бюджет аккаунта. Проверьте подключение и доступ.',
+        );
       }
     } finally {
       if (mounted.current && (!onlineController.current || onlineController.current === current))
