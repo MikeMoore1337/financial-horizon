@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {ORIGIN,view,observe,loginViaUi} from './helpers.mjs';
-import {assertBudgetReaders} from './package-one.mjs';
+import {assertBudgetReaders,openFixture,previewStatement} from './package-one.mjs';
 
 const enabled=process.env.FH_E2E_REAL_FINANCE==='yes'&&
   process.env.FH_E2E_ACCOUNT_ONLY==='yes'&&process.env.FH_E2E_FAMILY==='yes';
@@ -19,6 +19,34 @@ test('#354/#357 all family readers use the same scoped pages and leave personal 
   const personal=await context.request.get('/api/finance/v1/state');
   expect(personal.status()).toBe(200);
   expect((await personal.json()).entities).toEqual([]);
+  watch.assertClean();
+});
+
+test('#355 late personal selection must not discard a bank preview after reload',async({page,context})=>{
+  test.skip(!enabled,'requires disposable family PostgreSQL fixture');
+  const watch=await observe(context,page);
+  const id=await openFixture(page,context,'bank');
+  // Exercise an actual preview before reload. The first page must finish its reads
+  // before the test delays only the next page's space list.
+  await expect(page.locator('.fh-family-role:visible')).toHaveText('Личный бюджет');
+  const firstChoice=await previewStatement(page);
+  await expect(firstChoice.locator('option').nth(1)).toHaveAttribute('value',id+'|2026-12-08');
+  await expect(firstChoice).toBeEnabled();
+  await page.addInitScript(()=>{
+    const send=window.fetch;
+    const ready=new Promise(resolve=>{window.releaseSpaces=resolve;});
+    window.fetch=async(...args)=>{
+      const response=await send(...args);
+      if(new URL(response.url).pathname==='/api/finance/v2/spaces')await ready;
+      return response;
+    };
+  });
+  await page.reload();
+  const choice=await previewStatement(page);
+  await choice.selectOption(id+'|2026-12-08');
+  await page.evaluate(()=>window.releaseSpaces());
+  await expect(page.locator('.fh-family-role:visible')).toHaveText('Личный бюджет');
+  await expect(choice).toHaveValue(id+'|2026-12-08');
   watch.assertClean();
 });
 
@@ -440,6 +468,14 @@ test('family UI: two actors on two contexts each, scoped totals, forecast and la
     await expect(readerActivity).toContainText('750,00 ₽');
     await expect(readerActivity.getByText('Распределить',{exact:true})).toHaveCount(0);
     await view(page,'analytics');
+    await reader.locator('[data-nav-group=accounts]:visible').click();
+    const search=reader.locator('#account-journal').getByLabel('Поиск');
+    await search.fill('Фильтр семейного бюджета');
+    await expect(reader.locator('#account-journal').getByText(/Скачать CSV/)).toHaveCount(0);
+    await reader.locator('[data-nav-group=more]:visible').click();
+    const menu=reader.getByRole('group',{name:'Ещё',exact:true});
+    await expect(menu.locator('.more-group button')).toHaveText(['Счета и кошельки','Настройки']);
+    await menu.press('Escape');
     await view(reader,'budgets');
     const budget=reader.locator('.fh-budgets');
     await expect(budget).toContainText('Категория семьи '+tag);
@@ -467,6 +503,9 @@ test('family UI: two actors on two contexts each, scoped totals, forecast and la
     await select(reader,personal);
     await expect(reader.getByText('Общий счёт '+tag+' · ₽',{exact:true})).toHaveCount(0);
     await expect(reader.locator('.fh-cashflow').getByRole('heading',{name:'Недостаточно данных'})).toBeVisible();
+    await reader.locator('[data-nav-group=accounts]:visible').click();
+    await expect(search).toHaveValue('');
+    await expect(reader.locator('#account-journal')).not.toContainText('Общий счёт '+tag);
     const final=await get(context,owner,first);
     expect(final.body.entities.find(item=>item.kind==='account'&&item.id===account).data.balance_minor).toBe(2100000);
     expect((await get(context,owner,second)).body.entities.find(item=>item.kind==='account').data.balance_minor).toBe(2007700);

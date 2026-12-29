@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import { buildServerAnalyticsReport } from '../domain/analytics/server-report';
 import type { Parts } from '../domain/portions';
-import type { AnalyticsReport } from '../domain/analytics/types';
+import type { AnalyticsReport, AnalyticsTransaction } from '../domain/analytics/types';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import type { useDaily } from './DailyTemplates';
-import { DailyJournal, journalRows } from './DailyJournal';
+import { categoryIncludes, DailyJournal, journalRows } from './DailyJournal';
 import { CategoryIcon, expenseSlices, SpendingWheel } from './FinanceCharts';
 import { formatSummaryMinor as money } from './accounts-view-model';
 import { Icon } from './Calendar';
@@ -12,11 +12,15 @@ import { Icon } from './Calendar';
 type Entities = Parameters<typeof journalRows>[0];
 export function CategoryBreakdown({
   report,
+  guestExpenses,
+  canExport = true,
   entities,
   parts,
   categories,
 }: {
   report: AnalyticsReport;
+  guestExpenses?: readonly AnalyticsTransaction[];
+  canExport?: boolean;
   entities?: readonly Entities[number][];
   parts?: Parts;
   categories: readonly { id: string; name: string }[];
@@ -25,21 +29,61 @@ export function CategoryBreakdown({
   const [selected, select] = useState('');
   const rows = expenseSlices(report);
   if (!rows.length) return null;
+  const single = rows.length === 1 ? rows[0] : undefined;
+  const refunds = report.categories.some((c) => c.expenseMinor < 0);
+  const open = (id: string) => {
+    select(id);
+    dialog.current?.showModal();
+  };
+  const guestRows = (id: string) =>
+    guestExpenses?.filter((row) => (row.categoryId ?? 'none') === id);
+  const canOpen = !!(entities || guestExpenses);
+  const count =
+    single && entities
+      ? journalRows([...entities]).filter(
+          (row) =>
+            row.date >= report.period.from &&
+            row.date <= report.period.to &&
+            categoryIncludes(row, single.id ?? 'none', parts),
+        ).length
+      : (guestRows(single?.id ?? 'none')?.length ?? 0);
+  const content = single && (
+    <>
+      <CategoryIcon name={single.name} />
+      <span>
+        {single.name}
+        {canOpen && <small>Операций · {count}</small>}
+      </span>
+      <strong>{money(single.value)}</strong>
+      {canOpen && <Icon name="chevron" />}
+    </>
+  );
   return (
     <>
-      <SpendingWheel
-        rows={rows}
-        refunds={report.categories.some((c) => c.expenseMinor < 0)}
-        onSelect={
-          entities
-            ? (category) => {
-                select(category);
-                dialog.current?.showModal();
-              }
-            : undefined
-        }
-      />
-      {entities && (
+      {single ? (
+        <>
+          {canOpen ? (
+            <button
+              type="button"
+              className="single-category"
+              onClick={() => open(single.id ?? 'none')}
+            >
+              {content}
+            </button>
+          ) : (
+            <div className="single-category">{content}</div>
+          )}
+          {refunds && (
+            <p className="small-hint">
+              Положительный итог категории. Расходы с учётом возвратов ·{' '}
+              {money(report.totals.expenseMinor)}
+            </p>
+          )}
+        </>
+      ) : (
+        <SpendingWheel rows={rows} refunds={refunds} onSelect={canOpen ? open : undefined} />
+      )}
+      {canOpen && (
         <dialog
           className="fh-detail category-dialog"
           aria-label="Операции категории"
@@ -53,9 +97,20 @@ export function CategoryBreakdown({
           <p>
             {report.period.from} — {report.period.to}
           </p>
-          {selected && (
+          {selected && guestExpenses && (
+            <dl className="fh-an-pairs">
+              {guestRows(selected)?.map((row) => (
+                <div key={row.id}>
+                  <dt>Расход · {row.date.split('-').reverse().join('.')}</dt>
+                  <dd>{money(-row.signedMinor)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {selected && entities && (
             <DailyJournal
               key={[selected, report.period.from, report.period.to].join(':')}
+              canExport={canExport}
               fixedPeriod
               initial={{
                 start: report.period.from,
@@ -80,11 +135,15 @@ export function MonthlyActivity({
   view,
   actor,
   day,
+  month = day.slice(0, 7),
+  canExport = true,
   directory,
 }: {
   view: ReservesServerView;
   actor: string;
   day: string;
+  month?: string;
+  canExport?: boolean;
   directory: ReturnType<typeof useDaily>['value'];
 }) {
   const data = useMemo(() => {
@@ -101,8 +160,13 @@ export function MonthlyActivity({
         raw,
         expectedProfileId: view.profileId,
         verifiedActorUserId: actor,
-        from: day.slice(0, 7) + '-01',
-        to: day,
+        from: month + '-01',
+        to:
+          month === day.slice(0, 7)
+            ? day
+            : new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0))
+                .toISOString()
+                .slice(0, 10),
         parts: directory.parts,
       });
       if (result.revision !== view.revision) return null;
@@ -113,15 +177,15 @@ export function MonthlyActivity({
     } catch {
       return null;
     }
-  }, [view, actor, day, directory]);
+  }, [view, actor, day, month, directory]);
   if (!data) return null;
-  const label = new Date(day + 'T12:00Z').toLocaleDateString('ru-RU', {
+  const label = new Date(month + '-01T12:00Z').toLocaleDateString('ru-RU', {
     month: 'long',
     timeZone: 'UTC',
   });
   return (
     <>
-      {!!expenseSlices(data.report).length && (
+      {month <= day.slice(0, 7) && !!expenseSlices(data.report).length && (
         <div className="surface month-spending">
           <header>
             <h2>Расходы · {label}</h2>
@@ -129,7 +193,7 @@ export function MonthlyActivity({
               Аналитика <Icon name="chevron" />
             </button>
           </header>
-          <CategoryBreakdown {...data} parts={directory?.parts} />
+          <CategoryBreakdown canExport={canExport} {...data} parts={directory?.parts} />
         </div>
       )}
       {!!data.latest.length && (

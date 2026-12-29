@@ -13,8 +13,8 @@ export type Identity = { actor: string; profile: string };
 const labels = {
   expense: 'Расход',
   income: 'Доход',
-  transfer: 'Перевод',
   payment: 'Платёж',
+  transfer: 'Перевод',
   goal: 'Цель',
 };
 type Kind = keyof typeof labels;
@@ -159,6 +159,18 @@ export function QuickEntry({
     document.body,
   );
 }
+// The fieldset has an anonymous content box in Chromium. Give scrolling to a
+// separate flex item so expanded controls cannot paint behind the submit button.
+function EntryFields({ disabled, children }: { disabled: boolean; children: React.ReactNode }) {
+  return (
+    <div className="quick-scroll">
+      <fieldset className="quick-body" disabled={disabled}>
+        {children}
+      </fieldset>
+    </div>
+  );
+}
+
 function Entry({
   identity,
   enabled,
@@ -333,7 +345,7 @@ function Entry({
     }
   }
   async function submit() {
-    if (!o || !enabled || lock.current || open.favorite || editing) return;
+    if (!o || !enabled || hidden() || lock.current || open.favorite || editing) return;
     try {
       if (!amount) throw Error(problem);
       if (!account || !day) throw Error('Выберите счёт и дату');
@@ -450,6 +462,24 @@ function Entry({
   }
   const [editing, edit] = useState<Preset>();
   const [calculator, expandCalculator] = useState(false);
+  const missingAccount = kind === 'transfer' && !!o && o.accounts.length < 2;
+  function switchType(next: Kind) {
+    if (next === kind) return;
+    if (plan) set('');
+    if (kind === 'goal' || next === 'goal') date(today());
+    type(next);
+    link('');
+    period(today());
+    name('');
+    comment('');
+    choose('');
+    split([]);
+    warn('');
+    rename('');
+    expandCalculator(false);
+    if (next === 'transfer') destination(o?.accounts.find((a) => a.id !== account)?.id ?? '');
+    input.current?.focus({ preventScroll: true });
+  }
   return (
     <dialog
       className="quick-entry"
@@ -502,32 +532,32 @@ function Entry({
           </button>
         </p>
       )}
-      {o && o.accounts.length > 0 && (
+      {privateMode && <p role="status">Для ввода сначала покажите суммы.</p>}
+      {o && o.accounts.length > 0 && !privateMode && (
         <>
-          <fieldset disabled={pending || !enabled} className="quick-body">
+          <EntryFields disabled={pending || !enabled}>
             {!open.edit && !open.favorite && !editing && (
               <div className="quick-tabs entry-kinds">
-                {(Object.keys(labels) as Kind[]).map((k) => (
-                  <button
-                    type="button"
-                    key={k}
-                    aria-pressed={kind === k}
-                    disabled={
-                      (k === 'goal' && !o.goals) || (k === 'transfer' && o.accounts.length < 2)
-                    }
-                    onClick={() => {
-                      type(k);
-                      link('');
-                      choose('');
-                      split([]);
-                      warn('');
-                      edit(undefined);
-                      rename('');
-                    }}
-                  >
-                    {labels[k]}
-                  </button>
-                ))}
+                {(Object.keys(labels) as Kind[])
+                  .filter((k) => k !== 'goal')
+                  .map((k) => (
+                    <button
+                      type="button"
+                      key={k}
+                      aria-pressed={kind === k}
+                      onClick={() => switchType(k)}
+                    >
+                      {labels[k]}
+                    </button>
+                  ))}
+              </div>
+            )}
+            {missingAccount && (
+              <div role="status" className="transfer-setup">
+                Для перевода нужны два счёта.{' '}
+                <button type="button" onClick={setup}>
+                  Добавить счёт
+                </button>
               </div>
             )}
             {open.edit && <small>{spaceName}</small>}
@@ -599,6 +629,17 @@ function Entry({
                 </label>
               </div>
             )}
+            {daily.error && (
+              <p role="alert">
+                {kind === 'expense' &&
+                  !daily.value?.categories &&
+                  'Не удалось загрузить категории. '}
+                {daily.error}{' '}
+                <button type="button" onClick={() => void daily.load()}>
+                  Обновить
+                </button>
+              </p>
+            )}
             {calculator && (
               <div className="quick-tabs entry-math">
                 {['+', '-', '*', '/', '(', ')'].map((op) => (
@@ -652,7 +693,7 @@ function Entry({
                 <input type="date" value={day} onChange={(e) => date(e.target.value)} />
               </label>
             </div>
-            {kind === 'transfer' && (
+            {kind === 'transfer' && !missingAccount && (
               <label>
                 Куда
                 <select value={to} onChange={(e) => destination(e.target.value)}>
@@ -704,165 +745,164 @@ function Entry({
                 </>
               )}
 
-            {cash && !plan && (
-              <details open={open.favorite || !!editing || !!parts.length}>
-                <summary>Дополнительно</summary>
-                <label>
-                  Комментарий
-                  <input value={note} maxLength={500} onChange={(e) => comment(e.target.value)} />
-                </label>
-                {kind === 'expense' && !open.favorite && !editing && (
-                  <>
-                    {parts.map((p, i) => (
-                      <div className="quick-pair" key={i}>
-                        <select
-                          aria-label={'Категория части ' + (i + 1)}
-                          value={p.category}
-                          onChange={(e) =>
-                            split(
-                              parts.map((x, j) =>
-                                i === j ? { ...x, category: e.target.value } : x,
-                              ),
-                            )
-                          }
-                        >
-                          <option value="">Выберите</option>
-                          {categories.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          aria-label={'Сумма части ' + (i + 1)}
-                          inputMode="decimal"
-                          value={p.value}
-                          onChange={(e) =>
-                            split(
-                              parts.map((x, j) => (i === j ? { ...x, value: e.target.value } : x)),
-                            )
-                          }
-                        />
-                      </div>
-                    ))}
-                    <button
-                      type="button"
-                      disabled={parts.length >= 64}
-                      onClick={() =>
-                        split([
-                          ...(parts.length ? parts : [{ category, value: '' }]),
-                          { category: '', value: '' },
-                        ])
-                      }
-                    >
-                      {parts.length ? 'Ещё часть' : 'Разделить расход'}
-                    </button>
-                    {!!parts.length && (
-                      <button type="button" onClick={() => split([])}>
-                        Убрать разделение
-                      </button>
-                    )}
-                  </>
-                )}
-                {!parts.length && !privateMode && (
-                  <>
-                    <label>
-                      Название шаблона
-                      <input
-                        maxLength={80}
-                        value={template}
-                        onChange={(e) => rename(e.target.value)}
-                      />
-                    </label>
-                    {!open.favorite && !editing && (
-                      <button type="button" disabled={daily.busy} onClick={() => void favorite()}>
-                        Сохранить в избранное
-                      </button>
-                    )}
-                    <small>Пустая сумма для переменной стоимости.</small>
-                  </>
-                )}
-              </details>
-            )}
-            {daily.error && (
-              <p role="alert">
-                {daily.error}{' '}
-                <button type="button" onClick={() => void daily.load()}>
-                  Обновить
-                </button>
-              </p>
-            )}
-            {!open.edit && !open.favorite && !privateMode && !!daily.value?.templates.length && (
-              <>
-                <div className="quick-chips">
-                  {daily.value.templates.slice(0, 3).map((t) => (
-                    <button
-                      type="button"
-                      key={t.id}
-                      onClick={() => {
-                        edit(undefined);
-                        rename('');
-                        apply(t);
-                      }}
-                    >
-                      ☆ {t.name} {t.amount_minor ? money(t.amount_minor) : ''}
-                    </button>
-                  ))}
-                </div>
-                <details>
-                  <summary>Всё избранное</summary>
-                  {daily.value.templates.map((t, i) => (
-                    <div className="quick-chips" key={t.id}>
+            <details key={kind} open={open.favorite || !!editing || !!parts.length}>
+              <summary>Дополнительно</summary>
+              {cash && !plan && (
+                <>
+                  <label>
+                    Комментарий
+                    <input value={note} maxLength={500} onChange={(e) => comment(e.target.value)} />
+                  </label>
+                  {kind === 'expense' && !open.favorite && !editing && (
+                    <>
+                      {parts.map((p, i) => (
+                        <div className="quick-pair" key={i}>
+                          <select
+                            aria-label={'Категория части ' + (i + 1)}
+                            value={p.category}
+                            onChange={(e) =>
+                              split(
+                                parts.map((x, j) =>
+                                  i === j ? { ...x, category: e.target.value } : x,
+                                ),
+                              )
+                            }
+                          >
+                            <option value="">Выберите</option>
+                            {categories.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            aria-label={'Сумма части ' + (i + 1)}
+                            inputMode="decimal"
+                            value={p.value}
+                            onChange={(e) =>
+                              split(
+                                parts.map((x, j) =>
+                                  i === j ? { ...x, value: e.target.value } : x,
+                                ),
+                              )
+                            }
+                          />
+                        </div>
+                      ))}
                       <button
+                        type="button"
+                        disabled={parts.length >= 64}
+                        onClick={() =>
+                          split([
+                            ...(parts.length ? parts : [{ category, value: '' }]),
+                            { category: '', value: '' },
+                          ])
+                        }
+                      >
+                        {parts.length ? 'Ещё часть' : 'Разделить расход'}
+                      </button>
+                      {!!parts.length && (
+                        <button type="button" onClick={() => split([])}>
+                          Убрать разделение
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {!parts.length && !privateMode && (
+                    <>
+                      <label>
+                        Название шаблона
+                        <input
+                          maxLength={80}
+                          value={template}
+                          onChange={(e) => rename(e.target.value)}
+                        />
+                      </label>
+                      {!open.favorite && !editing && (
+                        <button type="button" disabled={daily.busy} onClick={() => void favorite()}>
+                          Сохранить в избранное
+                        </button>
+                      )}
+                      <small>Пустая сумма для переменной стоимости.</small>
+                    </>
+                  )}
+                </>
+              )}
+              {!open.edit && !open.favorite && !privateMode && !!daily.value?.templates.length && (
+                <>
+                  <div className="quick-chips">
+                    {daily.value.templates.slice(0, 3).map((t) => (
+                      <button
+                        type="button"
+                        key={t.id}
                         onClick={() => {
                           edit(undefined);
                           rename('');
                           apply(t);
                         }}
                       >
-                        {t.name}
+                        ☆ {t.name} {t.amount_minor ? money(t.amount_minor) : ''}
                       </button>
-                      <button
-                        onClick={() => {
-                          if (!apply(t)) return;
-                          edit(t);
-                          rename(t.name);
-                        }}
-                      >
-                        Изменить
-                      </button>
-                      {!!i && (
+                    ))}
+                  </div>
+                  <details>
+                    <summary>Всё избранное</summary>
+                    {daily.value.templates.map((t, i) => (
+                      <div className="quick-chips" key={t.id}>
+                        <button
+                          onClick={() => {
+                            edit(undefined);
+                            rename('');
+                            apply(t);
+                          }}
+                        >
+                          {t.name}
+                        </button>
+                        <button
+                          onClick={() => {
+                            if (!apply(t)) return;
+                            edit(t);
+                            rename(t.name);
+                          }}
+                        >
+                          Изменить
+                        </button>
+                        {!!i && (
+                          <button
+                            disabled={daily.busy}
+                            onClick={() =>
+                              void daily.load({
+                                ...t,
+                                position: (daily.value?.templates[0]?.position ?? 0) - 1,
+                              })
+                            }
+                          >
+                            В начало
+                          </button>
+                        )}
                         <button
                           disabled={daily.busy}
-                          onClick={() =>
-                            void daily.load({
-                              ...t,
-                              position: (daily.value?.templates[0]?.position ?? 0) - 1,
-                            })
-                          }
+                          onClick={() => void daily.load({ ...t, archived: true })}
                         >
-                          В начало
+                          Убрать
                         </button>
-                      )}
-                      <button
-                        disabled={daily.busy}
-                        onClick={() => void daily.load({ ...t, archived: true })}
-                      >
-                        Убрать
-                      </button>
-                    </div>
-                  ))}
-                </details>
-              </>
-            )}
-            {o.accounts.length < 2 && <small>Для перевода нужны два счёта.</small>}
-            {!o.goals && <small>Цели отключены для этого бюджета.</small>}
-            {!open.edit && !open.favorite && !editing && (
-              <button type="button" onClick={more}>
-                Другие действия и обязательства
-              </button>
-            )}
-          </fieldset>
+                      </div>
+                    ))}
+                  </details>
+                </>
+              )}
+              {!open.edit && !open.favorite && !editing && o.goals && kind !== 'goal' && (
+                <button type="button" onClick={() => switchType('goal')}>
+                  Создать цель
+                </button>
+              )}
+              {!open.edit && !open.favorite && !editing && (
+                <button type="button" onClick={more}>
+                  Другие действия и обязательства
+                </button>
+              )}
+            </details>
+          </EntryFields>
           {open.favorite || editing ? (
             <button
               className="button-primary"
@@ -874,7 +914,17 @@ function Entry({
           ) : (
             <button
               className="button-primary"
-              disabled={pending || stale || !enabled || !!problem || !account || daily.busy}
+              disabled={
+                pending ||
+                stale ||
+                !enabled ||
+                !!problem ||
+                !account ||
+                daily.busy ||
+                missingAccount ||
+                (kind === 'payment' && !plan) ||
+                (kind === 'transfer' && (!to || to === account))
+              }
               onClick={() => void submit()}
             >
               {pending

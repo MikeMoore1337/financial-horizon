@@ -45,6 +45,7 @@ export function buildGuestAnalyticsReport(state, from, to, asOf = null) {
   });
   return {
     revision: state.revision, report, history, categories:first.categories,
+    guestExpenses:transactions.filter(row=>row.kind==='expense' && row.date>=from && row.date<=to),
     comparison:buildPreviousPeriodComparison(report,transactions,asOf),
     budgetComparison: compareAnalyticsToBudgets(report, first.profileId, budgets),
     plannedEventsIncluded: true,

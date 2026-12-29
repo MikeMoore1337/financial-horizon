@@ -10,17 +10,18 @@ import { buildGuestAnalyticsReport } from '../../domain/analytics/guest.mjs';
 import { analyticsServerAsOf } from '../../domain/analytics/history.ts';
 import { buildAnalyticsTextAlternatives, formatKopecks } from '../../domain/analytics/text-alternatives.ts';
 import { exportAnalyticsCsv } from '../../domain/analytics/csv.ts';
-import type { AnalyticsReport, AnalyticsSnapshot, ChangeSummary } from '../../domain/analytics/types.ts';
+import type { AnalyticsReport, AnalyticsSnapshot, AnalyticsTransaction, ChangeSummary } from '../../domain/analytics/types.ts';
 import { horizons, presetPeriod, summarizeAnalyticsBudgets, validatePeriod, type AnalyticsPeriod, type Horizon } from './analytics-view-model.ts';
 import './analytics.css';
 
 type Entity = {id:string; kind:string; entity_revision:number; data:unknown};
-export type AnalyticsWorkspaceProps = {asOfDate:string} & (
+export type ReportPosition={scope:string;section:number;horizon:Horizon;offset:number;custom:AnalyticsPeriod|null};
+export type AnalyticsWorkspaceProps = {asOfDate:string;canExport?:boolean;position?:React.RefObject<ReportPosition|null>} & (
   {mode:'guest';guestState:unknown} |
   {mode:'account';writable?:boolean;opening?:string|null;daily?:ReturnType<typeof import('../DailyTemplates').useDaily>;parts?:import('../../domain/portions').Parts;profileId:string;actor:string;revision:number;entities:readonly Entity[];
     serverAt:string|null;stale:boolean;blocked:boolean;onRefresh:()=>void}
 );
-type ReportData = ReturnType<typeof buildServerAnalyticsReport>;
+type ReportData = ReturnType<typeof buildServerAnalyticsReport> & {guestExpenses?:readonly AnalyticsTransaction[]};
 const money = formatKopecks;
 const labelMonth = (m:string) => new Intl.DateTimeFormat('ru-RU',{month:'short',year:'2-digit',timeZone:'UTC'})
   .format(new Date(m+'-01T00:00:00Z'));
@@ -94,19 +95,20 @@ function CategoryPanel({report,detail,initial='expense',focused=false}:{report:A
   const rows=report.categories.filter(c=>c.hasActual&&(direction==='income'?c.incomeMinor!==0:c.expenseMinor!==0))
     .map(c=>({id:c.categoryId,name:c.name,archived:c.archived,amount:direction==='income'?c.incomeMinor:c.expenseMinor,share:direction==='expense'?c.expenseShareBps:null}))
     .sort((a,b)=>b.amount-a.amount);
+  const single=direction==='expense'&&rows.filter(c=>c.amount>0).length===1;
   const max=Math.max(1,...rows.map(c=>Math.abs(c.amount)));
-  return <Panel title="Категории расходов и доходов" subtitle={'Категорий · '+rows.length+' / '+money(report.totals.hasActual?(direction==='expense'?report.totals.expenseMinor:report.totals.incomeMinor):null)}>
+  return <Panel title="Категории расходов и доходов" subtitle={single&&rows.length===1?'':'Категорий · '+rows.length+' / '+money(report.totals.hasActual?(direction==='expense'?report.totals.expenseMinor:report.totals.incomeMinor):null)}>
     {!focused&&<div className="fh-an-segment fh-an-direction" role="group" aria-label="Вид операций">
       <button type="button" aria-pressed={direction==='expense'} onClick={()=>setDirection('expense')}>Расходы</button>
       <button type="button" aria-pressed={direction==='income'} onClick={()=>setDirection('income')}>Доходы</button>
     </div>}
     {direction==='expense'&&detail}
     {!rows.length?<p className="fh-an-empty">Нет подтверждённых сумм по категориям.</p>:
-      <div className="fh-an-categories">{rows.map(c=><div className="fh-an-category" key={c.id??'uncategorized'}>
+      <div className="fh-an-categories">{rows.filter(c=>!single||c.amount<0).map(c=><div className="fh-an-category" key={c.id??'uncategorized'}>
         <span>{c.name}{c.archived?' (архив)':''}</span><b>{money(c.amount)}{c.share!==null?' · '+percent(c.share/100):''}</b>
         <Track value={Math.abs(c.amount)} max={max}/>
       </div>)}</div>}
-    {direction==='expense'&&<p className="fh-an-note">Доли — по положительным итогам. Возвраты со знаком минус.</p>}
+    {direction==='expense'&&!single&&<p className="fh-an-note">Доли — по положительным итогам. Возвраты со знаком минус.</p>}
   </Panel>;
 }
 function BudgetPanel({data}:{data:ReportData}) {
@@ -153,10 +155,16 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
   const observation=props.mode==='account'?analyticsServerAsOf({server_at:props.serverAt}):props.asOfDate;
   const asOf=observation&&observation<props.asOfDate?observation:props.asOfDate;
   const [intervals,setIntervals]=useState<string[]>([]);
-  const [section,changeSection]=useState(0);
-  const [horizon,setHorizon]=useState<Horizon>(3);
-  const [offset,setOffset]=useState(0);
-  const [custom,setCustom]=useState<AnalyticsPeriod|null>(null);
+  const scope=props.mode==='account'?props.actor+':'+props.profileId:'guest';
+  const position=props.position;
+  const previous=position?.current?.scope===scope?position.current:null;
+  const [section,changeSection]=useState(previous?.section??0);
+  const [horizon,setHorizon]=useState<Horizon>(previous?.horizon??3);
+  const [offset,setOffset]=useState(previous?.offset??0);
+  const [custom,setCustom]=useState<AnalyticsPeriod|null>(previous?.custom??null);
+  useEffect(()=>{
+    if(position)position.current={scope,section,horizon,offset,custom};
+  },[position,scope,section,horizon,offset,custom]);
   const [error,setError]=useState('');
   const [exportError,setExportError]=useState('');
   const urls=useRef(new Set<string>());
@@ -190,7 +198,7 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
     catch {setError('Достигнута граница доступного календаря.');}
   }
   function download() {
-    if(exportBlocked())return;
+    if(props.canExport===false||exportBlocked())return;
     if(!data||!period||(props.mode==='account'&&props.blocked))return;
     try{
       const csv=exportAnalyticsCsv(data.report,{budget:data.budgetComparison,categories:data.categories});
@@ -202,8 +210,8 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
   }
   const totals=data?.report.totals;
   const compare=data?.comparison.values;
-  const detail=data&&<CategoryBreakdown key={[active.from,active.to,props.mode==='account'?props.revision:'guest'].join(':')} report={data.report} entities={props.mode==='account'?props.entities:undefined} parts={props.mode==='account'?props.parts:undefined} categories={data.categories}/>;
-  const exportButton=<button type="button" className={props.mode==='account'?'button-secondary':'button-primary'} aria-label="Экспортировать CSV" onClick={download} disabled={!data}><Icon name="download"/> CSV</button>;
+  const detail=data&&<CategoryBreakdown guestExpenses={data.guestExpenses} canExport={props.canExport} key={[active.from,active.to,props.mode==='account'?props.revision:'guest'].join(':')} report={data.report} entities={props.mode==='account'?props.entities:undefined} parts={props.mode==='account'?props.parts:undefined} categories={data.categories}/>;
+  const exportButton=props.canExport===false?null:<details className="report-actions"><summary>Действия отчёта</summary><button type="button" className={props.mode==='account'?'button-secondary':'button-primary'} aria-label="Экспортировать CSV" onClick={download} disabled={!data}><Icon name="download"/> Экспортировать CSV</button></details>;
   return <div className="fh-analytics">
     {props.mode==='guest'?<header className="page-header">
       <div><h1>Аналитика</h1><p className="subtitle">Движение средств, бюджеты и накопления</p></div>
@@ -211,9 +219,9 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
     </header>:<>
       <h1 className="visually-hidden">Аналитика</h1>
       <div className="setting-actions" role="group" aria-label="Раздел отчёта" data-reports="">
-        {['Обзор','Доходы','Расходы','Прогноз','Кредиты'].map((title,i)=><button type="button" className={section===i?'button-primary':'button-secondary'} key={title} aria-pressed={section===i} data-view={i===3?'cashflow':undefined} onClick={()=>{if(i!==3)changeSection(i)}}>{title}</button>)}
-        {exportButton}
+        {['Обзор','Доходы','Расходы','Кредиты'].map((title,i)=><button type="button" className={section===i?'button-primary':'button-secondary'} key={title} aria-pressed={section===i} onClick={()=>changeSection(i)}>{title}</button>)}
       </div>
+      {exportButton}
     </>}
     <div className="fh-an-filters">
       <div className="fh-an-segment" role="group" aria-label="Интервал">{horizons.map(n=><button type="button" key={n} aria-pressed={!custom&&horizon===n} onClick={()=>choose(n)}>{n} мес.</button>)}</div>
@@ -237,7 +245,7 @@ export function AnalyticsWorkspace(props:AnalyticsWorkspaceProps) {
     {message&&<section className="surface fh-an-empty" role="status"><h2>Отчёт недоступен</h2><p>{message}</p>
       {props.mode==='account'&&<button type="button" className="button-secondary" disabled={props.stale} onClick={props.onRefresh}>Обновить с сервера</button>}</section>}
     {data&&(section===1||section===2)&&<CategoryPanel detail={detail} key={section} report={data.report} focused initial={section===1?'income':'expense'}/>}
-    {section===4&&props.mode==='account'&&<>
+    {section===3&&props.mode==='account'&&<>
     <button className="button-text" data-view="loans">Управлять кредитами</button>
     {!props.blocked&&!props.stale&&analyticsServerAsOf({server_at:props.serverAt})?<LoanStudy key={props.actor+':'+props.profileId+':'+props.revision+':'+asOf} {...props} today={asOf} capital/>:<p>Обновите данные для анализа кредитов.</p>}</>}
     {section===0&&data&&totals&&<>

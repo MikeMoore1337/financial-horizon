@@ -135,8 +135,9 @@ export async function loginViaUi(page,email,password=TEST_PASSWORD,{reuseAccount
  await expect(page.locator('#auth-submit')).toBeEnabled();
  await page.locator('#email').fill(email);await page.locator('#password').fill(password);
  await page.locator('#auth-submit').click();await expect(page).toHaveURL(ORIGIN+'/');
- await expect(page.locator('#toolbar-title')).toHaveText('Обзор');
- await expect(page.locator('#save-indicator')).toHaveText(process.env.FH_E2E_ACCOUNT_ONLY==='yes'?'Бюджет аккаунта':'Локальная база готова');
+ const accountOnly=process.env.FH_E2E_ACCOUNT_ONLY==='yes';
+ await expect(page.locator('#save-indicator')).toHaveText(accountOnly?'Бюджет аккаунта':'Локальная база готова');
+ await expect(page.locator('#toolbar-title')).toHaveText(accountOnly?'Главная':'Обзор');
  await page.waitForLoadState('networkidle');
 }
 export async function logoutViaUi(page){

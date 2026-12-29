@@ -36,6 +36,8 @@ test('guest report reconciles confirmed bank movements and the budget without co
   const before=structuredClone(state);
   const result=buildGuestAnalyticsReport(state,'2026-11-01','2026-11-30');
   assert.equal(result.revision,state.revision);
+  assert.deepEqual(result.guestExpenses.map(r=>[r.date,r.signedMinor]),[['2026-11-07',-150000]]);
+  assert.deepEqual(buildGuestAnalyticsReport(state,'2026-11-08','2026-11-30').guestExpenses,[]);
   assert.equal(result.report.totals.incomeMinor,200000);
   assert.equal(result.report.totals.expenseMinor,150000);
   assert.equal(result.report.totals.netMinor,50000);
@@ -53,6 +55,7 @@ test('guest report excludes voided imports, retains budget plan, and distinguish
   state.revision++;
   const result=buildGuestAnalyticsReport(state,'2026-11-01','2026-11-30');
   assert.equal(result.report.totals.hasActual,false);
+  assert.deepEqual(result.guestExpenses,[]);
   assert.equal(result.budgetComparison.months[0].budgetSpentMinor,0);
   assert.equal(result.budgetComparison.months[0].plannedEventsMinor,99999);
   assert.equal(result.report.charts.cashflow[0].expenseMinor,null);
