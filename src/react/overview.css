@@ -159,3 +159,27 @@ body .layout-actions > button { padding-inline: 4px; font-size: 14px; }
   .layout-actions > p { flex: 1 0 100%; }
   body .layout-actions > button { padding-inline: 16px; }
 }
+
+body .month-payments .payment-totals {display:grid;grid-template-columns:minmax(0,1fr);gap:0;padding:0}
+.month-payments header {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px;margin:0}
+.month-payments header h2,.payment-detail h2 {margin:0;font-size:18px}
+.month-payments header button {padding-inline:0}
+.payment-totals > * {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px;width:100%;padding:12px 0;font:inherit;color:inherit;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.payment-totals button {cursor:pointer}
+.payment-totals button:hover,.payment-totals button:focus-visible {color:var(--accent)}
+.payment-totals small,.payment-detail small {display:block;color:var(--sub);margin-top:4px;font-size:13px}
+.payment-totals .remaining {border:0;margin:0;padding-bottom:0}
+.payment-totals strong {font-variant-numeric:tabular-nums}
+.payment-totals button strong::after {content:"›";margin-left:8px;color:var(--accent)}
+body .payment-detail {width:min(480px,95vw);padding:24px;overflow-wrap:anywhere}
+.payment-detail ul {list-style:none;padding:0}
+.payment-detail li {border-top:1px solid var(--line);padding:12px 0}
+.payment-detail li>div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;margin-bottom:6px}
+.payment-detail li>span {font-size:14px;color:var(--sub)}
+body .page .activity-stack {display:grid;gap:var(--panel-gap);align-content:start;min-width:0;grid-template-columns:minmax(0,1fr)}
+body .situation-pair:has(.month-payments) {align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+body .page .situation-pair:has(.month-payments)>.fh-top:has(>div>:nth-child(6))>div{max-height:360px;overflow-y:auto;overscroll-behavior:contain}
+body .fh-top small {overflow-wrap:anywhere}
+@media(min-width:1201px){
+ body .page .situation-pair:has(.fh-top):has(.month-payments):has(.activity-stack) {grid-template-columns:1.15fr 1fr 1fr}
+}

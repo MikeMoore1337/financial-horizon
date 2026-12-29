@@ -340,12 +340,13 @@ body[data-theme=light] .bottom-nav button:not(.active,[aria-current=page]){color
 .p5-options input[type=checkbox]{width:20px;height:20px;flex:none}
 
 #section-links {display:none}
-.more-group{width:100%;min-width:0}
-.more-group>div:not([hidden]){display:grid;gap:4px}
-.more-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:44px;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:var(--sub);font:inherit;font-size:13px;font-weight:700;text-align:left;cursor:pointer}
-.more-toggle::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 5px 4px}
-.more-toggle[aria-expanded=true]::after{transform:rotate(225deg);margin:4px 5px 0}
-.more-toggle:hover,.more-toggle:focus-visible{background:var(--soft);color:var(--accent-deep)}
+.more-group{width:100%;min-width:0;display:grid;gap:4px}
+.account-tabs{display:flex;gap:4px;background:var(--quiet);padding:4px;border-radius:14px;width:min(100%,360px)}
+.account-tabs button{border:0;background:transparent;color:var(--sub);flex:1;min-height:44px;font:inherit;font-weight:600;cursor:pointer;border-radius:11px}
+.account-tabs button[aria-selected=true]{background:var(--surface);color:var(--accent)}
+.account-tabs button:focus-visible{outline:2px solid var(--focus)}
+#operations-panel{min-width:0;display:grid;gap:var(--panel-gap);grid-template-columns:minmax(0,1fr)}
+
 @media(max-width:900px){
  #section-links{display:block}
  .p2-section-links{display:flex;flex-wrap:wrap;padding:6px 12px;background:var(--surface);border-bottom:1px solid var(--line)}
@@ -513,7 +514,7 @@ body .tool-icon{background:transparent;color:var(--ink);border-color:transparent
 body .tool-icon:hover,body .nav-item:hover{background:var(--quiet)}
 body .tool-icon svg,body :is(.nav-item,.p1-nav-item) svg{width:21px;height:21px;stroke-width:1.8}
 body :is(.button-text,.button-primary,.button-secondary) svg{flex:none}
-body .sidebar{width:clamp(202px,18vw,238px);padding:28px 20px 20px;border:0}
+body .sidebar{width:clamp(202px,18vw,238px);padding:28px 20px 20px;border:0;overflow-y:auto;overscroll-behavior:contain}
 body .brand{margin:8px 10px 44px}
 body .brand strong{font-size:18px;line-height:1.03;letter-spacing:-.03em}
 body .sidebar-nav{gap:6px;grid-template-columns:minmax(0,1fr)}
@@ -611,7 +612,6 @@ body :is(.page,.toolbar,dialog) :is(.pos,.positive){color:var(--green)}
  body .more-group{background:var(--surface);border-radius:var(--radius);padding:4px}
  body .more-group .nav-item{width:100%;font-size:16px;min-height:48px;color:var(--ink);gap:12px;padding-inline:12px}
  body .more-group .nav-item svg{width:20px;height:20px;color:var(--accent)}
- body .more-toggle{font-size:15px}
  body .toolbar .toolbar-leading:has(~.toolbar-actions .fh-family-toolbar) .toolbar-symbol{display:none}
  body:has(.quick-dock){--action-offset:calc(var(--fh-nav-height) + var(--fh-actions-height) + 12px + var(--fh-dock-bottom))}
  html:has(.quick-dock){scroll-padding-bottom:calc(124px + env(safe-area-inset-bottom,0px))}
@@ -667,7 +667,7 @@ body .fh-sync[data-current=true]>.sync-status{order:10;align-self:start;display:
 body .fh-sync[data-current=true]>.sync-status + .dialog-actions{order:11}
 body .fh-sync[data-current=true]>.sync-status details{margin:0;border:0}
 body .fh-sync[data-current=true]>.sync-status p{margin:0}
-body .fh-sync[data-journal=true]>#account-journal{order:-1}
+body .fh-sync[data-journal=true]>:is(.account-tabs,#operations-panel){order:-1}
 body .fh-sync[data-journal=true]:not([data-current])>.sync-status{order:-3}
 body .fh-sync[data-journal=true]:not([data-current])>.dialog-actions{order:-2}
 body .fh-sync:has(.fh-analytics)>:is(.cushion-link,details.daily.surface){order:3}
@@ -882,7 +882,14 @@ body .loading-overview:after{background:var(--surface);height:160px}
  body .toolbar:has(.fh-family-toolbar>.fh-family-role:first-child):not(:has(.fh-family-toolbar>[role=status])) .toolbar-actions>:is(button,a){grid-row:1/3}
 }
 body .page #account-journal[open]{border:0;border-radius:var(--radius);background:var(--surface);margin-top:0}
-body .fh-analytics [data-reports]:has(button[data-view=cashflow]) button[data-view=cashflow]{background:var(--quiet);color:var(--accent)}
+body .single-category{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;width:100%;padding:12px 0;min-height:48px;color:var(--ink);background:transparent;border:0;text-align:left;font:inherit;overflow-wrap:anywhere}
+body button.single-category{cursor:pointer}
+body .single-category>span{flex:1 1 7em;min-width:0;font-weight:600}
+body .single-category small{display:block;color:var(--sub);font-weight:400;margin-top:3px}
+body .single-category>svg{width:16px;height:16px;color:var(--accent)}
+body .single-category:hover strong{color:var(--accent)}
+body .fh-analytics .report-actions{margin:0;border:0;justify-self:end}
+body .report-actions summary{cursor:pointer;min-height:44px;color:var(--accent);font-weight:600}
 body .fh-sync .daily.surface .payments-overview+.plan-week+.setting-actions{display:flex;gap:6px;flex-wrap:wrap}
 body .fh-sync .daily.surface .plan-week+.setting-actions>select{flex:1 1 124px;min-width:0;width:auto}
 body .fh-sync .daily.surface .plan-week+.setting-actions+label{display:flex;gap:6px;align-items:center;font-size:14px;flex-wrap:wrap}
@@ -894,3 +901,8 @@ body .fh-sync .daily.surface .plan-week+.setting-actions+label select{flex:1 1 1
  body .page .fh-sync .daily.surface:has(.plan-week)>.payments-overview{grid-column:1;grid-row:auto/span 2}
  body .page .fh-sync .daily.surface:has(.plan-week)>.plan-week{grid-column:2;align-self:center;width:100%}
 }
+
+body .page #operations-panel #account-journal{padding:0 var(--inset-x) 12px}
+body .page .fh-analytics [data-reports]{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+body .page .fh-analytics [data-reports] button{min-width:0;padding-inline:1px}
+@media(max-width:360px){body .page .fh-analytics [data-reports] button{font-size:12px}}

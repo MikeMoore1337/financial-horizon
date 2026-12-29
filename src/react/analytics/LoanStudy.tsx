@@ -416,7 +416,7 @@ function Capital({
       <div className="p4-box">Остаток долга<h3>{ready?fmt(points.at(-1)?.debt??null):'—'}</h3>Изменение за месяц · {ready?diff(points.at(-2)?.debt,points.at(-1)?.debt):'—'}</div>
       <div className="p4-box">Финансовая подушка<h3>{coverage?.months?.essential!=null?coverage.months.essential.toLocaleString('ru')+' мес.':'Нет оценки'}</h3>
       {coverage?.months&&<p>{money(coverage.sum)} / {money(Math.round(coverage.months.required/coverage.used))} в месяц · {coverage.months.start} - {coverage.months.end}{coverage.used!==(daily.value?.ruleset?.months??0)?' · предварительно':''}</p>}
-      <button type="button" className="button-text" data-view="cashflow">Настроить в прогнозе</button></div>
+      </div>
       </div>
       {ready&&markers?.length===4&&<details><summary>Изменения за выбранные периоды</summary>{[0,2].map(i=><div key={i}>
       <b>{scope.intervals?.[i]} → {scope.intervals?.[i+1]}</b>

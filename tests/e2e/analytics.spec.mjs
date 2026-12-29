@@ -55,6 +55,7 @@ test('#41 guest report is local, accurate, accessible, responsive and exports on
   await screen.getByRole('button',{name:'3 мес.',exact:true}).click();
   await screen.locator('.fh-an-custom summary').click();
   const d=page.waitForEvent('download');
+  await screen.getByText('Действия отчёта').click();
   await screen.getByRole('button',{name:'Экспортировать CSV'}).click();
   const download=await d;
   const exported=readFileSync(await download.path(),'utf8');

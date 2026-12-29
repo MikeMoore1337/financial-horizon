@@ -1,7 +1,12 @@
 ﻿import { Icon } from './Calendar';
 import { metrics } from '../domain/metric-labels.mjs';
 import { useMemo, useState } from 'react';
-import { getReminderMonthEvents, previewLoanPayment, loanLedger } from '../../finance.js';
+import {
+  getMonthEvents,
+  getReminderMonthEvents,
+  previewLoanPayment,
+  loanLedger,
+} from '../../finance.js';
 import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.mjs';
 import { projectServerPaymentPlanner } from './reserves-finance-gateway';
 import { formatRubMinor, parseRubMinor, isValidLedgerDate } from './accounts-view-model';
@@ -24,6 +29,7 @@ type Event = {
   source: string;
 };
 export function DailyPayments({
+  initialPeriod = '',
   revision,
   entities,
   today,
@@ -33,6 +39,7 @@ export function DailyPayments({
   submit,
 }: {
   revision?: number;
+  initialPeriod?: string;
   entities: SyncState['cloud']['entities'];
   today: string;
   disabled: boolean;
@@ -40,7 +47,7 @@ export function DailyPayments({
   submit?: (action: string, payload: Record<string, unknown>, ids: string[]) => Promise<boolean>;
   pay: (id: string, date: string, amount: string) => void;
 }) {
-  const [period, setPeriod] = useState('');
+  const [period, setPeriod] = useState(initialPeriod);
   const month = period || today.slice(0, 7);
   const first = new Date(month + '-01T12:00:00');
   const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
@@ -72,6 +79,13 @@ export function DailyPayments({
         today.slice(0, 7),
         true,
       );
+      if (initialPeriod && !events.some((e) => e.date.startsWith(initialPeriod))) {
+        events.push(
+          ...getMonthEvents({ ...planner, ...loans }, initialPeriod).filter(
+            (e) => e.kind === 'expense',
+          ),
+        );
+      }
       return {
         missing: loans.missing,
         loans,
@@ -87,7 +101,7 @@ export function DailyPayments({
     } catch {
       return null;
     }
-  }, [entities, today]);
+  }, [entities, today, initialPeriod]);
   const paid = (e: Event) => e.paidCents >= e.plannedCents;
   const filtered = (result?.all ?? []).filter((e) => {
     switch (filter) {

@@ -2810,7 +2810,7 @@ test('#138 online payment center survives a lost response and synchronizes two d
     await expect(card(page)).toContainText('35');
     await view(page,'overview');
     await expect(page.locator('#storage-context-chip')).toHaveText('На сервере');
-    await expect(page.locator('.kpi-grid').filter({hasText:'Плановые доходы'})).toContainText(/Оплачено:.*20/);
+    await expect(page.locator('.payment-totals button').filter({hasText:'Списано в ноябре'})).toContainText('20');
     await view(page,'calendar');
     await expect(page.locator('#storage-context-chip')).toHaveText('На сервере');
     await page.locator('.cal-day[data-date="2026-11-12"]').click();
@@ -3635,6 +3635,7 @@ test('#41 authenticated analytics uses verified PostgreSQL snapshot, excludes tr
     await expect(screen.getByRole('heading',{name:'Аналитика',exact:true})).toBeVisible({timeout:20000});
     await expect(screen.locator('.fh-an-metric strong')).toHaveText(['2 500,00 ₽','1 500,00 ₽','1 000,00 ₽']);
     const downloadEvent=page.waitForEvent('download');
+    await screen.getByText('Действия отчёта').click();
     await screen.getByRole('button',{name:'Экспортировать CSV'}).click();
     const download=await downloadEvent;
     const csv=readFileSync(await download.path(),'utf8');

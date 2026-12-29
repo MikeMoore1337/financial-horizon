@@ -5,7 +5,8 @@ import { MonthReview } from './MonthReview';
 import { FamilyActivity } from './FamilyActivity';
 import { ExcelPanel } from './ExcelPanel';
 import { DailyTemplates, useDaily } from './DailyTemplates';
-import { DailyJournal } from './DailyJournal';
+import { DailyJournal, type JournalPosition } from './DailyJournal';
+import { AccountTabs } from './Navigation';
 import { DailyPayments } from './DailyPayments';
 import { captureFinanceSpace } from '../cloud/family-space.mjs';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -29,7 +30,7 @@ import './offline-sync.css';
 import { Budgets } from './Budgets';
 import { GoalWorkspace } from './goals/GoalWorkspace';
 import { CashflowWorkspace } from './cashflow/CashflowWorkspace';
-import { AnalyticsWorkspace } from './analytics/AnalyticsWorkspace';
+import { AnalyticsWorkspace, type ReportPosition } from './analytics/AnalyticsWorkspace';
 import { localCalendarDate } from '../domain/cashflow/in-app-reminders.ts';
 import { ServerLoanComparison } from './ServerLoanComparison';
 import { PlannerRecords } from './PlannerRecords';
@@ -312,6 +313,9 @@ export function OfflineSyncAccounts({
   );
   const [cashNote, setCashNote] = useState('');
   const cashDetails = useRef<HTMLDetailsElement>(null);
+  const reportPosition = useRef<ReportPosition | null>(null);
+  const journalPosition = useRef<JournalPosition | null>(null);
+  const journal = accountOnly && addIntent?.kind === 'journal';
   const focusedIntent = useRef<number | null>(null);
   useEffect(() => {
     if (
@@ -334,13 +338,12 @@ export function OfflineSyncAccounts({
       if (!target.isConnected) return;
       focusedIntent.current = addIntent.token;
       if (target instanceof HTMLDetailsElement) target.open = true;
+      if (addIntent.kind === 'journal' && document.activeElement?.getAttribute('role') === 'tab')
+        return;
       const focus = target instanceof HTMLDetailsElement ? target.querySelector('summary') : target;
       if (focus instanceof HTMLElement) {
         focus.focus({ preventScroll: true });
-        // A successful load moves the status panel below the journal. An offset
-        // measured before that layout change would scroll past its heading.
-        if (addIntent.kind === 'journal') window.scrollTo({ top: 0, behavior: 'instant' });
-        else focus.scrollIntoView({ block: 'start' });
+        if (addIntent.kind !== 'journal') focus.scrollIntoView({ block: 'start' });
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -2461,6 +2464,8 @@ export function OfflineSyncAccounts({
         <>
           {analyticsMode && (
             <AnalyticsWorkspace
+              position={reportPosition}
+              canExport={!state.readOnly}
               opening={daily.value?.ruleset?.opening ?? null}
               writable={!state.readOnly && !accountWriteBlocked && !busy}
               daily={daily}
@@ -2562,39 +2567,121 @@ export function OfflineSyncAccounts({
       {!budgetMode && !goalMode && !cashflowMode && !analyticsMode && (
         <>
           {accountOnly && <strong>{spaceName}</strong>}
-          {accountOnly && space?.type === 'family' && !plannerMode && (
-            <FamilyActivity
-              key={actor + state.cloud.profileId + state.cloud.revision}
-              ctx={{ actor, profile: state.cloud.profileId, revision: state.cloud.revision }}
-              today={localCalendarDate(new Date())}
-            />
-          )}
+          {accountOnly && !plannerMode && <AccountTabs journal={journal} />}
           {!plannerMode && (
-            <Accounts
-              snapshot={view.ledger}
-              activeProfileId={state.cloud.profileId}
-              reservedMinorByAccount={view.reservedMinorByAccount}
-              status="ready"
-              writable={!busy && !accountWriteBlocked && state.status !== 'CONFLICT'}
-              onBack={leave}
-              exitLocalCopy={offlineOnly}
-              onRefresh={() => void (accountOnly ? refresh() : read())}
-              onCreate={createAccount}
-              onUpdate={updateAccount}
-              onArchive={(x) => archive(x, false)}
-              onUnarchive={(x) => archive(x, true)}
-              onTransfer={transfer}
-              addIntent={accountOnly ? addIntent : undefined}
-            />
-          )}
+            <div
+              id={accountOnly ? 'operations-panel' : undefined}
+              role={accountOnly ? 'tabpanel' : undefined}
+              aria-labelledby={accountOnly ? (journal ? 'journal-tab' : 'accounts-tab') : undefined}
+            >
+              {accountOnly && space?.type === 'family' && !journal && (
+                <FamilyActivity
+                  key={actor + state.cloud.profileId + state.cloud.revision}
+                  ctx={{ actor, profile: state.cloud.profileId, revision: state.cloud.revision }}
+                  today={localCalendarDate(new Date())}
+                />
+              )}
+              {!journal && (
+                <Accounts
+                  snapshot={view.ledger}
+                  activeProfileId={state.cloud.profileId}
+                  reservedMinorByAccount={view.reservedMinorByAccount}
+                  status="ready"
+                  writable={!busy && !accountWriteBlocked && state.status !== 'CONFLICT'}
+                  onBack={leave}
+                  exitLocalCopy={offlineOnly}
+                  onRefresh={() => void (accountOnly ? refresh() : read())}
+                  onCreate={createAccount}
+                  onUpdate={updateAccount}
+                  onArchive={(x) => archive(x, false)}
+                  onUnarchive={(x) => archive(x, true)}
+                  onTransfer={transfer}
+                  addIntent={accountOnly ? addIntent : undefined}
+                />
+              )}
 
-          {daily.error && !plannerMode && (
-            <p role="alert">
-              {daily.error}{' '}
-              <button type="button" className="button-secondary" onClick={() => void daily.load()}>
-                Повторить загрузку
-              </button>
-            </p>
+              {daily.error && (
+                <p role="alert">
+                  {daily.error}{' '}
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    onClick={() => void daily.load()}
+                  >
+                    Повторить загрузку
+                  </button>
+                </p>
+              )}
+              {journal && state.onlineVerified && online && !needsVerification && (
+                <DailyJournal
+                  canExport={!state.readOnly}
+                  position={journalPosition}
+                  snapshot={
+                    !state.outbox.length &&
+                    !state.conflicts.length &&
+                    state.status !== 'CONFLICT' &&
+                    !state.onlinePending &&
+                    daily.value &&
+                    (daily.value.partsRevision === state.cloud.revision ||
+                      (!daily.value.parts &&
+                        !state.cloud.entities.some(
+                          (e) =>
+                            e.kind === 'budget_assignment' &&
+                            (e.data as { category_id: string | null }).category_id === null,
+                        )))
+                      ? {
+                          actor,
+                          profileId: state.cloud.profileId,
+                          revision: state.cloud.revision,
+                          serverAt: state.confirmedServerAt ?? null,
+                          today: localCalendarDate(new Date()),
+                        }
+                      : undefined
+                  }
+                  filterScope={JSON.stringify([actor, state.cloud.profileId])}
+                  parts={daily.value?.parts}
+                  canPlan={!!state.canPlanner}
+                  key={actor + state.cloud.profileId}
+                  entities={state.cloud.entities}
+                  authors={daily.value?.authors || {}}
+                  automation={
+                    state.canBudget &&
+                    !busy &&
+                    !accountWriteBlocked &&
+                    state.status !== 'CONFLICT' &&
+                    daily.value
+                      ? { actor, profile: state.cloud.profileId, revision: state.cloud.revision }
+                      : undefined
+                  }
+                  categories={daily.value?.categories || []}
+                  dismissed={daily.value?.dismissed || []}
+                  corrections={daily.value?.corrections}
+                  correct={
+                    busy || accountWriteBlocked || state.status === 'CONFLICT'
+                      ? undefined
+                      : (id, account, amount) =>
+                          void submitDaily(
+                            'transaction.correct',
+                            { transaction_id: id, account_id: account, amount_minor: amount },
+                            [account, id],
+                          )
+                  }
+                  canReverse={new Set(reversible.map((r) => r.id))}
+                  reverse={
+                    busy || accountWriteBlocked
+                      ? undefined
+                      : (id) => {
+                          setReverseId(id);
+                          setReverseReason('');
+                          if (reverseRef.current) {
+                            reverseRef.current.open = true;
+                            reverseRef.current.querySelector('input')?.focus();
+                          }
+                        }
+                  }
+                />
+              )}
+            </div>
           )}
           {accountOnly &&
             state.onlineVerified &&
@@ -2602,8 +2689,13 @@ export function OfflineSyncAccounts({
             !needsVerification &&
             plannerMode === 'obligations' && (
               <DailyPayments
+                key={JSON.stringify([
+                  actor,
+                  state.cloud.profileId,
+                  addIntent?.kind === 'payment-month' ? addIntent.token : null,
+                ])}
+                initialPeriod={addIntent?.kind === 'payment-month' ? addIntent.date : undefined}
                 revision={state.cloud.revision}
-                key={[actor, state.cloud.profileId].join(':')}
                 submit={state.readOnly ? undefined : submitDaily}
                 canPlan={!!state.canPlanner}
                 entities={state.cloud.entities}
@@ -2624,75 +2716,7 @@ export function OfflineSyncAccounts({
                 }}
               />
             )}
-          {accountOnly && state.onlineVerified && online && !needsVerification && !plannerMode && (
-            <DailyJournal
-              snapshot={
-                addIntent?.kind === 'journal' &&
-                !state.outbox.length &&
-                !state.conflicts.length &&
-                state.status !== 'CONFLICT' &&
-                !state.onlinePending &&
-                daily.value &&
-                (daily.value.partsRevision === state.cloud.revision ||
-                  (!daily.value.parts &&
-                    !state.cloud.entities.some(
-                      (e) =>
-                        e.kind === 'budget_assignment' &&
-                        (e.data as { category_id: string | null }).category_id === null,
-                    )))
-                  ? {
-                      actor,
-                      profileId: state.cloud.profileId,
-                      revision: state.cloud.revision,
-                      serverAt: state.confirmedServerAt ?? null,
-                      today: localCalendarDate(new Date()),
-                    }
-                  : undefined
-              }
-              filterScope={JSON.stringify([actor, state.cloud.profileId])}
-              parts={daily.value?.parts}
-              canPlan={!!state.canPlanner}
-              key={actor + state.cloud.profileId}
-              entities={state.cloud.entities}
-              authors={daily.value?.authors || {}}
-              automation={
-                state.canBudget &&
-                !busy &&
-                !accountWriteBlocked &&
-                state.status !== 'CONFLICT' &&
-                daily.value
-                  ? { actor, profile: state.cloud.profileId, revision: state.cloud.revision }
-                  : undefined
-              }
-              categories={daily.value?.categories || []}
-              dismissed={daily.value?.dismissed || []}
-              corrections={daily.value?.corrections}
-              correct={
-                busy || accountWriteBlocked || state.status === 'CONFLICT'
-                  ? undefined
-                  : (id, account, amount) =>
-                      void submitDaily(
-                        'transaction.correct',
-                        { transaction_id: id, account_id: account, amount_minor: amount },
-                        [account, id],
-                      )
-              }
-              canReverse={new Set(reversible.map((r) => r.id))}
-              reverse={
-                busy || accountWriteBlocked
-                  ? undefined
-                  : (id) => {
-                      setReverseId(id);
-                      setReverseReason('');
-                      if (reverseRef.current) {
-                        reverseRef.current.open = true;
-                        reverseRef.current.querySelector('input')?.focus();
-                      }
-                    }
-              }
-            />
-          )}
-          <details ref={cashDetails} hidden={Boolean(plannerMode) || !!state.readOnly}>
+          <details ref={cashDetails} hidden={journal || Boolean(plannerMode) || !!state.readOnly}>
             <summary>Записать доход или расход</summary>
             {accountOnly &&
               !state.cloud.entities.some(
@@ -2855,6 +2879,7 @@ export function OfflineSyncAccounts({
           </details>
           {accountOnly &&
             !plannerMode &&
+            !journal &&
             state.onlineVerified &&
             online &&
             !needsVerification &&

@@ -17,7 +17,7 @@ export type AddIntentKind =
   | 'loan'
   | 'monthly-expense';
 export type AddIntent = {
-  kind: AddIntentKind | 'journal' | 'record' | 'setup' | 'edit-obligation';
+  kind: AddIntentKind | 'payment-month' | 'journal' | 'record' | 'setup' | 'edit-obligation';
   fromCalendar?: boolean;
   date?: string;
   token: number;

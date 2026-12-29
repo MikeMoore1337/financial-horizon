@@ -48,7 +48,7 @@ export function Amount({
   );
 }
 const date = (d: string) => d.split('-').reverse().join('.');
-function OverduePayments({
+export function OverduePayments({
   items,
   showForecast,
 }: {
@@ -90,9 +90,99 @@ function OverduePayments({
   );
 }
 
+type FeedRow = {
+  key: string;
+  date: string;
+  title: string;
+  income: boolean;
+  cents: number;
+  paid: number;
+};
+export function EventFeed({ events, day, end }: { events: FeedRow[]; day: string; end?: string }) {
+  return (
+    <div className="surface fh-top">
+      <header>
+        <h2>Ближайшие события</h2>
+        <button className="button-text" type="button" data-view="obligations">
+          Планы <Icon name="chevron" />
+        </button>
+      </header>
+      <div>
+        {events.map((event) => {
+          const content = (
+            <>
+              <span className="due-date" aria-hidden="true">
+                <b>{event.date.slice(8)}</b>
+                {new Date(event.date + 'T12:00Z')
+                  .toLocaleDateString('ru-RU', { month: 'short', timeZone: 'UTC' })
+                  .replace('.', '')}
+              </span>
+              <span>
+                {event.title}
+                <small>
+                  {event.date === day ? 'Сегодня' : date(event.date)}
+                  {event.paid > 0
+                    ? ' · ' +
+                      (event.income ? 'Получено ' : 'Оплачено ') +
+                      money(event.paid).replace(' ₽', '\u00a0₽')
+                    : ''}
+                </small>
+              </span>
+              <strong className={event.income ? 'pos' : undefined}>
+                {event.income ? '+' : '−'}
+                {money(event.cents)}
+              </strong>
+            </>
+          );
+          return event.income ? (
+            <p key={event.key}>{content}</p>
+          ) : (
+            <button
+              type="button"
+              className="button-text"
+              data-action="open-server-payments"
+              key={event.key}
+            >
+              {content}
+            </button>
+          );
+        })}
+        {end && !events.length && <p>Нет событий до {date(end)}</p>}
+      </div>
+    </div>
+  );
+}
+type PlannedEvent = {
+  id?: string;
+  kind?: string;
+  date: string;
+  title: string;
+  plannedCents: number;
+  paidCents: number;
+};
+export function calendarFeed(items: readonly PlannedEvent[], day: string) {
+  const unpaid = items.filter((e) => e.plannedCents > e.paidCents);
+  return {
+    events: unpaid
+      .filter((e) => e.date >= day)
+      .map((e) => ({
+        key: (e.id ?? e.title) + e.date,
+        title: e.title,
+        date: e.date,
+        income: e.kind === 'income',
+        cents: e.plannedCents - e.paidCents,
+        paid: e.paidCents,
+      })),
+    overdue: unpaid
+      .filter((e) => e.kind !== 'income' && e.date < day)
+      .map((e) => ({ title: e.title, date: e.date, remainingCents: e.plannedCents - e.paidCents })),
+  };
+}
+
 export function Situation({
   caption,
   activity,
+  monthly,
   fallback,
   links = {},
   review,
@@ -110,7 +200,8 @@ export function Situation({
 }: {
   caption?: ReactNode;
   activity?: ReactNode;
-  fallback: readonly { date: string; title: string; plannedCents: number; paidCents: number }[];
+  monthly?: ReactNode;
+  fallback: readonly PlannedEvent[];
   links?: Record<string, string>;
   review?: { reviewed_at: string; revision: number };
   view: ReservesServerView;
@@ -138,43 +229,24 @@ export function Situation({
     projection?.scenarioBasis.flows.find((f) => f.id === id)?.title ??
     projection?.scenarioBasis.loans.find((l) => l.planIds.includes(id))?.title ??
     'Платёж';
-  const income = pending.filter(
-    (o) => o.kind === 'income' && selected.includes(source(o.planId)) && o.date === a?.next,
-  );
-  const upcoming = pending
-    .filter((o) => o.date >= day && (o.kind !== 'income' || income.includes(o)))
-    .slice(0, 3);
-  const nextBill = bills.find((o) => o.date >= day);
-  if (nextBill && !upcoming.includes(nextBill)) upcoming.push(nextBill);
-  // Only the planner can supply dates when the forecast is unavailable.
-  const nextPlanned = fallback.find((e) => e.date >= day && e.plannedCents > e.paidCents);
-  const events = upcoming.map((o) => ({
-    key: o.planId + o.occurrenceDate,
-    title: title(o.planId),
-    date: o.date,
-    income: o.kind === 'income',
-    cents: o.remainingCents,
-  }));
-  if (!projection && nextPlanned) {
-    events.push({
-      key: 'next-planned',
-      title: nextPlanned.title,
-      date: nextPlanned.date,
-      income: false,
-      cents: nextPlanned.plannedCents - nextPlanned.paidCents,
-    });
-  }
+  // Use effective dates in the forecast, then the calendar beyond its horizon.
+  const events = pending
+    .filter((o) => o.date >= day)
+    .map((o) => ({
+      key: o.planId + o.occurrenceDate,
+      title: title(o.planId),
+      date: o.date,
+      income: o.kind === 'income',
+      cents: o.remainingCents,
+      paid: o.settledCents,
+    }));
+  const calendar = calendarFeed(fallback, day);
+  events.push(...calendar.events.filter((e) => !r || e.date > r.endDate));
   const overdue = projection
     ? bills
         .filter((o) => o.date < day)
         .map((o) => ({ title: title(o.planId), date: o.date, remainingCents: o.remainingCents }))
-    : fallback
-        .filter((e) => e.date < day && e.plannedCents > e.paidCents)
-        .map((e) => ({
-          title: e.title,
-          date: e.date,
-          remainingCents: e.plannedCents - e.paidCents,
-        }));
+    : calendar.overdue;
   const risks = (check?.rows ?? [])
     .filter((w) => w.first && w.first <= until)
     .sort((x, y) => x.first.localeCompare(y.first));
@@ -187,7 +259,7 @@ export function Situation({
     : incomplete
       ? 'Сверьте условия кредита'
       : !opening
-        ? 'Подтвердите начальные остатки'
+        ? 'Сверить остатки для прогноза'
         : !selected.length
           ? 'Выберите источник дохода'
           : !r
@@ -380,52 +452,11 @@ export function Situation({
         {a && r && <BalanceTimeline key={day + a.next + view.revision} report={r} until={a.next} />}
       </div>
       <div className="situation-pair">
-        {activity}
         {(events.length > 0 || (!!r && !overdue.length)) && (
-          <div className="surface fh-top">
-            <header>
-              <h2>Ближайшие события</h2>
-              <button className="button-text" type="button" data-view="obligations">
-                Планы <Icon name="chevron" />
-              </button>
-            </header>
-            <div>
-              {events.map((event) => {
-                const content = (
-                  <>
-                    <span className="due-date" aria-hidden="true">
-                      <b>{event.date.slice(8)}</b>
-                      {new Date(event.date + 'T12:00Z')
-                        .toLocaleDateString('ru-RU', { month: 'short', timeZone: 'UTC' })
-                        .replace('.', '')}
-                    </span>
-                    <span>
-                      {event.title}
-                      <small>{date(event.date)}</small>
-                    </span>
-                    <strong className={event.income ? 'pos' : undefined}>
-                      {event.income ? '+' : '−'}
-                      {money(event.cents)}
-                    </strong>
-                  </>
-                );
-                return event.income ? (
-                  <p key={event.key}>{content}</p>
-                ) : (
-                  <button
-                    type="button"
-                    className="button-text"
-                    data-action="open-server-payments"
-                    key={event.key}
-                  >
-                    {content}
-                  </button>
-                );
-              })}
-              {r && !bills.length && <p>Нет платежей до {date(r.endDate)}</p>}
-            </div>
-          </div>
+          <EventFeed events={events} day={day} end={r?.endDate} />
         )}
+        {monthly}
+        {monthly && activity ? <div className="activity-stack">{activity}</div> : activity}
       </div>
       <div className="situation-notes">
         {a && r && (
@@ -476,6 +507,9 @@ export function Situation({
               ))}
             </div>
           </details>
+        )}
+        {review && review.revision !== view.revision && (
+          <p role="status">После сверки данные изменились. Проверьте остатки.</p>
         )}
         <details className="atlas-source">
           <summary>Источник и сверка</summary>

@@ -1,5 +1,6 @@
+import { getMonthEvents, monthTotals } from '../../finance.js';
+import { PaymentTotals, paymentRecords, remainingPayments } from '../../src/react/PaymentTotals';
 import { createGoal } from '../../src/domain/goals/engine';
-import { monthTotals } from '../../finance.js';
 import { saveDisplay } from '../../src/react/DisplayOptions';
 import type { ReservesServerView } from '../../src/react/reserves-finance-gateway';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -69,23 +70,40 @@ describe('React Overview screen', () => {
       plannedCents: 50000,
       paidCents: 20000,
     };
+    const rows = [
+      { ...row, id: 'overdue', title: 'Платёж 1', date: '2026-11-06' },
+      { ...row, id: 'today', title: 'Платёж 2', date: '2026-11-07' },
+      { ...row, id: 'soon', title: 'Платёж 3', date: '2026-11-08' },
+    ];
     render(
       <Overview
         {...empty}
         hasData
         serverView
-        upcoming={[
-          { ...row, id: 'overdue', title: 'Платёж 1', date: '2026-11-06' },
-          { ...row, id: 'today', title: 'Платёж 2', date: '2026-11-07' },
-          { ...row, id: 'soon', title: 'Платёж 3', date: '2026-11-08' },
-        ]}
+        upcoming={rows}
+        monthPayments={
+          <PaymentTotals
+            month="2026-11"
+            posted={0}
+            settled={0}
+            records={[]}
+            remaining={remainingPayments(rows)}
+            rubles={empty.rubles}
+          />
+        }
       />,
     );
     expect(screen.getByText('900.00')).toBeTruthy();
-    expect(screen.getAllByText('300.00')).toHaveLength(3);
-    expect(screen.getAllByText(/Просрочено/)).toHaveLength(2);
+    expect(document.querySelectorAll('.overdue-payments li')).toHaveLength(1);
+    expect(document.querySelectorAll('.fh-top>div strong')).toHaveLength(2);
+    expect(screen.getAllByText(/Просрочено/)).toHaveLength(1);
     expect(screen.getByText(/Сегодня/)).toBeTruthy();
-    expect(screen.getByText(/Скоро/)).toBeTruthy();
+    expect(screen.getByText(/08.11.2026/)).toBeTruthy();
+    expect(
+      [...document.querySelectorAll('.overdue-payments li strong,.fh-top>div strong')].map((e) =>
+        e.textContent?.replace(/[−\s]/g, ''),
+      ),
+    ).toEqual(['300₽', '300₽', '300₽']);
   });
 
   it('keeps empty guest calls-to-action delegated once in StrictMode', () => {
@@ -243,30 +261,6 @@ it('keeps goal-only budgets and reserve risks visible without a planner', () => 
   expect(screen.queryByText(/Отпуск/)).toBeNull();
   localStorage.removeItem('display-test');
 });
-it('separates the paid occurrence from the posting month', () => {
-  const events = [{ kind: 'expense', plannedCents: 10000, paidCents: 10000 }];
-  const state = {
-    entries: [{ id: 'a', kind: 'expense' }],
-    settlements: [{ entryId: 'a', date: '2027-01-02', occurrence: '2026-12', amountCents: 10000 }],
-    loanPayments: [],
-    loans: [],
-  };
-  const totals = monthTotals(events, state, '2026-12');
-  expect(totals.expensePaidCents).toBe(0);
-  render(
-    <Overview
-      {...empty}
-      hasData
-      accountLinked
-      serverView
-      totals={totals}
-      paidForMonth={monthTotals(events).expensePaidCents}
-    />,
-  );
-  expect(screen.getByText('Оплачено').parentElement?.textContent).toContain('100.00');
-  expect(screen.getByText(/Платежи по дате оплаты/).textContent).toContain('0.00');
-});
-
 it('keeps the expanded monthly plan above the overview columns', () => {
   const { container } = render(<Overview {...empty} hasData serverView />);
   const plan = screen.getByRole('region', { name: 'План месяца и доходы' });
@@ -275,4 +269,137 @@ it('keeps the expanded monthly plan above the overview columns', () => {
   expect(plan.closest('details')).toBeNull();
   expect(plan.querySelectorAll('.surface')).toHaveLength(3);
   expect(screen.getAllByText('Плановые доходы')).toHaveLength(1);
+});
+
+describe('Payment details use the two existing month boundaries', () => {
+  const entry = {
+    id: 'a',
+    kind: 'expense' as const,
+    title: 'ЖКХ',
+    date: '2026-12-25',
+    recurrence: 'once' as const,
+    recurrenceEvery: 1,
+    category: 'Жильё',
+    amountCents: 500000,
+    deletedAt: null,
+  };
+  const fact = {
+    id: 's',
+    entryId: 'a',
+    occurrence: '2026-12',
+    amountCents: 500000,
+    date: '2027-01-02',
+    voidedAt: null,
+  };
+  const planner = { entries: [entry], settlements: [fact], loans: [], loanPayments: [] };
+  it.each([
+    ['2026-12', 0, 500000, 'декабре', 'декабрь'],
+    ['2027-01', 500000, 0, 'январе', 'январь'],
+  ] as const)('explains a single movement in %s', (month, posted, settled, when, forMonth) => {
+    const events = getMonthEvents(planner, month);
+    const actual = monthTotals(events, planner, month).expensePaidCents;
+    const paid = monthTotals(events).expensePaidCents;
+    expect([actual, paid]).toEqual([posted, settled]);
+    const rows = paymentRecords(planner, events, month);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      posted: !!posted,
+      settled: !!settled,
+      due: '2026-12-25',
+      date: '2027-01-02',
+    });
+    const { container } = render(
+      <PaymentTotals
+        month={month}
+        posted={actual}
+        settled={paid}
+        remaining={0}
+        rubles={empty.rubles}
+        records={rows}
+      />,
+    );
+    const dialog = container.querySelector('dialog')!;
+    dialog.showModal = () => {
+      dialog.open = true;
+    };
+    for (const [label, total] of [
+      ['Списано в ' + when, posted],
+      ['Оплачено за ' + forMonth, settled],
+    ] as const) {
+      const button = screen.getByRole('button', { name: new RegExp(label) });
+      expect(button.textContent).toContain(empty.rubles(total));
+      fireEvent.click(button);
+      expect(dialog.querySelector('h2')?.textContent).toBe(label);
+      expect(dialog.querySelectorAll('li')).toHaveLength(1);
+      expect(dialog.textContent).toContain('25.12.2026');
+      expect(dialog.textContent).toContain('02.01.2027');
+      expect(dialog.textContent).toContain(empty.rubles(500000));
+      expect(dialog.textContent?.includes('Не вошли в итог')).toBe(!total);
+      dialog.open = false;
+    }
+  });
+  it('keeps early and partial charges, weekly dates, and a loan payment but excludes reversals and income', () => {
+    const state = {
+      entries: [
+        entry,
+        { ...entry, id: 'w', date: '2026-12-01', recurrence: 'weekly' as const },
+        { ...entry, id: 'i', kind: 'income' as const },
+      ],
+      settlements: [
+        { ...fact, amountCents: 12001, date: '2026-11-29' },
+        { ...fact, id: 'b', amountCents: 37000, date: '2026-12-28' },
+        { ...fact, id: 'void', date: '2026-12-25', voidedAt: '2026-12-26' },
+        {
+          ...fact,
+          id: 'wi',
+          entryId: 'w',
+          date: '2026-12-09',
+          exactDate: '2026-12-08',
+          amountCents: 300,
+        },
+        { ...fact, entryId: 'i', id: 'inc', date: '2026-12-19' },
+      ],
+      loans: [
+        {
+          id: 'l',
+          title: 'Кредит',
+          dueDay: 15,
+          asOfDate: '2026-12-01',
+          openingCents: 100000,
+          paymentCents: 10000,
+          apr: 0,
+          termMonths: 10,
+        },
+      ],
+      loanPayments: [
+        {
+          id: 'lp',
+          loanId: 'l',
+          amountCents: 10000,
+          date: '2026-12-14',
+          strategy: 'term',
+          createdAt: '2026-12-14T00:00:00Z',
+        },
+        {
+          id: 'cancel',
+          loanId: 'l',
+          amountCents: 10000,
+          date: '2026-12-15',
+          voidedAt: '2026-12-16',
+        },
+      ],
+    };
+    const month = '2026-12';
+    const events = getMonthEvents(state, month);
+    const rows = paymentRecords(state, events, month);
+    expect(rows.map((r) => r.id)).toEqual(['s', 'wi', 'lp', 'b']);
+    expect(rows[1]?.due).toBe('2026-12-08');
+    expect(rows[2]?.due).toBe('2026-12-15');
+    const total = (key: 'posted' | 'settled') =>
+      rows.reduce((sum, r) => sum + (r[key] ? r.amount : 0), 0);
+    expect(total('posted')).toBe(47300);
+    expect(total('settled')).toBe(59301);
+    expect(total('posted')).toBe(monthTotals(events, state, month).expensePaidCents);
+    expect(total('settled')).toBe(monthTotals(events).expensePaidCents);
+  });
 });

@@ -59,27 +59,6 @@ type Destination = {
   enabled: boolean;
 };
 
-function MoreGroup({ label, children }: { label: string; children: React.ReactNode }) {
-  const [expanded, setExpanded] = useState(true);
-  const id = useId();
-  return (
-    <div className="more-group">
-      <button
-        type="button"
-        className="more-toggle"
-        aria-expanded={expanded}
-        aria-controls={id}
-        onClick={() => setExpanded((value) => !value)}
-      >
-        {label}
-      </button>
-      <div id={id} hidden={!expanded}>
-        {children}
-      </div>
-    </div>
-  );
-}
-
 function AccountNavigation({
   view,
   variant,
@@ -165,6 +144,11 @@ function AccountNavigation({
           enabled: !!options.accountsEnabled,
         },
         { label: 'Импорт из Excel', action: 'excel-import', enabled: !!options.excelImportEnabled },
+        {
+          label: 'Импорт банковской выписки',
+          view: 'bank-import',
+          enabled: !!options.bankImportEnabled,
+        },
         { label: 'Настройки', view: 'settings', enabled: true },
       ],
     },
@@ -176,8 +160,7 @@ function AccountNavigation({
   useEffect(() => setOpen(null), [view, current]);
   useEffect(() => {
     if (open !== 'more' || !mobile) return;
-    const y = window.scrollY;
-    if (y) window.scrollTo(0, 0);
+    window.scrollTo(0, 0);
     links.current?.focus({ preventScroll: true });
     const query = window.matchMedia?.('(max-width:900px)');
     const collapse = () => {
@@ -197,8 +180,9 @@ function AccountNavigation({
       {groups.map((g) => {
         const active = open === 'more' ? g.id === 'more' : g.id === current;
         const extra = g.id === 'more';
+        const destinations = g.children.filter((c) => c.enabled);
         const expanded =
-          g.children.length > 0 && (open === null ? active && !(mobile && extra) : open === g.id);
+          destinations.length > 0 && (open === null ? active && !(mobile && extra) : open === g.id);
         const renderDestination = (c: Destination) => (
           <button
             key={c.label}
@@ -209,7 +193,7 @@ function AccountNavigation({
             data-action={c.enabled ? c.action : undefined}
             disabled={!c.enabled}
             aria-current={active && c.view === view ? 'page' : undefined}
-            onClick={() => setOpen(null)}
+            onClick={() => setOpen(extra && mobile ? 'closed' : null)}
           >
             <Icon
               name={
@@ -252,15 +236,10 @@ function AccountNavigation({
                     </button>
                   </header>
                 )}
-                <MoreGroup label="Деньги и данные">
-                  {g.children.filter((c) => c.view !== 'settings').map(renderDestination)}
-                </MoreGroup>
-                <MoreGroup label="Профиль и доступ">
-                  {g.children.filter((c) => c.view === 'settings').map(renderDestination)}
-                </MoreGroup>
+                <div className="more-group">{destinations.map(renderDestination)}</div>
               </>
             ) : (
-              g.children.map(renderDestination)
+              destinations.map(renderDestination)
             )}
           </div>
         ) : null;
@@ -295,6 +274,44 @@ function AccountNavigation({
         );
       })}
     </>
+  );
+}
+
+export function AccountTabs({ journal }: { journal: boolean }) {
+  return (
+    <div
+      role="tablist"
+      aria-label="Операции и счета"
+      className="account-tabs"
+      onKeyDown={(event) => {
+        const key = event.key;
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return;
+        event.preventDefault();
+        const tabs = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]');
+        const target = tabs[key === 'Home' ? 0 : key === 'End' ? 1 : journal ? 1 : 0];
+        target?.focus({ preventScroll: true });
+        if (target?.getAttribute('aria-selected') === 'false') target.click();
+      }}
+    >
+      {['Журнал', 'Счета'].map((title, i) => {
+        const active = journal === (i === 0);
+        return (
+          <button
+            type="button"
+            key={title}
+            role="tab"
+            id={i ? 'accounts-tab' : 'journal-tab'}
+            aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            aria-controls="operations-panel"
+            data-action={active ? undefined : i ? 'show-accounts' : 'show-journal'}
+            onClick={(e) => e.currentTarget.focus({ preventScroll: true })}
+          >
+            {title}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

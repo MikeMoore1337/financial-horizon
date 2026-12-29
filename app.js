@@ -61,7 +61,7 @@ function canTransferLocalFinance(){if(selectedFamily()||familyUnavailable)return
 // #38 signed bank import needs an independently approved production backend.
 const bankImportEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-bank-import"]')?.content==='enabled';
 const financeReservesEnabled=financeAccountsEnabled&&document.querySelector('meta[name="fh-finance-reserves"]')?.content==='enabled';
-let state=null,ui={view:'overview',month:monthKey(today()),selectedDate:today(),filter:'all',selectedLoan:null,expandedEntry:null,obligationsSection:'payments',paymentSource:'local',calendarSource:'local',overviewSource:'local',focusReserveId:null,reserveSuggestions:[]},passwordMode='export',restoreFile=null,verifyBackupFile=null,cloudImportFile=null,pendingCloudImport=null,cloudImportController=null,cloudImportBusy=false,scheduleLoanId=null,channel=null,toastTimer=null,busy=false,installPrompt=null,pendingExcelImport=null;
+let state=null,ui={view:'overview',positions:new Map(),menuY:null,scopeVersion:0,month:monthKey(today()),selectedDate:today(),filter:'all',selectedLoan:null,expandedEntry:null,obligationsSection:'payments',paymentSource:'local',calendarSource:'local',overviewSource:'local',focusReserveId:null,reserveSuggestions:[]},passwordMode='export',restoreFile=null,verifyBackupFile=null,cloudImportFile=null,pendingCloudImport=null,cloudImportController=null,cloudImportBusy=false,scheduleLoanId=null,channel=null,toastTimer=null,busy=false,installPrompt=null,pendingExcelImport=null;
 const emailSession=createEmailSession();
 let guestMode=false,activeUserId=null,authBroadcast=null,sessionValidation=null,lastDialogActivator=null;
 let accountResetStatus=null,accountResetInProgress=false,accountSyncLink=null,accountLinkBusy=false;
@@ -198,6 +198,7 @@ async function connectAccountSync(){
 let familyUnavailable=false;
 const selectedFamily=()=>captureFinanceSpace()?.type==='family'?captureFinanceSpace():null;
 function revokeDisplayedLedger(){
+ resetNavigation();
  clearForecastPreview();
  clearFinanceSpace();
  accountOnlyAbort.abort();legacyTransition=null;transitionPreferences=null;
@@ -229,10 +230,15 @@ function revokeDisplayedLedger(){
   dialog.replaceChildren();
  }
 }
+function resetNavigation(){
+ if(typeof ui==='undefined')return;
+ ui.positions?.clear();ui.menuY=null;ui.scopeVersion=(ui.scopeVersion??0)+1;
+ ui.addIntent=null;
+}
 function clearSpaceViews(){
+ resetNavigation();
  document.querySelector('[data-p3-receipt]')?.remove();
  clearForecastPreview();
- ui.addIntent=null;
  accountOnlyAbort.abort();accountOnlyAbort=new AbortController();
  pendingExcelImport=null;pendingCloudImport=null;cloudImportController?.abort();cloudImportController=null;
  ui.reserveSuggestions=[];ui.focusReserveId=null;ui.selectedLoan=null;ui.expandedEntry=null;
@@ -368,17 +374,18 @@ function openGlobalAdd(kind){
  if(target)navigation(target,{kind,token:++addIntentSequence});
 }
 function displayScope(){return accountOnlyMode&&canLinkAccount()?preferenceKey(activeUserId,selectedFamily()?.profileId??accountResetStatus?.profileId):'';}
+function positionKey(view,intent){return view==='accounts-connected'&&intent?.kind==='journal'?'journal':view;}
 function historyPosition(){
- return {scope:displayScope(),fhView:ui.view,month:ui.month,day:ui.selectedDate,journal:ui.addIntent?.kind==='journal',y:window.scrollY};
+ return {scope:displayScope(),scopeVersion:ui.scopeVersion,fhView:ui.view,month:ui.month,day:ui.selectedDate,journal:ui.addIntent?.kind==='journal',y:ui.menuY??window.scrollY};
 }
 function restorePosition(record){
- if(!state||!accountOnlyMode||!activeUserId||!record||!record.scope||record.scope!==displayScope()||!accountViews.has(record.fhView))return;
+ if(!state||!accountOnlyMode||!activeUserId||!record||!record.scope||record.scope!==displayScope()||(record.scopeVersion??0)!==ui.scopeVersion||!accountViews.has(record.fhView))return;
  const previous=[ui.month,ui.selectedDate];
  if(/^\d{4}-(0[1-9]|1[0-2])$/.test(record.month))ui.month=record.month;
  if(/^\d{4}-\d{2}-\d{2}$/.test(record.day))ui.selectedDate=record.day;
  navigation(record.fhView,record.journal&&record.fhView==='accounts-connected'?{kind:'journal',token:++addIntentSequence}:null,true);
  if(ui.view!==record.fhView){[ui.month,ui.selectedDate]=previous;return}
- requestAnimationFrame(()=>{if(ui.view===record.fhView)window.scrollTo(0,Number(record.y)||0)});
+ requestAnimationFrame(()=>{if(ui.view===record.fhView&&record.scope===displayScope()&&(record.scopeVersion??0)===ui.scopeVersion)window.scrollTo(0,Number(record.y)||0)});
 }
 window.addEventListener('popstate',event=>restorePosition(event.state));
 function navigation(view,addIntent=null,restoring=false){
@@ -388,17 +395,24 @@ function navigation(view,addIntent=null,restoring=false){
  if(view==='goals'&&(!financeGoalsEnabled||(!guestMode&&(!financeSyncEnabled||!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='budgets'&&(!financeBudgetsEnabled||(!guestMode&&(!activeUserId||emailSession.userId!==activeUserId))))return;
  if(view==='accounts-connected'&&(!financeAccountsEnabled||guestMode||!activeUserId||emailSession.userId!==activeUserId))return;
- if(view==='bank-import'&&!guestMode&&(!bankImportEnabled||!activeUserId||emailSession.userId!==activeUserId))return;
+ if(view==='bank-import'&&!guestMode&&(selectedFamily()?.writable===false||!bankImportEnabled||!activeUserId||emailSession.userId!==activeUserId))return;
+ if(accountOnlyMode&&ui.view==='accounts-connected')ui.positions.set(positionKey(ui.view,ui.addIntent),historyPosition().y);
  if(accountOnlyMode&&!restoring&&(ui.view!==view||!!(ui.addIntent?.kind==='journal')!==(addIntent?.kind==='journal'))){
    history.replaceState(historyPosition(),'');
-   history.pushState({scope:displayScope(),fhView:view,journal:addIntent?.kind==='journal',month:ui.month,day:ui.selectedDate,y:0},'');
+   history.pushState({scope:displayScope(),scopeVersion:ui.scopeVersion,fhView:view,journal:addIntent?.kind==='journal',month:ui.month,day:ui.selectedDate,y:0},'');
  }
  document.querySelector('[data-p3-receipt]')?.remove();
- hideBackgroundSync();
+ // Keeping the tablist visible preserves keyboard focus while its panel changes.
+ if(!accountOnlyMode||view!=='accounts-connected'||ui.view!==view)hideBackgroundSync();
  if(view==='accounts-connected')accountScreenVersion++;
  if(view==='calendar'&&ui.view!=='calendar')ui.calendarSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
  if(view==='overview'&&ui.view!=='overview')ui.overviewSource=financeReservesEnabled&&!guestMode&&Boolean(activeUserId)&&emailSession.userId===activeUserId?'server':'local';
+ ui.menuY=null;
  ui.addIntent=addIntent;ui.view=view;$('.sidebar')?.classList.remove('open');window.scrollTo({top:0,behavior:'instant'});render();
+ if(accountOnlyMode&&view==='accounts-connected'&&!restoring&&(!addIntent||addIntent.kind==='journal')){
+   const y=ui.positions.get(positionKey(view,addIntent));
+   if(y)requestAnimationFrame(()=>{if(ui.view===view&&ui.addIntent===addIntent)window.scrollTo(0,y);});
+ }
  // The shell can receive a tap while init() is selecting the local profile.
  // Keep the requested view. Init verifies the session and renders it after the ledger is ready.
  if(state&&view==='settings'){
@@ -1064,7 +1078,7 @@ async function handleAction(button){
  if(type==='edit-loan'){openLoan(id);return;}
  if(type==='pay'){openPayment(id);return;}
  if(type==='edit-payment'){const p=state.loanPayments.find(x=>x.id===id&&!x.voidedAt);if(p)openPayment(p.loanId,id);return;}
- if(type==='open-server-payments'){if(financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId){ui.obligationsSection='due';ui.paymentSource='server';navigation('obligations');}return;}
+ if(type==='open-server-payments'){if(financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId){ui.obligationsSection='due';ui.paymentSource='server';navigation('obligations',button.dataset.month===ui.month?{kind:'payment-month',date:ui.month,token:++addIntentSequence}:null);}return;}
  if(type==='settle'){openSettlement(id,button.dataset.month||ui.month);return;}
  if(type==='edit-settlement'){const p=state.settlements.find(x=>x.id===id&&!x.voidedAt);if(p)openSettlement(p.entryId,p.occurrence,id);return;}
  if(type==='expand-entry'){ui.expandedEntry=ui.expandedEntry===id?null:id;render();return;}
@@ -1935,6 +1949,8 @@ function bindEvents(){
  document.addEventListener('click',event=>{
   const button=event.target instanceof Element?event.target.closest('button,[role="button"]'):null;
   if(button)lastDialogActivator=button;
+  if(button?.matches('[data-nav-group=more][aria-expanded=false]'))ui.menuY=window.scrollY;
+  else if(!button?.closest('[data-section=more]'))ui.menuY=null;
  },true);
  document.addEventListener('click',async event=>{
    if(event.target.closest('#menu-toggle')){
@@ -1956,6 +1972,9 @@ function bindEvents(){
    if(accountOnlyMode&&actionEl.dataset.action==='edit-obligation'){
      if(selectedFamily()?.writable===false||!actionEl.dataset.id||!canLinkAccount())return;
      navigation('obligations',{kind:'edit-obligation',recordId:actionEl.dataset.id,token:++addIntentSequence,fromCalendar:ui.view==='calendar',date:actionEl.dataset.date});return;
+   }
+   if(accountOnlyMode&&actionEl.dataset.action==='show-accounts'){
+     navigation('accounts-connected');return;
    }
    if(accountOnlyMode&&actionEl.dataset.action==='show-journal'){
      navigation('accounts-connected',{kind:'journal',token:++addIntentSequence});
@@ -2153,6 +2172,10 @@ async function init(){
    accountResetStatus=emailSession.financeResetEnabled?await readAccountResetStatus(activeUserId):null;
    if(accountOnlyMode){revokeStateScope();await inspectLegacyTransition();}
    else{await reconcileLocalAccountReset(activeUserId,accountResetStatus);await selectStateScope(activeUserId);accountSyncLink=await readAccountSyncLink(activeUserId);}
+   // Bind readers before rendering. The asynchronous space list must confirm
+   // this same personal profile without replacing its live transport.
+   if(accountOnlyMode&&emailSession.financeFamilySpacesEnabled&&accountResetStatus)
+    selectFinanceSpace(activeUserId,{type:'personal',role:'owner',profile_id:accountResetStatus.profileId});
    try{
     authBroadcast=new BroadcastChannel('fh-auth-session-v2');
     authBroadcast.onmessage=event=>{

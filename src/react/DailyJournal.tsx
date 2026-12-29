@@ -102,6 +102,13 @@ export function journalRows(entities: Entities) {
     );
 }
 type Row = ReturnType<typeof journalRows>[number];
+export function categoryIncludes(row: Row, id: string, parts?: import('../domain/portions').Parts) {
+  return (
+    row.direction === 'expense' &&
+    (parts?.[row.original ? row.related || row.id : row.id]?.some((p) => p.category === id) ??
+      id === (row.categoryId || 'none'))
+  );
+}
 export function journalCSV(rows: Row[]) {
   const quote = (v: string | number) =>
     '"' +
@@ -126,7 +133,7 @@ export function journalCSV(rows: Row[]) {
       .join('\r\n')
   );
 }
-const previousFilters = new Map<string, Record<string, string>>();
+export type JournalPosition = { scope: string; filters: Record<string, string>; index: number };
 type JournalSnapshot = {
   actor: string;
   profileId: string;
@@ -195,7 +202,9 @@ function JournalTotals({
 
 export function DailyJournal({
   snapshot,
+  canExport = true,
   filterScope,
+  position,
   initial,
   fixedPeriod = false,
   parts = {},
@@ -220,6 +229,8 @@ export function DailyJournal({
   fixedPeriod?: boolean;
   snapshot?: JournalSnapshot;
   filterScope?: string;
+  canExport?: boolean;
+  position?: React.RefObject<JournalPosition | null>;
   entities: Entities;
   authors: Record<string, string>;
   canPlan: boolean;
@@ -248,16 +259,18 @@ export function DailyJournal({
   };
   const [filters, set] = useState(() => ({
     ...defaults,
-    ...(filterScope && !initial ? previousFilters.get(filterScope) : {}),
+    ...(filterScope && position?.current?.scope === filterScope ? position.current.filters : {}),
   }));
+  const [index, move] = useState(() =>
+    filterScope && position?.current?.scope === filterScope ? position.current.index : 0,
+  );
   useEffect(() => {
-    if (filterScope && !initial) previousFilters.set(filterScope, filters);
-  }, [filterScope, filters, initial]);
+    if (filterScope && position) position.current = { scope: filterScope, filters, index };
+  }, [filters, index, filterScope, position]);
   const filtered = Object.entries(defaults).some(
     ([key, value]) => filters[key as keyof typeof filters] !== value,
   );
-  const [index, move] = useState(0),
-    [selected, select] = useState('');
+  const [selected, select] = useState('');
   const update = (key: string, value: string) => {
     set({ ...filters, [key]: value });
     move(0);
@@ -327,12 +340,7 @@ export function DailyJournal({
         corrections[r.id] ||
         links.has(r.id) ||
         (r.original && corrections[r.related || ''])) &&
-      (!initial ||
-        (r.direction === 'expense' &&
-          (parts[r.original ? r.related || r.id : r.id]?.some(
-            (p) => p.category === initial.categoryId,
-          ) ??
-            initial.categoryId === (r.categoryId || 'none')))) &&
+      (!initial || categoryIncludes(r, initial.categoryId, parts)) &&
       (!filters.start || r.date >= filters.start) &&
       (!filters.end || r.date <= filters.end) &&
       (!filters.account || r.parts.some((p) => p.account_id === filters.account)) &&
@@ -369,7 +377,7 @@ export function DailyJournal({
   const item = all.find((r) => r.id === selected) || page[0];
   const proposed = minor(value);
   function download() {
-    if (exportBlocked()) return;
+    if (!canExport || exportBlocked()) return;
     const link = document.createElement('a');
     link.download = 'operations.csv';
     link.href = URL.createObjectURL(
@@ -394,7 +402,7 @@ export function DailyJournal({
     <details
       className="daily"
       id={initial ? undefined : 'account-journal'}
-      open={initial ? true : undefined}
+      open={initial || filterScope ? true : undefined}
     >
       <summary>Журнал операций</summary>
       {snapshot &&
@@ -463,7 +471,7 @@ export function DailyJournal({
         />
       </label>
       <details className="quick-filters">
-        <summary>Фильтры и экспорт</summary>
+        <summary>{canExport ? 'Фильтры и экспорт' : 'Фильтры'}</summary>
         <p>Только подтверждённые движения. Перевод показан один раз.</p>
         <div className="daily-filters">
           {!privateMode &&
@@ -521,9 +529,15 @@ export function DailyJournal({
             all.map((r) => r.kind),
           )}
           {field('order', 'Порядок', ['Сначала старые', 'По сумме'])}
-          <button className="button-secondary" disabled={!rows.length} onClick={download}>
-            Скачать CSV ({rows.length})
-          </button>
+          {canExport && (
+            <button
+              className="button-secondary"
+              disabled={!rows.length || privateMode}
+              onClick={download}
+            >
+              Скачать CSV ({rows.length})
+            </button>
+          )}
         </div>
       </details>
       {!initial && (

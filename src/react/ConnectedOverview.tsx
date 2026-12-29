@@ -1,12 +1,19 @@
 import { RULES_SAVED, useDaily } from './DailyTemplates';
 import { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
+import { PaymentTotals, paymentRecords, remainingPayments } from './PaymentTotals';
 import { MonthlyActivity } from './MonthlyActivity';
 import { Situation } from './Situation';
 import { snapshotErrorCode, snapshotMessage } from '../cloud/complete-snapshot.mjs';
 import { allowance, risk } from '../domain/cashflow/planning';
 import { formatSummaryMinor } from './accounts-view-model';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { getReminderMonthEvents, getMonthEvents, monthTotals, loanLedger } from '../../finance.js';
+import {
+  getReminderMonthEvents,
+  getMonthEvents,
+  monthTotals,
+  loanLedger,
+  shiftMonth,
+} from '../../finance.js';
 import { Overview, type OverviewProps } from './Overview';
 import { projectPayPeriods } from '../domain/planner/pay-periods.mjs';
 import { projectOverviewCategories, projectOverviewLoan } from './OverviewModels';
@@ -269,7 +276,8 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     }
     let historyIncomplete = false;
     let history: ReturnType<typeof getReminderMonthEvents> = [];
-    if (!planning && props.cashflowEnabled) {
+    const currentMonth = props.currentDate.slice(0, 7);
+    if (!planning) {
       try {
         history = getReminderMonthEvents(planner, props.currentDate.slice(0, 7), true);
       } catch {
@@ -281,8 +289,13 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         }
       }
     }
-    const fallback = history
-      .filter((e) => e.kind === 'expense' && e.plannedCents > e.paidCents)
+    const fallback = [
+      ...history.filter((e) => e.date < props.currentDate && e.kind === 'expense'),
+      ...[currentMonth, shiftMonth(currentMonth, 1)]
+        .flatMap((m) => (m === month ? events : getMonthEvents(planner, m)))
+        .filter((e) => e.date >= props.currentDate),
+    ]
+      .filter((e) => e.plannedCents > e.paidCents)
       .sort((a, b) => a.date.localeCompare(b.date));
     const review = settings.value?.reviews
       ?.filter((x) => x.balances)
@@ -299,23 +312,37 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           : 'Обзор данных аккаунта. Локальные записи доступны отдельно.'}
       </p>
     );
+    const hasPlan = planner.entries.some((item) => !item.deletedAt) || planner.loans.length > 0;
+    const monthly = hasPlan && (
+      <PaymentTotals
+        key={month}
+        month={month}
+        posted={totals.expensePaidCents}
+        settled={monthTotals(events).expensePaidCents}
+        remaining={remainingPayments(events)}
+        records={paymentRecords(planner, events, month)}
+        rubles={formatSummaryMinor}
+      />
+    );
+    const activity = props.analyticsEnabled && props.accountLinked && !settings.error && (
+      <MonthlyActivity
+        actor={props.actor}
+        view={view}
+        day={props.currentDate}
+        month={month}
+        canExport={!props.spaceReadOnly}
+        directory={settings.value}
+      />
+    );
+    const summaryInFeed =
+      desktop && props.cashflowEnabled && view.accounts.some((a) => !a.archived);
     const situation = (
       <>
         {props.cashflowEnabled && (
           <Situation
             caption={desktop ? caption : null}
-            activity={
-              props.analyticsEnabled &&
-              props.accountLinked &&
-              !settings.error && (
-                <MonthlyActivity
-                  actor={props.actor}
-                  view={view}
-                  day={props.currentDate}
-                  directory={settings.value}
-                />
-              )
-            }
+            monthly={summaryInFeed ? monthly : null}
+            activity={desktop || !hasPlan ? activity : null}
             links={rules?.accounts}
             fallback={fallback}
             review={review}
@@ -343,6 +370,14 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         {props.accountLinked && view.loanPlanner?.missing && (
           <p className="small-hint">Часть кредитных расчётов недоступна без сверки условий.</p>
         )}
+        {settings.error && (
+          <p role="alert">
+            Не удалось обновить настройки прогноза и данные по категориям.{' '}
+            <button className="button-text" onClick={() => void settings.load()}>
+              Повторить загрузку
+            </button>
+          </p>
+        )}
         {historyIncomplete && (
           <p role="alert">История платежей неполна. Проверьте обязательства по месяцам.</p>
         )}
@@ -351,15 +386,14 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           situation={situation}
           planFirst={desktop}
           rubles={formatSummaryMinor}
-          hasData={planner.entries.some((item) => !item.deletedAt) || planner.loans.length > 0}
+          hasData={hasPlan}
           planResult={view.loanPlanner?.missing ? undefined : planResult}
           totals={totals}
-          paidForMonth={monthTotals(events).expensePaidCents}
+          monthPayments={summaryInFeed ? null : monthly}
+          activity={!desktop && hasPlan ? activity : null}
           payPeriods={projectPayPeriods(events, planner.entries, planner.loans)}
           categories={projectOverviewCategories(events)}
-          upcoming={events
-            .filter((item) => item.kind === 'expense' && item.plannedCents > item.paidCents)
-            .sort((a, b) => a.date.localeCompare(b.date))}
+          upcoming={fallback}
           loan={summary}
           serverView
           serverReserveView={view}

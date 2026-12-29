@@ -243,3 +243,11 @@ body[data-theme=dark] .entry-categories button:has(.category-bag){background:#37
 body .entry-categories button .category-icon{background:transparent}
 body .quick-entry .entry-categories button[aria-pressed=true]{color:var(--ink);outline:2px solid var(--accent)}
 body[data-private-money] .quick-entry .entry-currency{visibility:hidden}
+
+body .quick-entry .transfer-setup{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:14px}
+body .quick-entry .entry-kinds{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+body .quick-entry .entry-kinds button{min-width:0;min-height:44px}
+body .quick-body .entry-categories button{overflow-wrap:anywhere;max-width:100%}
+body .quick-entry>.button-primary{flex-shrink:0}
+body .quick-entry .quick-body>details>button{width:100%}
+@media(max-width:360px){body .quick-entry .entry-kinds button{padding-inline:0;font-size:12px}}
