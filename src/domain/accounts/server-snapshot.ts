@@ -77,6 +77,7 @@ function requireRevision(value: unknown): number {
 
 export interface AccountServerView {
   ledger: LedgerState;
+  expenseSettlements?: ReadonlyMap<string, string>;
   budget: ServerBudgetView;
   goals: ServerGoal[];
   reservedMinorByAccount: Readonly<Record<string, number>>;
@@ -193,11 +194,32 @@ export function decodeCompleteFinanceState(
       });
     }
   }
+  const expenseFacts = new Set<string>();
+  const expenseSettlements = new Map<string, string>();
+  const byTx = new Map(transactions.map(tx => [tx.id, tx]));
+  const byPosting = new Map(postings.map(p => [p.transactionId, p]));
+  const reversed = new Set(transactions.map(tx => tx.reversedTransactionId));
+  for (const item of raw.entities) {
+    if (!object(item) || item.kind !== 'settlement' || !object(item.data) ||
+        item.data.expense_transaction_id === undefined) continue;
+    const fact = item.data;
+    const id = requireUUID(fact.expense_transaction_id);
+    const tx = byTx.get(id);
+    const posting = byPosting.get(id);
+    if (!tx || tx.kind !== 'expense' || !posting || posting.signedMinor >= 0 ||
+        -posting.signedMinor !== fact.amount_minor || tx.occurredOn !== fact.paid_on ||
+        (fact.voided_at === null && (reversed.has(id) || expenseSettlements.has(id))))
+      reject('Связь не совпадает с расходом');
+    const factId = requireUUID(item.id);
+    if (fact.voided_at === null) expenseSettlements.set(id, factId);
+    expenseFacts.add(factId);
+  }
   const voids: LinkedPaymentVoidProof[] = [];
   for (const link of paymentLinks) {
     const factId = requireUUID(
       'settlementId' in link ? link.settlementId : link.loanPaymentId,
     );
+    if ('settlementId' in link && expenseFacts.has(factId)) reject('Повторная связь оплаты');
     const source = 'settlementId' in link ? 'settlement' : 'loanPayment';
     const fact = facts.get((source === 'settlement' ? 'settlement' : 'loan_payment') + ':' + factId);
     if (!fact || fact.kind !== (source === 'settlement' ? 'settlement' : 'loan_payment')) {
@@ -242,7 +264,7 @@ export function decodeCompleteFinanceState(
     reject('Переполнение итогового остатка');
   }
   readPlannerPreferences(raw.entities);
-  return {ledger, budget: decodeBudgetEntities(raw.entities, expectedProfileId),
+  return {ledger, expenseSettlements, budget: decodeBudgetEntities(raw.entities, expectedProfileId),
     goals: decodeGoalEntities(raw.entities),
     reservedMinorByAccount: reserved, totalMinor, availableMinor};
 }

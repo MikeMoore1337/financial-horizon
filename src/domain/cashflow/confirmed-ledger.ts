@@ -100,6 +100,17 @@ export function readConfirmedCashflowLedger(
   const links = new Map(ledger.paymentLinks.map(link => [link.transactionId, link]));
   const linkedFacts = new Set(ledger.paymentLinks.map(link =>
     'settlementId' in link ? 'settlement:' + link.settlementId : 'loan_payment:' + link.loanPaymentId));
+  // An expense allocation is a fact on the existing debit. It is neither
+  // a standalone historical payment nor a reversible payment posting.
+  for (const {kind, id, data} of entities) {
+    if (kind !== 'settlement' || data.expense_transaction_id === undefined || data.voided_at !== null) continue;
+    const transactionId = data.expense_transaction_id;
+    if (typeof transactionId !== 'string' || byId.get(transactionId)?.kind !== 'expense' ||
+        links.has(transactionId) || linkedFacts.has('settlement:' + id))
+      fail('Некорректная связь расхода с платежом');
+    links.set(transactionId, {profileId: expectedProfileId, transactionId, settlementId: id});
+    linkedFacts.add('settlement:' + id);
+  }
   const historical = checkpoint.historicalSettlementIds ?? [];
   if (!Array.isArray(historical) || new Set(historical).size !== historical.length)
     fail('Некорректное подтверждение исторических оплат');
@@ -156,7 +167,7 @@ export function readConfirmedCashflowLedger(
       continue;
     }
     const kind = amount > 0 ? 'income' : 'expense';
-    if (tx.kind !== 'payment') {
+    if (tx.kind !== 'payment' && !links.has(tx.id)) {
       actuals.push({ ...base, kind });
       continue;
     }

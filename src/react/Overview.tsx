@@ -529,9 +529,14 @@ export function Overview({
             {calendar && (
               <>
                 {!!calendar.overdue.length && (
-                  <OverduePayments items={calendar.overdue} showForecast={false} />
+                  <OverduePayments
+                    view={serverReserveView}
+                    items={calendar.overdue}
+                    showForecast={false}
+                  />
                 )}
                 <EventFeed
+                  view={serverReserveView}
                   events={calendar.events}
                   day={currentDate}
                   pendingFallback={feedFallback?.pending}

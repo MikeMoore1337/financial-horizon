@@ -246,7 +246,7 @@ def save_planning(session, p, edit):
         values = edit.model_dump(mode='json', exclude={'version','kind'})
         if isinstance(edit, Review):
             historical, unlinked_loans = session.execute(text("""
-                SELECT (SELECT count(*) FROM settlements s WHERE s.profile_id=:p AND s.voided_at IS NULL
+                SELECT (SELECT count(*) FROM settlements s WHERE s.profile_id=:p AND s.voided_at IS NULL AND s.expense_transaction_id IS NULL
                     AND s.paid_on < CAST(:start AS date)+interval '1 month'
                     AND NOT EXISTS (SELECT 1 FROM ledger_payment_links l
                         WHERE l.profile_id=s.profile_id AND l.settlement_id=s.id)),
@@ -474,7 +474,8 @@ def daily_data(engine, scope, edit: Template | CategoryRule | Scenario | Review 
             FROM obligations WHERE profile_id=:p AND deleted_at IS NULL AND direction='expense'
         """), {"p":p}).mappings()]
         plans["payments"] = [dict(r) for r in session.execute(text("""
-            SELECT s.obligation_id,s.paid_on,s.occurrence_on,s.amount_minor,l.transaction_id,b.description,b.account_id
+            SELECT s.obligation_id,s.paid_on,s.occurrence_on,s.amount_minor,
+                   coalesce(l.transaction_id,s.expense_transaction_id) AS transaction_id,b.description,b.account_id
             FROM settlements s LEFT JOIN ledger_payment_links l
               ON l.profile_id=s.profile_id AND l.settlement_id=s.id
             LEFT JOIN bank_import_rows b ON b.profile_id=s.profile_id AND b.transaction_id=l.transaction_id

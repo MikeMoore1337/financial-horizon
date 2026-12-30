@@ -278,8 +278,10 @@ def _preflight_row(session, scope, op):
     sign = op["amount_minor"] if op["kind"]=="income" else -op["amount_minor"]
     matches = session.execute(text("""
         SELECT t.id,t.kind,
-          EXISTS(SELECT 1 FROM ledger_payment_links l
-                 WHERE l.profile_id=t.profile_id AND l.transaction_id=t.id) AS linked
+          (EXISTS(SELECT 1 FROM ledger_payment_links l
+                  WHERE l.profile_id=t.profile_id AND l.transaction_id=t.id)
+           OR EXISTS(SELECT 1 FROM settlements s WHERE s.profile_id=t.profile_id
+                     AND s.expense_transaction_id=t.id AND s.voided_at IS NULL)) AS linked
         FROM ledger_postings p
         JOIN ledger_transactions t ON t.profile_id=p.profile_id AND t.id=p.transaction_id
         WHERE t.profile_id=:profile AND p.account_id=:account
@@ -296,7 +298,7 @@ def _preflight_row(session, scope, op):
     selected = op.get("match", {}).get("payment")
     if selected:
         target = _uuid(selected)
-        if not any(r["id"] == target and r["kind"] == "payment" and r["linked"] for r in matches):
+        if not any(r["id"] == target and r["kind"] in ("payment", "expense") and r["linked"] for r in matches):
             _conflict()
         if session.scalar(text("SELECT 1 FROM bank_import_rows WHERE profile_id=:p AND transaction_id=:i"),
                           {"p":scope.profile_id, "i":target}):
@@ -497,7 +499,9 @@ def undo_bank_import_candidate(
                 _conflict()
             linked=session.execute(text("""
                 SELECT 1 FROM ledger_payment_links
-                WHERE profile_id=:p AND transaction_id=:id LIMIT 1
+                WHERE profile_id=:p AND transaction_id=:id
+                UNION ALL SELECT 1 FROM settlements
+                WHERE profile_id=:p AND expense_transaction_id=:id AND voided_at IS NULL LIMIT 1
             """),{"p":scope.profile_id,"id":original}).first()
             already=session.execute(text("""
                 SELECT 1 FROM ledger_transactions

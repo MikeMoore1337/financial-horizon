@@ -80,6 +80,8 @@ class Batch:
         data = self.entities[ident]["data"]
         x.require(data["kind"] == "expense")
         if parts:
+            from .expense_links import require_unlinked
+            require_unlinked(self, ident)
             x.require(2 <= len(parts) <= 64 and len({a["category"] for a in parts}) == len(parts))
             for a in parts:
                 c = self.entities[a["category"]]
@@ -302,16 +304,23 @@ class Batch:
 
 
 def execute(engine, scope, args, decoded, *, goals=False):
-    revision, entities = snapshot(engine, scope)
+    quick_write = args.get("action") in ("quickSave", "quickUndo", "expenseLink")
+    try:
+        revision, entities = snapshot(engine, scope)
+    except FinanceCommandError as error:
+        if not quick_write or error.code != "stale_revision":
+            raise
+        # A concurrent write invalidated the cursor. Only a receipt can be read.
+        revision, entities = None, {}
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
         from .snapshot import _locked_profile
-        if args["action"] in ("familyActivity","uploadHistory"):
+        if args["action"] in ("familyActivity","uploadHistory","paymentOptions"):
             locked = _locked_profile(session,scope)["revision"]
         else:
             if args["action"]=="shareSave" and not session.scalar(text("SELECT finance.family_write_allowed()")):
                 raise HTTPException(403)
             locked = _profile_lock(session,scope.profile_id)
-        if locked != revision:
+        if locked != revision and not quick_write:
             raise HTTPException(409)
         writable = bool(session.scalar(text("""SELECT 1 FROM finance_profiles WHERE id=:p
             AND (profile_type='personal' OR finance.family_write_allowed())"""), {"p":scope.profile_id}))
@@ -321,18 +330,23 @@ def execute(engine, scope, args, decoded, *, goals=False):
         if args["action"]=="uploadHistory":
             from .import_history import history
             return history(Batch(session,scope,revision,entities),writable)
+        if args["action"] == "paymentOptions":
+            from .expense_links import payment_options
+            return payment_options(Batch(session, scope, revision, entities), args, writable)
         if not writable:
             raise HTTPException(403)
-        batch = Batch(session, scope, revision, entities)
+        batch = Batch(session, scope, locked, entities)
         action = args["action"]
         if action in ("uploadCheck","uploadUndo"):
             from .import_history import undo
             return undo(batch,args)
-        if action in ("quickOptions", "quickSave", "quickUndo"):
+        if action == "quickOptions" or quick_write:
             from .quick import options, perform
             if decoded is not None:
                 raise HTTPException(422)
-            return options(batch, args, goals) if action == "quickOptions" else perform(batch, args, goals)
+            if quick_write:
+                return perform(batch, args, goals, snapshot_current=locked == revision)
+            return options(batch, args, goals)
         if action == "export" or action == "preview":
             x.require((action == "preview") == bool(decoded) and "preview" not in args)
             return batch.book(args, decoded)
@@ -416,7 +430,7 @@ def handle(engine, scope, body, *, goals=False, match=None):
                 decoded = x.isolated_decode(base64.b64decode(raw, validate=True))
             except Exception:
                 raise HTTPException(422, "Проверьте структуру XLSX, даты и формулы") from None
-        if args.get("action") in ("quickSave", "quickUndo", "uploadUndo", "uploadCheck", "shareSave") and (not match or match != args.get("etag")):
+        if args.get("action") in ("quickSave", "quickUndo", "expenseLink", "uploadUndo", "uploadCheck", "shareSave") and (not match or match != args.get("etag")):
             raise HTTPException(412, "Проверьте версию бюджета")
         result = execute(engine, scope, args, decoded, goals=goals)
         if isinstance(result, tuple):

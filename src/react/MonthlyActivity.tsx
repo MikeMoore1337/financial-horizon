@@ -205,7 +205,15 @@ export function MonthlyActivity({
             </button>
           </header>
           {data.latest.map((r) => (
-            <div key={r.id} className="recent-item">
+            <button
+              type="button"
+              key={r.id}
+              className="recent-item"
+              data-action="expense-details"
+              data-profile={view.profileId}
+              data-revision={view.revision}
+              data-transaction={r.id}
+            >
               <CategoryIcon name={r.transfer ? r.kind : r.category} />
               <span>
                 {r.note || r.title || (r.categoryId ? r.category : r.kind)}
@@ -217,7 +225,7 @@ export function MonthlyActivity({
                 {r.transfer ? '↔ ' : r.amount > 0 ? '+' : ''}
                 {money(r.amount)}
               </b>
-            </div>
+            </button>
           ))}
         </div>
       )}

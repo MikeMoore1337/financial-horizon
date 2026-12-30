@@ -519,3 +519,47 @@ test('family UI: two actors on two contexts each, scoped totals, forecast and la
     await viewerSecond.close();
   }
 });
+
+test('#363–365 семейный расход, права просмотра и возврат в личный бюджет',async({browser,page,context})=>{
+  test.skip(!enabled,'requires disposable family PostgreSQL fixture');
+  test.setTimeout(90000);
+  const viewerContext=await browser.newContext({baseURL:ORIGIN,viewport:page.viewportSize()});
+  try{
+    const watch=await observe(context,page);
+    const viewer=await signed(viewerContext);
+    await openFixture(page,context,'bank',true);
+    const profile=await page.getByRole('combobox',{name:'Финансовое пространство'}).inputValue();
+    const spaces=(await (await context.request.get(prefix+'/spaces')).json()).spaces;
+    const personal=spaces.find(s=>s.profile_id!==profile).profile_id;
+    const invitation=await context.request.post(prefix+'/families/'+profile+'/invitations',{headers,
+      data:{kind:'email',recipient:viewer.email,role:'viewer'}});
+    expect(invitation.status()).toBe(202);
+    const inbox=(await (await viewerContext.request.get(prefix+'/family-invitations')).json()).invitations;
+    expect((await viewerContext.request.post(prefix+'/families/'+profile+'/invitations/'+inbox[0].id+'/actions',
+      {headers,data:{action:'accept'}})).status()).toBe(200);
+    const quick=page.locator('.quick-entry');
+    await page.locator('#top-add').click();
+    await quick.getByLabel('Сумма в рублях').fill('1500');
+    await quick.getByRole('button',{name:'Зачесть в платёж',exact:true}).click();
+    await quick.getByRole('button',{name:'Сохранить и зачесть'}).click();
+    const recent='.latest-activity .recent-item';
+    await expect(page.locator(recent)).toHaveCount(1);
+    const other=await viewerContext.newPage();
+    const otherWatch=await observe(viewerContext,other);
+    await other.clock.setFixedTime(new Date('2026-12-29T12:00:00Z'));
+    await other.goto('/');
+    await select(other,profile);
+    await other.locator(recent).click();
+    const details=other.locator('.quick-entry');
+    await expect(details).toContainText('только для просмотра');
+    await expect(details).toContainText('Тренировка');
+    await expect(details.getByRole('button',{name:/Изменить связь|Снять связь|Зачесть/})).toHaveCount(0);
+    await details.locator('.tool-icon').click();
+    await select(page,personal);
+    await expect(page.locator(recent)).toHaveCount(0);
+    await expect(page.getByText('Тренировка',{exact:true})).toHaveCount(0);
+    expect((await (await context.request.get('/api/finance/v1/state')).json()).entities).toEqual([]);
+    otherWatch.assertClean();
+    watch.assertClean();
+  }finally{await viewerContext.close();}
+});

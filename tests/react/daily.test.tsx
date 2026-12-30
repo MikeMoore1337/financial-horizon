@@ -154,3 +154,27 @@ it('blocks missing loan and settlement postings without including future or void
   expect(balanceMinor('90071992547409,91')).toBe(Number.MAX_SAFE_INTEGER);
   expect(() => balanceMinor('90071992547409,92')).toThrow();
 });
+
+it('сверка учитывает только импорт без проводки после зачёта, переноса и снятия', () => {
+  const fact = (id: string, expense?: string, voided = false) => ({
+    id,
+    kind: 'settlement',
+    entity_revision: voided ? 2 : 1,
+    data: {
+      paid_on: '2026-01-30',
+      voided_at: voided ? '2026-02-01' : null,
+      ...(expense ? { expense_transaction_id: expense } : {}),
+    },
+  });
+  const historical = fact('import');
+  const sameExpense = 'debit';
+  for (const changes of [
+    [fact('first', sameExpense)],
+    [fact('first', sameExpense, true), fact('next', sameExpense)],
+    [fact('first', sameExpense, true), fact('next', sameExpense, true)],
+  ]) {
+    for (const end of ['2026-01-31', '2026-02-28']) {
+      expect(missingFacts([historical, ...changes], end)).toEqual([historical]);
+    }
+  }
+});

@@ -6,8 +6,9 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from .ledger_service import _opaque_etag, _integer, _date, MAX_MINOR
+from .ledger_service import _opaque_etag, _integer, _date, _publish_changes, MAX_MINOR
 from .excel_roundtrip import digest
+from .expense_links import apply_link, schedule, stage_quick_undo
 
 
 def check(ok, reason="Проверьте параметры операции"):
@@ -85,7 +86,8 @@ def options(b, args, goals):
     return dict(revision=b.rev, etag=_opaque_etag(b.p,b.rev), accounts=accounts, plans=plans,
                 recent=[str(r.account_id) for r in recent], goals=goals,
                 categories=list(dict.fromkeys(str(r.category_id) for r in recent if r.category_id)),
-                draft=source(b,args["source"]) if args.get("source") else None)
+                draft=source(b,args["source"]) if args.get("source") else None,
+                **(schedule(b) if args.get("withSchedule") else {}))
 
 
 def cash(b, v, previous=None):
@@ -112,7 +114,7 @@ def cash(b, v, previous=None):
     return new
 
 
-def perform(b, args, goals):
+def perform(b, args, goals, *, snapshot_current=True):
     token = args["token"]
     receipt = key(b,token)
     fingerprint = digest(args)
@@ -124,11 +126,18 @@ def perform(b, args, goals):
         now = int(b.s.scalar(text("SELECT extract(epoch FROM clock_timestamp()) * 1000000")))
         remaining = max(0, (prior["until"] - now)//1000)
         return dict(result, remaining=remaining, undo=result["undo"] and remaining>0)
-    if args["revision"] != b.rev or args["etag"] != _opaque_etag(b.p,b.rev):
+    # Replay under the write lock even if a concurrent edit invalidated the snapshot.
+    # A new command always needs both a current snapshot and matching client versions.
+    if (not snapshot_current or type(args["revision"]) is not int
+            or args["revision"] != b.rev or args["etag"] != _opaque_etag(b.p,b.rev)):
         raise HTTPException(409, "Бюджет изменился. Обновите данные перед сохранением.")
     undo = None
     target = None
-    if args["action"] == "quickUndo":
+    if args["action"] == "expenseLink":
+        check(set(args) == {"action", "revision", "etag", "token", "transaction", "expected", "plan", "occurrence"})
+        target = args["transaction"]
+        apply_link(b, target, args["expected"], args["plan"], args["occurrence"])
+    elif args["action"] == "quickUndo":
         original = b.get(key(b,args["original"]))
         if not original or not original.get("undo") or original["result"]["revision"] != b.rev:
             raise HTTPException(409, "Отмена недоступна после изменения бюджета")
@@ -136,11 +145,13 @@ def perform(b, args, goals):
             raise HTTPException(409, "Время отмены истекло")
         info = original["undo"]
         ident = info["id"]
-        if info["prior"]:
+        if info.get("fact"):
+            apply_link(b, ident, info["fact"], None, None, reverse=True)
+        elif info["prior"]:
             target = cash(b, source(b,info["prior"],restoring=True), ident)
         else:
-            ids = [p["account_id"] for p in b.entities[ident]["data"]["postings"]]
-            b.run("transaction.reverse",dict(transaction_id=ident,reason="Быстрая отмена"),ident,*ids)
+            b.rev += 1
+            _publish_changes(b.s, b.p, "transaction.reverse", stage_quick_undo(b, ident), b.rev)
     else:
         v = args["draft"]
         kind, acc, day = v["kind"], v["account"], v["day"]
@@ -148,7 +159,12 @@ def perform(b, args, goals):
         amount = _integer(v["amount"],1,MAX_MINOR)
         _date(day)
         previous = v.get("edit")
-        if v.get("plan"):
+        fact = None
+        if kind == "expense" and v.get("plan"):
+            check(not previous and not v.get("parts"))
+            target = str(uuid4())
+            fact = apply_link(b, target, None, v["plan"], v["occurrence"], draft=v)
+        elif v.get("plan"):
             check(not previous and kind in ("payment","income"))
             plan = v["plan"]
             e = b.entities[plan]
@@ -170,7 +186,7 @@ def perform(b, args, goals):
         else:
             target = cash(b,v,previous)
         if target:
-            undo = dict(id=target,prior=previous)
+            undo = dict(id=target,prior=previous,fact=fact)
     result = dict(revision=b.rev, etag=_opaque_etag(b.p,b.rev), undo=bool(undo), target=target)
     until = int(b.s.scalar(text("SELECT extract(epoch FROM clock_timestamp()) * 1000000"))) + 15000000
     b.put(receipt,dict(fingerprint=fingerprint,result=result,undo=undo,until=until))

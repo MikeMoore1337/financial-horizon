@@ -239,3 +239,56 @@ test('confirmed historical XLSX payment reduces the remaining obligation but nev
   assert.throws(()=>project(linked,1,cp),/уже связанная/);
   assert.equal(project(linked).result.confirmedAsOfBalanceCents,1_975_000);
 });
+
+
+test('#364 #365 один расход меняет долг и минимум до дохода только при активном зачёте',()=>{
+  const day='2026-12-30';
+  for(const [amount,status,balance,unpaid,min] of [
+    [3000000,'separate',2000000,3000000,-1000000],
+    [3000000,'active',2000000,0,2000000],
+    [3000000,'removed',2000000,3000000,-1000000],
+    [1200000,'active',3800000,1800000,2000000],
+  ]){
+    const rows=[obligation(BILL,'expense',day,3000000),obligation(SALARY,'income','2027-01-09',9800000),
+      txn(T,'expense',day,-amount)];
+    if(status!=='separate'){
+      const fact=settlement(day,day,amount);
+      fact.data.expense_transaction_id=T;
+      if(status==='removed'){fact.entity_revision=2;fact.data.voided_at='2026-12-30T13:00:00Z';}
+      rows.push(fact);
+    }
+    const p=project(wire(rows,0,5000000),1,checkpoint(day,5000000),day);
+    assert.equal(p.result.confirmedAsOfBalanceCents,balance);
+    assert.equal(p.result.planVsActual.actualExpenseCents,amount);
+    assert.equal(p.result.occurrences.find(o=>o.date===day)?.remainingCents??0,unpaid);
+    const before=p.result.days.filter(d=>d.date<'2027-01-09');
+    assert.equal(before.length,10);
+    assert.equal(Math.min(...before.map(d=>d.expectedBalanceCents)),min);
+  }
+});
+
+test('#365 чужой, повторный или изменённый расход не проходит сверку',()=>{
+  const day='2026-11-10',fact=settlement(day,day,20000);
+  const rows=[obligation(BILL,'expense',day,50000),txn(T,'expense',day,-20000)];
+  const linked={...fact,data:{...fact.data,expense_transaction_id:T}};
+  for(const changes of [{amount_minor:19999},{paid_on:'2026-11-09'},{expense_transaction_id:V}])
+    assert.throws(()=>project(wire([...rows,{...linked,data:{...linked.data,...changes}}])));
+  assert.throws(()=>project(wire([...rows,linked,{...linked,id:V}])));
+});
+
+import {decodeCompleteFinanceState} from '../src/domain/accounts/server-snapshot.ts';
+import {reconcileSignedBankMovements} from '../src/importers/bank-statements/server.ts';
+test('#365 выписка распознаёт действующий зачёт и забывает снятую связь',()=>{
+  const day='2026-11-10';
+  for(const removed of [false,true]){
+    const fact=settlement(day,day,20000,removed);
+    fact.data.expense_transaction_id=T;
+    const raw=wire([obligation(BILL,'expense',day,50000),txn(T,'expense',day,-20000),fact]);
+    const state=decodeCompleteFinanceState(raw,P,USER);
+    const rows=reconcileSignedBankMovements(state,[]);
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].id,T);
+    assert.equal(rows[0].linkedPaymentId,removed?null:F);
+    assert.equal(rows[0].amountCents,20000);
+  }
+});

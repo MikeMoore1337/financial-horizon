@@ -94,7 +94,7 @@ export async function downloadPendingFinanceJournalCandidate({
       sinceRevision + '&limit_revisions=1',
     {method:'GET', credentials:'same-origin', mode:'same-origin', redirect:'error',
      cache:'no-store', referrerPolicy:'same-origin',
-     headers:{'Accept':'application/json','X-FH-Expected-Profile':identity.profileId},
+     headers:{'Accept':'application/json','X-FH-Expected-Profile':identity.profileId,'X-FH-Expense-Links':'1'},
      signal:session.lifecycleSignal});
     active(scope, session, identity);
     if (response.status !== 200) return null;
@@ -283,7 +283,7 @@ async function dispatchWithoutNetworkLease({
       sinceRevision + '&limit_revisions=1',
       {method: 'GET', credentials: 'same-origin', mode: 'same-origin',
        redirect: 'error', cache: 'no-store', referrerPolicy: 'same-origin',
-       headers: {'Accept': 'application/json', 'X-FH-Expected-Profile': identity.profileId},
+       headers: {'Accept': 'application/json', 'X-FH-Expected-Profile': identity.profileId, 'X-FH-Expense-Links':'1'},
        signal: session.lifecycleSignal},
     );
     active(scope, session, identity);
@@ -300,7 +300,7 @@ async function dispatchWithoutNetworkLease({
         server + '/api/finance/v1/commands/' + item.mutationId + '/changes',
         {method:'GET', credentials:'same-origin', mode:'same-origin', redirect:'error',
          cache:'no-store', referrerPolicy:'same-origin',
-         headers:{'Accept':'application/json', 'X-FH-Expected-Profile':identity.profileId},
+         headers:{'Accept':'application/json', 'X-FH-Expected-Profile':identity.profileId,'X-FH-Expense-Links':'1'},
          signal:session.lifecycleSignal},
       );
       active(scope, session, identity);
@@ -333,7 +333,7 @@ async function dispatchWithoutNetworkLease({
             response = await fetchImpl(server + '/api/finance/v1/changes?since_revision=' + cursor + '&limit_revisions=1',
               {method:'GET', credentials:'same-origin', mode:'same-origin', redirect:'error',
                cache:'no-store', referrerPolicy:'same-origin',
-               headers:{'Accept':'application/json', 'X-FH-Expected-Profile':identity.profileId},
+               headers:{'Accept':'application/json', 'X-FH-Expected-Profile':identity.profileId,'X-FH-Expense-Links':'1'},
                signal:session.lifecycleSignal});
             active(scope, session, identity);
           } catch {

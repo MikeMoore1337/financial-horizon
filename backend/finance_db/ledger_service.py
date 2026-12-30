@@ -571,7 +571,7 @@ def _payment_fact_sync_entity(
     if settlement:
         row = session.execute(text("""
             SELECT id,entity_revision,obligation_id,occurrence_on,paid_on,
-                   amount_minor,voided_at FROM settlements
+                   amount_minor,voided_at,expense_transaction_id FROM settlements
             WHERE profile_id=:p AND id=:fact
         """), {"p": profile_id, "fact": fact_id}).mappings().one()
         data = {
@@ -581,6 +581,8 @@ def _payment_fact_sync_entity(
             "amount_minor": int(row["amount_minor"]),
             "voided_at": row["voided_at"].isoformat() if row["voided_at"] else None,
         }
+        if row["expense_transaction_id"]:
+            data["expense_transaction_id"] = str(row["expense_transaction_id"])
         kind = "settlement"
     else:
         row = session.execute(text("""
@@ -709,6 +711,57 @@ def _is_obligation_occurrence(starts: date, unit: str, every: int, occurrence: d
     period = every if unit == "month" else every * 12 if unit == "year" else 0
     return bool(period and months % period == 0 and
                 occurrence.day == min(starts.day, monthrange(occurrence.year, occurrence.month)[1]))
+
+
+def _check_settlement(session, p, versions, fact_source, payload, amount, *, batch=False):
+    """Lock and validate one schedule occurrence for both ways to settle it."""
+    source = session.execute(text("""
+        SELECT direction,entity_revision,deleted_at,amount_minor,starts_on,
+               recurrence_unit,recurrence_every FROM obligations
+        WHERE profile_id=:p AND id=:id FOR UPDATE
+    """), {"p": p, "id": fact_source}).mappings().one_or_none()
+    if not source or source["deleted_at"] is not None:
+        raise FinanceCommandError("semantic_conflict",
+                                  "Обязательство недоступно", 409)
+    _require_revision(versions, fact_source, source["entity_revision"])
+    occurrence = _date(payload["occurrence_on"])
+    if source["direction"] not in ("income", "expense"):
+        raise _reject("Неизвестное направление обязательства")
+    if source["direction"] == "expense" and "reserve_id" not in payload:
+        active_plan = session.execute(text("""
+            SELECT 1 FROM reserves WHERE profile_id=:p AND obligation_id=:obligation
+              AND archived_at IS NULL AND period_months IS NOT NULL
+            LIMIT 1
+        """), {"p": p, "obligation": fact_source}).first()
+        if active_plan:
+            raise FinanceCommandError(
+                "semantic_conflict",
+                "Подтвердите оплату через действующий резерв обязательства", 409,
+            )
+    if "reserve_id" not in payload:
+        if not _is_obligation_occurrence(
+            source["starts_on"], source["recurrence_unit"],
+            int(source["recurrence_every"]), occurrence,
+        ):
+            raise FinanceCommandError(
+                "semantic_conflict", "Неверный период обязательства", 409,
+            )
+        # Imports preserve legacy month identities as YYYY-MM-01; newer
+        # commands use the anchored due date. Both refer to one cycle.
+        paid = int(session.execute(text("""
+            SELECT COALESCE(SUM(amount_minor),0) FROM settlements
+            WHERE profile_id=:p AND obligation_id=:obligation AND voided_at IS NULL
+              AND (NOT :weekly OR occurrence_on=CAST(:occurrence AS date))
+              AND occurrence_on >= date_trunc('month', CAST(:occurrence AS date))
+              AND occurrence_on < date_trunc('month', CAST(:occurrence AS date)) + INTERVAL '1 month'
+        """), {"p": p, "obligation": fact_source, "occurrence": occurrence,"weekly":source["recurrence_unit"]=="week"}).scalar_one())
+        if batch and (source["direction"] != "expense" or paid + amount != int(source["amount_minor"])):
+            raise FinanceCommandError("semantic_conflict", "Проверьте состав и остатки платежей", 409)
+        if paid + amount > int(source["amount_minor"]):
+            raise FinanceCommandError(
+                "semantic_conflict", "Оплата превышает остаток обязательства", 409,
+            )
+    return source, occurrence
 
 
 def _compound(session, scope, cmd, versions, revision, replacement=None):
@@ -946,52 +999,9 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
         _account(session, p, acc, versions)
         fact_source = _uuid(payload["obligation_id"] if is_settlement else payload["loan_id"])
         if is_settlement:
-            source = session.execute(text("""
-                SELECT direction,entity_revision,deleted_at,amount_minor,starts_on,
-                       recurrence_unit,recurrence_every FROM obligations
-                WHERE profile_id=:p AND id=:id FOR UPDATE
-            """), {"p": p, "id": fact_source}).mappings().one_or_none()
-            if not source or source["deleted_at"] is not None:
-                raise FinanceCommandError("semantic_conflict",
-                                          "Обязательство недоступно", 409)
-            _require_revision(versions, fact_source, source["entity_revision"])
-            occurrence = _date(payload["occurrence_on"])
-            if source["direction"] not in ("income", "expense"):
-                raise _reject("Неизвестное направление обязательства")
-            if source["direction"] == "expense" and "reserve_id" not in payload:
-                active_plan = session.execute(text("""
-                    SELECT 1 FROM reserves WHERE profile_id=:p AND obligation_id=:obligation
-                      AND archived_at IS NULL AND period_months IS NOT NULL
-                    LIMIT 1
-                """), {"p": p, "obligation": fact_source}).first()
-                if active_plan:
-                    raise FinanceCommandError(
-                        "semantic_conflict",
-                        "Подтвердите оплату через действующий резерв обязательства", 409,
-                    )
-            if "reserve_id" not in payload:
-                if not _is_obligation_occurrence(
-                    source["starts_on"], source["recurrence_unit"],
-                    int(source["recurrence_every"]), occurrence,
-                ):
-                    raise FinanceCommandError(
-                        "semantic_conflict", "Неверный период обязательства", 409,
-                    )
-                # Imports preserve legacy month identities as YYYY-MM-01; newer
-                # commands use the anchored due date. Both refer to one cycle.
-                paid = int(session.execute(text("""
-                    SELECT COALESCE(SUM(amount_minor),0) FROM settlements
-                    WHERE profile_id=:p AND obligation_id=:obligation AND voided_at IS NULL
-                      AND (NOT :weekly OR occurrence_on=CAST(:occurrence AS date))
-                      AND occurrence_on >= date_trunc('month', CAST(:occurrence AS date))
-                      AND occurrence_on < date_trunc('month', CAST(:occurrence AS date)) + INTERVAL '1 month'
-                """), {"p": p, "obligation": fact_source, "occurrence": occurrence,"weekly":source["recurrence_unit"]=="week"}).scalar_one())
-                if batch and (source["direction"] != "expense" or paid + amount != int(source["amount_minor"])):
-                    raise FinanceCommandError("semantic_conflict", "Проверьте состав и остатки платежей", 409)
-                if paid + amount > int(source["amount_minor"]):
-                    raise FinanceCommandError(
-                        "semantic_conflict", "Оплата превышает остаток обязательства", 409,
-                    )
+            source, occurrence = _check_settlement(
+                session, p, versions, fact_source, payload, amount, batch=batch,
+            )
             signed = amount if source["direction"] == "income" else -amount
             session.execute(text("""
                 INSERT INTO settlements
@@ -1888,6 +1898,10 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
             raise FinanceCommandError("semantic_conflict",
                                       "Исходная операция недоступна для отдельной отмены", 409)
         _require_revision(versions, original_id, original["entity_revision"])
+        if session.scalar(text("""
+            SELECT 1 FROM settlements WHERE profile_id=:p AND expense_transaction_id=:id AND voided_at IS NULL
+        """), {"p": p, "id": original_id}):
+            raise FinanceCommandError("semantic_conflict", "Сначала снимите связь расхода с платежом", 409)
         if session.execute(text("""
             SELECT 1 FROM goal_events WHERE profile_id=:p AND ledger_transaction_id=:id
         """), {"p": p, "id": original_id}).first():
@@ -1949,6 +1963,10 @@ def _apply(session, scope, cmd, versions, new_revision, *, replacement=None):
         changes = _compound(session, scope, cmd, versions, new_revision, replacement)
     else:
         changes = _stage(session, scope, cmd, versions, new_revision)
+    return _publish_changes(session, p, action, changes, new_revision)
+
+
+def _publish_changes(session, p, action, changes, new_revision):
     session.execute(text("""
         UPDATE finance_profiles SET revision=:r,updated_at=now() WHERE id=:p
     """), {"r": new_revision, "p": p})
@@ -1957,7 +1975,7 @@ def _apply(session, scope, cmd, versions, new_revision, *, replacement=None):
     if not action.startswith(("budget.", "goal.", "planner.preferences.")):
         _reject_budget_id_collision(session, p, (
             change[1] for change in changes if not (
-                action == "transaction.correct" and change[3]["entity"]["kind"] == "budget_assignment"
+                action in ("transaction.correct", "expense.link") and change[3]["entity"]["kind"] == "budget_assignment"
             )
         ))
     for ordinal, (kind, entity_id, entity_revision, event_payload) in enumerate(changes):

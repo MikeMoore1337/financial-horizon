@@ -151,7 +151,7 @@ export function reconcileSignedBankMovements(
       date: tx.occurredOn, amountCents: Math.abs(first.minor), kind,
       description: saved?.description ?? tx.note ?? '',
       category: saved?.category || null, currency: 'RUB',
-      linkedPaymentId: linked.get(tx.id) || null,
+      linkedPaymentId: linked.get(tx.id) || state.expenseSettlements?.get(tx.id) || null,
       // Even cancelled imported source keys remain reserved on the server,
       // and must still count as seen for precise re-import protection.
       voidedAt: voided.has(tx.id) ? tx.occurredOn : null,

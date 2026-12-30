@@ -2214,8 +2214,16 @@ export function OfflineSyncAccounts({
       )
       .map((e) => (e.data as { category_id: string }).category_id),
   );
+  const appliedExpenses = new Set(
+    state.cloud.entities.flatMap((entity) => {
+      const d = entity.data as { expense_transaction_id?: string; voided_at?: string | null };
+      return entity.kind === 'settlement' && d.expense_transaction_id && d.voided_at === null
+        ? [d.expense_transaction_id]
+        : [];
+    }),
+  );
   const reversible = state.cloud.entities.filter((entity) => {
-    if (entity.kind !== 'transaction') return false;
+    if (entity.kind !== 'transaction' || appliedExpenses.has(entity.id)) return false;
     if (
       view.goals.some((g) =>
         g.record.events.some(

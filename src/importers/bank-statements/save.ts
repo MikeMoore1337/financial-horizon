@@ -27,6 +27,7 @@ export interface BankCommitRow {
   category_id?: string;
   currency: 'RUB';
   reviewed_transaction_ids: string[];
+  match?: {payment: string} | {plan: string; due: string};
 }
 
 export interface BankCommitRequest {
@@ -235,7 +236,9 @@ async function sendBankRequest(
     throw new BankCommitError('Операция не подтверждена сервером', 'invalid_server_reply', response.status);
   }
   if (action === 'commit') {
-    const count = (request as BankCommitRequest).operations.length;
+    // A matched existing debit reserves the statement row but creates no movement.
+    const count = (request as BankCommitRequest).operations
+      .filter(row => !row.match || !('payment' in row.match)).length;
     if ((response.status === 201 && (ack.replayed || ack.new_operations !== count)) ||
         (response.status === 200 && (!ack.replayed || ack.new_operations !== 0))) {
       throw new BankCommitError('Число проведённых операций не подтверждено', 'invalid_server_reply', response.status);

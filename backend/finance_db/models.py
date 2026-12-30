@@ -294,12 +294,20 @@ class Settlement(ProfileEntity, Revisable, Base):
     __table_args__ = (
         profile_fk(),
         ForeignKeyConstraint(
+            ["profile_id", "expense_transaction_id"],
+            ["finance.ledger_transactions.profile_id", "finance.ledger_transactions.id"],
+            ondelete="RESTRICT",
+        ),
+        Index("active_expense_settlement", "profile_id", "expense_transaction_id", unique=True,
+              postgresql_where=text("voided_at IS NULL AND expense_transaction_id IS NOT NULL")),
+        ForeignKeyConstraint(
             ["profile_id", "obligation_id"],
             ["finance.obligations.profile_id", "finance.obligations.id"],
             ondelete="RESTRICT",
         ),
     )
     obligation_id: Mapped[Uuid] = mapped_column(UUID(as_uuid=True))
+    expense_transaction_id: Mapped[Uuid | None] = mapped_column(UUID(as_uuid=True))
     occurrence_on: Mapped[date] = mapped_column(Date)
     paid_on: Mapped[date] = mapped_column(Date)
     amount_minor: Mapped[int] = mapped_column(BigInteger)
