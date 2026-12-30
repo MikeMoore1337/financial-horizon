@@ -476,7 +476,12 @@ export function missingFacts(entities: SyncState['cloud']['entities'], to: strin
   }
   return entities.filter((e) => {
     if (e.kind !== 'settlement' && e.kind !== 'loan_payment') return false;
-    const d = e.data as { voided_at?: string | null; paid_on: string };
+    const d = e.data as {
+      voided_at?: string | null;
+      paid_on: string;
+      expense_transaction_id?: string;
+    };
+    if (e.kind === 'settlement' && d.expense_transaction_id) return false;
     return !d.voided_at && d.paid_on <= to && !linked.has(e.kind + ':' + e.id);
   });
 }

@@ -275,3 +275,20 @@ test('#365 чужой, повторный или изменённый расхо
     assert.throws(()=>project(wire([...rows,{...linked,data:{...linked.data,...changes}}])));
   assert.throws(()=>project(wire([...rows,linked,{...linked,id:V}])));
 });
+
+import {decodeCompleteFinanceState} from '../src/domain/accounts/server-snapshot.ts';
+import {reconcileSignedBankMovements} from '../src/importers/bank-statements/server.ts';
+test('#365 выписка распознаёт действующий зачёт и забывает снятую связь',()=>{
+  const day='2026-11-10';
+  for(const removed of [false,true]){
+    const fact=settlement(day,day,20000,removed);
+    fact.data.expense_transaction_id=T;
+    const raw=wire([obligation(BILL,'expense',day,50000),txn(T,'expense',day,-20000),fact]);
+    const state=decodeCompleteFinanceState(raw,P,USER);
+    const rows=reconcileSignedBankMovements(state,[]);
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].id,T);
+    assert.equal(rows[0].linkedPaymentId,removed?null:F);
+    assert.equal(rows[0].amountCents,20000);
+  }
+});

@@ -338,6 +338,7 @@ function Entry({
     problem = message(e);
   }
   const [stale, conflict] = useState(false);
+  const [uncertain, retry] = useState(false);
   const [editing, edit] = useState<Preset>();
   const matches =
     o &&
@@ -489,8 +490,19 @@ function Entry({
         );
     } catch (e) {
       if (alive.current) {
-        if (e instanceof Error && ['Rejected', 'Conflict'].includes(e.name))
-          attempt.current = undefined;
+        if (
+          uncertain ||
+          (attempt.current && !(e instanceof Error && ['Rejected', 'Conflict'].includes(e.name)))
+        ) {
+          retry(true);
+          warn(
+            uncertain
+              ? 'Результат не подтверждён. Повторите тот же запрос или проверьте журнал.'
+              : message(e),
+          );
+          return;
+        }
+        attempt.current = undefined;
         if (e instanceof Error && e.name === 'Conflict') {
           conflict(true);
           if (selected) {
@@ -624,7 +636,7 @@ function Entry({
       {privateMode && <p role="status">Для ввода сначала покажите суммы.</p>}
       {o && o.accounts.length > 0 && !privateMode && (
         <>
-          <EntryFields disabled={pending || !enabled}>
+          <EntryFields disabled={pending || uncertain || !enabled}>
             {!open.edit && !open.favorite && !editing && (
               <div className="quick-tabs entry-kinds">
                 {(Object.keys(labels) as Kind[])

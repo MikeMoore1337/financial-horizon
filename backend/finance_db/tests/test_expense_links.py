@@ -229,3 +229,119 @@ def test_bank_expense_split_and_direct_payment_reject_link_commands(context):
         b.send(b.expense(plan=b.rent, occurrence=NEXT, amount=1500, category=None, parts=parts))
     assert snapshot(*context) == (rev, rows)
     assert b.ledger() == original
+
+
+@pytest.mark.parametrize("kind", ["payment", "expense"])
+@pytest.mark.parametrize("paged", [False, True])
+def test_retry_reads_receipt_even_if_snapshot_changes(context, monkeypatch, kind, paged):
+    from backend.finance_db import automation
+    from backend.finance_db.snapshot import get_finance_snapshot
+
+    b = Book(*context)
+    cmd = b.expense(kind=kind, plan=b.rent, occurrence=DAY, amount=1_200_000, category=None)
+    committed = b.send(cmd)
+    original = b.ledger()
+    assert [len(rows) for rows in original] == [1, 1]
+
+    # Another connection commits between snapshot and lock, or between two pages.
+    def concurrent_read(engine, *, scope, cursor):
+        page = get_finance_snapshot(engine, scope=scope, cursor=cursor, limit_entities=1 if paged else 1000)
+        if not cursor:
+            add_account(engine, scope, name=uuid4().hex)
+        return page
+
+    with monkeypatch.context() as patch:
+        patch.setattr(automation, "get_finance_snapshot", concurrent_read)
+        replay = b.send(cmd)
+        assert replay["revision"] == committed["revision"] and replay["target"] == committed["target"]
+        with pytest.raises(HTTPException) as changed:
+            b.send(dict(cmd, draft=dict(cmd["draft"], amount=200_000)))
+        assert changed.value.status_code == 409
+        with pytest.raises(HTTPException) as stale:
+            b.send(dict(cmd, token=str(uuid4())))
+        assert stale.value.status_code == 409
+    assert b.ledger() == original
+    items = snapshot(*context)[1]
+    assert items[b.account]["data"]["balance_minor"] == 3_800_000
+    assert [row["data"]["amount_minor"] for row in items.values() if row["kind"] == "settlement"] == [1_200_000]
+
+
+def test_bank_match_allocated_debit_once_and_never_reverse_it(context):
+    from backend.finance_db.bank_import_candidate import commit_bank_import_candidate, undo_bank_import_candidate
+    from backend.finance_db.ledger_service import get_account_snapshot
+    from backend.finance_db.tests.test_bank_import_candidate import request_for
+
+    b = Book(*context)
+    tx = b.send(b.expense(plan=b.rent, occurrence=DAY, amount=1_200_000))["target"]
+    original = b.ledger()
+    before = get_account_snapshot(b.engine, scope=b.scope)
+    versions = {row["id"]: row["entity_revision"] for row in before.body["entities"] if row["kind"] == "account"}
+    request = request_for(b.scope, (b.account, versions), before.body["revision"])
+    op = request["operations"][0]
+    op.update(kind="expense", occurred_on=DAY, amount_minor=1_200_000, description="Аренда по выписке",
+              reviewed_transaction_ids=[tx])
+
+    def commit():
+        return commit_bank_import_candidate(b.engine, scope=b.scope, request=request,
+                                            if_match=before.etag, idempotency_key=request["client_mutation_id"])
+
+    with pytest.raises(FinanceCommandError) as duplicate:
+        commit()
+    assert duplicate.value.status == 409 and b.ledger() == original
+    request["client_mutation_id"] = str(uuid4())
+    op["match"] = {"payment": tx}
+    result = commit()
+    assert result.status == 201 and result.body["new_operations"] == 0
+    assert commit().body["replayed"]
+    with b.session() as s:
+        assert str(s.scalar(text("SELECT transaction_id FROM bank_import_rows"))) == tx
+    assert not b.send(dict(action="paymentOptions", transaction=tx))["transaction"]["eligible"]
+    undo = dict(schema_version=1, client_mutation_id=str(uuid4()), base_revision=result.body["revision"],
+                batch_key=request["batch_key"], reason="Синтетическая отмена")
+    with pytest.raises(FinanceCommandError) as error:
+        undo_bank_import_candidate(b.engine, scope=b.scope, request=undo, if_match=result.etag,
+                                   idempotency_key=undo["client_mutation_id"])
+    assert error.value.status == 409 and b.ledger() == original
+    b.check(tx, 1_200_000, 1_200_000)
+
+
+def test_prior_payment_reader_after_link_move_unlink(context):
+    from backend.finance_db.snapshot import get_finance_snapshot
+
+    b = Book(*context)
+    tx = b.send(b.expense(amount=1_200_000))["target"]
+    original = b.ledger()
+    previous = None
+    for day in (DAY, NEXT, None):
+        change = b.link(tx, previous, day)
+        b.send(change)
+        previous = b.check(tx, 1_200_000, 1_200_000 if day else 0, day)
+        assert b.ledger() == original
+        # The old tab must reload the whole snapshot before changing the view of a debit.
+        with pytest.raises(FinanceCommandError) as err:
+            get_finance_delta(b.engine, scope=b.scope, since_revision=change["revision"], legacy_payments=True)
+        assert err.value.code == "snapshot_required"
+        rows, cursor = {}, None
+        while True:
+            page = get_finance_snapshot(b.engine, scope=b.scope, cursor=cursor, limit_entities=1,
+                                        legacy_payments=True).body
+            rows.update({e["id"]: e for e in page["entities"]})
+            cursor = page.get("next_cursor")
+            if not cursor:
+                break
+        assert not any("expense_transaction_id" in e["data"] for e in rows.values())
+        canonical = snapshot(*context)[1][tx]
+        legacy = rows[tx]
+        assert [e["id"] for e in rows.values() if e["kind"] == "transaction"] == [tx]
+        assert canonical["data"]["kind"] == "expense"
+        expected = dict(canonical["data"])
+        if day:
+            expected.update(kind="payment", payment_link=dict(settlement_id=previous, loan_payment_id=None))
+            assert rows[previous]["data"]["occurrence_on"] == day
+            with pytest.raises(FinanceCommandError):
+                with b.session() as s:
+                    batch = Batch(s, b.scope, *snapshot(*context))
+                    batch.run("settlement.payment.void", dict(transaction_id=tx, fact_id=previous,
+                              account_id=b.account, reason="Отмена в старой вкладке"), tx, previous, b.account)
+        assert legacy == dict(canonical, data=expected)
+        assert b.ledger() == original

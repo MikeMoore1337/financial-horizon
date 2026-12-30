@@ -92,7 +92,7 @@ export function snapshotIdentity(actor, profileId, familyProfile, signal = new A
 export async function readSnapshotPages(identity, assertActive, getPage, maxEntities = 100_000) {
   const {scope,profileId,familyProfile,signal} = identity;
   const actor = scope.slice('account:'.length);
-  const headers = {'X-FH-Expected-Actor':actor,'X-FH-Expected-Profile':profileId};
+  const headers = {'X-FH-Expected-Actor':actor,'X-FH-Expected-Profile':profileId,'X-FH-Expense-Links':'1'};
   const pages = [], seen = new Set();
   let cursor = null, total = 0, count = 0, etag = null;
   for (let i = 0; i < MAX_PAGES; i++) {

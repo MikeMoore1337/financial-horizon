@@ -200,7 +200,7 @@ export class AccountsFinanceGateway {
     // A concurrent refresh must never overwrite a newer committed balance.
     const readSequence = ++this.readSequence;
     const response = await this.json('/api/finance/v1/state?limit_entities=5000', {
-      method: 'GET',
+      method: 'GET', headers: {'X-FH-Expense-Links': '1'},
     }, signal);
     if (epoch !== this.generation) throw new FinanceBridgeError('locked');
     if (readSequence !== this.readSequence || (this.writing && !internal)) {

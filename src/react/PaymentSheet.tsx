@@ -327,7 +327,9 @@ export function PaymentSheet({
     bills(d.slice(0, 7)).find((b) => b.id === id && b.due === d);
   const bill = plan && occurrence ? lookup(plan, occurrence) : undefined;
   const tx = o?.transaction,
-    post = tx?.postings[0];
+    postings = [...(tx?.postings ?? [])].sort((a, b) => a.amount - b.amount),
+    post = postings[0],
+    transfer = postings.length === 2 && post!.amount === -postings[1]!.amount;
   const fact =
     tx &&
     o?.schedule?.find((e) => e.kind === 'settlement' && e.data.expense_transaction_id === tx.id);
@@ -434,7 +436,7 @@ export function PaymentSheet({
         );
     } catch (e) {
       if (!live.current) return;
-      if (e instanceof Error && ['Conflict', 'Rejected'].includes(e.name)) {
+      if (!uncertain && e instanceof Error && ['Conflict', 'Rejected'].includes(e.name)) {
         attempt.current = null;
         retry(false);
         conflict(true);
@@ -454,7 +456,7 @@ export function PaymentSheet({
         }
       } else {
         retry(true);
-        warn('Ответ не получен. Повторите тот же запрос или проверьте журнал.');
+        warn('Результат не подтверждён. Повторите тот же запрос или проверьте журнал.');
       }
     } finally {
       lock.current = false;
@@ -633,11 +635,11 @@ export function PaymentSheet({
                       <span>
                         <b>{tx.note || kinds[tx.kind] || 'Операция'}</b>
                         <small>
-                          {fmt(tx.day)} · {tx.postings.map((p) => p.account).join(' → ')}
+                          {fmt(tx.day)} · {postings.map((p) => p.account).join(' → ')}
                           {tx.category && ' · ' + tx.category}
                         </small>
                       </span>
-                      <b>{money(post.amount)}</b>
+                      <b>{transfer ? '↔ ' + money(debit) : money(post.amount)}</b>
                     </div>
                     {mode === 'view' ? (
                       <>
@@ -651,9 +653,11 @@ export function PaymentSheet({
                           </div>
                         )}
                         <div className="bill-summary">
-                          <div className="bill-row">
-                            На счёте <b>{money(post.balance)}</b>
-                          </div>
+                          {postings.map((p, index) => (
+                            <div className="bill-row" key={index}>
+                              {transfer ? p.account : 'На счёте'} <b>{money(p.balance)}</b>
+                            </div>
+                          ))}
                           {old && (
                             <div className="bill-row">
                               Осталось по плану <b>{money(old.left)}</b>

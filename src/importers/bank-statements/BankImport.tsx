@@ -463,7 +463,9 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
                   </option>)}
                 </select>
                 {chosen&&<small>{describe(chosen)}</small>}
-                {link&&!stale&&<small>Связь будет подтверждена вместе с импортом. Отмена оплаты через журнал.</small>}
+                {link&&!stale&&<small>{link.startsWith('paid|')
+                  ? 'Списание уже учтено. После импорта расход будет защищён от изменений.'
+                  : 'Связь будет подтверждена вместе с импортом. Отмена оплаты через журнал.'}</small>}
                 {!bindings[op.sourceKey]&&<>
                 {new Set(hints.map(h=>h.name)).size>1&&<small>Несколько совпадений. Выберите категорию вручную.</small>}
                 {hints.map((h,i)=><small key={i}>{h.name} · {h.reason}</small>)}

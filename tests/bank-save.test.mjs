@@ -107,3 +107,16 @@ test('whole-batch cancel transmits only batch identity and reason', async () => 
     'base_revision','batch_key','client_mutation_id','reason','schema_version',
   ].sort());
 });
+
+test('#365 подтверждение выписки считает только новые списания',async()=>{
+  const request=body();
+  const reply=count=>async()=>new Response(JSON.stringify({
+    status:'COMMITTED',batch_id:confirmedBatch,revision:8,new_operations:count,replayed:false,
+  }),{status:201,headers:{ETag:'"new-strong-etag"'}});
+  request.operations[0].match={payment:movement};
+  assert.equal((await commitConfirmedBankBatch(request,context.etag,reply(0))).new_operations,0);
+  await assert.rejects(commitConfirmedBankBatch(request,context.etag,reply(1)),BankCommitError);
+  request.operations.push({...request.operations[0],source_key:hash('e'),match:{plan:account,due:op.date}});
+  assert.equal((await commitConfirmedBankBatch(request,context.etag,reply(1))).new_operations,1);
+  await assert.rejects(commitConfirmedBankBatch(request,context.etag,reply(0)),BankCommitError);
+});

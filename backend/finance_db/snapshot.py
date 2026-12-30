@@ -176,7 +176,7 @@ def _page_cursor(cursor: str | None, current_revision: int,
 
 def get_finance_snapshot(
     engine: Engine, *, scope: VerifiedFinanceScope, cursor: str | None = None,
-    limit_entities: int = 1_000,
+    limit_entities: int = 1_000, legacy_payments: bool = False,
 ) -> FinanceResult:
     """Stable kind+UUID keyset pages pinned to the full finance revision.
 
@@ -269,7 +269,7 @@ def get_finance_snapshot(
                                 if k == "budget_rule" and isinstance(row[field], date)
                                 else _as_json(row[field]))
                         for field in cols
-                        if field != "expense_transaction_id" or row[field] is not None
+                        if field != "expense_transaction_id" or (not legacy_payments and row[field] is not None)
                         if (k not in ("obligation", "loan") or
                             field not in ("payment_methods", "note") or row[field] is not None)
                     },
@@ -327,6 +327,19 @@ def get_finance_snapshot(
                     "settlement_id": _as_json(link["settlement_id"]),
                     "loan_payment_id": _as_json(link["loan_payment_id"]),
                 }
+            if legacy_payments:
+                # The original v1 reader can only associate a paid occurrence with
+                # a payment transaction. Project the same debit on its own page,
+                # never create a payment or a voidable ledger_payment_links row.
+                for txid, fact in session.execute(text("""
+                    SELECT expense_transaction_id,id FROM settlements
+                    WHERE profile_id=:p AND expense_transaction_id=ANY(:ids) AND voided_at IS NULL
+                """), {"p": scope.profile_id, "ids": transaction_ids}):
+                    data = transactions[str(txid)]["data"]
+                    if data["kind"] != "expense" or "payment_link" in data:
+                        raise FinanceCommandError("service_unavailable", "Повреждена связь расхода", 503)
+                    data["kind"] = "payment"
+                    data["payment_link"] = {"settlement_id": str(fact), "loan_payment_id": None}
             reserve_payments = session.execute(text("""
                 SELECT id,reserve_id,account_id,delta_minor,
                        linked_transaction_id,reverses_allocation_id
@@ -359,7 +372,7 @@ def get_finance_snapshot(
 
 def get_finance_delta(
     engine: Engine, *, scope: VerifiedFinanceScope, since_revision: int,
-    page_revisions: int = 100,
+    page_revisions: int = 100, legacy_payments: bool = False,
 ) -> FinanceResult:
     """Page at revision boundaries, never drop or split multi-row revisions."""
     if type(since_revision) is not int or since_revision < 0:
@@ -431,6 +444,11 @@ def get_finance_delta(
                 or not isinstance(payload, dict)):
                 raise FinanceCommandError("service_unavailable", "Журнал изменений повреждён", 503)
             next_ordinal[rev] += 1
+            entity = payload.get("entity")
+            if (legacy_payments and isinstance(entity, dict) and entity.get("kind") == "settlement"
+                    and isinstance(entity.get("data"), dict) and entity["data"].get("expense_transaction_id")):
+                # An old reader cannot apply a fact-only delta to an existing debit.
+                raise FinanceCommandError("snapshot_required", "Необходим новый снимок", 410, current)
             payload = dict(payload)
             entity_revision = payload.pop("_entity_revision", None)
             if type(entity_revision) is not int or not 1 <= entity_revision <= 2**53 - 1:

@@ -107,8 +107,8 @@ async function records(page){
  await expect(result).toBeVisible({timeout:30000});
  return result;
 }
-async function ledger(context){
- const response=await context.request.get('/api/finance/v1/state?limit_entities=5000');
+async function ledger(context, legacy=false){
+ const response=await context.request.get('/api/finance/v1/state?limit_entities=5000',{headers:legacy?{}:{'X-FH-Expense-Links':'1'}});
  expect(response.status()).toBe(200);
  return await response.json();
 }
@@ -2601,21 +2601,16 @@ test('#364 #365 выбор недели на границе года, повто
   await expect(quick.locator('input:checked')).toHaveCount(0);
   await quick.getByText('29.12.2026',{exact:true}).click();
   await expect(quick).toContainText('Останется по плану 300 ₽');
-  // Drop only the response after the real FastAPI/SQL commit.
-  await page.evaluate(()=>{
-    const send=window.fetch;
-    window.fetch=async(...args)=>{
-      const response=await send(...args);
-      if(response.ok&&response.url.endsWith('/api/finance/v2/automation')&&JSON.parse(args[1].body).action==='quickSave'){
-        window.fetch=send;
-        throw new TypeError('Потерян ответ');
-      }
-      return response;
-    };
-  });
+  await losePaymentResponse(page);
   await button('Сохранить и зачесть').evaluate(b=>{b.click();b.click()});
   await expect(quick.getByRole('alert')).toContainText('Нет связи');
   await button('Сохранить и зачесть').click();
+  await expect(quick.getByRole('alert')).toContainText('Результат не подтверждён');
+  await expect(amount).toBeDisabled();
+  await expect(button('Обновить без потери ввода')).toHaveCount(0);
+  await button('Сохранить и зачесть').click();
+  await expect(quick).toHaveCount(0);
+  await assertSamePaymentRequest(page);
   const recent=page.locator('.latest-activity .recent-item');
   await expect(recent).toHaveCount(1);
   const initial=await ledger(context),tx=initial.entities.filter(e=>e.kind==='transaction');
@@ -2628,6 +2623,10 @@ test('#364 #365 выбор недели на границе года, повто
     expect(current.entities.find(e=>e.kind==='budget_assignment').data.category_id).toBe(category);
     const facts=current.entities.filter(e=>e.kind==='settlement'&&!e.data.voided_at);
     expect(facts.map(e=>[e.data.obligation_id,e.data.occurrence_on,e.data.expense_transaction_id])).toEqual(dates.map(d=>[plan,d,tx[0].id]));
+    const legacy=await ledger(context,true);
+    const oldTx=legacy.entities.filter(e=>e.kind==='transaction');
+    expect(oldTx).toEqual(dates.length?[{...tx[0],data:{...tx[0].data,kind:'payment',payment_link:{settlement_id:facts[0].id,loan_payment_id:null}}}]:tx);
+    expect(legacy.entities.some(e=>e.data.expense_transaction_id)).toBe(false);
   };
   await check(['2026-12-29']);
   await recent.click();
@@ -2656,5 +2655,153 @@ test('#364 #365 выбор недели на границе года, повто
   await button('Зачесть без списания').click();
   await expect(quick).toHaveCount(0);
   await check(['2026-12-29']);
+  watch.assertClean();
+});
+
+test('#363 направление перевода определяется знаком проводки, даже если получатель идёт первым',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,create}=await startPackageTwo(page,context);
+  // Снимок сортирует проводки по идентификатору счёта.
+  const [to,from]=[randomUUID(),randomUUID()].sort();
+  for(const [id,name] of [[from,'Зарплатная'],[to,'Накопительная']]){
+    await create('account.create',{id,name,kind:'card',currency:'RUB',opening_minor:5000000});
+  }
+  await page.goto('/');
+  await page.locator('#top-add').click();
+  const quick=page.locator('.quick-entry');
+  await quick.getByRole('button',{name:'Перевод',exact:true}).click();
+  await quick.getByLabel('Сумма в рублях').fill('750');
+  await quick.getByRole('combobox',{name:'Счёт',exact:true}).selectOption(from);
+  await quick.getByRole('combobox',{name:'Куда'}).selectOption(to);
+  await quick.getByRole('button',{name:'Сохранить перевод'}).click();
+  await expect(quick).toHaveCount(0);
+  const before=await ledger(context);
+  expect(before.entities.find(e=>e.kind==='transaction').data.postings[0].signed_minor).toBe(75000);
+  const recent=page.locator('.latest-activity .recent-item');
+  await expect(recent).toContainText('Зарплатная → Накопительная');
+  await recent.click();
+  const sheet=page.locator('.payment-sheet');
+  await expect(sheet.locator('.bill-card')).toContainText('Зарплатная → Накопительная');
+  await expect(sheet.locator('.bill-card')).toContainText('750 ₽');
+  await expect(sheet.locator('.bill-summary')).toContainText(/Зарплатная.*49\s?250 ₽.*Накопительная.*50\s?750 ₽/);
+  await expect(sheet.getByRole('button',{name:'Зачесть в платёж'})).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  expect((await ledger(context)).revision).toBe(before.revision);
+  watch.assertClean();
+});
+
+test('#364 #365 сверка месяца после зачёта расхода и в следующем месяце',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,due}=await startPackageTwo(page,context,'2026-01-02');
+  await account();
+  await due('Аренда','2025-11-30',3000000);
+  await page.goto('/');
+  await page.locator('#top-add').click();
+  const quick=page.locator('.quick-entry');
+  await quick.getByLabel('Сумма в рублях').fill('12000');
+  await quick.getByLabel('Дата',{exact:true}).fill('2025-11-30');
+  await quick.getByText('Дополнительно',{exact:true}).click();
+  await quick.getByLabel('Комментарий').fill('Аренда');
+  await quick.getByText('Дополнительно',{exact:true}).click();
+  await quick.getByRole('button',{name:'Зачесть в платёж',exact:true}).click();
+  await quick.getByRole('button',{name:'Сохранить и зачесть'}).click();
+  await expect(quick).toHaveCount(0);
+  const transactions=async()=>(await ledger(context)).entities.filter(e=>e.kind==='transaction');
+  const original=await transactions();
+  expect(original).toHaveLength(1);
+  await view(page,'analytics');
+  const review=page.locator('#offline-sync-main details.daily').filter({hasText:'Сверка месяца'}).first();
+  await review.locator('summary').first().click();
+  for(const month of ['2025-11','2025-12']){
+    await review.locator('input[type=month]').first().fill(month);
+    await expect(review.getByLabel('Факт · Карта')).toHaveValue('38000,00');
+    await expect(review.getByText(/Оплаты из импорта без проводок/)).toHaveCount(0);
+    await review.getByRole('button',{name:'Отметить как сверенный'}).click();
+    await expect(review.getByText(/Сверено /)).toBeVisible();
+  }
+  expect(await transactions()).toEqual(original);
+  watch.assertClean();
+});
+
+// Сначала теряем ответ реального API после COMMIT. Затем имитируем временный
+// отказ посредника. Третья попытка доходит до PostgreSQL с исходным ключом.
+async function losePaymentResponse(page){
+  await page.evaluate(()=>{
+    const send=window.fetch;
+    window.paymentRequests=[];
+    window.fetch=async(...args)=>{
+      if(!String(args[0]).endsWith('/api/finance/v2/automation')||
+         JSON.parse(args[1]?.body||'{}').action!=='quickSave')return send(...args);
+      window.paymentRequests.push(args[1].body);
+      if(window.paymentRequests.length===2)return new Response('{}',{status:409});
+      const response=await send(...args);
+      if(response.ok&&window.paymentRequests.length===1)throw new TypeError('Потерян ответ');
+      window.fetch=send;
+      return response;
+    };
+  });
+}
+async function assertSamePaymentRequest(page){
+  const submitted=await page.evaluate(()=>window.paymentRequests);
+  expect(submitted).toHaveLength(3);
+  expect(new Set(submitted).size).toBe(1);
+}
+
+test('#363 частичная оплата с потерей ответа и конфликтом при повторе',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,due}=await startPackageTwo(page,context);
+  const card=await account();
+  await due('Аренда','2026-12-29',3000000);
+  await page.goto('/');
+  await page.locator('.fh-top').getByRole('button',{name:/Аренда/}).click();
+  const sheet=page.locator('.payment-sheet');
+  await sheet.locator('.quick-amount').fill('12000');
+  await losePaymentResponse(page);
+  await sheet.locator('.button-primary').click();
+  const repeat=sheet.getByRole('button',{name:'Повторить запрос'});
+  await expect(repeat).toBeEnabled();
+  const original=await ledger(context);
+  await repeat.click();
+  await expect(repeat).toBeEnabled();
+  await expect(sheet.getByRole('alert')).toContainText('Результат не подтверждён');
+  await expect(sheet).not.toContainText('Оплата не записана');
+  await repeat.click();
+  await expect(page.locator('.quick-notice')).toContainText('Оплата записана');
+  await assertSamePaymentRequest(page);
+  const after=await ledger(context);
+  expect(after).toEqual({...original,server_at:expect.any(String)});
+  expect(after.entities.filter(e=>e.kind==='transaction')).toHaveLength(1);
+  expect(after.entities.find(e=>e.id===card).data.balance_minor).toBe(3800000);
+  watch.assertClean();
+});
+
+test('#365 выписка подтверждает уже зачтённый расход без второго списания',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,due}=await startPackageTwo(page,context,'2026-12-08');
+  const card=await account();
+  await due('Тренировка','2026-12-08',150000);
+  await page.goto('/');
+  await page.locator('#top-add').click();
+  const quick=page.locator('.quick-entry');
+  await quick.getByLabel('Сумма в рублях').fill('1500');
+  await quick.getByRole('button',{name:'Зачесть в платёж',exact:true}).click();
+  await quick.getByRole('button',{name:'Сохранить и зачесть'}).click();
+  await expect(page.locator('.latest-activity .recent-item')).toHaveCount(1);
+  const original=await ledger(context),tx=original.entities.find(e=>e.kind==='transaction');
+  const choice=await previewStatement(page);
+  await expect(choice.locator('option').filter({hasText:'Уже оплачено'})).toContainText('списание 0 ₽');
+  await choice.selectOption('paid|'+tx.id);
+  await page.locator('.fh-bank-submit').click();
+  await expect(page.locator('.fh-bank-notice')).toContainText('Импорт подтверждён');
+  await expect(page.locator('.fh-bank-history')).toContainText('Сохранено');
+  const after=await ledger(context);
+  expect(after.entities).toEqual(original.entities);
+  expect(after.entities.find(e=>e.id===card).data.balance_minor).toBe(4850000);
+  await expect(page.locator('summary').filter({hasText:'Правила категорий'})).toBeVisible();
+  await page.reload();
+  await previewStatement(page);
+  await expect(page.locator('.fh-bank-table')).toContainText('Уже учтена');
+  await expect(page.locator('.fh-bank-submit')).toBeDisabled();
+  expect((await ledger(context)).revision).toBe(after.revision);
   watch.assertClean();
 });

@@ -95,6 +95,7 @@ async function request(fetchImpl, origin, path, method, body, signal, {actor,pro
       method, credentials: 'same-origin', cache: 'no-store',
       redirect: 'error', mode: 'same-origin', referrerPolicy: 'same-origin', signal,
       headers: {
+        ...(path.startsWith('/api/finance/v1/state?') ? {'X-FH-Expense-Links':'1'} : {}),
         'X-FH-Expected-Actor':actor, ...(profileId ? {'X-FH-Expected-Profile':profileId} : {}),
         ...(method === 'POST' ? {'Content-Type':'application/json'} : {}),
         ...(etag ? {'If-Match':etag} : {}),

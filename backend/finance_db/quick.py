@@ -114,7 +114,7 @@ def cash(b, v, previous=None):
     return new
 
 
-def perform(b, args, goals):
+def perform(b, args, goals, *, snapshot_current=True):
     token = args["token"]
     receipt = key(b,token)
     fingerprint = digest(args)
@@ -126,7 +126,10 @@ def perform(b, args, goals):
         now = int(b.s.scalar(text("SELECT extract(epoch FROM clock_timestamp()) * 1000000")))
         remaining = max(0, (prior["until"] - now)//1000)
         return dict(result, remaining=remaining, undo=result["undo"] and remaining>0)
-    if type(args["revision"]) is not int or args["revision"] != b.rev or args["etag"] != _opaque_etag(b.p,b.rev):
+    # Replay under the write lock even if a concurrent edit invalidated the snapshot.
+    # A new command always needs both a current snapshot and matching client versions.
+    if (not snapshot_current or type(args["revision"]) is not int
+            or args["revision"] != b.rev or args["etag"] != _opaque_etag(b.p,b.rev)):
         raise HTTPException(409, "Бюджет изменился. Обновите данные перед сохранением.")
     undo = None
     target = None

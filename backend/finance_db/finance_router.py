@@ -545,7 +545,8 @@ def mount_finance_routes(
             cursor = cursor_values[0] if cursor_values else None
             limit = _query_integer(request, "limit_entities", 1000, 1, 5000)
             return _finance_response(get_finance_snapshot(
-                engine, scope=verified, cursor=cursor, limit_entities=limit
+                engine, scope=verified, cursor=cursor, limit_entities=limit,
+                legacy_payments=request.headers.get("X-FH-Expense-Links") != "1",
             ), payment_snapshot=True)
         except FinanceCommandError as exc:
             return _finance_error(exc)
@@ -566,6 +567,7 @@ def mount_finance_routes(
             limit = _query_integer(request, "limit_revisions", 50, 1, 100)
             return _finance_response(get_finance_delta(
                 engine, scope=verified, since_revision=since, page_revisions=limit,
+                legacy_payments=request.headers.get("X-FH-Expense-Links") != "1",
             ))
         except FinanceCommandError as exc:
             return _finance_error(exc)

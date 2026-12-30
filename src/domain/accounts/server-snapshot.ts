@@ -77,6 +77,7 @@ function requireRevision(value: unknown): number {
 
 export interface AccountServerView {
   ledger: LedgerState;
+  expenseSettlements?: ReadonlyMap<string, string>;
   budget: ServerBudgetView;
   goals: ServerGoal[];
   reservedMinorByAccount: Readonly<Record<string, number>>;
@@ -194,7 +195,7 @@ export function decodeCompleteFinanceState(
     }
   }
   const expenseFacts = new Set<string>();
-  const allocated = new Set<string>();
+  const expenseSettlements = new Map<string, string>();
   const byTx = new Map(transactions.map(tx => [tx.id, tx]));
   const byPosting = new Map(postings.map(p => [p.transactionId, p]));
   const reversed = new Set(transactions.map(tx => tx.reversedTransactionId));
@@ -207,10 +208,11 @@ export function decodeCompleteFinanceState(
     const posting = byPosting.get(id);
     if (!tx || tx.kind !== 'expense' || !posting || posting.signedMinor >= 0 ||
         -posting.signedMinor !== fact.amount_minor || tx.occurredOn !== fact.paid_on ||
-        (fact.voided_at === null && (reversed.has(id) || allocated.has(id))))
+        (fact.voided_at === null && (reversed.has(id) || expenseSettlements.has(id))))
       reject('Связь не совпадает с расходом');
-    if (fact.voided_at === null) allocated.add(id);
-    expenseFacts.add(requireUUID(item.id));
+    const factId = requireUUID(item.id);
+    if (fact.voided_at === null) expenseSettlements.set(id, factId);
+    expenseFacts.add(factId);
   }
   const voids: LinkedPaymentVoidProof[] = [];
   for (const link of paymentLinks) {
@@ -262,7 +264,7 @@ export function decodeCompleteFinanceState(
     reject('Переполнение итогового остатка');
   }
   readPlannerPreferences(raw.entities);
-  return {ledger, budget: decodeBudgetEntities(raw.entities, expectedProfileId),
+  return {ledger, expenseSettlements, budget: decodeBudgetEntities(raw.entities, expectedProfileId),
     goals: decodeGoalEntities(raw.entities),
     reservedMinorByAccount: reserved, totalMinor, availableMinor};
 }
