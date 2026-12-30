@@ -257,7 +257,7 @@ function Entry({
   const categories = [...(daily.value?.categories || [])].sort((a, b) => rank(a.id) - rank(b.id));
   const alive = useRef(false),
     lock = useRef(false),
-    attempt = useRef<{ token: string; body: string } | undefined>(undefined);
+    attempt = useRef<ReturnType<typeof prepareSave> | undefined>(undefined);
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
@@ -355,11 +355,14 @@ function Entry({
       ? suggestions(o, day, amount, note, categories.find((c) => c.id === category)?.name ?? '')
       : [];
   useLayoutEffect(() => {
-    pick('');
+    if (!attempt.current) pick('');
   }, [value, note, category, account, day, kind, parts, privateMode, enabled, editing, o]);
   const selected = matches.find((b) => b.key === choice);
   const unresolved =
-    choice === 'pick' || (!!choice && choice !== 'separate' && !selected) || (reselect && !choice);
+    !uncertain &&
+    (choice === 'pick' ||
+      (!!choice && choice !== 'separate' && !selected) ||
+      (reselect && !choice));
   const cash = kind === 'expense' || kind === 'income';
   const plans =
     o?.plans.filter((p) => p.direction === (kind === 'income' ? 'income' : 'expense')) || [];
@@ -413,6 +416,41 @@ function Entry({
       warn('Шаблон сохранён. Операция не проведена.');
     }
   }
+  function prepareSave(snapshot: Options) {
+    if (!amount) throw Error(problem);
+    if (!account || !day) throw Error('Выберите счёт и дату');
+    if (kind === 'payment' && !plan) throw Error('Выберите обязательство');
+    if (kind === 'transfer' && (!to || to === account)) throw Error('Выберите два разных счёта');
+    if (kind === 'goal' && !title.trim()) throw Error('Введите название цели');
+    const allocations = parts.map((p) => ({ category: p.category, amount: calculate(p.value) }));
+    if (
+      allocations.length &&
+      (allocations.some((p) => !categories.some((c) => c.id === p.category)) ||
+        new Set(parts.map((p) => p.category)).size !== parts.length ||
+        allocations.reduce((a, p) => a + p.amount, 0) !== amount)
+    )
+      throw Error('Выберите разные категории. Сумма частей должна совпасть с расходом.');
+    if (category && !allocations.length && !categories.some((c) => c.id === category))
+      throw Error('Выберите действующую категорию');
+    const draft = {
+      kind,
+      amount,
+      account,
+      to,
+      day,
+      category: kind === 'expense' && !parts.length ? category || null : null,
+      note,
+      plan: selected?.id || plan,
+      occurrence: selected?.due || occurrence,
+      title,
+      parts: allocations,
+      edit: open.edit ? open.source : undefined,
+    };
+    return {
+      context: { actor: identity.actor, profile: identity.profile, revision: snapshot.revision },
+      command: { action: 'quickSave', etag: snapshot.etag, token: crypto.randomUUID(), draft },
+    };
+  }
   async function submit() {
     if (
       !o ||
@@ -426,49 +464,16 @@ function Entry({
     )
       return;
     try {
-      if (!amount) throw Error(problem);
-      if (!account || !day) throw Error('Выберите счёт и дату');
-      if (kind === 'payment' && !plan) throw Error('Выберите обязательство');
-      if (kind === 'transfer' && (!to || to === account)) throw Error('Выберите два разных счёта');
-      if (kind === 'goal' && !title.trim()) throw Error('Введите название цели');
-      const allocations = parts.map((p) => ({ category: p.category, amount: calculate(p.value) }));
-      if (
-        allocations.length &&
-        (allocations.some((p) => !categories.some((c) => c.id === p.category)) ||
-          new Set(parts.map((p) => p.category)).size !== parts.length ||
-          allocations.reduce((a, p) => a + p.amount, 0) !== amount)
-      )
-        throw Error('Выберите разные категории. Сумма частей должна совпасть с расходом.');
-      if (category && !allocations.length && !categories.some((c) => c.id === category))
-        throw Error('Выберите действующую категорию');
-      const draft = {
-        kind,
-        amount,
-        account,
-        to,
-        day,
-        category: kind === 'expense' && !parts.length ? category || null : null,
-        note,
-        plan: selected?.id || plan,
-        occurrence: selected?.due || occurrence,
-        title,
-        parts: allocations,
-        edit: open.edit ? open.source : undefined,
-      };
-      const body = JSON.stringify(draft);
-      if (attempt.current && attempt.current.body !== body)
-        throw Error(
-          'Результат не подтверждён. Сначала проверьте журнал или повторите исходную команду.',
-        );
-      const token = attempt.current?.token || crypto.randomUUID();
-      attempt.current = { token, body };
+      // A reconnect can change suggestions while the original receipt is still pending.
+      // Keep the entire request in this dialog only and recheck its scope before retrying.
+      const request = attempt.current ?? prepareSave(o);
+      if (request.context.actor !== identity.actor || request.context.profile !== identity.profile)
+        throw Error('Бюджет изменился. Проверьте журнал.');
+      attempt.current = request;
       lock.current = true;
       saving(true);
       warn('');
-      const response = await automate(
-        { ...identity, revision: o.revision },
-        { action: 'quickSave', etag: o.etag, token, draft },
-      );
+      const response = await automate(request.context, request.command);
       const result = await response.json();
       if (alive.current && open.edit)
         window.dispatchEvent(
@@ -481,7 +486,7 @@ function Entry({
           result.undo
             ? {
                 token: crypto.randomUUID(),
-                original: token,
+                original: request.command.token,
                 etag: result.etag,
                 revision: result.revision,
                 expires: Date.now() + Math.min(15000, result.remaining),
@@ -1048,15 +1053,17 @@ function Entry({
             >
               {pending
                 ? 'Сохраняем…'
-                : open.edit
-                  ? 'Сохранить изменения'
-                  : kind === 'goal'
-                    ? 'Создать цель'
-                    : kind === 'payment'
-                      ? 'Оплатить'
-                      : selected || choice === 'pick'
-                        ? 'Сохранить и зачесть'
-                        : 'Сохранить ' + labels[kind].toLowerCase()}
+                : uncertain
+                  ? 'Повторить запрос'
+                  : open.edit
+                    ? 'Сохранить изменения'
+                    : kind === 'goal'
+                      ? 'Создать цель'
+                      : kind === 'payment'
+                        ? 'Оплатить'
+                        : selected || choice === 'pick'
+                          ? 'Сохранить и зачесть'
+                          : 'Сохранить ' + labels[kind].toLowerCase()}
             </button>
           )}
         </>

@@ -2604,11 +2604,20 @@ test('#364 #365 выбор недели на границе года, повто
   await losePaymentResponse(page);
   await button('Сохранить и зачесть').evaluate(b=>{b.click();b.click()});
   await expect(quick.getByRole('alert')).toContainText('Нет связи');
-  await button('Сохранить и зачесть').click();
+  const retry=button('Повторить запрос');
+  await retry.click();
   await expect(quick.getByRole('alert')).toContainText('Результат не подтверждён');
   await expect(amount).toBeDisabled();
   await expect(button('Обновить без потери ввода')).toHaveCount(0);
-  await button('Сохранить и зачесть').click();
+  await context.setOffline(true);
+  try{
+    await expect(quick).toContainText('Запись недоступна');
+    await expect(retry).toBeDisabled();
+    expect(await page.evaluate(()=>window.paymentRequests.length)).toBe(2);
+  }finally{await context.setOffline(false);}
+  await expect(quick).not.toContainText('Запись недоступна');
+  await expect(retry).toBeEnabled();
+  await retry.click();
   await expect(quick).toHaveCount(0);
   await assertSamePaymentRequest(page);
   const recent=page.locator('.latest-activity .recent-item');
@@ -2732,7 +2741,9 @@ async function losePaymentResponse(page){
     window.fetch=async(...args)=>{
       if(!String(args[0]).endsWith('/api/finance/v2/automation')||
          JSON.parse(args[1]?.body||'{}').action!=='quickSave')return send(...args);
-      window.paymentRequests.push(args[1].body);
+      const headers=new Headers(args[1].headers);
+      window.paymentRequests.push(JSON.stringify([args[1].body,headers.get('If-Match'),
+        headers.get('X-FH-Expected-Actor'),headers.get('X-FH-Expected-Profile')]));
       if(window.paymentRequests.length===2)return new Response('{}',{status:409});
       const response=await send(...args);
       if(response.ok&&window.paymentRequests.length===1)throw new TypeError('Потерян ответ');
