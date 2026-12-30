@@ -1381,9 +1381,13 @@ test('#309 P3 quick expense and undo',async({page,context})=>{
  await form.getByRole('button',{name:'Сохранить доход'}).click();
  await expect(form.getByRole('alert')).toBeVisible();
  await expect(value).toHaveValue('120');
- await form.getByRole('button',{name:'Сохранить доход'}).click();
+ await expect(value).toBeDisabled();
+ const committed=await ledger(context);
+ expect(committed.revision).toBe(before.revision+3);
+ await form.getByRole('button',{name:'Повторить запрос',exact:true}).click();
  await expect(form).toHaveCount(0);
  await expect.poll(async()=> (await ledger(context)).revision).toBe(before.revision+3);
+ expect((await ledger(context)).entities).toEqual(committed.entities);
  await page.locator('.repeat-entry').click();
  const repeat=page.getByRole('dialog',{name:'Повторить операцию'});
  await expect(repeat.locator('.recent-item')).toHaveCount(1);
