@@ -80,6 +80,8 @@ class Batch:
         data = self.entities[ident]["data"]
         x.require(data["kind"] == "expense")
         if parts:
+            from .expense_links import require_unlinked
+            require_unlinked(self, ident)
             x.require(2 <= len(parts) <= 64 and len({a["category"] for a in parts}) == len(parts))
             for a in parts:
                 c = self.entities[a["category"]]
@@ -305,7 +307,7 @@ def execute(engine, scope, args, decoded, *, goals=False):
     revision, entities = snapshot(engine, scope)
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
         from .snapshot import _locked_profile
-        if args["action"] in ("familyActivity","uploadHistory"):
+        if args["action"] in ("familyActivity","uploadHistory","paymentOptions"):
             locked = _locked_profile(session,scope)["revision"]
         else:
             if args["action"]=="shareSave" and not session.scalar(text("SELECT finance.family_write_allowed()")):
@@ -321,6 +323,9 @@ def execute(engine, scope, args, decoded, *, goals=False):
         if args["action"]=="uploadHistory":
             from .import_history import history
             return history(Batch(session,scope,revision,entities),writable)
+        if args["action"] == "paymentOptions":
+            from .expense_links import payment_options
+            return payment_options(Batch(session, scope, revision, entities), args, writable)
         if not writable:
             raise HTTPException(403)
         batch = Batch(session, scope, revision, entities)
@@ -328,7 +333,7 @@ def execute(engine, scope, args, decoded, *, goals=False):
         if action in ("uploadCheck","uploadUndo"):
             from .import_history import undo
             return undo(batch,args)
-        if action in ("quickOptions", "quickSave", "quickUndo"):
+        if action in ("quickOptions", "quickSave", "quickUndo", "expenseLink"):
             from .quick import options, perform
             if decoded is not None:
                 raise HTTPException(422)
@@ -416,7 +421,7 @@ def handle(engine, scope, body, *, goals=False, match=None):
                 decoded = x.isolated_decode(base64.b64decode(raw, validate=True))
             except Exception:
                 raise HTTPException(422, "Проверьте структуру XLSX, даты и формулы") from None
-        if args.get("action") in ("quickSave", "quickUndo", "uploadUndo", "uploadCheck", "shareSave") and (not match or match != args.get("etag")):
+        if args.get("action") in ("quickSave", "quickUndo", "expenseLink", "uploadUndo", "uploadCheck", "shareSave") and (not match or match != args.get("etag")):
             raise HTTPException(412, "Проверьте версию бюджета")
         result = execute(engine, scope, args, decoded, goals=goals)
         if isinstance(result, tuple):

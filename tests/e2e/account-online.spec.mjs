@@ -1865,7 +1865,7 @@ async function startPackageTwo(page,context,day='2026-12-29'){
   await page.clock.setFixedTime(new Date(day+'T12:00:00Z'));
   const login=await context.request.post('/__e2e__/personal-session?new_account=true');
   expect(login.status()).toBe(200);
-  const actor=(await login.json()).user.id;
+  const {id:actor,email}= (await login.json()).user;
   const session=await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}});
   expect(session.status()).toBe(200);
   const profile=(await session.json()).profile_id;
@@ -1891,7 +1891,7 @@ async function startPackageTwo(page,context,day='2026-12-29'){
   }
   const pay=(account_id,obligation_id,amount_minor,occurrence_on,paid_on=occurrence_on)=>
     create('settlement.payment.record',{account_id,obligation_id,amount_minor,occurrence_on,paid_on},[account_id,obligation_id]);
-  return {watch,account,create,due,pay,actor,profile};
+  return {watch,account,create,due,pay,actor,profile,email};
 }
 
 test('#358 one chronology retains partial, income and next month, with one setup prompt',async({page,context})=>{
@@ -2254,6 +2254,8 @@ test('#358 a forecast payment beyond next month opens its own month and Back kee
   await expect(page.locator('.month-payments')).toContainText('Платежи за декабрь');
   await feed.getByRole('button',{name:'Показать все (5)'}).click();
   await feed.getByRole('button',{name:/Страховка/}).click();
+  await expect(page.locator('.payment-sheet .bill-card')).toContainText('01.02.2027');
+  await page.locator('.payment-sheet').getByRole('button',{name:'Все платежи'}).click();
   const month=page.getByLabel('Месяц платежей');
   const payments=page.getByRole('region',{name:'Платежи',exact:true});
   const summary=payments.locator('.payments-overview');
@@ -2506,5 +2508,153 @@ test('#362 quick entry keeps only intended fields, saves once and supports two a
   await button('Сохранить перевод').click();
   await expect(page.locator('.quick-notice')).toContainText('Сохранено');
   expect((await ledger(context)).entities.find(e=>e.id===card).data.balance_minor).toBe(4962899);
+  watch.assertClean();
+});
+
+
+test('#363 точная оплата из обзора, возврат и конфликт с другим устройством',async({page,context,browser})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  test.setTimeout(90000);
+  const {watch,account,due,email}=await startPackageTwo(page,context,'2026-12-30');
+  const accountId=await account();
+  await due('Аренда','2026-12-29',3000000);
+  const net=await due('Интернет','2026-12-31',75000);
+  await due('Телефон','2026-12-31',75000);
+  const before=await ledger(context);
+  const other=await browser.newContext({baseURL:ORIGIN,viewport:page.viewportSize()});
+  try {
+    const second=await other.newPage(),observeSecond=await observe(other,second);
+    await second.clock.setFixedTime(new Date('2026-12-30T12:00:00Z'));
+    await loginViaUi(second,email);
+    await page.goto('/');
+    const open=tab=>tab.locator('.fh-top').getByRole('button',{name:/Интернет/});
+    const sheet=page.locator('.payment-sheet');
+    await open(page).press('Enter');
+    await expect(sheet.locator('.bill-card')).toContainText('Интернет');
+    await expect(sheet.locator('.bill-card')).toContainText('31.12.2026');
+    await expect(sheet.locator('.quick-amount')).toHaveValue('750');
+    await expect(sheet.getByLabel('Дата списания')).toHaveValue('2026-12-30');
+    await expect(sheet.getByLabel('Счёт')).toHaveValue(accountId);
+    await sheet.locator('.quick-amount').fill('750,01');
+    await expect(sheet.locator('.button-primary')).toBeDisabled();
+    await page.goBack();
+    await expect(open(page)).toBeFocused();
+    expect((await ledger(context)).revision).toBe(before.revision);
+    await page.getByRole('button',{name:'Скрыть суммы'}).click();
+    await open(page).click();
+    await expect(sheet).toContainText('Суммы скрыты');
+    expect(await sheet.ariaSnapshot()).not.toMatch(/₽|750/);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'Показать суммы'}).click();
+    await open(page).click();
+    await expect(sheet.locator('.button-primary')).toBeEnabled();
+    await open(second).click();
+    await second.locator('.payment-sheet .button-primary').click();
+    await expect(second.locator('.quick-notice')).toContainText('Оплата записана');
+    const conflict=page.waitForResponse(r=>r.url().endsWith('/v2/automation')&&r.status()===409);
+    await sheet.locator('.button-primary').click();
+    await conflict;
+    await expect(sheet).toContainText('Этот платёж уже оплачен');
+    await expect(sheet.locator('.button-primary')).toHaveCount(0);
+    const saved=await ledger(context);
+    const transactions=saved.entities.filter(e=>e.kind==='transaction');
+    expect(transactions).toHaveLength(1);
+    expect(transactions[0].data.postings).toEqual([{account_id:accountId,signed_minor:-75000}]);
+    expect(saved.entities.filter(e=>e.kind==='settlement').map(e=>e.data)).toEqual([
+      {obligation_id:net,occurrence_on:'2026-12-31',paid_on:'2026-12-30',amount_minor:75000,voided_at:null},
+    ]);
+    await page.keyboard.press('Escape');
+    await expect(open(page)).toHaveCount(0);
+    await expect(page.locator('.fh-top')).toContainText('Телефон');
+    observeSecond.assertClean();
+    expect(watch.exceptions).toEqual([]);
+    expect(watch.unplanned).toEqual([]);
+    expect(watch.consoleErrors.filter(m=>!m.includes('409'))).toEqual([]);
+    await logoutViaUi(second);
+    await expect(second.locator('.payment-sheet')).toHaveCount(0);
+  }finally{await other.close();}
+});
+
+test('#364 #365 выбор недели на границе года, повтор после потери ответа и исправление связи',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,create,due}=await startPackageTwo(page,context,'2026-12-30');
+  const card=await account(),plan=randomUUID(),category=randomUUID();
+  await create('budget.category.create',{id:category,name:'Спорт'});
+  await create('planner.obligation.create',{id:plan,title:'Тренировка',direction:'expense',amount_minor:150000,
+    starts_on:'2026-12-29',timezone:'UTC',recurrence_unit:'week',recurrence_every:1,category:'Спорт'});
+  await due('Бассейн','2026-12-30',150000);
+  await page.goto('/');
+  const quick=page.locator('.quick-entry'),button=name=>quick.getByRole('button',{name,exact:true});
+  await page.locator('#top-add').click();
+  const amount=quick.getByLabel('Сумма в рублях');
+  await amount.fill('1500');
+  await quick.getByLabel('Категория',{exact:true}).selectOption(category);
+  await quick.locator('summary').filter({hasText:'Дополнительно'}).click();
+  await quick.getByLabel('Комментарий').fill('Моя тренировка');
+  await quick.locator('summary').filter({hasText:'Дополнительно'}).click();
+  await expect(quick.locator('.expense-match input')).toHaveCount(3);
+  await button('Зачесть в платёж').click();
+  await expect(button('Сохранить и зачесть')).toBeDisabled();
+  await quick.getByText('29.12.2026',{exact:true}).click();
+  await amount.fill('1200');
+  await expect(button('Сохранить расход')).toBeEnabled();
+  await expect(quick.locator('input:checked')).toHaveCount(0);
+  await quick.getByText('29.12.2026',{exact:true}).click();
+  await expect(quick).toContainText('Останется по плану 300 ₽');
+  // Drop only the response after the real FastAPI/SQL commit.
+  await page.evaluate(()=>{
+    const send=window.fetch;
+    window.fetch=async(...args)=>{
+      const response=await send(...args);
+      if(response.ok&&response.url.endsWith('/api/finance/v2/automation')&&JSON.parse(args[1].body).action==='quickSave'){
+        window.fetch=send;
+        throw new TypeError('Потерян ответ');
+      }
+      return response;
+    };
+  });
+  await button('Сохранить и зачесть').evaluate(b=>{b.click();b.click()});
+  await expect(quick.getByRole('alert')).toContainText('Нет связи');
+  await button('Сохранить и зачесть').click();
+  const recent=page.locator('.latest-activity .recent-item');
+  await expect(recent).toHaveCount(1);
+  const initial=await ledger(context),tx=initial.entities.filter(e=>e.kind==='transaction');
+  expect(tx).toHaveLength(1);
+  expect(tx[0].data.note).toBe('Моя тренировка');
+  const check=async dates=>{
+    const current=await ledger(context);
+    expect(current.entities.filter(e=>e.kind==='transaction')).toEqual(tx);
+    expect(current.entities.find(e=>e.id===card).data.balance_minor).toBe(4880000);
+    expect(current.entities.find(e=>e.kind==='budget_assignment').data.category_id).toBe(category);
+    const facts=current.entities.filter(e=>e.kind==='settlement'&&!e.data.voided_at);
+    expect(facts.map(e=>[e.data.obligation_id,e.data.occurrence_on,e.data.expense_transaction_id])).toEqual(dates.map(d=>[plan,d,tx[0].id]));
+  };
+  await check(['2026-12-29']);
+  await recent.click();
+  await button('Изменить связь').click();
+  await quick.getByText('05.01.2027',{exact:true}).click();
+  await expect(quick.locator('.bill-summary')).toContainText(/300 ₽.*1\s?500 ₽.*1\s?500 ₽.*300 ₽/);
+  await button('Перенести зачёт').click();
+  await expect(quick).toHaveCount(0);
+  await check(['2027-01-05']);
+  await page.reload();
+  await page.locator('.latest-activity [data-action=show-journal]').click();
+  const search=page.getByPlaceholder('Поиск операций');
+  await search.fill('тренировка');
+  await page.locator('.daily-row').first().click();
+  await expect(page.locator('.daily-grid article')).toContainText('05.01.2027');
+  await page.locator('.daily-grid article [data-action=expense-details]').click();
+  await button('Снять связь').click();
+  await expect(quick).toContainText('Деньги на счёт не вернутся');
+  await button('Снять связь').click();
+  await expect(quick).toHaveCount(0);
+  await check([]);
+  await expect(search).toHaveValue('тренировка');
+  await page.locator('.daily-grid article [data-action=expense-details]').click();
+  await button('Зачесть в платёж').click();
+  await quick.getByText('29.12.2026',{exact:true}).click();
+  await button('Зачесть без списания').click();
+  await expect(quick).toHaveCount(0);
+  await check(['2026-12-29']);
   watch.assertClean();
 });

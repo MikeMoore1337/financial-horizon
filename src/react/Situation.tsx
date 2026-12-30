@@ -55,11 +55,30 @@ export function Amount({
   );
 }
 const date = (d: string) => d.split('-').reverse().join('.');
+type Bill = { plan?: string; occurrence?: string };
+function billTarget(view: ReservesServerView | undefined, row: Bill) {
+  if (
+    !view ||
+    !row.plan ||
+    !row.occurrence ||
+    !view.planner?.entries.some((e) => e.id === row.plan && e.kind === 'expense') ||
+    view.reserves.some((r) => !r.archived && r.obligationId === row.plan)
+  )
+    return {};
+  return {
+    'data-plan': row.plan,
+    'data-occurrence': row.occurrence,
+    'data-profile': view.profileId,
+    'data-revision': view.revision,
+  };
+}
 export function OverduePayments({
+  view,
   items,
   showForecast,
 }: {
-  items: readonly { title: string; date: string; remainingCents: number }[];
+  view?: ReservesServerView;
+  items: readonly (Bill & { title: string; date: string; remainingCents: number })[];
   showForecast: boolean;
 }) {
   const total = items.reduce((sum, item) => sum + item.remainingCents, 0);
@@ -75,10 +94,16 @@ export function OverduePayments({
       <ul>
         {items.map((item, index) => (
           <li key={index}>
-            <span>
+            <button
+              type="button"
+              className="button-text overdue-link"
+              data-action="open-server-payments"
+              data-month={item.date.slice(0, 7)}
+              {...billTarget(view, item)}
+            >
               <span>{item.title}</span>
               <time dateTime={item.date}>{date(item.date)}</time>
-            </span>
+            </button>
             <strong>{money(item.remainingCents)}</strong>
           </li>
         ))}
@@ -97,7 +122,7 @@ export function OverduePayments({
   );
 }
 
-type FeedRow = {
+type FeedRow = Bill & {
   key: string;
   date: string;
   title: string;
@@ -108,12 +133,14 @@ type FeedRow = {
 const previewSize = 3;
 
 export function EventFeed({
+  view,
   events,
   day,
   end,
   refreshing = false,
   pendingFallback,
 }: {
+  view?: ReservesServerView;
   events: FeedRow[];
   day: string;
   end?: string;
@@ -232,6 +259,7 @@ export function EventFeed({
               className="button-text"
               data-action="open-server-payments"
               data-month={event.date.slice(0, 7)}
+              {...billTarget(view, event)}
               key={event.key}
             >
               {content}
@@ -264,6 +292,8 @@ export function calendarFeed(items: readonly PlannedEvent[], day: string) {
       .map((e) => ({
         key: feedKey((e.source === 'loan' ? 'loan:' : '') + (e.id ?? e.title), e.date),
         title: e.title,
+        plan: e.source === 'entry' ? e.id : undefined,
+        occurrence: e.date,
         date: e.date,
         income: e.kind === 'income',
         cents: e.plannedCents - e.paidCents,
@@ -271,7 +301,13 @@ export function calendarFeed(items: readonly PlannedEvent[], day: string) {
       })),
     overdue: unpaid
       .filter((e) => e.kind !== 'income' && e.date < day)
-      .map((e) => ({ title: e.title, date: e.date, remainingCents: e.plannedCents - e.paidCents })),
+      .map((e) => ({
+        plan: e.source === 'entry' ? e.id : undefined,
+        occurrence: e.date,
+        title: e.title,
+        date: e.date,
+        remainingCents: e.plannedCents - e.paidCents,
+      })),
   };
 }
 
@@ -330,10 +366,12 @@ export function Situation({
     projection?.scenarioBasis.loans.find((l) => l.planIds.includes(id))?.title ??
     'Платёж';
   // Use effective dates in the forecast, then the calendar beyond its horizon.
-  const events = pending
+  const events: FeedRow[] = pending
     .filter((o) => o.date >= day)
     .map((o) => ({
       key: feedKey(source(o.planId), o.occurrenceDate),
+      plan: source(o.planId),
+      occurrence: o.occurrenceDate,
       title: title(o.planId),
       date: o.date,
       income: o.kind === 'income',
@@ -345,7 +383,13 @@ export function Situation({
   const overdue = projection
     ? bills
         .filter((o) => o.date < day)
-        .map((o) => ({ title: title(o.planId), date: o.date, remainingCents: o.remainingCents }))
+        .map((o) => ({
+          plan: source(o.planId),
+          occurrence: o.occurrenceDate,
+          title: title(o.planId),
+          date: o.date,
+          remainingCents: o.remainingCents,
+        }))
     : calendar.overdue;
   const risks = (check?.rows ?? [])
     .filter((w) => w.first && w.first <= until)
@@ -526,7 +570,12 @@ export function Situation({
               </p>
             )}
             {overdue.length > 0 && (
-              <OverduePayments key={view.profileId} items={overdue} showForecast={!otherWarning} />
+              <OverduePayments
+                view={view}
+                key={view.profileId}
+                items={overdue}
+                showForecast={!otherWarning}
+              />
             )}
             {risks.map((w) => (
               <p key={w.id}>
@@ -557,6 +606,7 @@ export function Situation({
       </div>
       <div className="situation-pair">
         <EventFeed
+          view={view}
           key={view.profileId}
           events={events}
           day={day}

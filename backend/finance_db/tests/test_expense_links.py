@@ -1,0 +1,231 @@
+"""Fixed synthetic amounts, actual runtime role and PostgreSQL transactions."""
+import json
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from backend.finance_db import excel_roundtrip as excel
+from backend.finance_db.automation import Batch, execute, handle, snapshot
+from backend.finance_db.db import finance_transaction
+from backend.finance_db.family_service import manage_family, issue_invitation, resolve_invitation
+from backend.finance_db.ledger_service import FinanceCommandError, VerifiedFinanceScope
+from backend.finance_db.snapshot import get_finance_delta
+from backend.finance_db.tests.test_ledger_service import context, add_account
+
+
+DAY = "2099-12-30"
+NEXT = "2100-01-06"
+RENT = 3_000_000
+
+
+class Book:
+    def __init__(self, engine, scope):
+        self.engine, self.scope = engine, scope
+        self.account, _ = add_account(engine, scope, opening=5_000_000)
+        self.category = str(uuid4())
+        with self.session() as s:
+            b = Batch(s, scope, *snapshot(engine, scope))
+            b.run("budget.category.create", dict(id=self.category, name="Жильё"))
+            self.rent = b.plan(["Аренда", RENT, DAY, "Расход", "Жильё", "Еженедельно", 1, ""])
+            self.internet = b.plan(["Интернет", 75000, "2099-12-31", "Расход", "", "Разово", 1, ""])
+
+    def session(self):
+        return finance_transaction(self.engine, verified_user_id=self.scope.user_id, profile_id=self.scope.profile_id)
+
+    def send(self, data, scope=None):
+        return execute(self.engine, scope or self.scope, data, None)
+
+    def request(self, action, **data):
+        options = self.send(dict(action="paymentOptions"))
+        return dict(action=action, revision=options["revision"], etag=options["etag"], token=str(uuid4()), **data)
+
+    def expense(self, **edits):
+        draft = dict(kind="expense", account=self.account, amount=RENT, day=DAY, note="Аренда", category=self.category)
+        return self.request("quickSave", draft={**draft, **edits})
+
+    def link(self, tx, expected=None, day=DAY):
+        return self.request("expenseLink", transaction=tx, expected=expected,
+                            plan=self.rent if day else None, occurrence=day)
+
+    def ledger(self):
+        with self.session() as s:
+            return (s.execute(text("SELECT * FROM ledger_transactions ORDER BY id")).all(),
+                    s.execute(text("SELECT * FROM ledger_postings ORDER BY transaction_id,account_id")).all())
+
+    def check(self, tx, amount, paid, day=DAY):
+        _, items = snapshot(self.engine, self.scope)
+        assert items[self.account]["data"]["balance_minor"] == 5_000_000 - amount
+        assert items[tx]["data"]["occurred_on"] == DAY and items[tx]["data"]["note"] == "Аренда"
+        assert items[tx]["data"]["postings"] == [dict(account_id=self.account, signed_minor=-amount)]
+        assignment, = [e["data"] for e in items.values() if e["kind"] == "budget_assignment"]
+        assert assignment["category_id"] == self.category and assignment["transaction_id"] == tx
+        active = [e for e in items.values() if e["kind"] == "settlement" and not e["data"]["voided_at"]]
+        assert len(active) == int(bool(paid))
+        rows = excel.project(items, {}, DAY, NEXT, DAY)
+        assert rows[excel.OPS][tx]["write"] == (not paid)
+        if paid:
+            fact, = active
+            assert fact["data"] == dict(expense_transaction_id=tx, obligation_id=self.rent,
+                                        occurrence_on=day, paid_on=DAY, amount_minor=paid, voided_at=None)
+            return fact["id"]
+
+    def delta(self, since, kinds):
+        delta = get_finance_delta(self.engine, scope=self.scope, since_revision=since, page_revisions=1).body
+        assert not delta["has_more"] and delta["next_since_revision"] == since + 1
+        images = [c["payload"]["entity"] for c in delta["changes"]]
+        assert [i["kind"] for i in images] == kinds
+        _, items = snapshot(self.engine, self.scope)
+        for image in images:
+            assert items[image["id"]] == image
+
+
+def test_attach_move_unlink_preserve_all_rows_and_audit(context):
+    b = Book(*context)
+    tx = b.send(b.expense())["target"]
+    original = b.ledger()
+    assert [len(rows) for rows in original] == [1, 1]
+    b.check(tx, RENT, 0)
+    args = b.link(tx)
+    saved = b.send(args)
+    assert b.send(args)["revision"] == saved["revision"]
+    b.delta(args["revision"], ["settlement"])
+    first = b.check(tx, RENT, RENT)
+    assert b.ledger() == original
+    for bad in [b.link(tx, first, "2099-12-31"), dict(b.link(tx, first, "2099-12-31"), plan=b.internet),
+                b.link(tx), b.expense(edit=tx), b.expense(plan=b.rent, occurrence=DAY)]:
+        with pytest.raises((FinanceCommandError, HTTPException)):
+            b.send(bad)
+        assert b.ledger() == original and b.check(tx, RENT, RENT) == first
+    move = b.link(tx, first, NEXT)
+    b.send(move)
+    b.delta(move["revision"], ["settlement", "settlement"])
+    second = b.check(tx, RENT, RENT, NEXT)
+    assert first != second and b.ledger() == original
+    remove = b.link(tx, second, None)
+    b.send(remove)
+    b.delta(remove["revision"], ["settlement"])
+    b.check(tx, RENT, 0)
+    assert b.ledger() == original
+    detail = b.send(dict(action="paymentOptions", transaction=tx))["transaction"]
+    assert detail["eligible"] and len(detail["history"]) == 3
+    assert detail["history"][1]["before"]["fact"] == first and detail["history"][1]["after"]["fact"] == second
+
+
+@pytest.mark.parametrize("amount", [1_200_000, RENT])
+def test_one_debit_response_loss_and_undo(context, amount):
+    b = Book(*context)
+    save = b.expense(plan=b.rent, occurrence=DAY, amount=amount)
+    body = json.dumps(save).encode()
+    with pytest.raises(HTTPException) as err:
+        handle(*context, body, match='"wrong"')
+    assert err.value.status_code == 412 and b.ledger() == ([], [])
+    handle(*context, body, match=save["etag"])
+    result = json.loads(handle(*context, body, match=save["etag"]).body)
+    b.delta(save["revision"], ["transaction", "budget_assignment", "settlement"])
+    b.check(result["target"], amount, amount)
+    assert [len(rows) for rows in b.ledger()] == [1, 1]
+    with pytest.raises(HTTPException):
+        b.send(dict(save, draft=dict(save["draft"], amount=1)))
+    undo = b.request("quickUndo", original=save["token"])
+    b.send(undo)
+    b.send(undo)
+    b.delta(undo["revision"], ["settlement", "transaction"])
+    assert [len(rows) for rows in b.ledger()] == [2, 2]
+    items = snapshot(*context)[1]
+    assert items[b.account]["data"]["balance_minor"] == 5_000_000
+    assert not any(e["kind"] == "settlement" and not e["data"]["voided_at"] for e in items.values())
+    with pytest.raises(HTTPException):
+        b.send(b.link(result["target"]))
+
+
+def test_two_devices_last_remaining_and_direct_payment(context):
+    b = Book(*context)
+    tx = b.send(b.expense())["target"]
+    direct = b.expense(kind="payment", plan=b.rent, occurrence=DAY, category=None)
+    link = b.link(tx)
+
+    def race(req):
+        try:
+            return b.send(req)["revision"]
+        except HTTPException as e:
+            assert e.status_code == 409
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(race, [direct, link]))
+    assert results.count(None) == 1
+    assert len(b.ledger()[0]) == (2 if results[0] else 1)
+    assert len([e for e in snapshot(*context)[1].values() if e["kind"] == "settlement"]) == 1
+    with pytest.raises((HTTPException, FinanceCommandError)):
+        b.send(b.expense(plan=b.rent, occurrence=DAY, amount=1))
+    with pytest.raises(HTTPException):
+        b.send(dict(link, token=str(uuid4())))
+
+
+def test_family_readonly_profile_and_protected_splits(context):
+    engine, personal = context
+    owner = personal.user_id
+    profile = manage_family(engine, actor=owner, action="create", name="Семья")
+    b = Book(engine, VerifiedFinanceScope(user_id=owner, profile_id=profile))
+    viewer = uuid4().hex
+    invite, secret = issue_invitation(engine, actor=owner, profile_id=profile, recipient=viewer, role="viewer")
+    resolve_invitation(engine, actor=viewer, profile_id=profile, invitation_id=invite, action="accept", secret=secret)
+    read = VerifiedFinanceScope(user_id=viewer, profile_id=profile)
+    tx = b.send(b.expense())["target"]
+    args = b.link(tx)
+    assert not b.send(dict(action="paymentOptions", transaction=tx), read)["writable"]
+    with pytest.raises((HTTPException, FinanceCommandError)) as error:
+        b.send(args, read)
+    assert error.value.status_code == 403 if isinstance(error.value, HTTPException) else error.value.status == 403
+    with pytest.raises(HTTPException):
+        b.send(args, personal)
+    b.send(args)
+    req = dict(action="familyActivity", month="2099-12")
+    assert b.send(req, read)["pending"] == RENT
+    def share():
+        return b.request("shareSave", id=tx, month="2099-12", payer=owner, weights={owner: 1}, mode="equal")
+    with pytest.raises(HTTPException):
+        b.send(share())
+    b.send(b.link(tx, b.check(tx, RENT, RENT), None))
+    b.send(share())
+    with pytest.raises(HTTPException):
+        b.send(b.link(tx))
+    assert b.send(req)["pending"] == 0
+    assert sum(t["paid"] for t in b.send(req)["totals"]) == RENT
+
+
+def test_bank_expense_split_and_direct_payment_reject_link_commands(context):
+    from backend.finance_db.bank_import_candidate import commit_bank_import_candidate
+    from backend.finance_db.ledger_service import get_account_snapshot
+    from backend.finance_db.tests.test_bank_import_candidate import request_for
+
+    b = Book(*context)
+    before = get_account_snapshot(b.engine, scope=b.scope)
+    versions = {row["id"]: row["entity_revision"] for row in before.body["entities"]}
+    request = request_for(b.scope, (b.account, versions), before.body["revision"])
+    request["operations"][0].update(kind="expense", description="Покупка по выписке")
+    commit_bank_import_candidate(b.engine, scope=b.scope, request=request,
+                                 if_match=before.etag, idempotency_key=request["client_mutation_id"])
+    other = str(uuid4())
+    with b.session() as s:
+        batch = Batch(s, b.scope, *snapshot(*context))
+        batch.run("budget.category.create", dict(id=other, name="Связь"))
+    parts = [dict(category=b.category, amount=1000), dict(category=other, amount=500)]
+    b.send(b.expense(amount=1500, category=None, parts=parts))
+    b.send(b.expense(kind="payment", category=None, plan=b.rent, occurrence=DAY, amount=1000))
+    rev, rows = snapshot(*context)
+    txs = [k for k, row in rows.items() if row["kind"] == "transaction"]
+    assert len(txs) == 3
+    original = b.ledger()
+    for tx in txs:
+        assert not b.send(dict(action="paymentOptions", transaction=tx))["transaction"]["eligible"]
+        with pytest.raises(HTTPException) as exc:
+            b.send(b.link(tx, day=NEXT))
+        assert exc.value.status_code == 422
+    with pytest.raises(HTTPException):
+        b.send(b.expense(plan=b.rent, occurrence=NEXT, amount=1500, category=None, parts=parts))
+    assert snapshot(*context) == (rev, rows)
+    assert b.ledger() == original

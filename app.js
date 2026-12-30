@@ -1034,7 +1034,7 @@ async function handleAction(button){
  if(type==='direct-account-import'){await startDirectAccountImport();return;}
  if(type==='review-account-local-preferences'){await reviewLegacyPreferences();return;}
  if(type==='review-account-local-payment'){await reviewLegacyPayment();return;}
- if(accountOnlyMode&&!['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans','open-server-payments','overview-day','select-day','prev-month','next-month','filter','theme','install','cancel-cloud-import','prepare-cloud-merge','confirm-cloud-import','setup-loan','setup-income','setup-expense','map-excel','excel-import','cancel-excel-import','confirm-excel-import'].includes(type))return;
+ if(accountOnlyMode&&!['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans','open-server-payments','expense-details','overview-day','select-day','prev-month','next-month','filter','theme','install','cancel-cloud-import','prepare-cloud-merge','confirm-cloud-import','setup-loan','setup-income','setup-expense','map-excel','excel-import','cancel-excel-import','confirm-excel-import'].includes(type))return;
  if(type==='connect-account-sync'){await connectAccountSync();return;}
  if(type==='link-after-cloud-import'){$('#cloud-import-dialog').close();await connectAccountSync();return;}
  if(usingAccountBudget()&&['new-entry','new-loan','pay','settle','edit-entry','edit-loan','open-server-loans'].includes(type)){
@@ -1079,6 +1079,23 @@ async function handleAction(button){
  if(type==='edit-loan'){openLoan(id);return;}
  if(type==='pay'){openPayment(id);return;}
  if(type==='edit-payment'){const p=state.loanPayments.find(x=>x.id===id&&!x.voidedAt);if(p)openPayment(p.loanId,id);return;}
+ if(accountOnlyMode&&(type==='expense-details'||type==='open-server-payments'&&button.dataset.plan)){
+  const {profile,revision,transaction,plan,occurrence}=button.dataset;
+  if(!canLinkAccount()||!profile||profile!==(captureFinanceSpace()?.profileId??accountResetStatus?.profileId)){
+   toast('Бюджет изменился. Обновите данные.','error');return;
+  }
+  button.focus({preventScroll:true});
+  const launch=new CustomEvent('fh-payment',{cancelable:true,detail:{
+   actor:activeUserId,profile,revision:Number(revision),transaction,plan,occurrence,
+   all:()=>{
+    if(!canLinkAccount()||profile!==(captureFinanceSpace()?.profileId??accountResetStatus?.profileId))return;
+    ui.obligationsSection='due';ui.paymentSource='server';
+    navigation('obligations',{kind:'payment-month',date:occurrence.slice(0,7),token:++addIntentSequence});
+   }
+  }});
+  if(!window.dispatchEvent(launch))return;
+  if(type==='expense-details'){toast('Обновите данные бюджета.','error');return;}
+ }
  if(type==='open-server-payments'){
   if(financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId){
    const month=button.dataset.month;

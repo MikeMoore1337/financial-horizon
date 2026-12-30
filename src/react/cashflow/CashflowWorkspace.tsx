@@ -68,8 +68,8 @@ function model(props:CashflowWorkspaceProps):Model {
       (e.data as {payment_link?:{settlement_id?:string}})?.payment_link?.settlement_id));
     const historical=props.entities.flatMap(e=>{
       if(e.kind!=='settlement'||linked.has(e.id))return [];
-      const d=e.data as {obligation_id:string;paid_on:string;amount_minor:number;voided_at:unknown};
-      if(d.voided_at!==null)return [];
+      const d=e.data as {obligation_id:string;paid_on:string;amount_minor:number;voided_at:unknown;expense_transaction_id?:string};
+      if(d.voided_at!==null||d.expense_transaction_id)return [];
       return [{id:e.id,title:titles.get(d.obligation_id)||'Оплата',date:d.paid_on,amount:d.amount_minor}];
     });
     return {revision:props.revision,accounts:props.accounts,matches:[],titles,historical};

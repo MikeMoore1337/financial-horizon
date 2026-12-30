@@ -193,11 +193,31 @@ export function decodeCompleteFinanceState(
       });
     }
   }
+  const expenseFacts = new Set<string>();
+  const allocated = new Set<string>();
+  const byTx = new Map(transactions.map(tx => [tx.id, tx]));
+  const byPosting = new Map(postings.map(p => [p.transactionId, p]));
+  const reversed = new Set(transactions.map(tx => tx.reversedTransactionId));
+  for (const item of raw.entities) {
+    if (!object(item) || item.kind !== 'settlement' || !object(item.data) ||
+        item.data.expense_transaction_id === undefined) continue;
+    const fact = item.data;
+    const id = requireUUID(fact.expense_transaction_id);
+    const tx = byTx.get(id);
+    const posting = byPosting.get(id);
+    if (!tx || tx.kind !== 'expense' || !posting || posting.signedMinor >= 0 ||
+        -posting.signedMinor !== fact.amount_minor || tx.occurredOn !== fact.paid_on ||
+        (fact.voided_at === null && (reversed.has(id) || allocated.has(id))))
+      reject('Связь не совпадает с расходом');
+    if (fact.voided_at === null) allocated.add(id);
+    expenseFacts.add(requireUUID(item.id));
+  }
   const voids: LinkedPaymentVoidProof[] = [];
   for (const link of paymentLinks) {
     const factId = requireUUID(
       'settlementId' in link ? link.settlementId : link.loanPaymentId,
     );
+    if ('settlementId' in link && expenseFacts.has(factId)) reject('Повторная связь оплаты');
     const source = 'settlementId' in link ? 'settlement' : 'loanPayment';
     const fact = facts.get((source === 'settlement' ? 'settlement' : 'loan_payment') + ':' + factId);
     if (!fact || fact.kind !== (source === 'settlement' ? 'settlement' : 'loan_payment')) {

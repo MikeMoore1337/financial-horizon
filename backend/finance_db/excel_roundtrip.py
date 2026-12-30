@@ -78,6 +78,8 @@ def project(entities, parts, start, end, today):
     assigned = {v["transaction_id"]: v.get("category_id") for v in data.values()
                 if "transaction_id" in v and "category_id" in v}
     reversed_ids = {v.get("reversed_transaction_id") for v in data.values()}
+    linked = {v["expense_transaction_id"] for v in data.values()
+              if v.get("expense_transaction_id") and not v.get("voided_at")}
     for key, e in entities.items():
         d, kind = data[key], e["kind"]
         if d.get("deleted_at"):
@@ -108,7 +110,7 @@ def project(entities, parts, start, end, today):
                       p["signed_minor"], category, "", d.get("note"),
                       names[postings[1]["account_id"]] if len(postings) == 2 else "", tag],
                 d["kind"] in ("income", "expense") and key not in reversed_ids
-                and not d.get("payment_link") and len(postings) == 1)
+                and key not in linked and not d.get("payment_link") and len(postings) == 1)
         elif kind == "obligation" and d["starts_on"] <= end and (
                 d["recurrence_unit"] != "none" or d["starts_on"] >= start):
             add(PLAN, [d["title"], d["amount_minor"], d["starts_on"], KINDS[d["direction"]],

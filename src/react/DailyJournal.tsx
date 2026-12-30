@@ -29,6 +29,21 @@ const labels: Record<string, string> = {
 };
 export function journalRows(entities: Entities) {
   const byId = new Map(entities.map((e) => [e.id, e]));
+  const applied = new Map<string, { title: string; day: string }>();
+  for (const e of entities) {
+    if (e.kind !== 'settlement') continue;
+    const d = e.data as {
+      expense_transaction_id?: string;
+      voided_at: unknown;
+      obligation_id: string;
+      occurrence_on: string;
+    };
+    if (d.expense_transaction_id && d.voided_at === null)
+      applied.set(d.expense_transaction_id, {
+        title: (byId.get(d.obligation_id)?.data as { title: string })?.title,
+        day: d.occurrence_on,
+      });
+  }
   const categories = new Map(
     entities
       .filter((e) => e.kind === 'budget_assignment')
@@ -69,6 +84,7 @@ export function journalRows(entities: Entities) {
         : parts.reduce((s, p) => s + p.signed_minor, 0);
       return {
         id: e.id,
+        applied: applied.get(e.id),
         date: t.occurred_on,
         posted: t.posted_at,
         kind: labels[t.kind] || 'Операция',
@@ -655,7 +671,32 @@ export function DailyJournal({
               {item.date} · {item.accounts.join(' → ')}
             </p>
             <p>{[item.category, item.note].filter(Boolean).join(' · ')}</p>
+            {item.applied && (
+              <p>
+                Зачтено в платёж «{item.applied.title}» ·{' '}
+                {item.applied.day.split('-').reverse().join('.')}
+              </p>
+            )}
             {automation &&
+              correct &&
+              !item.related &&
+              item.kind === 'Расход' &&
+              !parts[item.id] &&
+              (item.applied || canReverse.has(item.id)) &&
+              !privateMode && (
+                <button
+                  type="button"
+                  className="button-secondary"
+                  data-action="expense-details"
+                  data-profile={automation.profile}
+                  data-revision={automation.revision}
+                  data-transaction={item.id}
+                >
+                  {item.applied ? 'Изменить связь' : 'Зачесть в платёж'}
+                </button>
+              )}
+            {automation &&
+              !item.applied &&
               correct &&
               !item.related &&
               !item.source &&
@@ -725,6 +766,7 @@ export function DailyJournal({
               </button>
             )}
             {correct &&
+              !item.applied &&
               !parts[item.id] &&
               canReverse.has(item.id) &&
               !item.related &&
@@ -784,6 +826,7 @@ export function DailyJournal({
               </button>
             ) : (
               reverse &&
+              !item.applied &&
               canReverse.has(item.id) && (
                 <button className="button-secondary" onClick={() => reverse(item.id)}>
                   Перейти к отмене

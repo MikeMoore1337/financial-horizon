@@ -7,6 +7,14 @@ import { useDaily, type Preset } from './DailyTemplates';
 import { calculate } from './quick-money';
 import { formatRubMinor as money } from './accounts-view-model';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
+import {
+  PaymentSheet,
+  Suggestion,
+  suggestions,
+  useHiddenMoney,
+  type Schedule,
+  type PaymentTarget,
+} from './PaymentSheet';
 import './quick.css';
 
 export type Identity = { actor: string; profile: string };
@@ -20,7 +28,7 @@ const labels = {
 type Kind = keyof typeof labels;
 type Launch = { source?: string; edit?: boolean; favorite?: boolean; revision?: number };
 type Part = { category: string; amount: number };
-type Options = {
+type Options = Schedule & {
   accounts: { id: string; name: string }[];
   recent: string[];
   categories: string[];
@@ -70,6 +78,7 @@ export function QuickEntry({
   setup: () => void;
 }) {
   const [open, setOpen] = useState<Launch>();
+  const [target, show] = useState<PaymentTarget>();
   const [ticket, setTicket] = useState<Ticket>();
   const [notice, notify] = useState('');
   const busy = useRef(false),
@@ -88,9 +97,23 @@ export function QuickEntry({
         setOpen((e as CustomEvent<Launch>).detail || {});
       }
     }
+    function payment(e: Event) {
+      const t = (e as CustomEvent<PaymentTarget>).detail;
+      if (t.actor !== identity.actor || t.profile !== identity.profile) return;
+      e.preventDefault();
+      if (!busy.current) {
+        show(t);
+        notify('');
+        setTicket(undefined);
+      }
+    }
+    window.addEventListener('fh-payment', payment);
     window.addEventListener('fh-quick', launch);
-    return () => window.removeEventListener('fh-quick', launch);
-  }, [enabled]);
+    return () => {
+      window.removeEventListener('fh-quick', launch);
+      window.removeEventListener('fh-payment', payment);
+    };
+  }, [enabled, identity.actor, identity.profile]);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(
@@ -125,6 +148,22 @@ export function QuickEntry({
   }
   return createPortal(
     <>
+      {target && (
+        <PaymentSheet
+          {...{ target, enabled, spaceName }}
+          today={today()}
+          close={() => show(undefined)}
+          done={(notice) => {
+            show(undefined);
+            notify(notice);
+            window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
+          }}
+          repeat={() => {
+            show(undefined);
+            setOpen({ source: target.transaction, revision: target.revision });
+          }}
+        />
+      )}
       {open && (
         <Entry
           {...{ identity, enabled, spaceName, open }}
@@ -208,7 +247,9 @@ function Entry({
     [template, rename] = useState(''),
     [parts, split] = useState<{ category: string; value: string }[]>([]);
   const daily = useDaily(identity.actor, identity.profile, 0);
-  const privateMode = hidden();
+  const privateMode = useHiddenMoney();
+  const [choice, pick] = useState('');
+  const [reselect, requireChoice] = useState(false);
   const rank = (id: string) => {
     const index = o?.categories.indexOf(id) ?? -1;
     return index < 0 ? Infinity : index;
@@ -244,7 +285,12 @@ function Entry({
       const data: Options = await (
         await automate(
           { ...identity, revision: 0 },
-          { action: 'quickOptions', today: today(), source: open.source },
+          {
+            action: 'quickOptions',
+            today: today(),
+            source: open.source,
+            withSchedule: !open.favorite && !open.edit,
+          },
         )
       ).json();
       if (!current) return;
@@ -291,6 +337,28 @@ function Entry({
   } catch (e) {
     problem = message(e);
   }
+  const [stale, conflict] = useState(false);
+  const [editing, edit] = useState<Preset>();
+  const matches =
+    o &&
+    enabled &&
+    !stale &&
+    !privateMode &&
+    !parts.length &&
+    kind === 'expense' &&
+    !editing &&
+    !open.edit &&
+    !open.favorite &&
+    account &&
+    day <= today()
+      ? suggestions(o, day, amount, note, categories.find((c) => c.id === category)?.name ?? '')
+      : [];
+  useLayoutEffect(() => {
+    pick('');
+  }, [value, note, category, account, day, kind, parts, privateMode, enabled, editing, o]);
+  const selected = matches.find((b) => b.key === choice);
+  const unresolved =
+    choice === 'pick' || (!!choice && choice !== 'separate' && !selected) || (reselect && !choice);
   const cash = kind === 'expense' || kind === 'income';
   const plans =
     o?.plans.filter((p) => p.direction === (kind === 'income' ? 'income' : 'expense')) || [];
@@ -345,7 +413,17 @@ function Entry({
     }
   }
   async function submit() {
-    if (!o || !enabled || hidden() || lock.current || open.favorite || editing) return;
+    if (
+      !o ||
+      !enabled ||
+      hidden() ||
+      lock.current ||
+      open.favorite ||
+      editing ||
+      unresolved ||
+      stale
+    )
+      return;
     try {
       if (!amount) throw Error(problem);
       if (!account || !day) throw Error('Выберите счёт и дату');
@@ -370,8 +448,8 @@ function Entry({
         day,
         category: kind === 'expense' && !parts.length ? category || null : null,
         note,
-        plan,
-        occurrence,
+        plan: selected?.id || plan,
+        occurrence: selected?.due || occurrence,
         title,
         parts: allocations,
         edit: open.edit ? open.source : undefined,
@@ -413,7 +491,14 @@ function Entry({
       if (alive.current) {
         if (e instanceof Error && ['Rejected', 'Conflict'].includes(e.name))
           attempt.current = undefined;
-        if (e instanceof Error && e.name === 'Conflict') conflict(true);
+        if (e instanceof Error && e.name === 'Conflict') {
+          conflict(true);
+          if (selected) {
+            requireChoice(true);
+            pick('');
+            window.dispatchEvent(new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
+          }
+        }
         warn(message(e));
       }
     } finally {
@@ -421,7 +506,6 @@ function Entry({
       if (alive.current) saving(false);
     }
   }
-  const [stale, conflict] = useState(false);
   async function refresh() {
     if (!o || lock.current) return;
     lock.current = true;
@@ -430,7 +514,12 @@ function Entry({
       const fresh: Options = await (
         await automate(
           { ...identity, revision: 0 },
-          { action: 'quickOptions', today: today(), source: open.source },
+          {
+            action: 'quickOptions',
+            today: today(),
+            source: open.source,
+            withSchedule: !open.favorite && !open.edit,
+          },
         )
       ).json();
       if (!alive.current) return;
@@ -460,11 +549,11 @@ function Entry({
       if (alive.current) saving(false);
     }
   }
-  const [editing, edit] = useState<Preset>();
   const [calculator, expandCalculator] = useState(false);
   const missingAccount = kind === 'transfer' && !!o && o.accounts.length < 2;
   function switchType(next: Kind) {
     if (next === kind) return;
+    requireChoice(false);
     if (plan) set('');
     if (kind === 'goal' || next === 'goal') date(today());
     type(next);
@@ -745,6 +834,23 @@ function Entry({
                 </>
               )}
 
+            {matches.length > 0 ? (
+              <Suggestion items={matches} amount={amount} choice={choice} choose={pick} />
+            ) : (
+              reselect &&
+              !stale && (
+                <div className="expense-match">
+                  <p>Предыдущая связь недоступна. Проверьте сумму и дату.</p>
+                  <button
+                    type="button"
+                    aria-pressed={choice === 'separate'}
+                    onClick={() => pick('separate')}
+                  >
+                    Отдельный расход
+                  </button>
+                </div>
+              )
+            )}
             <details key={kind} open={open.favorite || !!editing || !!parts.length}>
               <summary>Дополнительно</summary>
               {cash && !plan && (
@@ -917,6 +1023,7 @@ function Entry({
               disabled={
                 pending ||
                 stale ||
+                unresolved ||
                 !enabled ||
                 !!problem ||
                 !account ||
@@ -935,7 +1042,9 @@ function Entry({
                     ? 'Создать цель'
                     : kind === 'payment'
                       ? 'Оплатить'
-                      : 'Сохранить ' + labels[kind].toLowerCase()}
+                      : selected || choice === 'pick'
+                        ? 'Сохранить и зачесть'
+                        : 'Сохранить ' + labels[kind].toLowerCase()}
             </button>
           )}
         </>

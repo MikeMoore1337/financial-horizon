@@ -28,8 +28,12 @@ test('viewer and archived scopes cannot write or retry against personal',async()
     await assert.rejects(wrapped('/api/finance/v2/commands',{method:'POST'}),/чтение/);
     await assert.rejects(wrapped('/api/finance/v1/state',{headers:{'X-FH-Expected-Profile':personal.profile_id}}),/пространство/);
     assert.equal(requests,0);
+    const action=name=>wrapped('/api/finance/v2/automation',{method:'POST',body:JSON.stringify({action:name})});
+    await assert.rejects(action('expenseLink'),/чтение/);
+    await assert.rejects(action('quickSave'),/чтение/);
     await wrapped('/api/finance/v1/state');
-    assert.equal(requests,1);
+    await action('paymentOptions');
+    assert.equal(requests,2);
   }
 });
 

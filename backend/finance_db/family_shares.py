@@ -72,6 +72,8 @@ def activity(b, args, writable):
         require(e["kind"] == "transaction" and d["kind"]=="expense"
                 and d["occurred_on"][:7]==month and len(d["postings"])==1
                 and not any(t["data"].get("reversed_transaction_id")==k for t in b.entities.values()))
+        from .expense_links import require_unlinked
+        require_unlinked(b, k)
         amount = -d["postings"][0]["signed_minor"]
         weights = args["weights"]
         payer = args["payer"]

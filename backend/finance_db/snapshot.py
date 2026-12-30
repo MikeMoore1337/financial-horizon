@@ -43,7 +43,7 @@ _ENTITY_FIELDS = {
         "kind", "occurred_on", "note", "posted_at", "reversed_transaction_id",
     )),
     "settlements": ("settlement", (
-        "obligation_id", "occurrence_on", "paid_on", "amount_minor", "voided_at",
+        "obligation_id", "occurrence_on", "paid_on", "amount_minor", "voided_at", "expense_transaction_id",
     )),
     "loan_payments": ("loan_payment", (
         "loan_id", "paid_on", "amount_minor", "strategy", "voided_at",
@@ -85,7 +85,7 @@ _ENTITY_QUERIES = {
         "FROM ledger_transactions WHERE profile_id=:p AND id>:after ORDER BY id LIMIT :n"
     ),
     "settlements": text(
-        "SELECT id,entity_revision,obligation_id,occurrence_on,paid_on,amount_minor,voided_at "
+        "SELECT id,entity_revision,obligation_id,occurrence_on,paid_on,amount_minor,voided_at,expense_transaction_id "
         "FROM settlements WHERE profile_id=:p AND id>:after ORDER BY id LIMIT :n"
     ),
     "loan_payments": text(
@@ -269,6 +269,7 @@ def get_finance_snapshot(
                                 if k == "budget_rule" and isinstance(row[field], date)
                                 else _as_json(row[field]))
                         for field in cols
+                        if field != "expense_transaction_id" or row[field] is not None
                         if (k not in ("obligation", "loan") or
                             field not in ("payment_methods", "note") or row[field] is not None)
                     },
