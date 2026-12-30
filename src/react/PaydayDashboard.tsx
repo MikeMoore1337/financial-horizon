@@ -115,7 +115,7 @@ function PaymentRow({
   const partial = e.unpaidCents > 0 && e.settledCents > 0;
   const late = e.date < day && e.unpaidCents > 0;
   const [tone, status] = !e.unpaidCents
-    ? ['paid', 'Оплачено']
+    ? ['paid', e.capped ? 'Кредит закрыт' : 'Оплачено']
     : late
       ? ['late', 'Просрочено']
       : partial
@@ -162,7 +162,12 @@ function PaymentRow({
         <span className="pay-status">
           <span aria-hidden="true">{!e.unpaidCents ? '✓' : late ? '!' : partial ? '◐' : '◷'}</span>
           {status}
-          {partial && <strong>Ещё {money(e.unpaidCents)}</strong>}
+          {(partial || (e.capped && e.unpaidCents > 0)) && (
+            <strong>Ещё {money(e.unpaidCents)}</strong>
+          )}
+          {e.capped && !e.unpaidCents && e.settledCents > 0 && (
+            <strong>Внесено {money(e.settledCents)}</strong>
+          )}
         </span>
         <Icon name="chevron" />
         <span className="pay-sr">

@@ -48,7 +48,7 @@ export interface OverviewProps {
   totals: OverviewTotals;
   paydayNavigation?: import('./payday-model').PaydayNavigation;
   payday?: ReactNode;
-  assigned?: ReadonlySet<string>;
+  assigned?: import('./payday-model').PaydayPlan['assigned'];
   categories: readonly OverviewCategory[];
   upcoming: readonly CalendarEvent[];
   loan: OverviewLoan | null;
@@ -275,7 +275,8 @@ export function Overview({
           }
         }) ?? [])
       : [];
-  const calendar = serverView && !cashflowEnabled ? calendarFeed(upcoming, currentDate) : null;
+  const calendar =
+    serverView && !cashflowEnabled ? calendarFeed(upcoming, currentDate, assigned) : null;
   const showBalances = serverView && serverReserveView && (!situation || !cashflowEnabled);
   const showReserves =
     financeEnabled &&
@@ -452,6 +453,7 @@ export function Overview({
           <button
             className="button-secondary"
             data-action="prev-month"
+            data-payday-month={month}
             aria-label="Предыдущий месяц"
           >
             <Icon name="chevron" />
@@ -459,6 +461,7 @@ export function Overview({
           <button
             className="button-secondary"
             data-action="next-month"
+            data-payday-month={month}
             aria-label="Следующий месяц"
           >
             <Icon name="chevron" />

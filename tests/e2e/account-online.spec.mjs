@@ -3036,6 +3036,8 @@ test('#375 #377 February XLSX keeps March 30, the regular loan and a distinct ex
     await expect(page.locator('#excel-import-summary')).toContainText(/Плановые доходы: 30\s?000\s₽/);
   };
   await preview();
+  // The import returns to the overview. Let its preferences request finish before reloading in WebKit.
+  const layout=page.waitForResponse(r=>r.request().method()==='GET'&&r.url().includes('/api/finance/v2/display/'));
   await page.locator('#excel-import-confirm').click();
   await expect(page.locator('#excel-import-dialog')).not.toBeVisible();
   const imported=await ledger(context);
@@ -3046,6 +3048,8 @@ test('#375 #377 February XLSX keeps March 30, the regular loan and a distinct ex
   expect(imported.entities.filter(e=>e.kind==='obligation'&&e.data.title==='Аванс')
     .map(e=>[e.data.starts_on,e.data.recurrence_unit]).sort()).toEqual([['2027-02-28','none'],['2027-03-30','month']]);
   expect(imported.entities.some(e=>['transaction','loan_payment','settlement'].includes(e.kind))).toBe(false);
+  await expect(page.getByRole('article',{name:/^Аванс/})).toBeVisible();
+  expect(await (await layout).finished()).toBeNull();
   await page.reload();
   await view(page,'overview');
   const advance=page.getByRole('article',{name:/^Аванс/});
@@ -3288,5 +3292,56 @@ test('#380 обычный кредит, отдельный взнос и рез�
   await expect(page.getByLabel('Дата периода обязательства')).toHaveValue('');
   await expect(page.getByLabel('Резерв для оплаты')).toHaveValue('');
   expect((await ledger(context)).revision).toBe(before.revision+1);
+  watch.assertClean();
+});
+
+test('#378 #380 последний взнос меньше плана, погашенный кредит не создаёт долг',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  await page.setViewportSize({width:393,height:852});
+  const {watch,create,card}=await paydayFixtures(context,page,'2027-01-12');
+  const loan=randomUUID();
+  await create('planner.loan.create',{id:loan,title:'Последний взнос',opening_minor:100000,
+    payment_minor:60000,apr_basis_points:0,term_months:2,due_day:10,as_of_date:'2026-12-01',
+    note:'Расчётный период: Аванс'});
+  const pay=(paid_on,amount_minor)=>create('loan.payment.record',
+    {loan_id:loan,account_id:card,amount_minor,paid_on,strategy:'term'},[card,loan]);
+  await pay('2026-12-10',60000);
+  await page.goto('/');
+  const panel=page.getByRole('article',{name:/Аванс · 30 декабря/});
+  const metrics=panel.locator('.pay-metrics');
+  await expect(metrics).toContainText(/Назначено600 ₽К оплате400 ₽Остаток по плану19\s?400 ₽/);
+  await pay('2027-01-10',40000);
+  const closed=await ledger(context);
+  await page.reload();
+  await expect(metrics).toContainText(/Назначено600 ₽К оплате0 ₽Остаток по плану19\s?400 ₽/);
+  const row=panel.locator('.pay-row');
+  await expect(row).toContainText('Кредит закрыт');
+  await expect(row).toContainText('Внесено 400 ₽');
+  await expect(row).not.toContainText('Просрочено');
+  await expect(page.locator('.overdue-payments').filter({hasText:'Последний взнос'})).toHaveCount(0);
+  await row.click();
+  await expect(page.locator('[data-linked-payment]')).toContainText('Внесено 400');
+  await expect(page.getByRole('region',{name:'Подтверждение оплаты'})).toHaveCount(0);
+  expect((await ledger(context)).revision).toBe(closed.revision);
+  watch.assertClean();
+});
+
+test('#379 неполный план листается от отображённого декабря, без пропуска января',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  await page.setViewportSize({width:393,height:852});
+  const {watch,create}=await startPackageTwo(page,context,'2027-01-05');
+  for(const [title,starts_on,direction,recurrence_unit] of [
+    ['Разовый аванс','2026-12-30','income','none'],['Аренда','2027-01-10','expense','month'],
+  ])await create('planner.obligation.create',{id:randomUUID(),title,starts_on,amount_minor:2000000,
+    direction,timezone:'UTC',recurrence_unit,recurrence_every:1,category:null,note:'Расчётный период: Аванс'});
+  await page.goto('/');
+  const incomplete=page.getByText('Данные для распределения неполны.',{exact:false});
+  await expect(incomplete).toBeVisible();
+  await page.getByRole('button',{name:'Следующий месяц'}).first().click();
+  await expect(page.locator('.pay-tools')).toContainText(/январь 2027/i);
+  await page.getByRole('button',{name:'Предыдущий месяц'}).first().click();
+  await expect(incomplete).toBeVisible();
+  await page.getByRole('button',{name:'Предыдущий месяц'}).first().click();
+  await expect(page.locator('.pay-tools')).toContainText(/ноябрь 2026/i);
   watch.assertClean();
 });

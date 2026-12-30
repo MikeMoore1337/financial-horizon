@@ -284,7 +284,13 @@ type PlannedEvent = {
 // and forecast. A rescheduled date only changes its position in the feed.
 const feedKey = (series: string, occurrence: string) => JSON.stringify([series, occurrence]);
 
-export function calendarFeed(items: readonly PlannedEvent[], day: string) {
+type Assigned = import('./payday-model').PaydayPlan['assigned'];
+function amountDue(assigned: Assigned | undefined, series: string, due: string, remaining: number) {
+  const row = assigned?.get(feedKey(series, due));
+  return row?.capped ? row.unpaidCents : remaining;
+}
+
+export function calendarFeed(items: readonly PlannedEvent[], day: string, assigned?: Assigned) {
   const unpaid = items.filter((e) => e.plannedCents > e.paidCents);
   return {
     events: unpaid
@@ -306,8 +312,14 @@ export function calendarFeed(items: readonly PlannedEvent[], day: string) {
         occurrence: e.date,
         title: e.title,
         date: e.date,
-        remainingCents: e.plannedCents - e.paidCents,
-      })),
+        remainingCents: amountDue(
+          assigned,
+          (e.source === 'loan' ? 'loan:' : '') + e.id,
+          e.date,
+          e.plannedCents - e.paidCents,
+        ),
+      }))
+      .filter((e) => e.remainingCents > 0),
   };
 }
 
@@ -338,7 +350,7 @@ export function Situation({
   activity?: ReactNode;
   monthly?: ReactNode;
   payday?: ReactNode;
-  assigned?: ReadonlySet<string>;
+  assigned?: Assigned;
   refreshing?: boolean;
   pendingFallback?: RefObject<boolean>;
   fallback: readonly PlannedEvent[];
@@ -382,7 +394,7 @@ export function Situation({
       cents: o.remainingCents,
       paid: o.settledCents,
     }));
-  const calendar = calendarFeed(fallback, day);
+  const calendar = calendarFeed(fallback, day, assigned);
   events.push(...calendar.events.filter((e) => !r || e.date > r.endDate));
   const overdue = projection
     ? bills
@@ -392,8 +404,9 @@ export function Situation({
           occurrence: o.occurrenceDate,
           title: title(o.planId),
           date: o.date,
-          remainingCents: o.remainingCents,
+          remainingCents: amountDue(assigned, source(o.planId), o.occurrenceDate, o.remainingCents),
         }))
+        .filter((o) => o.remainingCents > 0)
     : calendar.overdue;
   const risks = (check?.rows ?? [])
     .filter((w) => w.first && w.first <= until)

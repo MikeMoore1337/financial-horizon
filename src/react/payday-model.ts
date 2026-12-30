@@ -1,4 +1,5 @@
-import { getMonthEvents, shiftMonth } from '../../finance.js';
+import { instalmentLimit } from '../domain/planner/instalment-limit';
+import { getMonthEvents, shiftMonth, loanLedger } from '../../finance.js';
 import { projectPayPeriods, readPayPeriod } from '../domain/planner/pay-periods.mjs';
 import type { ReservesServerView } from './reserves-finance-gateway';
 
@@ -16,6 +17,7 @@ export interface Assignment {
   category: string;
   plannedCents: number;
   settledCents: number;
+  capped?: boolean;
   unpaidCents: number;
 }
 export interface Payday {
@@ -65,6 +67,24 @@ export function paydayPlan(
   try {
     const groups: Payday[] | null = projectPayPeriods(planner, month, profile, events);
     if (!groups) return null;
+    // The projection owns the plan and the allocation. Only the amount still
+    // payable can be smaller, e.g. when the last instalment clears the loan.
+    const loans = { loans: planner.loans, loanPayments: planner.loanPayments, missing: false };
+    for (const group of groups) {
+      for (const row of group.assignments) {
+        if (row.source !== 'loan' || !row.unpaidCents) continue;
+        const limit = instalmentLimit(loans, { ...row, paidCents: row.settledCents }, row.date);
+        if (limit === row.unpaidCents) continue;
+        if (!limit) {
+          const credit = loans.loans.find((loan) => loan.id === row.id);
+          // A rejected preview alone is not proof of repayment.
+          if (!credit || loanLedger(credit, loans.loanPayments).outstandingCents) return null;
+        }
+        group.unpaidCents -= row.unpaidCents - limit;
+        row.unpaidCents = limit;
+        row.capped = true;
+      }
+    }
     const periods = groups.filter(
       (p): p is Payday & { date: string; id: string } => !!p.date && !!p.id,
     );
@@ -75,13 +95,13 @@ export function paydayPlan(
       planner.entries.some((e) => !e.deletedAt && readPayPeriod(e.note)) ||
       planner.loans.some((e) => readPayPeriod(e.note));
     const names = new Map(planner.entries.map((e) => [e.id, e.title]));
-    const assigned = new Set(
-      (configured ? groups : []).flatMap((g) =>
-        g.assignments.map((e) =>
-          JSON.stringify([(e.source === 'loan' ? 'loan:' : '') + e.id, e.date]),
-        ),
-      ),
-    );
+    const assigned = new Map<string, Assignment>();
+    if (configured)
+      for (const group of groups)
+        for (const row of group.assignments) {
+          const series = (row.source === 'loan' ? 'loan:' : '') + row.id;
+          assigned.set(JSON.stringify([series, row.date]), row);
+        }
     const extras = other
       ? events.filter(
           (e) => e.kind === 'income' && !periods.some((p) => p.id === e.id && p.date === e.date),

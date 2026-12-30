@@ -2,12 +2,9 @@
 import { metrics } from '../domain/metric-labels.mjs';
 import { useMemo, useState, useRef, useEffect } from 'react';
 import type { AddIntent } from './Toolbar';
-import {
-  getMonthEvents,
-  getReminderMonthEvents,
-  previewLoanPayment,
-  loanLedger,
-} from '../../finance.js';
+import { getMonthEvents, getReminderMonthEvents } from '../../finance.js';
+import { instalmentLimit } from '../domain/planner/instalment-limit';
+export { instalmentLimit };
 import { readServerBudgetLoanInputs } from '../domain/budgets/server-loan-plan.mjs';
 import { projectServerPaymentPlanner } from './reserves-finance-gateway';
 import { formatRubMinor, parseRubMinor, isValidLedgerDate } from './accounts-view-model';
@@ -666,34 +663,4 @@ export function DailyPayments({
       )}
     </section>
   );
-}
-
-export function instalmentLimit(
-  inputs: ReturnType<typeof readServerBudgetLoanInputs>,
-  event: Event,
-  date: string,
-) {
-  const credit = inputs.loans.find((x: { id: string }) => x.id === event.id);
-  if (!credit) return 0;
-  const payments = inputs.loanPayments;
-  const outstanding = loanLedger(credit, payments);
-  if (!outstanding.outstandingCents) return 0;
-  const remaining = event.plannedCents - event.paidCents;
-  if (remaining <= 0) return 0;
-  const preview = previewLoanPayment(credit, payments, remaining, date);
-  const applied = preview.principalPaidCents + preview.interestPaidCents;
-  const cap =
-    outstanding.outstandingCents +
-    outstanding.unpaidInterestCents +
-    Math.round((outstanding.outstandingCents * credit.apr) / 1200);
-  const limit = Math.min(applied, cap, remaining);
-  if (limit <= 0) return 0;
-  const result = previewLoanPayment(credit, payments, limit, date);
-  return result.canApply &&
-    result.history.every(
-      (row: { amountCents: number; interestPaidCents: number; principalPaidCents: number }) =>
-        row.amountCents === row.interestPaidCents + row.principalPaidCents,
-    )
-    ? limit
-    : 0;
 }
