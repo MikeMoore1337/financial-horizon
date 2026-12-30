@@ -39,6 +39,24 @@ test('duplicate loan rows in one XLSX cannot make an atomic import fail',()=>{
  assert.equal(result.loans.length,1);
  assert.equal(result.duplicates,1);
 });
+test('equal savings from different paydays survive preview while a second import adds neither', () => {
+ const parsed = sample();
+ parsed.loans = [];
+ parsed.entries = ['Зарплата', 'Аванс'].map((period, index) => ({
+  title:'Накопления', kind:'expense', category:'Накопления', amountCents:50_000,
+  date:'2027-01-11', recurrence:'monthly', source:index ? 'I9' : 'I3',
+  note:'Расчётный период: ' + period + '\nКомментарий: общая цель',
+ }));
+ const saved = parsed.entries.map((entry, index) => {
+  const record = obligation(entry.title, 'month', entry.date, entry.amountCents);
+  return {id:String(index), ...record, data:{...record.data, note:entry.note}};
+ });
+ const sources = records => previewAccountExcelChanges(parsed, records).entries.map(row => row.source);
+ assert.deepEqual(sources([]), ['I3', 'I9']);
+ assert.deepEqual(sources([saved[0]]), ['I9']);
+ assert.deepEqual(sources([saved[1]]), ['I3']);
+ assert.deepEqual(sources(saved), []);
+});
 function mockFetch(calls,serverProfile=profile){
  return async(url,init)=>{
   const path=new URL(url).pathname;

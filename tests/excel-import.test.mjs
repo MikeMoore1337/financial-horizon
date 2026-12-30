@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseBudgetRows,previewImportChanges,readXlsxRows,applyExcelRowReview,applyExcelPaymentReview} from '../excel-import.js';
 import {emptyState,getMonthEvents,monthTotals} from '../finance.js';
+import {readPayPeriod} from '../src/domain/planner/pay-periods.mjs';
 
 function sampleRows(){
  const r=Array.from({length:30},()=>[]);
@@ -54,6 +55,29 @@ test('append-only merge and duplicate detection are idempotent',()=>{
  assert.equal(second.entries.length,0);
  assert.equal(second.loans.length,0);
  assert.equal(second.duplicates,p.entries.length+p.loans.length);
+});
+test('first advance import distinguishes a recurring day number from a fixed calendar date', () => {
+ const rows = sampleRows();
+ rows[16][10] = '10 число';
+ rows[17][10] = '11 декабря 2026';
+ const parsed = parseBudgetRows(rows, '2026-12-30');
+ const payments = parsed.entries.filter(row => ['I17', 'I18'].includes(row.source));
+ assert.deepEqual(payments.map(row => [row.source, readPayPeriod(row.note), row.date]), [
+  ['I17', 'Аванс', '2027-01-10'],
+  ['I18', 'Аванс', '2026-12-11'],
+ ]);
+});
+
+test('an additional repayment equal to the mandatory instalment stays a separate plan', () => {
+ const rows = sampleRows();
+ rows[17][9] = rows[3][3];
+ const parsed = parseBudgetRows(rows, '2026-12-30');
+ assert.deepEqual(parsed.loans.map(row => [row.source, readPayPeriod(row.note), row.paymentCents]),
+  [['A4', 'Зарплата', 2_100_000]]);
+ assert.deepEqual(parsed.entries.filter(row => ['I4', 'I18'].includes(row.source))
+  .map(row => [row.source, readPayPeriod(row.note), row.amountCents]),
+  [['I18', 'Аванс', 2_100_000]]);
+ assert.deepEqual(parsed.reconciliation.map(row => row.loanExpensesCents), [2_100_000, 0]);
 });
 test('file parser rejects oversized payload and unsupported workbook format safely',async()=>{
  await assert.rejects(readXlsxRows(new Uint8Array([1,2,3,4,5])));
