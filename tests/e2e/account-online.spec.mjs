@@ -2617,6 +2617,15 @@ test('#364 #365 выбор недели на границе года, повто
   }finally{await context.setOffline(false);}
   await expect(quick).not.toContainText('Запись недоступна');
   await expect(retry).toBeEnabled();
+  const viewport=page.viewportSize();
+  if(viewport.width<500){
+    await page.setViewportSize({width:320,height:740});
+    const inset=await page.addStyleTag({content:'.quick-entry[open]{padding-bottom:34px!important}'});
+    await expect.poll(()=>quick.getByRole('alert').evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);
+    await expect(retry).toBeInViewport({ratio:1});
+    await inset.evaluate(el=>el.remove());
+    await page.setViewportSize(viewport);
+  }
   await retry.click();
   await expect(quick).toHaveCount(0);
   await assertSamePaymentRequest(page);

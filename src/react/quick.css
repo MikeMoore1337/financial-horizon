@@ -149,6 +149,10 @@
 .quick-entry [role='alert'] {
   color: var(--red);
 }
+.quick-entry > [role='alert'] {
+  flex-shrink: 0;
+  max-height: min(20vh, calc(var(--visible) * 0.15));
+}
 @media (max-width: 760px) {
   .quick-entry[open] {
     margin: 0;
