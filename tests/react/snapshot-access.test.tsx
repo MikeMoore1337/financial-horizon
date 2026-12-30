@@ -26,7 +26,7 @@ it.each(
   async ({ view, status }) => {
     const profile_id = '11111111-2222-4333-8444-000000000000';
     const id = '11111111-2222-4333-8444-000000000001';
-    const next_cursor = '1:account:' + id;
+    const next_cursor = '1:obligation:' + id;
     const calls: string[] = [];
     let rejectPage!: () => void;
     const denied = new Promise<Response>((resolve) => {
@@ -59,7 +59,25 @@ it.each(
           revision: 1,
           profile_id,
           currency: 'RUB',
-          entities: [{ id, kind: 'account', entity_revision: 1, data: {} }],
+          entities: [
+            {
+              id,
+              kind: 'obligation',
+              entity_revision: 1,
+              data: {
+                title: 'Выплата',
+                direction: 'income',
+                amount_minor: 2000000,
+                starts_on: '2026-12-30',
+                recurrence_unit: 'month',
+                recurrence_every: 1,
+                note: 'Расчётный период: Аванс',
+                deleted_at: null,
+                timezone: 'UTC',
+                category: null,
+              },
+            },
+          ],
           next_cursor,
         },
         { status: 206, headers: { ETag: '"fh.1.1.abcdef1234567890"' } },
@@ -95,9 +113,11 @@ it.each(
     );
     const expected = ['session', '/api/finance/v1/state', next_cursor];
     await waitFor(() => expect(calls).toEqual(expected));
+    expect(screen.queryByRole('region', { name: 'Бюджет по поступлениям' })).toBeNull();
     fireEvent(window, new Event(FOREGROUND_ACCOUNT_REFRESH_EVENT));
     await act(async () => rejectPage());
     expect((await screen.findByRole('alert')).textContent).toContain('Доступ к бюджету изменился');
+    expect(screen.queryByRole('region', { name: 'Бюджет по поступлениям' })).toBeNull();
     await act(async () => {
       window.dispatchEvent(new Event('focus'));
       window.dispatchEvent(new Event('online'));

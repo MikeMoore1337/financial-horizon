@@ -207,6 +207,7 @@ test('family UI: editor XLSX target, duplicate prevention, role change, archive 
       data:{kind:'email',recipient:editor.email,role:'editor'}});
     expect(invite.status()).toBe(202);
     const editorPage=await editorContext.newPage();
+    await editorPage.clock.setFixedTime(new Date('2026-12-30T12:00:00Z'));
     await editorPage.goto('/');
     await expect(editorPage.locator(".fh-family-toolbar").getByText("Личный бюджет",{exact:true})).toBeVisible({timeout:30000});await expect(editorPage.getByRole('combobox',{name:'Финансовое пространство'})).toHaveCount(0);
     const inbox=await openFamily(editorPage);
@@ -277,6 +278,10 @@ test('family UI: editor XLSX target, duplicate prevention, role change, archive 
     await expect(admin.getByRole('status')).toContainText('выполнено');
     await editorPage.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await expect(editorPage.getByText('Только чтение',{exact:true})).toBeVisible({timeout:30000});
+    await view(editorPage,'overview');
+    const sharedAdvance=editorPage.locator('.period-budget .allocation-row').filter({hasText:'Аванс'});
+    await expect(sharedAdvance).toContainText(/81\s?500 ₽.*План:\s*1\s?500 ₽/);
+    expect((await state(context,owner,first)).revision).toBe(bankState.revision);
     await view(editorPage,'settings');
     await expect(editorPage.locator('[data-action="excel-import"]')).toHaveCount(0);
     await expect(editorPage.locator('#top-add')).toBeDisabled();
@@ -289,6 +294,8 @@ test('family UI: editor XLSX target, duplicate prevention, role change, archive 
     await admin.getByRole('button',{name:'Закрыть'}).click();
     await select(page,second);
     expect((await state(context,owner,second)).entities).toEqual([]);
+    await view(page,'overview');
+    await expect(page.locator('.period-budget')).toHaveCount(0);
   }finally{await editorContext.close();}
 });
 

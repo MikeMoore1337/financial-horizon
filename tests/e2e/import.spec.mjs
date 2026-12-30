@@ -4,6 +4,7 @@ import {resolve} from 'node:path';
 import {observe,visitGuest,view,scopedState} from './helpers.mjs';
 
 test('XLSX file upload, browser preview, import, and deduplication',async({page,context},testInfo)=>{
+ await page.clock.setFixedTime(new Date('2026-12-30T12:00:00Z'));
  const watcher=await observe(context,page);
  const filename=testInfo.outputPath('fixture-budget.xlsx');
  const py=process.env.FH_E2E_PYTHON||(process.platform==='win32'?'py':'python3');

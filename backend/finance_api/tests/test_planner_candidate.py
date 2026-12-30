@@ -101,7 +101,8 @@ def test_planner_crud_scoped_cas_idempotency_and_no_cash_postings(env):
         return result, cmd, before
 
     ident, lid = str(uuid4()), str(uuid4())
-    first_entity, created, base = change("planner.obligation.create", obligation(ident))
+    payday = "Расчётный период: Аванс\nКомментарий: Синтетическая запись"
+    first_entity, created, base = change("planner.obligation.create", {**obligation(ident), "note": payday})
     assert first_entity["entity_revision"] == 1
     assert send(second, base, created).status_code == 200
     assert send(second, base, {**created, "payload": {**created["payload"], "title": "Changed"}}).status_code == 409
@@ -119,7 +120,8 @@ def test_planner_crud_scoped_cas_idempotency_and_no_cash_postings(env):
     restored, _, _ = change("planner.obligation.restore", {"id": ident}, {ident: 3})
     assert restored["data"]["deleted_at"] is None
     assert restored["data"]["amount_minor"] == 50000
-    credit, _, _ = change("planner.loan.create", loan(lid))
+    assert restored["data"]["note"] == payday
+    credit, _, _ = change("planner.loan.create", {**loan(lid), "note": payday})
     assert credit["data"]["calculation_version"] == 1
     credit, _, _ = change("planner.loan.update", {**loan(lid), "title": "Renamed"}, {lid: 1})
     schedule = [{"date": "2026-11-12", "amountCents": 100000, "balanceCents": 907500}]
@@ -128,6 +130,7 @@ def test_planner_crud_scoped_cas_idempotency_and_no_cash_postings(env):
     change("planner.loan.archive", {"id": lid}, {lid: 3})
     credit, _, _ = change("planner.loan.restore", {"id": lid}, {lid: 4})
     assert credit["data"]["imported_schedule"] == schedule
+    assert credit["data"]["note"] == payday
     after = snapshot()
     assert {row["kind"] for row in after.json()["entities"]} == {"obligation", "loan"}
     assert snapshot(foreign).json()["entities"] == []
@@ -148,6 +151,7 @@ def test_planner_crud_scoped_cas_idempotency_and_no_cash_postings(env):
     assert response.status_code == 201, response.text
     paid = snapshot()
     entry = next(e for e in paid.json()["entities"] if e["id"] == ident)
+    assert entry["data"]["note"] == payday
     invalid = envelope("planner.obligation.update", {**obligation(ident), "direction": "income"},
                        paid.json()["revision"], {ident: entry["entity_revision"]})
     assert send(first, paid, invalid).status_code == 409

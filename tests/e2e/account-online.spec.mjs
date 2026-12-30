@@ -382,6 +382,8 @@ test('#242 a second authenticated account gets its own online budget without own
 test('#244 XLSX import directly into the account, append and repeat without local storage',async({page,context,browser},testInfo)=>{
  test.skip(!enabled,'requires account-only real PostgreSQL fixture');
  test.setTimeout(180000);
+ const importDay=new Date('2026-12-30T12:00:00Z');
+ await page.clock.setFixedTime(importDay);
  const watch=await observe(context,page);
  const session=await context.request.post('/__e2e__/personal-session?new_account=true');
  expect(session.status()).toBe(200);
@@ -464,6 +466,7 @@ test('#244 XLSX import directly into the account, append and repeat without loca
  const other=await browser.newContext({baseURL:ORIGIN});
  try{
   const second=await other.newPage();
+  await second.clock.setFixedTime(importDay);
   const secondWatch=await observe(other,second);
   await loginViaUi(second,actor.email);
   await view(second,'obligations');
@@ -2873,5 +2876,185 @@ test('#364 быстрая отмена восстанавливает прогн
   });
   checkForecast(paid,1200000);
   checkForecast(undone,0);
+  watch.assertClean();
+});
+
+test('#373 #377 automatic XLSX keeps the December advance separate from January and posted money', async ({page,context}, info) => {
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  test.setTimeout(150000);
+  const {watch,account,create,pay,actor,profile}=await startPackageTwo(page,context,'2026-12-30');
+  const card=await account();
+  const file=info.outputPath('paydays.xlsx');
+  execFileSync(process.env.FH_E2E_PYTHON,[resolve('tests/e2e/make_xlsx.py'),file,'--payday']);
+  await page.goto('/');
+  await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
+  const preview=async()=>{
+    await view(page,'settings');
+    await page.locator('#main [data-action="excel-import"]').click();
+    await page.locator('#excel-file').setInputFiles(file);
+    await expect(page.locator('#excel-import-dialog')).toBeVisible();
+    await expect(page.getByLabel('Сопоставить колонки')).toHaveCount(0);
+  };
+  const initial=await ledger(context);
+  await preview();
+  expect((await ledger(context)).revision).toBe(initial.revision);
+  await page.locator('#excel-import-confirm').click();
+  await expect(page.locator('#excel-import-dialog')).not.toBeVisible();
+  const imported=await ledger(context);
+  expect(imported.revision).toBe(initial.revision+1);
+  const entries=imported.entities.filter(e=>e.kind==='obligation');
+  expect(entries).toHaveLength(4);
+  const byName=title=>entries.find(e=>e.data.title===title);
+  const first=byName('Первый взнос'),second=byName('Второй взнос');
+  for(const [bill,date] of [[first,'2027-01-10'],[second,'2027-01-11']]){
+    expect(bill.data).toMatchObject({starts_on:date,recurrence_unit:'none',
+      note:expect.stringContaining('Расчётный период: Аванс')});
+  }
+  expect(imported.entities.some(e=>['transaction','settlement'].includes(e.kind))).toBe(false);
+  await configureForecast(context,actor,profile,card,byName('Аванс').id);
+  await view(page,'overview');
+  const advance=page.locator('.period-budget .allocation-row').filter({hasText:'Аванс'});
+  const december=async()=>{
+    await expect(advance).toContainText(/Аванс\s*14\s?000 ₽.*Доходы:\s*20\s?000 ₽.*План:\s*6\s?000 ₽/);
+    await expect(page.locator('.month-payments')).toContainText('Платежи за декабрь');
+  };
+  await december();
+  await page.reload();
+  await view(page,'overview');
+  await december();
+  for(const width of [1920,393,320]){
+    await page.setViewportSize({width,height:width===1920?1080:852});
+    for(const theme of ['light','dark']){
+      if(await page.locator('body').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
+      await expect(page.locator('body')).toHaveAttribute('data-theme',theme);
+      await december();
+      expect(await advance.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+  }
+  await page.getByLabel('Следующий месяц').first().press('Enter');
+  await expect(advance).toContainText(/Аванс\s*20\s?000 ₽.*План:\s*0 ₽/);
+  await view(page,'calendar');
+  for(const [date,title] of [['2027-01-10','Первый взнос'],['2027-01-11','Второй взнос']]){
+    const cell=page.locator('.cal-day[data-date="'+date+'"]');
+    await expect(cell).toContainText(title);
+    await expect(cell.locator('.cal-tokens i.expense')).toHaveCount(1);
+  }
+  await page.getByLabel('Предыдущий месяц').first().click();
+  await view(page,'overview');
+  await december();
+  await preview();
+  await expect(page.locator('#excel-import-summary')).toContainText('Пропущено повторов: 4');
+  await expect(page.locator('#excel-import-confirm')).toBeDisabled();
+  await page.locator('#excel-import-dialog [data-action="cancel-excel-import"]').last().click();
+  await view(page,'overview');
+  expect((await ledger(context)).entities).toEqual(imported.entities);
+  await pay(card,first.id,90000,'2027-01-10','2026-12-30');
+  await page.reload();
+  await view(page,'overview');
+  await december();
+  const paid=await ledger(context);
+  const fact=paid.entities.find(e=>e.kind==='settlement'),tx=paid.entities.find(e=>e.kind==='transaction');
+  expect(fact.data).toMatchObject({obligation_id:first.id,amount_minor:90000,paid_on:'2026-12-30',occurrence_on:'2027-01-10'});
+  expect(paid.entities.find(e=>e.id===card).data.balance_minor).toBe(4910000);
+  await expect(page.locator('.payment-totals button').first()).toContainText(/Списано в декабре.*900 ₽/);
+  await page.locator('[data-nav-group=accounts]:visible').click();
+  await expect(page.locator('#account-journal .journal-totals')).toContainText('900,00 ₽');
+  const forecast=async amount=>{
+    await view(page,'cashflow');
+    await page.locator('.fh-cf-month').getByLabel('Следующий месяц').click();
+    await page.locator('.fh-cf-days button').nth(9).click();
+    const event=page.locator('.fh-cf-detail .fh-cf-event').filter({hasText:'Первый взнос'});
+    await expect(event).toHaveCount(1);
+    await expect(event).toContainText(amount);
+  };
+  await forecast(/Осталось 1\s?500,00 ₽/);
+  await create('settlement.payment.void',{account_id:card,transaction_id:tx.id,fact_id:fact.id,
+    reason:'Синтетическая отмена'},[card,tx.id,fact.id]);
+  await view(page,'overview');
+  await page.reload();
+  await view(page,'overview');
+  await december();
+  await forecast(/Осталось 2\s?400,00 ₽/);
+  const reversed=await ledger(context);
+  expect(reversed.entities.filter(e=>e.kind==='settlement'&&!e.data.voided_at)).toHaveLength(0);
+  expect(reversed.entities.find(e=>e.id===card).data.balance_minor).toBe(5000000);
+  await assertNoFinancialDatabase(page);
+  watch.assertClean();
+});
+
+test('#375 #377 existing notes resolve without import and survive editing a recurring amount', async ({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,create}=await startPackageTwo(page,context,'2026-12-30');
+  const note='Расчётный период: Аванс\nКомментарий: оставить без изменений';
+  const bill=randomUUID();
+  for(const [id,direction,amount_minor,starts_on] of [
+    [randomUUID(),'income',2000000,'2026-11-30'],
+    [bill,'expense',240000,'2026-12-10'],
+  ])await create('planner.obligation.create',{id,title:'Серия',direction,amount_minor,starts_on,note,
+    timezone:'UTC',recurrence_unit:'month',recurrence_every:1,category:null});
+  const before=await ledger(context);
+  await page.goto('/');
+  const advance=page.locator('.period-budget .allocation-row').filter({hasText:'Аванс'});
+  await expect(advance).toContainText(/17\s?600 ₽.*План:\s*2\s?400 ₽/);
+  await page.getByRole('button',{name:'Скрыть суммы'}).click();
+  await expect(advance).not.toContainText('₽');
+  await page.getByRole('button',{name:'Показать суммы'}).click();
+  expect((await ledger(context)).revision).toBe(before.revision);
+  await view(page,'obligations');
+  const region=await records(page);
+  await region.locator('#plan-'+bill).getByText('Изменить запись').click();
+  const form=region.getByRole('form',{name:'Редактор планировщика'});
+  await expect(form.locator('[name=payPeriod]')).toHaveValue('Аванс');
+  await expect(form.locator('[name=note]')).toHaveValue('Комментарий: оставить без изменений');
+  await form.locator('[name=amount]').fill('2700');
+  await form.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await expect(form).not.toBeVisible();
+  await page.reload();
+  await view(page,'overview');
+  await expect(advance).toContainText(/17\s?300 ₽.*План:\s*2\s?700 ₽/);
+  const updated=await ledger(context);
+  expect(updated.entities.find(e=>e.id===bill).data).toMatchObject({note,starts_on:'2026-12-10',amount_minor:270000});
+  expect(updated.revision).toBe(before.revision+1);
+  expect(updated.entities).toHaveLength(2);
+  watch.assertClean();
+});
+
+test('#375 #377 February XLSX keeps March 30, the regular loan and a distinct extra payment',async({page,context},info)=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch}=await startPackageTwo(page,context,'2027-02-28');
+  const file=info.outputPath('february.xlsx');
+  execFileSync(process.env.FH_E2E_PYTHON,[resolve('tests/e2e/make_xlsx.py'),file,'--february']);
+  await page.goto('/');
+  await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
+  const preview=async()=>{
+    await view(page,'settings');
+    await page.locator('#main [data-action="excel-import"]').click();
+    await page.locator('#excel-file').setInputFiles(file);
+    await expect(page.locator('#excel-import-dialog')).toBeVisible();
+    await expect(page.locator('#excel-import-summary')).toContainText(/Плановые доходы: 30\s?000\s₽/);
+  };
+  await preview();
+  await page.locator('#excel-import-confirm').click();
+  await expect(page.locator('#excel-import-dialog')).not.toBeVisible();
+  const imported=await ledger(context);
+  const loans=imported.entities.filter(e=>e.kind==='loan');
+  expect(loans).toHaveLength(1);
+  expect(loans[0].data).toMatchObject({opening_minor:5000000,payment_minor:250000,due_day:10,
+    as_of_date:'2027-02-28',note:expect.stringContaining('Первый взнос из Excel: 2027-03-10')});
+  expect(imported.entities.filter(e=>e.kind==='obligation'&&e.data.title==='Аванс')
+    .map(e=>[e.data.starts_on,e.data.recurrence_unit]).sort()).toEqual([['2027-02-28','none'],['2027-03-30','month']]);
+  expect(imported.entities.some(e=>['transaction','loan_payment','settlement'].includes(e.kind))).toBe(false);
+  await page.reload();
+  await view(page,'overview');
+  const advance=page.locator('.period-budget .allocation-row').filter({hasText:'Аванс'});
+  await expect(advance).toContainText(/14\s?000 ₽.*План:\s*6\s?000 ₽/);
+  await page.getByLabel('Следующий месяц').first().press('Enter');
+  await expect(advance).toContainText(/17\s?500 ₽.*План:\s*2\s?500 ₽/);
+  await view(page,'settings');
+  await page.locator('#main [data-action="excel-import"]').click();
+  await page.locator('#excel-file').setInputFiles(file);
+  await expect(page.locator('#excel-import-summary')).toContainText('Пропущено повторов: 6');
+  await expect(page.locator('#excel-import-confirm')).toBeDisabled();
+  expect((await ledger(context)).entities).toEqual(imported.entities);
   watch.assertClean();
 });
