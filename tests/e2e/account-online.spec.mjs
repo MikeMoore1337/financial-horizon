@@ -2805,3 +2805,49 @@ test('#365 выписка подтверждает уже зачтённый р�
   expect((await ledger(context)).revision).toBe(after.revision);
   watch.assertClean();
 });
+
+test('#364 быстрая отмена восстанавливает прогноз на дату зачтённого расхода',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {projectAuthorizedCashflow}=await import('../../src/domain/cashflow/server-projection.ts');
+  const day='2025-12-30',salary='2026-01-09';
+  const {watch,account,due,actor,profile}=await startPackageTwo(page,context,day);
+  const card=await account();
+  await due('Аренда',day,3000000);
+  await due('Зарплата',salary,9800000,'income');
+  function checkForecast(raw,spent){
+    const checkpoint={profileId:profile,revision:raw.revision,openingDate:day,
+      accounts:[{id:card,currency:'RUB',openingBalanceCents:5000000}]};
+    const {result}=projectAuthorizedCashflow(raw,profile,actor,checkpoint,day,1);
+    expect(result.confirmedAsOfBalanceCents).toBe(5000000-spent);
+    expect(result.planVsActual.actualExpenseCents).toBe(spent);
+    expect(result.occurrences.find(o=>o.date===day)?.remainingCents).toBe(3000000-spent);
+    const before=result.days.filter(d=>d.date<salary);
+    expect(before).toHaveLength(10);
+    expect(Math.min(...before.map(d=>d.expectedBalanceCents))).toBe(2000000);
+  }
+  await page.goto('/');
+  await page.locator('#top-add').click();
+  const quick=page.locator('.quick-entry');
+  await quick.getByLabel('Сумма в рублях').fill('12000');
+  const more=quick.locator('summary').filter({hasText:'Дополнительно'});
+  await more.click();
+  await quick.getByLabel('Комментарий').fill('Аренда');
+  await more.click();
+  await quick.getByRole('button',{name:'Зачесть в платёж',exact:true}).click();
+  await quick.getByRole('button',{name:'Сохранить и зачесть'}).click();
+  await expect(page.locator('.latest-activity .recent-item')).toHaveCount(1);
+  const paid=await ledger(context);
+  const notice=page.locator('.quick-notice');
+  await notice.getByRole('button',{name:'Отменить'}).click();
+  await expect(notice).toContainText('Действие отменено');
+  const undone=await ledger(context);
+  const movements=undone.entities.filter(e=>e.kind==='transaction');
+  expect(movements).toHaveLength(2);
+  expect(movements.find(e=>e.data.kind==='reversal')?.data).toMatchObject({
+    occurred_on:day,reversed_transaction_id:paid.entities.find(e=>e.kind==='transaction').id,
+    postings:[{account_id:card,signed_minor:1200000}],
+  });
+  checkForecast(paid,1200000);
+  checkForecast(undone,0);
+  watch.assertClean();
+});

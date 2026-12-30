@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 
 from .ledger_service import (
-    _check_settlement, _payment_fact_sync_entity, _publish_changes, _stage, _uuid,
+    _check_settlement, _date, _payment_fact_sync_entity, _publish_changes, _stage, _uuid,
 )
 
 
@@ -82,6 +82,16 @@ def payment_options(b, args, writable):
     return result
 
 
+def stage_quick_undo(b, ident):
+    # A quick undo corrects the same day. Trust only the locked snapshot,
+    # never the server's UTC calendar day or a replacement date from the client.
+    entry = b.entities[ident]["data"]
+    accounts = [p["account_id"] for p in entry["postings"]]
+    versions = {i: b.entities[i]["entity_revision"] for i in (ident, *accounts)}
+    command = dict(action="transaction.reverse", payload=dict(transaction_id=ident, reason="Быстрая отмена"))
+    return _stage(b.s, b.scope, command, versions, b.rev, correction_date=_date(entry["occurred_on"]))
+
+
 def apply_link(b, ident, expected, plan, occurrence, *, draft=None, reverse=False):
     """One SQL commit and one indivisible delta, including quick save/undo if requested."""
     tx = _uuid(ident)
@@ -139,9 +149,7 @@ def apply_link(b, ident, expected, plan, occurrence, *, draft=None, reverse=Fals
         after = dict(plan=plan, day=occurrence, fact=str(fact))
         publish(fact)
     if reverse:
-        account = str(expense.account_id)
-        stage("transaction.reverse", dict(transaction_id=ident, reason="Быстрая отмена"),
-              {i: b.entities[i]["entity_revision"] for i in (ident, account)})
+        changes.extend(stage_quick_undo(b, ident))
     _publish_changes(b.s, b.p, "expense.link", changes, b.rev)
     b.put(f"expense-link:{ident}:{b.rev}", dict(before=before, after=after, actor=b.scope.user_id))
     return after["fact"] if after else None

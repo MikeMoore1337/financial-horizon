@@ -6,9 +6,9 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from .ledger_service import _opaque_etag, _integer, _date, MAX_MINOR
+from .ledger_service import _opaque_etag, _integer, _date, _publish_changes, MAX_MINOR
 from .excel_roundtrip import digest
-from .expense_links import apply_link, schedule
+from .expense_links import apply_link, schedule, stage_quick_undo
 
 
 def check(ok, reason="Проверьте параметры операции"):
@@ -150,8 +150,8 @@ def perform(b, args, goals, *, snapshot_current=True):
         elif info["prior"]:
             target = cash(b, source(b,info["prior"],restoring=True), ident)
         else:
-            ids = [p["account_id"] for p in b.entities[ident]["data"]["postings"]]
-            b.run("transaction.reverse",dict(transaction_id=ident,reason="Быстрая отмена"),ident,*ids)
+            b.rev += 1
+            _publish_changes(b.s, b.p, "transaction.reverse", stage_quick_undo(b, ident), b.rev)
     else:
         v = args["draft"]
         kind, acc, day = v["kind"], v["account"], v["day"]

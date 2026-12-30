@@ -345,3 +345,35 @@ def test_prior_payment_reader_after_link_move_unlink(context):
                               account_id=b.account, reason="Отмена в старой вкладке"), tx, previous, b.account)
         assert legacy == dict(canonical, data=expected)
         assert b.ledger() == original
+
+
+@pytest.mark.parametrize("linked", [True, False])
+@pytest.mark.parametrize("utc_day", [29, 31])
+def test_quick_undo_uses_original_expense_day_across_utc_midnight(context, monkeypatch, linked, utc_day):
+    from datetime import datetime, timezone
+    from backend.finance_db import ledger_service
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            # 00:16 in Moscow or 19:16 in New York, both on the 30th.
+            return cls(2099, 12, utc_day, 21 if utc_day == 29 else 0, 16, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(ledger_service, "datetime", Clock)
+    b = Book(*context)
+    request = b.expense(amount=1_200_000, **({"plan": b.rent, "occurrence": DAY} if linked else {}))
+    tx = b.send(request)["target"]
+    undo = b.request("quickUndo", original=request["token"])
+    result = b.send(undo)
+    assert b.send(undo)["revision"] == result["revision"] == undo["revision"] + 1
+    items = snapshot(*context)[1]
+    movements = [row for row in items.values() if row["kind"] == "transaction"]
+    assert len(movements) == 2
+    reversal, = [e for e in movements if e["data"]["kind"] == "reversal"]
+    assert reversal["data"]["reversed_transaction_id"] == tx
+    assert reversal["data"]["occurred_on"] == items[tx]["data"]["occurred_on"] == DAY
+    assert reversal["data"]["postings"] == [dict(account_id=b.account, signed_minor=1_200_000)]
+    assert items[b.account]["data"]["balance_minor"] == 5_000_000
+    assert not any(e["kind"] == "settlement" and not e["data"]["voided_at"] for e in items.values())
+    delta = get_finance_delta(b.engine, scope=b.scope, since_revision=undo["revision"]).body
+    assert delta["changes"][-1]["payload"]["entity"] == reversal
