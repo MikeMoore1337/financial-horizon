@@ -3435,6 +3435,12 @@ for (const operation of ['expense','transfer-in','transfer-out','void-expense','
 }
 
 
+async function openAuthenticatedForecast(page){
+  // The initial shell precedes the authenticated forecast navigation.
+  await expect(page.locator('.sidebar-nav [data-view="cashflow"]:visible, .bottom-nav [data-view="cashflow"]:visible').first()).toBeVisible();
+  await view(page,'cashflow');
+}
+
 test('#36 authenticated forecast uses the encrypted snapshot and recalculates after a real SQL revision',async({browser})=>{
   test.setTimeout(120000);
   if(process.env.FH_E2E_REAL_FINANCE!=='yes')test.skip();
@@ -3460,7 +3466,7 @@ test('#36 authenticated forecast uses the encrypted snapshot and recalculates af
     await page.clock.setFixedTime(new Date('2026-11-10T12:00:00Z'));
     // Exercise the complete production feature combination, not an isolated forecast flag.
     await page.goto('/?fh_cashflow_e2e=1&fh_budgets_e2e=1&fh_goals_e2e=1&fh_reserves_e2e=1');
-    await view(page,'cashflow');
+    await openAuthenticatedForecast(page);
     await expect(page.locator('.sidebar-nav [data-view]')).toHaveCount(8);
     await expect(page.locator('.bottom-nav [data-view]')).toHaveCount(5);
     await expect(page.locator('.bottom-nav [data-view="cashflow"]')).toHaveAttribute('aria-current','page');
@@ -3527,9 +3533,7 @@ test('#36 real reserve, partial payment, reversal and goal update recalculate wi
     page.on('dialog',d=>{alerts.push(d.type());void d.dismiss();});
     await page.clock.setFixedTime(now);
     await page.goto('/?fh_cashflow_e2e=1');
-    // The initial shell precedes the authenticated forecast navigation.
-    await expect(page.locator('.sidebar-nav [data-view="cashflow"]:visible, .bottom-nav [data-view="cashflow"]:visible').first()).toBeVisible();
-    await view(page,'cashflow');
+    await openAuthenticatedForecast(page);
     await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH36 reserve test phrase');
     await page.getByRole('button',{name:'Создать копию'}).click();
     await page.getByLabel('Я сохранил ключ вне браузера').check();
@@ -3684,7 +3688,7 @@ test('#42 authenticated what-if leaves the verified SQL revision and command que
   page.on('request',req=>{if(/\/api\/finance\//.test(req.url())&&req.method()!=='GET')writes.push(req.url());});
   await page.clock.setFixedTime(new Date('2026-11-10T12:00:00Z'));
   await page.goto('/?fh_cashflow_e2e=1&fh_budgets_e2e=1&fh_goals_e2e=1&fh_reserves_e2e=1');
-  await view(page,'cashflow');
+  await openAuthenticatedForecast(page);
   await page.getByLabel('Парольная фраза',{exact:true}).fill('synthetic FH42 isolated scenario phrase');
   await page.getByRole('button',{name:'Создать копию'}).click();
   await page.getByLabel('Я сохранил ключ вне браузера').check();
