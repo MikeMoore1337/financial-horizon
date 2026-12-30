@@ -1960,6 +1960,60 @@ test('#358 payment details stay open across event updates and layout changes',as
   watch.assertClean();
 });
 
+test('#358 one upcoming event keeps the payment and income cards at their content height', async ({
+  page,
+  context,
+}) => {
+  test.skip(!enabled, 'requires account-only PostgreSQL');
+  const { watch, due, create } = await startPackageTwo(page, context);
+  for (const day of ['10', '15', '20']) await due('Взнос ' + day, '2026-12-' + day, 12000);
+  await create('planner.obligation.create', {
+    id: randomUUID(),
+    title: 'Доход',
+    direction: 'income',
+    starts_on: '2026-12-30',
+    amount_minor: 1000000,
+    note: 'Расчётный период: Аванс',
+    timezone: 'UTC',
+    recurrence_unit: 'none',
+    recurrence_every: 1,
+    category: null,
+  });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('/');
+  await expect(page.locator('.fh-top > div > *')).toHaveCount(1);
+  await expect(page.locator('.overdue-count')).toHaveText('3');
+  await expect(page.locator('.period-budget .allocation-row')).toHaveCount(3);
+  const cards = page.locator('.situation-pair > :is(.month-payments,.period-budget)');
+  await expect(cards).toHaveCount(2);
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [901, 1200, 1201, 2560, 1920]) {
+    await page.setViewportSize({ width, height: 1080 });
+    const sizes = await cards.evaluateAll((elements) =>
+      elements.map((card) => {
+        const box = card.getBoundingClientRect(),
+          style = getComputedStyle(card);
+        const bottom = card.lastElementChild.getBoundingClientRect().bottom;
+        return {
+          y: box.y,
+          extra:
+            box.bottom -
+            bottom -
+            parseFloat(style.paddingBottom) -
+            parseFloat(style.borderBottomWidth),
+        };
+      }),
+    );
+    expect(Math.abs(sizes[0].y - sizes[1].y)).toBeLessThan(2);
+    for (const card of sizes)
+      expect(Math.abs(card.extra), 'Extra space at ' + width + ' px').toBeLessThan(2);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+  watch.assertClean();
+});
+
 test('#358 long plans do not stretch setup or bury overdue payments',async({page,context})=>{
   test.skip(!enabled,'requires account-only PostgreSQL');
   const {watch,due,create}=await startPackageTwo(page,context);

@@ -23,6 +23,7 @@ body .situation-numbers:has(.setup-funds) > .fh-signal { grid-row: auto; }
     & .setup-funds .complete-basics strong { color: var(--sub); font-weight: 500; }
     & .setup-funds .button-text { padding-right: 0; }
     &:has(.fh-top > div > :only-child) {
+      align-items: start;
       & .setup-funds { grid-area: 1 / 1; }
       & .situation-pair { display: contents; }
       & .fh-top { grid-area: 1 / 2; }
