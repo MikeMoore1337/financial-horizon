@@ -155,7 +155,7 @@ function dateFromSerial(raw){
 }
 function dueInfo(raw,fallback){
  const value=clean(raw);
- if(typeof raw==='number'&&Number.isInteger(raw)&&raw>=1&&raw<=31)return {day:raw,ambiguous:false,source:value};
+ if(/^(?:[1-9]|[12]\d|3[01])$/.test(value))return {day:Number(value),ambiguous:false,source:value};
  const match=value.match(/\b([1-9]|[12]\d|3[01])\s*(?:[-–]\s*(?:[1-9]|[12]\d|3[01]))?\s*(?:числ[оа]|апрел[ья]|мая|июня|июля|августа|сентября|октября|ноября|декабря|января|февраля|марта)/i);
  if(match)return {day:Number(match[1]),ambiguous:/[-–]/.test(value),source:value};
  return {day:fallback,ambiguous:false,source:value,defaulted:true};
@@ -191,11 +191,11 @@ function firstDue(asOf, payday, day){
 }
 
 // Both the ledger and the offline calendar use the start date as the
-// permanent monthly anchor. Represent a short first month by dated one-offs
+// permanent repeat anchor. Represent a short first month by dated one-offs
 // until the series reaches its normal day, without backdating the schedule.
 function scheduleRows(entry,anchor,notice){
- if(entry.recurrence!=='monthly'||Number(entry.date.slice(-2))>=anchor)return [entry];
- const dates=[entry.date],step=entry.recurrenceEvery??1;
+ if(entry.recurrence==='once'||Number(entry.date.slice(-2))>=anchor)return [entry];
+ const dates=[entry.date],step=(entry.recurrenceEvery??1)*(entry.recurrence==='yearly'?12:1);
  let regular=0;
  // Month-of-year phases repeat in at most 12 steps. A February-only
  // schedule may reach the 29th after a non-leap century.
@@ -224,14 +224,16 @@ function loanReferences(rows,sections,loans,asOf,notice){
   if(/^(зарплата|аванс)(?:[\s,]|$)/.test(label))section=sections.find(s=>s.i===index);
   if(!section||index<section.i+2)continue;
   if(!label||!amount||/досрочн|дополнительн.*(?:плат[её]ж|взнос|погашен)/i.test([label,get(row,11),get(row,12)].join(' ')))continue;
-  const credit=/кредит|долг|ипотек|рассрочк|за[её]м|займ|плат[её]ж|взнос/.test(label);
-  if(!credit&&/^(разово|однократно|разовый плат[её]ж)$/.test(key(get(row,11))))continue;
+  const credit=/кредит|долг|ипотек|рассрочк|за[её]м|займ/.test(label);
+  const oneTime=/^(разово|однократно|разовый плат[её]ж)$/.test(key(get(row,11)));
+  if(oneTime&&!credit)continue;
   const sameAmount=loans.filter(loan=>loan.paymentCents===amount);
   const options=sameAmount.filter(loan=>{
    const [bank,type]=key(loan.title).split(' - ');
    const words=bank.split(' ');
-   return label===bank||(credit&&(' '+label+' ').includes(' '+bank+' '))||(/ипотек/.test(label)&&/ипотек/.test(type))||
-    (/долг/.test(label)&&words.length>1&&words.every(w=>w.length>=5&&label.includes(w.slice(0,5))));
+   return !oneTime&&(label.replace(/^(плат[её]ж|взнос) /,'')===bank||
+    (credit&&(' '+label+' ').includes(' '+bank+' '))||(/ипотек/.test(label)&&/ипотек/.test(type))||
+    (/долг/.test(label)&&words.length>1&&words.every(w=>w.length>=5&&label.includes(w.slice(0,5)))));
   });
   // Abbreviations and a loose substring used to be matched automatically.
   // Neither a second expense nor a link is safe without a decision.
@@ -487,6 +489,18 @@ function entryKey(item){
  return JSON.stringify([key(item.title),item.kind,item.amountCents]);
 }
 const sourceRow=entry=>entry.source?.replace(/^(I\d+):\d+$/,'$1');
+function sameOccurrence(saved,schedule,date){
+ if(saved.recurrence!==schedule.recurrence||(saved.recurrenceEvery??1)!==(schedule.recurrenceEvery??1))return false;
+ if(saved.recurrence==='once'){
+  if(saved.date!==date)return false;
+  // Two distinct workbook days may clamp to the very same one-off date.
+  const due=entry=>dueInfo(entry.note?.match(/^Срок из Excel: (.+)$/m)?.[1],null).day;
+  const a=due(saved),b=due(schedule);
+  return !a||!b||a===b;
+ }
+ if(saved.recurrence!=='weekly'&&saved.date.slice(-2)!==schedule.date.slice(-2))return false;
+ return saved.date===date||entryDueDate(saved,date.slice(0,7))===date;
+}
 export function previewImportChanges(parsed,state){
  const inEntries=new Map();
  function remember(entry){
@@ -499,7 +513,7 @@ export function previewImportChanges(parsed,state){
  const entries=[],loans=[];let duplicates=0;
  // A split row has at most one recurring tail. The same schedule already
  // in the account or on this device can cover the first short month too.
- const tails=new Map(parsed.entries.filter(e=>sourceRow(e)!==e.source&&e.recurrence==='monthly')
+ const tails=new Map(parsed.entries.filter(e=>sourceRow(e)!==e.source&&e.recurrence!=='once')
   .map(e=>[sourceRow(e),e]));
  const covered=new Set();
  for(const entry of parsed.entries){
@@ -508,9 +522,7 @@ export function previewImportChanges(parsed,state){
    const prior=readPayPeriod(saved.note);
    return !period||!prior||period===prior;
   });
-  const recurs=schedule=>matches.some(saved=>saved.recurrence===schedule.recurrence&&
-   (saved.recurrenceEvery??1)===(schedule.recurrenceEvery??1)&&
-   (saved.date===entry.date||entryDueDate(saved,entry.date.slice(0,7))===entry.date));
+  const recurs=schedule=>matches.some(saved=>sameOccurrence(saved,schedule,entry.date));
   if(tails.has(source)&&recurs(tails.get(source)))covered.add(source);
   if(covered.has(source)||recurs(entry)){duplicates++;continue;}
   remember(entry);entries.push(entry);

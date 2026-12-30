@@ -322,10 +322,12 @@ test('adding a comment before imported loan metadata cannot create an overdue in
 test('a same-amount one-time service is not the loan of the same brand',()=>{
  const rows=sampleRows();
  rows[3][0]='МТС';rows[3][1]='Рассрочка';rows[3][3]=2500;rows[3][6]=50000;rows[3][8]='';
- rows[16][8]='Связь МТС';rows[16][9]=2500;rows[16][10]='10 число';rows[16][11]='Разово';
- const parsed=parseBudgetRows(rows,'2026-12-30');
- assert.equal(readPayPeriod(parsed.loans[0].note),'');
- assert.equal(parsed.entries.find(e=>e.source==='I17').recurrence,'once');
+ for(const name of ['Связь МТС','Платёж за связь МТС','Взнос за связь МТС']){
+  rows[16][8]=name;rows[16][9]=2500;rows[16][10]='10 число';rows[16][11]='Разово';
+  const parsed=parseBudgetRows(rows,'2026-12-30');
+  assert.equal(readPayPeriod(parsed.loans[0].note),'');
+  assert.equal(parsed.entries.find(e=>e.source==='I17').recurrence,'once');
+ }
 });
 
 test('a loan reference before the opening balance requires review on its actual date',()=>{
@@ -336,4 +338,42 @@ test('a loan reference before the opening balance requires review on its actual 
  assert.equal(parsed.reviewRows.find(e=>e.source==='I4').date,'2026-11-10');
  assert.ok(parsed.warnings.some(w=>w.source==='I4'&&w.message.includes('раньше месяца')));
  assert.throws(()=>applyExcelRowReview(parsed,[]));
+});
+
+test('two equal expenses landing on February 28 retain both nominal days after preview and reimport',()=>{
+ const rows=sampleRows();
+ for(const [i,day] of [[16,29],[17,30]]){
+  rows[i][8]='Взнос';rows[i][9]=2500;rows[i][10]=day+' число';rows[i][11]='';
+ }
+ rows[18]=[];
+ const parsed=parseBudgetRows(rows,'2027-02-01');
+ const diff=previewImportChanges(parsed,emptyState());
+ const saved={...emptyState(),entries:diff.entries.map(({source,...row})=>({...row,id:source}))};
+ const dates=m=>getMonthEvents(saved,'2027-'+m).filter(e=>e.title==='Взнос').map(e=>e.date);
+ assert.deepEqual(dates('02'),['2027-02-28','2027-02-28']);
+ assert.deepEqual(dates('03'),['2027-03-29','2027-03-30']);
+ assert.equal(projectPayPeriods(saved,'2027-02','A').find(e=>e.name==='Аванс').expenseCents,750000);
+ assert.equal(previewImportChanges(parsed,saved).entries.length,0);
+ const old={...saved,entries:saved.entries.filter(e=>e.title!=='Взнос'||e.note.includes('29 число'))};
+ assert.deepEqual(previewImportChanges(parsed,old).entries.map(e=>e.date),['2027-02-28','2027-03-30']);
+ const prior={...saved,entries:[{...old.entries.find(e=>e.title==='Взнос'),recurrence:'monthly',
+  date:'2027-01-28',note:'Расчётный период: Аванс\nСрок из Excel: 28 число'}]};
+ assert.equal(previewImportChanges(parsed,prior).entries.filter(e=>e.title==='Взнос').length,4);
+ rows[16][10]=29;rows[17][10]=30;
+ const numeric=parseBudgetRows(rows,'2027-02-01');
+ assert.equal(previewImportChanges(numeric,saved).entries.length,0);
+ assert.deepEqual(previewImportChanges(numeric,old).entries.map(e=>e.date),['2027-02-28','2027-03-30']);
+});
+
+test('an annual day 29 imported for a short February recovers leap day and the correct advance',()=>{
+ const rows=sampleRows();
+ rows[16][10]='29 число';rows[16][11]='Раз в год';
+ const parsed=parseBudgetRows(rows,'2027-01-30');
+ const snapshot={...emptyState(),entries:previewImportChanges(parsed,emptyState()).entries.map(e=>({...e,id:e.source}))};
+ for(const [year,day] of [['2027','28'],['2028','29'],['2029','28'],['2032','29']]){
+  const months=['01','02'].map(m=>projectPayPeriods(snapshot,year+'-'+m,'p')
+   .find(e=>e.name==='Аванс').assignments.filter(e=>e.title==='ЖКХ').map(e=>e.date));
+  assert.deepEqual(months,[[],[year+'-02-'+day]]);
+ }
+ assert.equal(previewImportChanges(parsed,snapshot).entries.length,0);
 });
