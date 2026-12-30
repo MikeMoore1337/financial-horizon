@@ -2,7 +2,14 @@ import { BalanceTimeline } from './FinanceCharts';
 import { Icon } from './Calendar';
 import { Horizon, Parts } from './Visuals';
 import { Assistant } from './Assistant';
-import { useRef, type ReactNode } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { formatSummaryMinor as money } from './accounts-view-model';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import type { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
@@ -98,17 +105,98 @@ type FeedRow = {
   cents: number;
   paid: number;
 };
-export function EventFeed({ events, day, end }: { events: FeedRow[]; day: string; end?: string }) {
+const previewSize = 3;
+
+export function EventFeed({
+  events,
+  day,
+  end,
+  refreshing = false,
+  pendingFallback,
+}: {
+  events: FeedRow[];
+  day: string;
+  end?: string;
+  refreshing?: boolean;
+  pendingFallback?: RefObject<boolean>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const restoreFocus = useRef<string | null>(null);
+  const trackButton = useCallback(
+    (button: HTMLButtonElement | null) => {
+      const target = button?.dataset.feedTarget;
+      if (!button || !target) return;
+      buttons.current.set(target, button);
+      return () => {
+        if (button === document.activeElement) {
+          restoreFocus.current = target;
+          if (pendingFallback) pendingFallback.current = true;
+        }
+        buttons.current.delete(target);
+      };
+    },
+    [pendingFallback],
+  );
+  useLayoutEffect(() => {
+    const target = restoreFocus.current;
+    if (!target || refreshing) return;
+    if (pendingFallback && buttons.current.size) pendingFallback.current = false;
+    // An earlier event may have pushed the focused payment below the preview.
+    // Reveal it, then use its newly mounted button in the next layout pass.
+    if (
+      !expanded &&
+      document.activeElement === document.body &&
+      !buttons.current.has(target) &&
+      events.some((event) => !event.income && 'event:' + event.key === target)
+    ) {
+      setExpanded(true);
+      return;
+    }
+    restoreFocus.current = null;
+    // Keep the same action even if rows moved. Use Plans only when that action
+    // disappeared and the user hasn't already moved focus elsewhere.
+    if (document.activeElement === document.body) {
+      (buttons.current.get(target) ?? buttons.current.get('plans'))?.focus();
+    }
+  });
+  // A new revision can temporarily leave no rows while forecast rules reload.
+  // Keep the disclosure state mounted without displaying stale amounts.
+  if (!events.length && !end) return null;
   return (
     <div className="surface fh-top">
       <header>
         <h2>Ближайшие события</h2>
-        <button className="button-text" type="button" data-view="obligations">
-          Планы <Icon name="chevron" />
-        </button>
+        <span className="feed-actions">
+          {events.length > previewSize && (
+            <button
+              type="button"
+              ref={trackButton}
+              data-feed-target="toggle"
+              className="button-text"
+              aria-expanded={expanded}
+              onClick={(event) => {
+                // Pointer activation in WebKit can leave focus on a row being hidden.
+                event.currentTarget.focus({ preventScroll: true });
+                setExpanded(!expanded);
+              }}
+            >
+              {expanded ? 'Свернуть' : `Показать все (${events.length})`}
+            </button>
+          )}
+          <button
+            ref={trackButton}
+            data-feed-target="plans"
+            className="button-text"
+            type="button"
+            data-view="obligations"
+          >
+            Планы <Icon name="chevron" />
+          </button>
+        </span>
       </header>
       <div>
-        {events.map((event) => {
+        {(expanded ? events : events.slice(0, previewSize)).map((event) => {
           const content = (
             <>
               <span className="due-date" aria-hidden="true">
@@ -138,6 +226,8 @@ export function EventFeed({ events, day, end }: { events: FeedRow[]; day: string
             <p key={event.key}>{content}</p>
           ) : (
             <button
+              ref={trackButton}
+              data-feed-target={'event:' + event.key}
               type="button"
               className="button-text"
               data-action="open-server-payments"
@@ -155,19 +245,24 @@ export function EventFeed({ events, day, end }: { events: FeedRow[]; day: string
 }
 type PlannedEvent = {
   id?: string;
+  source?: string;
   kind?: string;
   date: string;
   title: string;
   plannedCents: number;
   paidCents: number;
 };
+// Identify a payment by its original series and due date across the calendar
+// and forecast. A rescheduled date only changes its position in the feed.
+const feedKey = (series: string, occurrence: string) => JSON.stringify([series, occurrence]);
+
 export function calendarFeed(items: readonly PlannedEvent[], day: string) {
   const unpaid = items.filter((e) => e.plannedCents > e.paidCents);
   return {
     events: unpaid
       .filter((e) => e.date >= day)
       .map((e) => ({
-        key: (e.id ?? e.title) + e.date,
+        key: feedKey((e.source === 'loan' ? 'loan:' : '') + (e.id ?? e.title), e.date),
         title: e.title,
         date: e.date,
         income: e.kind === 'income',
@@ -184,6 +279,8 @@ export function Situation({
   caption,
   activity,
   monthly,
+  refreshing,
+  pendingFallback,
   fallback,
   links = {},
   review,
@@ -202,6 +299,8 @@ export function Situation({
   caption?: ReactNode;
   activity?: ReactNode;
   monthly?: ReactNode;
+  refreshing?: boolean;
+  pendingFallback?: RefObject<boolean>;
   fallback: readonly PlannedEvent[];
   links?: Record<string, string>;
   review?: { reviewed_at: string; revision: number };
@@ -234,7 +333,7 @@ export function Situation({
   const events = pending
     .filter((o) => o.date >= day)
     .map((o) => ({
-      key: o.planId + o.occurrenceDate,
+      key: feedKey(source(o.planId), o.occurrenceDate),
       title: title(o.planId),
       date: o.date,
       income: o.kind === 'income',
@@ -273,7 +372,11 @@ export function Situation({
               : 'Укажите дату следующего дохода';
   const basics = (
     <div className="complete-basics">
-      <strong>Лимит недоступен</strong>
+      <strong>
+        {!accounts.length && !incomplete
+          ? 'Для расчёта лимита нужен остаток на счёте.'
+          : 'Лимит недоступен'}
+      </strong>
       <button
         className="button-text"
         type="button"
@@ -453,9 +556,14 @@ export function Situation({
         {a && r && <BalanceTimeline key={day + a.next + view.revision} report={r} until={a.next} />}
       </div>
       <div className="situation-pair">
-        {(events.length > 0 || (!!r && !overdue.length)) && (
-          <EventFeed events={events} day={day} end={r?.endDate} />
-        )}
+        <EventFeed
+          key={view.profileId}
+          events={events}
+          day={day}
+          end={overdue.length ? undefined : r?.endDate}
+          refreshing={refreshing}
+          pendingFallback={pendingFallback}
+        />
         {monthly}
         {monthly && activity ? <div className="activity-stack">{activity}</div> : activity}
       </div>

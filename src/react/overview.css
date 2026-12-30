@@ -12,17 +12,25 @@ body .situation-numbers:has(.setup-funds) > .fh-signal { grid-row: auto; }
     & .setup-funds {
       background: var(--shade);
       border-radius: var(--radius);
-      padding: 10px var(--desk-pad);
+      padding: 16px var(--desk-pad);
       display: grid;
-      align-content: start;
-
-      & h2 { display: flex; align-items: center; min-height: 44px; margin-bottom: 4px; }
-      & .complete-basics { min-height: 62px; }
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-content: center;
+      gap: 5px 16px;
+      & .complete-basics { display: contents; }
+      & .button-text { grid-area: 1 / 2 / 3; align-self: center; }
     }
     & .setup-funds .complete-basics strong { color: var(--sub); font-weight: 500; }
     & .setup-funds .button-text { padding-right: 0; }
-    &:has(.fh-top:only-child) .setup-funds { grid-area: 1 / 1; }
-    & .situation-pair:has(.fh-top:only-child) { grid-area: 1 / 2; }
+    &:has(.fh-top > div > :only-child) {
+      align-items: start;
+      & .setup-funds { grid-area: 1 / 1; }
+      & .situation-pair { display: contents; }
+      & .fh-top { grid-area: 1 / 2; }
+      & .situation-pair:not(:has(.period-budget, .activity-stack:not(:empty))) .month-payments {
+        grid-column: 1 / -1;
+      }
+    }
     & .fh-signal:has(.overdue-payments) { padding-inline: var(--desk-pad); }
   }
   body .overdue-payments > summary { justify-content: flex-start; gap: 16px; }
@@ -78,26 +86,13 @@ body .page .overview-extras .surface > :last-child { margin-bottom: 0; }
   body .page .account-overview:has(.overview-column:first-child:not(:empty)) {
     grid-template-columns: repeat(2, minmax(0,1fr));
   }
-  body .page .account-overview:has(.period-budget:only-child) { align-items: stretch; }
-  .account-overview .overview-column > .period-budget:only-child {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-  }
-  .period-budget:only-child .allocation-row {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    flex: auto;
-  }
+  body .page .account-overview { align-items: start; }
   .period-budget h2 { display: flex; align-items: center; min-height: 44px; margin-bottom: 10px; }
 }
 @media (min-width: 901px) {
   body .page .account-overview > .month-payments, body .page .account-overview .period-budget {
     padding-block: 12px;
   }
-  body .page .overview-extras { align-items: stretch; }
-  .overview-extras > div > :is(.surface,.fh-reserve-highlights):only-child { min-height: 100%; }
   body .page .overview-extras .section-title { flex-wrap: nowrap; }
   .overview-extras .section-title h2 { min-width: 0; text-wrap: balance; }
   .overview-extras .section-title .button-text { flex-shrink: 0; }
@@ -161,9 +156,9 @@ body .layout-actions > button { padding-inline: 4px; font-size: 14px; }
 }
 
 body .month-payments .payment-totals {display:grid;grid-template-columns:minmax(0,1fr);gap:0;padding:0}
-.month-payments header {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px;margin:0}
+.month-payments header,.payment-detail header {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px;margin:0}
 .month-payments header h2,.payment-detail h2 {margin:0;font-size:18px}
-.month-payments header button {padding-inline:0}
+.month-payments header button,.payment-detail header button {padding-inline:0}
 .payment-totals > * {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px;width:100%;padding:12px 0;font:inherit;color:inherit;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .payment-totals button {cursor:pointer}
 .payment-totals button:hover,.payment-totals button:focus-visible {color:var(--accent)}
@@ -177,9 +172,34 @@ body .payment-detail {width:min(480px,95vw);padding:24px;overflow-wrap:anywhere}
 .payment-detail li>div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;margin-bottom:6px}
 .payment-detail li>span {font-size:14px;color:var(--sub)}
 body .page .activity-stack {display:grid;gap:var(--panel-gap);align-content:start;min-width:0;grid-template-columns:minmax(0,1fr)}
-body .situation-pair:has(.month-payments) {align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
-body .page .situation-pair:has(.month-payments)>.fh-top:has(>div>:nth-child(6))>div{max-height:360px;overflow-y:auto;overscroll-behavior:contain}
-body .fh-top small {overflow-wrap:anywhere}
-@media(min-width:1201px){
- body .page .situation-pair:has(.fh-top):has(.month-payments):has(.activity-stack) {grid-template-columns:1.15fr 1fr 1fr}
+body .page .activity-stack:empty { display: none; }
+body .situation-pair:has(.month-payments) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+body .fh-top small { overflow-wrap: anywhere; }
+.fh-top .feed-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+.fh-top:has(header [aria-expanded=true]) { grid-column: 1 / -1; }
+@media (min-width: 1201px) {
+  body .page .situation-pair:has(.fh-top):has(.month-payments):where(:has(.activity-stack:not(:empty), .period-budget)) {
+    grid-template-columns: minmax(0, 1.15fr) repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 901px) {
+  body .page .situation-pair:has(.fh-top [aria-expanded=true]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    &:not(:has(.activity-stack:not(:empty), .period-budget)) .month-payments {
+      grid-column: 1 / -1;
+    }
+  }
+  .fh-top:has(header [aria-expanded=true]) > div {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
+  }
+  .fh-top:has(header [aria-expanded=true]) > div > :nth-child(2) { border-top: 0; }
+}
+@media (min-width: 901px) and (max-width: 1200px) {
+  .situation-pair:has(.fh-top > div > :nth-child(2)):not(:has(.fh-top [aria-expanded=true])) > .period-budget {
+    grid-column: 1 / -1;
+  }
 }

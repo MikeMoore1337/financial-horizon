@@ -1,6 +1,7 @@
 import './overview.css';
 import { period } from '../domain/cashflow/planning';
 import { Amount, calendarFeed, OverduePayments, EventFeed } from './Situation';
+import type { usePaymentDetails } from './PaymentTotals';
 import { openSection } from './cashflow/intent';
 import { metrics } from '../domain/metric-labels.mjs';
 import { displayPrefs, DisplayOptions } from './DisplayOptions';
@@ -34,6 +35,7 @@ export interface OverviewLoan {
 }
 export interface OverviewProps {
   situation?: ReactNode;
+  feedFallback?: ReturnType<typeof usePaymentDetails>['feedFallback'];
   planFirst?: boolean;
   monthPayments?: ReactNode;
   activity?: ReactNode;
@@ -216,8 +218,35 @@ function ForecastAvailability({
   );
 }
 
+export function PeriodBudget({
+  payPeriods = [],
+  rubles,
+}: Pick<OverviewProps, 'payPeriods' | 'rubles'>) {
+  if (!payPeriods.length) return null;
+  return (
+    <section className="surface period-budget" aria-label="Бюджет по поступлениям">
+      <h2>Бюджет по поступлениям</h2>
+      {payPeriods.map((period) => (
+        <div className="allocation-row" key={period.name}>
+          <div className="allocation-label">
+            <span>{period.name}</span>
+            <strong>{rubles(period.netCents)}</strong>
+          </div>
+          <p className="small-hint">
+            Доходы: {rubles(period.incomeCents)} · План: {rubles(period.expenseCents)}
+          </p>
+        </div>
+      ))}
+      <p className="small-hint">
+        Распределение исходных обязательств, не остаток счёта. Резервы показаны отдельно.
+      </p>
+    </section>
+  );
+}
+
 export function Overview({
   situation,
+  feedFallback,
   planFirst = false,
   month,
   planResult,
@@ -358,7 +387,11 @@ export function Overview({
               </p>
             )}
             {serverView ? (
-              <button className="button-primary" data-action="open-server-payments">
+              <button
+                ref={feedFallback?.payments}
+                className="button-primary"
+                data-action="open-server-payments"
+              >
                 Открыть центр оплат
               </button>
             ) : (
@@ -487,25 +520,7 @@ export function Overview({
       <div className={serverView ? 'overview-grid account-overview' : 'overview-grid'}>
         <div className="overview-column">
           {showBalances && <ConfirmedBalances view={serverReserveView} rubles={rubles} />}
-          {payPeriods.length > 0 && (
-            <section className="surface period-budget" aria-label="Бюджет по поступлениям">
-              <h2>Бюджет по поступлениям</h2>
-              {payPeriods.map((period) => (
-                <div className="allocation-row" key={period.name}>
-                  <div className="allocation-label">
-                    <span>{period.name}</span>
-                    <strong>{rubles(period.netCents)}</strong>
-                  </div>
-                  <p className="small-hint">
-                    Доходы: {rubles(period.incomeCents)} · План: {rubles(period.expenseCents)}
-                  </p>
-                </div>
-              ))}
-              <p className="small-hint">
-                Распределение исходных обязательств, не остаток счёта. Резервы показаны отдельно.
-              </p>
-            </section>
-          )}
+          <PeriodBudget payPeriods={payPeriods} rubles={rubles} />
         </div>
         {serverView ? (
           <>
@@ -516,9 +531,11 @@ export function Overview({
                 {!!calendar.overdue.length && (
                   <OverduePayments items={calendar.overdue} showForecast={false} />
                 )}
-                {!!calendar.events.length && (
-                  <EventFeed events={calendar.events} day={currentDate} />
-                )}
+                <EventFeed
+                  events={calendar.events}
+                  day={currentDate}
+                  pendingFallback={feedFallback?.pending}
+                />
               </>
             )}
           </>

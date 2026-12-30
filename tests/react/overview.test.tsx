@@ -1,5 +1,10 @@
 import { getMonthEvents, monthTotals } from '../../finance.js';
-import { PaymentTotals, paymentRecords, remainingPayments } from '../../src/react/PaymentTotals';
+import {
+  paymentPanels,
+  paymentRecords,
+  remainingPayments,
+  usePaymentDetails,
+} from '../../src/react/PaymentTotals';
 import { createGoal } from '../../src/domain/goals/engine';
 import { saveDisplay } from '../../src/react/DisplayOptions';
 import type { ReservesServerView } from '../../src/react/reserves-finance-gateway';
@@ -8,6 +13,16 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { ConfirmedBalances, Overview, type OverviewProps } from '../../src/react/Overview';
 import { createScreenRoot } from '../../src/react/ScreenRoot';
+
+function PaymentTotals(props: Parameters<typeof paymentPanels>[0]) {
+  const { totals, detail } = paymentPanels(props, usePaymentDetails());
+  return (
+    <>
+      {totals}
+      {detail}
+    </>
+  );
+}
 
 const empty: OverviewProps = {
   currentDate: '2026-11-07',
@@ -104,6 +119,49 @@ describe('React Overview screen', () => {
         e.textContent?.replace(/[−\s]/g, ''),
       ),
     ).toEqual(['300₽', '300₽', '300₽']);
+  });
+
+  it('restores focus after the last calendar row disappears only within the same budget', () => {
+    function Budget({ active = false, refreshing = false }) {
+      const { feedFallback } = usePaymentDetails(refreshing);
+      return (
+        <Overview
+          {...empty}
+          serverView
+          hasData={active}
+          feedFallback={feedFallback}
+          upcoming={
+            active
+              ? [
+                  {
+                    id: 'bill',
+                    kind: 'expense',
+                    source: 'entry',
+                    title: 'Взнос',
+                    date: empty.currentDate,
+                    category: 'Связь',
+                    plannedCents: 50000,
+                    paidCents: 0,
+                  },
+                ]
+              : []
+          }
+        />
+      );
+    }
+    const { rerender } = render(<Budget key="personal" active />);
+    const bill = () => screen.getByRole('button', { name: /Взнос/ });
+    const centre = () => screen.getByRole('button', { name: 'Открыть центр оплат' });
+    bill().focus();
+    rerender(<Budget key="personal" refreshing />);
+    expect(document.activeElement).not.toBe(centre());
+    rerender(<Budget key="personal" />);
+    expect(document.activeElement).toBe(centre());
+    rerender(<Budget key="personal" active />);
+    bill().focus();
+    rerender(<Budget key="personal" refreshing />);
+    rerender(<Budget key="family" />);
+    expect(document.activeElement).not.toBe(centre());
   });
 
   it('keeps empty guest calls-to-action delegated once in StrictMode', () => {

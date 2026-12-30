@@ -1,6 +1,11 @@
 import { RULES_SAVED, useDaily } from './DailyTemplates';
 import { projectAuthorizedCashflow } from '../domain/cashflow/server-projection';
-import { PaymentTotals, paymentRecords, remainingPayments } from './PaymentTotals';
+import {
+  paymentPanels,
+  paymentRecords,
+  remainingPayments,
+  usePaymentDetails,
+} from './PaymentTotals';
 import { MonthlyActivity } from './MonthlyActivity';
 import { Situation } from './Situation';
 import { snapshotErrorCode, snapshotMessage } from '../cloud/complete-snapshot.mjs';
@@ -14,7 +19,7 @@ import {
   loanLedger,
   shiftMonth,
 } from '../../finance.js';
-import { Overview, type OverviewProps } from './Overview';
+import { Overview, PeriodBudget, type OverviewProps } from './Overview';
 import { projectPayPeriods } from '../domain/planner/pay-periods.mjs';
 import { projectOverviewCategories, projectOverviewLoan } from './OverviewModels';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
@@ -116,6 +121,9 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     false,
     view,
   );
+  const refreshing = !!props.cashflowEnabled && !settings.value && !settings.error;
+  const paymentDetails = usePaymentDetails(refreshing);
+  const { feedFallback } = paymentDetails;
   // Saving planning rules does not increment the ledger revision. Reload this
   // mounted overview from its own authenticated space, without sharing balances.
   useEffect(() => {
@@ -317,17 +325,19 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       planner.entries.some((item) => !item.deletedAt) ||
       planner.loans.length > 0 ||
       planner.settlements.some((fact) => !fact.voidedAt);
-    const monthly = hasMonthlyData && (
-      <PaymentTotals
-        key={month}
-        month={month}
-        posted={totals.expensePaidCents}
-        settled={monthTotals(events).expensePaidCents}
-        remaining={remainingPayments(events)}
-        records={paymentRecords(planner, events, month)}
-        rubles={formatSummaryMinor}
-      />
-    );
+    const payments = hasMonthlyData
+      ? paymentPanels(
+          {
+            month,
+            posted: totals.expensePaidCents,
+            settled: monthTotals(events).expensePaidCents,
+            remaining: remainingPayments(events),
+            records: paymentRecords(planner, events, month),
+            rubles: formatSummaryMinor,
+          },
+          paymentDetails,
+        )
+      : null;
     const activity = props.analyticsEnabled && props.accountLinked && !settings.error && (
       <MonthlyActivity
         actor={props.actor}
@@ -338,14 +348,24 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         directory={settings.value}
       />
     );
-    const summaryInFeed =
-      desktop && props.cashflowEnabled && view.accounts.some((a) => !a.archived);
+    const payPeriods = projectPayPeriods(events, planner.entries, planner.loans);
+    // CSS pairs a single upcoming event with setup instead of moving the totals.
+    const summaryInFeed = desktop && props.cashflowEnabled;
+    const periodsInFeed = summaryInFeed && !view.accounts.some((a) => !a.archived);
+    const feedTotals = summaryInFeed && payments && (
+      <>
+        {payments.totals}
+        {periodsInFeed && <PeriodBudget payPeriods={payPeriods} rubles={formatSummaryMinor} />}
+      </>
+    );
     const situation = (
       <>
         {props.cashflowEnabled && (
           <Situation
             caption={desktop ? caption : null}
-            monthly={summaryInFeed ? monthly : null}
+            refreshing={refreshing}
+            pendingFallback={feedFallback.pending}
+            monthly={feedTotals}
             activity={desktop || !hasMonthlyData ? activity : null}
             links={rules?.accounts}
             fallback={fallback}
@@ -387,15 +407,16 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         )}
         <Overview
           {...props}
+          feedFallback={feedFallback}
           situation={situation}
           planFirst={desktop}
           rubles={formatSummaryMinor}
           hasData={hasMonthlyData}
           planResult={view.loanPlanner?.missing ? undefined : planResult}
           totals={totals}
-          monthPayments={summaryInFeed ? null : monthly}
+          monthPayments={summaryInFeed ? null : payments?.totals}
           activity={!desktop && hasMonthlyData ? activity : null}
-          payPeriods={projectPayPeriods(events, planner.entries, planner.loans)}
+          payPeriods={periodsInFeed ? [] : payPeriods}
           categories={projectOverviewCategories(events)}
           upcoming={fallback}
           loan={summary}
@@ -417,6 +438,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
               : null
           }
         />
+        {payments?.detail}
       </>
     );
   } catch {

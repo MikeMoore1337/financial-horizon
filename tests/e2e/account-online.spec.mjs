@@ -1919,13 +1919,317 @@ test('#358 one chronology retains partial, income and next month, with one setup
   watch.assertClean();
 });
 
-test('#358 a forecast payment beyond next month opens its own month and Back keeps the overview',async({page,context})=>{
+test('#358 payment details stay open across event updates and layout changes',async({page,context})=>{
   test.skip(!enabled,'requires account-only PostgreSQL');
-  const {watch,account,due,actor,profile}=await startPackageTwo(page,context);
+  const {watch,due,create}=await startPackageTwo(page,context);
+  await due('Первый платёж','2026-12-30',10000);
+  await page.setViewportSize({width:1920,height:1080});
+  await page.goto('/');
+  const rows=page.locator('.fh-top > div > *');
+  await expect(rows).toHaveText([/Первый платёж/]);
+  const settled=page.getByRole('button',{name:/Оплачено за декабрь/});
+  const dialog=page.getByRole('dialog',{name:'Оплачено за декабрь'});
+  const close=dialog.getByRole('button',{name:'Закрыть'});
+  await settled.press('Enter');
+  await expect(close).toBeFocused();
+  const second=await due('Второй платёж','2026-12-31',20000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveText([/Первый платёж/,/Второй платёж/]);
+  await expect(dialog).toBeVisible();
+  await expect(close).toBeFocused();
+  await create('planner.obligation.archive',{id:second},[second]);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveText([/Первый платёж/]);
+  await expect(close).toBeFocused();
+  // Wait for the responsive layout itself, not just for the viewport resize.
+  for(const width of [901,900,901]){
+    await page.setViewportSize({width,height:900});
+    const plan=page.locator('#month-plan-title'), funds=page.locator('.setup-funds');
+    await expect.poll(async()=>(await plan.boundingBox()).y<(await funds.boundingBox()).y).toBe(width>900);
+    await expect(close).toBeFocused();
+    if(width===900){
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(settled).toBeFocused();
+      await settled.press('Enter');
+      await expect(close).toBeFocused();
+    }
+  }
+  await close.press('Enter');
+  await expect(settled).toBeFocused();
+  watch.assertClean();
+});
+
+test('#358 one upcoming event keeps the payment and income cards at their content height', async ({
+  page,
+  context,
+}) => {
+  test.skip(!enabled, 'requires account-only PostgreSQL');
+  const { watch, due, create } = await startPackageTwo(page, context);
+  for (const day of ['10', '15', '20']) await due('Взнос ' + day, '2026-12-' + day, 12000);
+  await create('planner.obligation.create', {
+    id: randomUUID(),
+    title: 'Доход',
+    direction: 'income',
+    starts_on: '2026-12-30',
+    amount_minor: 1000000,
+    note: 'Расчётный период: Аванс',
+    timezone: 'UTC',
+    recurrence_unit: 'none',
+    recurrence_every: 1,
+    category: null,
+  });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('/');
+  await expect(page.locator('.fh-top > div > *')).toHaveCount(1);
+  await expect(page.locator('.overdue-count')).toHaveText('3');
+  await expect(page.locator('.period-budget .allocation-row')).toHaveCount(3);
+  const cards = page.locator('.situation-pair > :is(.month-payments,.period-budget)');
+  await expect(cards).toHaveCount(2);
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [901, 1200, 1201, 2560, 1920]) {
+    await page.setViewportSize({ width, height: 1080 });
+    const sizes = await cards.evaluateAll((elements) =>
+      elements.map((card) => {
+        const box = card.getBoundingClientRect(),
+          style = getComputedStyle(card);
+        const bottom = card.lastElementChild.getBoundingClientRect().bottom;
+        return {
+          y: box.y,
+          extra:
+            box.bottom -
+            bottom -
+            parseFloat(style.paddingBottom) -
+            parseFloat(style.borderBottomWidth),
+        };
+      }),
+    );
+    expect(Math.abs(sizes[0].y - sizes[1].y)).toBeLessThan(2);
+    for (const card of sizes)
+      expect(Math.abs(card.extra), 'Extra space at ' + width + ' px').toBeLessThan(2);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+  watch.assertClean();
+});
+
+test('#358 long plans do not stretch setup or bury overdue payments',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,due,create}=await startPackageTwo(page,context);
+  for(let n=1;n<=10;n++)await due('Долг '+n,'2026-12-'+(10+n),10000);
+  await create('planner.obligation.create',{id:randomUUID(),title:'Доход',direction:'income',
+    starts_on:'2026-12-30',amount_minor:1000000,note:'Расчётный период: Аванс',
+    timezone:'UTC',recurrence_unit:'none',recurrence_every:1,category:null});
+  for(let n=1;n<=20;n++)await due('Расход '+n,'2027-01-'+String(n).padStart(2,'0'),12000);
+  await page.setViewportSize({width:1920,height:1080});
+  await page.goto('/');
+  const setup=page.locator('.setup-funds'),overdue=page.locator('.overdue-payments');
+  const feed=page.locator('.fh-top'), rows=feed.locator(':scope > div > *');
+  const totals=page.locator('.month-payments');
+  await expect(overdue.locator('.overdue-count')).toHaveText('10');
+  for(const width of [1920,2560,5120,901,900,393,320]){
+    await page.setViewportSize({width,height:width>900?1080:852});
+    await expect(setup).toBeVisible();
+    await expect.poll(async()=>(await setup.boundingBox()).height).toBeLessThan(160);
+    await expect(overdue.locator('summary')).toBeInViewport({ratio:0.99});
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first()).toContainText('Доход');
+    await expect(totals).toHaveCount(1);
+    await expect(page.getByRole('region',{name:'Бюджет по поступлениям'})).toHaveCount(1);
+    if(width>900){
+      await expect(totals).toBeInViewport({ratio:0.99});
+      await expect(rows.first()).toBeInViewport({ratio:0.99});
+      expect(Math.abs((await feed.boundingBox()).y-(await totals.boundingBox()).y)).toBeLessThan(2);
+      expect((await overdue.boundingBox()).y).toBeLessThan((await feed.boundingBox()).y);
+    }
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  }
+  const toggle=feed.getByRole('button',{name:'Показать все (21)'});
+  await page.getByRole('button',{name:'Скрыть суммы'}).click();
+  await toggle.press('Enter');
+  await expect(rows).toHaveCount(21);
+  await expect(rows.last()).toContainText('Расход 20');
+  await expect(feed).not.toContainText('₽');
+  await page.getByRole('button',{name:'Показать суммы'}).click();
+  await expect(rows.last()).toContainText('₽');
+  await due('Новый платёж','2027-01-21',16000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveCount(22);
+  await expect(rows.last()).toContainText('Новый платёж');
+  await expect(feed.getByRole('button',{name:'Свернуть'})).toHaveAttribute('aria-expanded','true');
+  await feed.getByRole('button',{name:'Свернуть'}).press('Space');
+  await expect(feed.getByRole('button',{name:'Показать все (22)'})).toBeFocused();
+  await expect(rows).toHaveCount(3);
+  await view(page,'bank-import');
+  await page.setViewportSize({width:901,height:1080});
+  const review=page.locator('.fh-bank-aside section').filter({hasText:'Требует решения'});
+  await expect(review).toBeVisible();
+  expect((await review.boundingBox()).height).toBeLessThan(250);
+  watch.assertClean();
+});
+
+test('#358 calendar and forecast keep focus on the same payment and loan instalment',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,due,create,actor,profile}=await startPackageTwo(page,context);
   const card=await account();
-  for(const day of ['29','30','31'])await due('Платёж '+day,'2026-12-'+day,10000);
+  await due('Интернет','2026-12-30',10000);
   const salary=await due('Зарплата','2027-01-10',200000,'income');
+  await create('planner.loan.create',{id:randomUUID(),title:'Автомобиль',opening_minor:100000,
+    payment_minor:10000,apr_basis_points:900,term_months:12,due_day:15,as_of_date:'2026-12-01'});
   await due('Страховка','2027-02-01',30000);
+  await page.goto('/');
+  const feed=page.locator('.fh-top'), rows=feed.locator(':scope > div > *');
+  const payment=feed.getByRole('button',{name:/Интернет/});
+  const january=feed.getByRole('button',{name:/Автомобиль.*15.01.2027/});
+  await expect(rows).toHaveCount(3);
+  await payment.focus();
+  await configureForecast(context,actor,profile,card,salary);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  const toggle=feed.getByRole('button',{name:/Показать все/});
+  await expect(toggle).toBeVisible();
+  await expect(payment).toBeFocused();
+  await toggle.press('Enter');
+  await expect(feed.getByRole('button',{name:/Автомобиль.*15.02.2027/})).toBeVisible();
+  await january.focus();
+  await due('Новый платёж','2027-02-07',12000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(feed.getByRole('button',{name:/Новый платёж/})).toBeVisible();
+  await expect(january).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Месяц платежей')).toHaveValue('2027-01');
+  watch.assertClean();
+});
+
+test('#358 expanded events beyond next month survive forecast revalidation',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,due,create,actor,profile}=await startPackageTwo(page,context);
+  const card=await account();
+  for(const day of ['01','02','03','04'])await due('Взнос '+day,'2027-02-'+day,10000);
+  const salary=await due('Зарплата','2027-02-10',200000,'income');
+  await configureForecast(context,actor,profile,card,salary);
+  await page.goto('/');
+  const feed=page.locator('.fh-top'), rows=feed.locator(':scope > div > *');
+  await feed.getByRole('button',{name:'Показать все (5)'}).press('Enter');
+  await expect(rows).toHaveCount(5);
+  const extra=await due('Новый взнос','2027-02-05',12000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveCount(6);
+  await expect(rows.nth(4)).toContainText('Новый взнос');
+  await expect(feed.getByRole('button',{name:'Свернуть'})).toHaveAttribute('aria-expanded','true');
+  await expect(feed.getByRole('button',{name:'Свернуть'})).toBeFocused();
+
+  const plans=feed.getByRole('button',{name:'Планы'});
+  const payment=feed.getByRole('button',{name:/Новый взнос/});
+  await plans.focus();
+  await due('Связь','2027-02-06',15000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveCount(7);
+  await expect(plans).toBeFocused();
+
+  await payment.focus();
+  await due('Страхование','2027-02-01',25000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveCount(8);
+  await expect(rows.nth(5)).toContainText('Новый взнос');
+  await expect(payment).toBeFocused();
+
+  await create('planner.obligation.archive',{id:extra},[extra]);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveCount(7);
+  await expect(payment).toHaveCount(0);
+  await expect(plans).toBeFocused();
+  watch.assertClean();
+});
+
+test('#358 a focused payment remains reachable when it moves past the preview',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,due}=await startPackageTwo(page,context);
+  for(const day of ['01','02','03','04'])await due('Взнос '+day,'2027-01-'+day,10000);
+  await page.goto('/');
+  const feed=page.locator('.fh-top'), rows=feed.locator(':scope > div > *');
+  const payment=feed.getByRole('button',{name:/Взнос 03/});
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(2)).toContainText('Взнос 03');
+  await payment.focus();
+  await due('До января','2026-12-31',12000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows.first()).toContainText('До января');
+  await expect(rows.nth(3)).toContainText('Взнос 03');
+  await expect(payment).toBeFocused();
+  await feed.getByRole('button',{name:'Свернуть'}).click();
+  await expect(rows).toHaveCount(3);
+  await expect(feed.getByRole('button',{name:'Показать все (5)'})).toBeFocused();
+  watch.assertClean();
+});
+
+test('#358 focus moves to plans when a refresh removes the event toggle',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,due,create}=await startPackageTwo(page,context);
+  for(const day of ['29','30','31'])await due('Платёж '+day,'2026-12-'+day,10000);
+  const fourth=await due('Четвёртый','2027-01-02',12000);
+  await page.goto('/');
+  const feed=page.locator('.fh-top'), plans=feed.getByRole('button',{name:'Планы'});
+  const toggle=feed.locator('button[aria-expanded]');
+  for(const expanded of [false,true]){
+    const id=expanded ? await due('Ещё платёж','2027-01-03',13000) : fourth;
+    if(expanded)await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await toggle.focus();
+    if(expanded)await toggle.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded',String(expanded));
+    await expect(toggle).toBeFocused();
+    await create('planner.obligation.archive',{id},[id]);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(toggle).toHaveCount(0);
+    await expect(plans).toBeFocused();
+  }
+  watch.assertClean();
+});
+
+test('#358 keyboard focus follows the event and payment controls across the layout breakpoint',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,create}=await startPackageTwo(page,context);
+  await create('planner.obligation.create',{id:randomUUID(),title:'Еженедельный взнос',starts_on:'2027-01-05',amount_minor:11000,direction:'expense',timezone:'UTC',recurrence_unit:'week',recurrence_every:1,category:null});
+  await page.setViewportSize({width:901,height:900});
+  await page.goto('/');
+  const toggle=page.getByRole('button',{name:'Показать все (4)'});
+  const payments=page.locator('.month-payments');
+  const plan=page.locator('#month-plan-title'), funds=page.locator('.setup-funds');
+  for(const control of [toggle,payments.getByRole('button',{name:'Все платежи'}),payments.getByRole('button',{name:/Списано в декабре/}),payments.getByRole('button',{name:/Оплачено за декабрь/})]){
+    await control.focus();
+    for(const width of [900,901]){
+      await page.setViewportSize({width,height:900});
+      await expect.poll(async()=>(await plan.boundingBox()).y<(await funds.boundingBox()).y).toBe(width>900);
+      await expect(control).toBeFocused();
+    }
+  }
+  watch.assertClean();
+});
+
+for(const overdue of [true,false]){
+  test('#358 focus moves to the payment centre when all events disappear '+(overdue?'with an overdue payment':'in an empty budget'),async({page,context})=>{
+    test.skip(!enabled,'requires account-only PostgreSQL');
+    const {watch,due,create}=await startPackageTwo(page,context);
+    if(overdue)await due('Просроченный платёж','2026-12-01',10000);
+    const id=randomUUID();
+    await create('planner.obligation.create',{id,title:'Еженедельный взнос',starts_on:'2027-01-05',amount_minor:11000,direction:'expense',timezone:'UTC',recurrence_unit:'week',recurrence_every:1,category:null});
+    await page.goto('/');
+    const feed=page.locator('.fh-top'), toggle=feed.locator('button[aria-expanded]');
+    await expect(toggle).toHaveText('Показать все (4)');
+    await toggle.focus();
+    if(!overdue)await toggle.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded',String(!overdue));
+    await expect(toggle).toBeFocused();
+    await create('planner.obligation.archive',{id},[id]);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(feed).toHaveCount(0);
+    const payments=overdue?page.locator('.month-payments'):page.locator('.empty-panel');
+    await expect(payments.getByRole('button',{name:overdue?'Все платежи':'Открыть центр оплат'})).toBeFocused();
+    watch.assertClean();
+  });
+}
+
+async function configureForecast(context,actor,profile,card,salary){
   const {revision}=await ledger(context);
   const rules=await context.request.post('/api/finance/v2/daily',{
     headers:{Origin:ORIGIN,'X-FH-Expected-Actor':actor,'X-FH-Expected-Profile':profile},
@@ -1933,10 +2237,22 @@ test('#358 a forecast payment beyond next month opens its own month and Back kee
       liquid:[card],opening:'2026-12-29',balances:{[card]:5000000}},
   });
   expect(rules.status()).toBe(200);
+  return revision;
+}
+
+test('#358 a forecast payment beyond next month opens its own month and Back keeps the overview',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  const {watch,account,due,actor,profile}=await startPackageTwo(page,context);
+  const card=await account();
+  for(const day of ['29','30','31'])await due('Платёж '+day,'2026-12-'+day,10000);
+  const salary=await due('Зарплата','2027-01-10',200000,'income');
+  await due('Страховка','2027-02-01',30000);
+  const revision=await configureForecast(context,actor,profile,card,salary);
   await page.goto('/');
   const feed=page.locator('.fh-top');
   await expect(feed.getByRole('button',{name:/Платёж/})).toHaveCount(3);
   await expect(page.locator('.month-payments')).toContainText('Платежи за декабрь');
+  await feed.getByRole('button',{name:'Показать все (5)'}).click();
   await feed.getByRole('button',{name:/Страховка/}).click();
   const month=page.getByLabel('Месяц платежей');
   const payments=page.getByRole('region',{name:'Платежи',exact:true});

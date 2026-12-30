@@ -9,7 +9,11 @@
 .fh-bank-summary{margin:12px 0 17px}.fh-bank-summary>div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:11px 0;font-size:12px}.fh-bank-summary dt{color:var(--sub)}.fh-bank-summary dd{font-weight:740;margin:0;white-space:nowrap}.fh-bank-summary .total{background:var(--soft);padding:14px;border-radius:14px;border:0;margin-top:10px}.fh-bank-summary .total dd{color:var(--green);font-size:18px}
 .fh-bank-submit{width:100%}.fh-bank-error,.fh-bank-notice{padding:13px;border-radius:12px;font-size:12px}.fh-bank-error{color:var(--red);border:1px solid var(--red);background:var(--surface)}.fh-bank-notice{color:var(--green);border:1px solid var(--green);background:var(--surface)}
 .fh-bank-history{border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px}.fh-bank-history b,.fh-bank-history small{display:block}.fh-bank-history small{font-size:11px;color:var(--sub);margin-top:6px}
-@media(max-width:1050px){.fh-bank-columns{grid-template-columns:1fr}.fh-bank-aside{grid-template-columns:repeat(2,minmax(0,1fr))}.fh-bank-aside>*:last-child{grid-column:1/-1}}
+@media(max-width:1050px){.fh-bank-columns{grid-template-columns:1fr}}
+@media(min-width:761px) and (max-width:1050px){
+  .fh-bank-aside{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto 1fr;align-items:start}
+  .fh-bank-aside>:nth-child(2){grid-area:1/2/3}
+}
 @media(max-width:760px){.fh-bank-header{align-items:flex-start;flex-wrap:wrap}.fh-bank-header .header-tools{width:100%}.fh-bank-header .header-tools button{flex:1}.fh-bank-steps{padding:9px}.fh-bank-steps span{font-size:10px;gap:4px;flex-direction:column;text-align:center}.fh-bank-steps b{height:27px;width:27px}.fh-bank-aside{grid-template-columns:1fr}.fh-bank-aside>*:last-child{grid-column:auto}.fh-bank-fields,.fh-bank-format{grid-template-columns:repeat(2,minmax(0,1fr))}.fh-bank-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.fh-bank-panel{padding:16px}}
 @media(max-width:380px){.fh-bank-fields,.fh-bank-format{grid-template-columns:1fr}.fh-bank-header .header-tools{flex-direction:column}.fh-bank-header .header-tools button{width:100%}}
 
