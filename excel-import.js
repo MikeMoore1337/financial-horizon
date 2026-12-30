@@ -193,8 +193,8 @@ function firstDue(asOf, payday, day){
 // Both the ledger and the offline calendar use the start date as the
 // permanent repeat anchor. Represent a short first month by dated one-offs
 // until the series reaches its normal day, without backdating the schedule.
-function scheduleRows(entry,anchor,notice){
- if(entry.recurrence==='once'||Number(entry.date.slice(-2))>=anchor)return [entry];
+function firstDates(entry,anchor){
+ if(entry.recurrence==='once'||Number(entry.date.slice(-2))>=anchor)return [entry.date];
  const dates=[entry.date],step=(entry.recurrenceEvery??1)*(entry.recurrence==='yearly'?12:1);
  let regular=0;
  // Month-of-year phases repeat in at most 12 steps. A February-only
@@ -205,11 +205,15 @@ function scheduleRows(entry,anchor,notice){
   if(date.slice(-2)>dates[regular].slice(-2))regular=n;
   if(Number(date.slice(-2))===anchor)break;
  }
- if(!regular)return [entry];
- notice(entry.source,'В коротком месяце платёж приходится на последний день. С '+dates[regular]+' начинается обычный график. Более ранние даты добавлены разово.');
- return dates.slice(0,regular+1).map((date,index)=>({
+ return dates.slice(0,regular+1);
+}
+function scheduleRows(entry,anchor,notice){
+ const dates=firstDates(entry,anchor);
+ if(dates.length===1)return [entry];
+ notice(entry.source,'В коротком месяце платёж приходится на последний день. С '+dates.at(-1)+' начинается обычный график. Более ранние даты добавлены разово.');
+ return dates.map((date,index)=>({
   ...entry,date,source:index?entry.source+':'+index:entry.source,
-  ...(index===regular?{}:{recurrence:'once',recurrenceEvery:1}),
+  ...(index===dates.length-1?{}:{recurrence:'once',recurrenceEvery:1}),
  }));
 }
 
@@ -313,6 +317,14 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
  if(!first.includes('кредитная нагрузка')||!incomeHead.includes('зарплата')||!sectionHeads.length)bad('Формат таблицы не распознан: нужен поддерживаемый шаблон с кредитами и двумя блоками доходов');
  const warnings=[],entries=[],loans=[],reconciliation=[],reviewRows=[],creditReferences=[],paymentReviewRows=[];
  const notice=(src,msg)=>warnings.push({source:src,message:msg});
+ // Preview only. Earlier versions started a day-only row in the import
+ // month and used its clamped date as the anchor of the entire series.
+ const previousSchedules={};
+ function addSchedule(entry,anchor,{fixed,previouslyMonthly,fallback}={}){
+  previousSchedules[entry.source]={anchor:fixed?null:anchor,fallback,
+   recurrence:previouslyMonthly?'monthly':entry.recurrence,every:entry.recurrenceEvery??1};
+  entries.push(...scheduleRows(entry,anchor,notice));
+ }
  for(let i=2;i<Math.min(rows.length,40);i++){
   const bank=clean(get(rows[i],0)),type=clean(get(rows[i],1));
   if(/итого/i.test(bank))break;
@@ -345,8 +357,8 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
   const income=sumCents(get(rows[i+1],9));
   const day=/зарплата/.test(heading)?15:30,payPeriod=day===15?'Зарплата':'Аванс';
   if(income){
-   entries.push(...scheduleRows({title:payPeriod,kind:'income',amountCents:income,date:makeDate(asOfDate,day),recurrence:'monthly',category:'Работа',source:sourceLabel('I',i+1),
-    ...sourceNote([['Расчётный период',payPeriod]])},day,notice));
+   addSchedule({title:payPeriod,kind:'income',amountCents:income,date:makeDate(asOfDate,day),recurrence:'monthly',category:'Работа',source:sourceLabel('I',i+1),
+    ...sourceNote([['Расчётный период',payPeriod]])},day);
   }else notice(sourceLabel('J',i+1),'Не найден размер поступления.');
   const end=h+1<sectionHeads.length?sectionHeads[h+1].i:Math.min(rows.length,200);
   let sourceExpenses=0,plannedExpenses=0,loanExpenses=0,sourceBalance=null,unresolvedRows=0;
@@ -377,7 +389,7 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
    sourceExpenses+=amount;
    if(references.matched.has(row)){loanExpenses+=amount;notice(sourceLabel('I',row),'Обязательный кредитный платёж учтён в карточке кредита; повторный расход не создан.');continue;}
    const info=dueInfo(get(rows[row],10),day),comment=key(get(rows[row],11));
-   let recurrence='monthly',recurrenceEvery=1;
+   let recurrence='monthly',recurrenceEvery=1,previouslyMonthly=false;
    const provision=monthlyProvision(amount,comment);
    if(provision){
     notice(sourceLabel('I',row),'Сохранена ежемесячная сумма из J, а не полный периодический платёж. Условия будущего платежа требуют подтверждения резерва: '+clean(get(rows[row],11)).slice(0,200));
@@ -390,7 +402,7 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
      recurrence='once';notice(sourceLabel('I',row),'Неподдерживаемый период; требуется уточнение.');
     }
    }else if(/^(?:разово|однократно|разовый плат[её]ж)$/u.test(comment)){
-    recurrence='once';
+    recurrence='once';previouslyMonthly=true;
    }else if(/^(?:раз\s+в\s+год|ежегодно|каждый\s+год)$/u.test(comment)){
     recurrence='yearly';
    }else if(/раз\s*в|[23456]\s*мес|каждые\s*[23456]/.test(comment)){
@@ -410,8 +422,10 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
    if(/отпуск|накоплен/i.test(title))notice(sourceLabel('I',row),'Накопления учитываются в бюджете как плановая сумма, не как перевод между счетами.');
    plannedExpenses+=amount;
    const anchor=explicit?(provision?day:Number(date.slice(-2))):info.day;
-   entries.push(...scheduleRows({title:title.slice(0,100),kind:'expense',amountCents:amount,date,recurrence,...(recurrenceEvery!==1?{recurrenceEvery}:{}),category:category(title),source:sourceLabel('I',row),
-    ...sourceNote([['Расчётный период',payPeriod],['Срок из Excel',get(rows[row],10)],['Комментарий',get(rows[row],11)],['Отметка',get(rows[row],12)]])},anchor,notice));
+   const rawDay=get(rows[row],10);
+   const fallback=typeof rawDay==='string'&&/^\d{1,2}$/.test(clean(rawDay))?day:null;
+   addSchedule({title:title.slice(0,100),kind:'expense',amountCents:amount,date,recurrence,...(recurrenceEvery!==1?{recurrenceEvery}:{}),category:category(title),source:sourceLabel('I',row),
+    ...sourceNote([['Расчётный период',payPeriod],['Срок из Excel',rawDay],['Комментарий',get(rows[row],11)],['Отметка',get(rows[row],12)]])},anchor,{fixed:!!explicit&&!provision,previouslyMonthly,fallback});
    const paidText=[clean(get(rows[row],11)),clean(get(rows[row],12))].join(' · ');
    if(/уже\s+оплат|оплачено|оплачена|оплачен\b/iu.test(paidText)){
     const hints=[...paidText.matchAll(/(?:^|[,;])\s*(\d+(?:[ \u00a0]\d{3})*(?:[.,]\d{1,2})?)\s*(?:₽|руб\.?)?\s*[^,;()\d]{0,80}\(\s*уже\s+оплат[^)]*\)/giu)];
@@ -432,7 +446,7 @@ export function parseBudgetRows(rows,asOfDate=new Date().toISOString().slice(0,1
  if(sourceTotalCents!==null&&calculatedTotalCents!==null&&sourceTotalCents!==calculatedTotalCents)
   notice('Итог','Общий остаток Excel отличается от суммы числовых строк расчётных периодов.');
  if(!entries.length&&!loans.length&&!reviewRows.length&&!creditReferences.length)bad('Подходящих записей для импорта не найдено');
- return {format:'two-paydays',asOfDate,entries,loans,warnings,reconciliation,reviewRows,creditReferences,paymentReviewRows,sourceTotalCents,calculatedTotalCents};
+ return {format:'two-paydays',asOfDate,entries,loans,warnings,reconciliation,reviewRows,creditReferences,paymentReviewRows,sourceTotalCents,calculatedTotalCents,previousSchedules};
 }
 // An unresolved amount is not a paid or planned amount.
 // A zero-value note is an explicit choice, not a financial transaction.
@@ -501,6 +515,24 @@ function sameOccurrence(saved,schedule,date){
  if(saved.recurrence!=='weekly'&&saved.date.slice(-2)!==schedule.date.slice(-2))return false;
  return saved.date===date||entryDueDate(saved,date.slice(0,7))===date;
 }
+function matchesPreviousSchedule(matches,entry,previous){
+ const {anchor,recurrence,every,fallback}=previous;
+ const same=matches.filter(saved=>saved.category===entry.category&&saved.note===entry.note);
+ const starts=new Set(same.filter(saved=>saved.recurrence===recurrence&&
+  (saved.recurrenceEvery??1)===every).map(saved=>saved.date));
+ if(!starts.size)return false;
+ if(anchor===null)return starts.has(entry.date);
+ for(const date of starts){
+  if(date<=entry.date&&(makeDate(date,anchor)===date||(fallback&&makeDate(date,fallback)===date)))return true;
+ }
+ // A reimport can fall between a short first occurrence and the regular
+ // series (e.g. February and May). Require both parts of that schedule.
+ return same.some(saved=>{
+  if(saved.recurrence!=='once'||saved.date>=entry.date||makeDate(saved.date,anchor)!==saved.date)return false;
+  const dates=firstDates({date:saved.date,recurrence,recurrenceEvery:every},anchor);
+  return dates.length>1&&starts.has(dates.at(-1));
+ });
+}
 export function previewImportChanges(parsed,state){
  const inEntries=new Map();
  function remember(entry){
@@ -510,7 +542,7 @@ export function previewImportChanges(parsed,state){
  }
  for(const entry of state.entries||[])if(!entry.deletedAt)remember(entry);
  const inLoans=(state.loans||[]).filter(x=>!x.deletedAt);
- const entries=[],loans=[];let duplicates=0;
+ const entries=[],loans=[],warnings=[...(parsed.warnings??[])];let duplicates=0;
  // A split row has at most one recurring tail. The same schedule already
  // in the account or on this device can cover the first short month too.
  const tails=new Map(parsed.entries.filter(e=>sourceRow(e)!==e.source&&e.recurrence!=='once')
@@ -525,6 +557,12 @@ export function previewImportChanges(parsed,state){
   const recurs=schedule=>matches.some(saved=>sameOccurrence(saved,schedule,entry.date));
   if(tails.has(source)&&recurs(tails.get(source)))covered.add(source);
   if(covered.has(source)||recurs(entry)){duplicates++;continue;}
+  const previous=parsed.previousSchedules?.[entry.source];
+  if(previous&&period&&matchesPreviousSchedule(matches,entry,previous)){
+   covered.add(source);duplicates++;
+   warnings.push({source,message:'Сохранён прежний график строки «'+entry.title+'». Проверьте даты в обязательствах. Второй график не добавлен.'});
+   continue;
+  }
   remember(entry);entries.push(entry);
  }
  for(const loan of parsed.loans){
@@ -544,5 +582,5 @@ export function previewImportChanges(parsed,state){
  });
  const incomeCents=allocations.filter(x=>x.kind==='income').reduce((sum,x)=>sum+x.amountCents,0);
  const expenseCents=allocations.filter(x=>x.kind==='expense').reduce((sum,x)=>sum+x.amountCents,0);
- return {entries,loans,categories,duplicates,incomeCents,expenseCents,warnings:parsed.warnings};
+ return {entries,loans,categories,duplicates,incomeCents,expenseCents,warnings};
 }

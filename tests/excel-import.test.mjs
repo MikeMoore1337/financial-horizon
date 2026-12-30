@@ -377,3 +377,45 @@ test('an annual day 29 imported for a short February recovers leap day and the c
  }
  assert.equal(previewImportChanges(parsed,snapshot).entries.length,0);
 });
+
+test('legacy payroll import retains old February income and interval phase without a second plan',()=>{
+ for(const [year,last] of [['2027','28'],['2028','29']]){
+  const rows=sampleRows();
+  const saved={...emptyState(),entries:[{id:'advance',title:'Аванс',kind:'income',
+   amountCents:8300000,category:'Работа',date:year+'-02-'+last,recurrence:'monthly',
+   note:'Расчётный период: Аванс'}]};
+  const before=structuredClone(saved);
+  for(const month of ['02','03']){
+   const diff=previewImportChanges(parseBudgetRows(rows,year+'-'+month+'-05'),saved);
+   assert.ok(!diff.entries.some(e=>e.title==='Аванс'));
+   assert.ok(diff.warnings.some(w=>w.source==='I16'&&w.message.includes('график')));
+  }
+  assert.deepEqual(saved,before);
+ }
+ const rows=sampleRows();
+ rows[18][10]='10 число';
+ const parsed=parseBudgetRows(rows,'2027-01-30');
+ const old={...emptyState(),entries:[{id:'bill',title:'Подписка',kind:'expense',
+  amountCents:50000,category:'Подписки',date:'2027-01-10',recurrence:'monthly',recurrenceEvery:3,
+  note:'Расчётный период: Аванс\nСрок из Excel: 10 число\nКомментарий: Раз в 3 мес'}]};
+ const before=structuredClone(old);
+ assert.ok(!previewImportChanges(parsed,old).entries.some(e=>e.title==='Подписка'));
+ assert.deepEqual(old,before);
+ const other={...old,entries:[{...old.entries[0],note:old.entries[0].note.replace('Аванс','Зарплата')}]};
+ assert.ok(previewImportChanges(parsed,other).entries.some(e=>e.title==='Подписка'));
+});
+
+test('preview recognises a split schedule before its next quarterly date and numeric text from old imports',()=>{
+ const rows=sampleRows();
+ rows[18][10]='29';
+ const feb=parseBudgetRows(rows,'2027-02-05');
+ const initial=previewImportChanges(feb,emptyState()).entries.filter(e=>e.source.startsWith('I19'));
+ assert.deepEqual(initial.map(e=>e.date),['2027-02-28','2027-05-29']);
+ const saved={...emptyState(),entries:initial.map(({source,...e})=>({...e,id:source}))};
+ const march=parseBudgetRows(rows,'2027-03-05');
+ const next=state=>previewImportChanges(march,state).entries.filter(e=>e.title==='Подписка');
+ assert.deepEqual(next(saved),[]);
+ const old={...saved,entries:[{...saved.entries[1],date:'2027-01-30'}]};
+ assert.deepEqual(next(old),[]);
+ assert.deepEqual(next({...saved,entries:[saved.entries[1]]}).map(e=>e.date),['2027-04-29']);
+});
