@@ -259,3 +259,81 @@ test('ambiguous loan references require a decision and cannot silently duplicate
  assert.throws(()=>applyExcelRowReview(parsed,[]));
  assert.equal(applyExcelRowReview(parsed,[{source:'I4',action:'skip'}]).reviewRows.length,0);
 });
+
+test('short first month retains the original paydays, debits and preview totals after import',()=>{
+ for(const [year,end] of [['2027','28'],['2028','29']]){
+  const rows=sampleRows();
+  rows[16][10]='29 марта '+year;rows[16][11]='Разово';
+  const parsed=parseBudgetRows(rows,year+'-02-01');
+  const diff=previewImportChanges(parsed,emptyState());
+  const state={...emptyState(),entries:diff.entries.map(e=>({...e,id:e.source}))};
+  const get=month=>projectPayPeriods(state,year+'-'+month,'profile').find(e=>e.name==='Аванс');
+  assert.equal(get('02').date,year+'-02-'+end);
+  assert.equal(get('03').date,year+'-03-30');
+  assert.deepEqual(get('02').assignments.filter(e=>e.title==='ЖКХ').map(e=>e.date),[year+'-03-29']);
+  assert.ok(!get('03').assignments.some(e=>e.title==='ЖКХ'));
+  assert.equal(diff.incomeCents,16500000);
+  assert.equal(previewImportChanges(parsed,state).entries.length,0);
+  const old=previewImportChanges(parseBudgetRows(rows,year+'-01-01'),emptyState());
+  assert.equal(previewImportChanges(parsed,{...emptyState(),entries:old.entries})
+   .entries.filter(e=>e.kind==='income').length,0);
+ }
+ const rows=sampleRows();
+ rows[16][10]='29 число';
+ const parsed=parseBudgetRows(rows,'2027-01-30');
+ const planner={...emptyState(),entries:parsed.entries.map(e=>({...e,id:e.source}))};
+ assert.deepEqual(['02','03','04'].map(m=>getMonthEvents(planner,'2027-'+m)
+  .filter(e=>e.title==='ЖКХ').map(e=>e.date)),[['2027-02-28'],['2027-03-29'],['2027-04-29']]);
+});
+
+test('legacy guest schedules cover new first dates without adding another recurring expense',()=>{
+ const rows=sampleRows();
+ rows[16][10]='10 число';
+ const parsed=parseBudgetRows(rows,'2026-12-30');
+ const current=parsed.entries.find(e=>e.source==='I17');
+ const saved={...current,id:'old',date:'2026-12-10'};
+ const prior=structuredClone(saved);
+ const diff=previewImportChanges(parsed,{...emptyState(),entries:[saved]});
+ assert.ok(!diff.entries.some(e=>e.source==='I17'));
+ assert.deepEqual(saved,prior);
+});
+
+test('an abbreviated loan reference must not silently add an ordinary payment twice',()=>{
+ const rows=sampleRows();
+ rows[3][0]='Сбербанк';rows[3][1]='Потребительский кредит';rows[3][3]=2500;rows[3][6]=50000;rows[3][8]='';
+ rows[16][8]='Кредит Сбер';rows[16][9]=2500;rows[16][10]='10 число';
+ const parsed=parseBudgetRows(rows,'2026-12-30');
+ assert.equal(parsed.loans.length,1);
+ assert.ok(!parsed.entries.some(e=>e.source==='I17'));
+ assert.deepEqual(parsed.reviewRows.map(e=>e.source),['I17']);
+ assert.throws(()=>applyExcelRowReview(parsed,[]));
+});
+
+test('adding a comment before imported loan metadata cannot create an overdue instalment',()=>{
+ const rows=sampleRows();
+ rows[3][8]='';rows[16][8]='Ипотека';rows[16][9]=21000;rows[16][10]='10 число';
+ const loan=parseBudgetRows(rows,'2026-12-30').loans[0];
+ loan.note=loan.note.replace('Первый взнос','Моя заметка\nПервый взнос');
+ const state={...emptyState(),loans:[{...loan,id:'saved'}]};
+ assert.equal(getMonthEvents(state,'2026-12').length,0);
+ assert.equal(getMonthEvents(state,'2027-01')[0].date,'2027-01-10');
+});
+
+test('a same-amount one-time service is not the loan of the same brand',()=>{
+ const rows=sampleRows();
+ rows[3][0]='МТС';rows[3][1]='Рассрочка';rows[3][3]=2500;rows[3][6]=50000;rows[3][8]='';
+ rows[16][8]='Связь МТС';rows[16][9]=2500;rows[16][10]='10 число';rows[16][11]='Разово';
+ const parsed=parseBudgetRows(rows,'2026-12-30');
+ assert.equal(readPayPeriod(parsed.loans[0].note),'');
+ assert.equal(parsed.entries.find(e=>e.source==='I17').recurrence,'once');
+});
+
+test('a loan reference before the opening balance requires review on its actual date',()=>{
+ const rows=sampleRows();
+ rows[3][10]='10 ноября 2026';
+ const parsed=parseBudgetRows(rows,'2026-12-30');
+ assert.equal(readPayPeriod(parsed.loans[0].note),'');
+ assert.equal(parsed.reviewRows.find(e=>e.source==='I4').date,'2026-11-10');
+ assert.ok(parsed.warnings.some(w=>w.source==='I4'&&w.message.includes('раньше месяца')));
+ assert.throws(()=>applyExcelRowReview(parsed,[]));
+});

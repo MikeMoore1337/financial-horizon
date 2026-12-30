@@ -4,6 +4,9 @@ import {
   isActive,
   monthIndex,
   monthKey,
+  PAY_PERIOD_PREFIX as PREFIX,
+  PAY_PERIODS as periods,
+  readPayPeriod,
   shiftMonth,
   weeklyDates,
 } from '../../../finance.js';
@@ -11,15 +14,7 @@ import { addMonthsAnchored, dayNumber, isoDay } from '../cashflow/calendar.ts';
 
 // Human-readable, editable budget assignment. This is not a bank account
 // or a claim that the actual calendar date belongs to that period.
-const PREFIX = 'Расчётный период: ';
-const periods = ['Зарплата', 'Аванс'];
-export function readPayPeriod(note) {
-  const matches =
-    typeof note === 'string' ? note.split('\n').filter((line) => line.startsWith(PREFIX)) : [];
-  if (matches.length !== 1) return '';
-  const name = matches[0].slice(PREFIX.length).trim();
-  return periods.includes(name) ? name : '';
-}
+export { readPayPeriod };
 export function withoutPayPeriod(note) {
   if (typeof note === 'string' && !readPayPeriod(note)) return note;
   return typeof note === 'string'

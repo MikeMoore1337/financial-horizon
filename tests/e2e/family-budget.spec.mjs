@@ -207,6 +207,7 @@ test('family UI: editor XLSX target, duplicate prevention, role change, archive 
       data:{kind:'email',recipient:editor.email,role:'editor'}});
     expect(invite.status()).toBe(202);
     const editorPage=await editorContext.newPage();
+    await editorPage.clock.setFixedTime(new Date('2026-12-30T12:00:00Z'));
     await editorPage.goto('/');
     await expect(editorPage.locator(".fh-family-toolbar").getByText("Личный бюджет",{exact:true})).toBeVisible({timeout:30000});await expect(editorPage.getByRole('combobox',{name:'Финансовое пространство'})).toHaveCount(0);
     const inbox=await openFamily(editorPage);

@@ -101,6 +101,16 @@ export function shiftMonth(month, change=0) { const [y,m]=month.split('-').map(N
 export function monthLabel(month) { const [y,m]=month.split('-').map(Number); return new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric'}).format(new Date(y,m-1,1,12)); }
 export function dayInMonth(month,day) { const [y,m]=month.split('-').map(Number); const end = new Date(y,m,0).getDate(); return `${month}-${String(Math.min(end,Math.max(1,Number(day)))).padStart(2,'0')}`; }
 export function isActive(record) { return !record.deletedAt; }
+// Shared by the standalone XLSX importer in the offline shell and the planner.
+export const PAY_PERIOD_PREFIX = 'Расчётный период: ';
+export const PAY_PERIODS = Object.freeze(['Зарплата', 'Аванс']);
+export function readPayPeriod(note) {
+  const matches = typeof note === 'string'
+    ? note.split('\n').filter((line) => line.startsWith(PAY_PERIOD_PREFIX)) : [];
+  if (matches.length !== 1) return '';
+  const name = matches[0].slice(PAY_PERIOD_PREFIX.length).trim();
+  return PAY_PERIODS.includes(name) ? name : '';
+}
 export function weeklyDates(entry,month){
  const step=7*(entry.recurrenceEvery??1)*86400000;
  if(!Number.isSafeInteger(step)||step<604800000)throw Error('Неверный шаг');
@@ -186,9 +196,10 @@ export function previewLoanPayment(loan,payments,inputCents,date,strategy='term'
 // balance snapshot. Never change the debt date or the legacy monthly anchor.
 export function firstLoanMonth(loan) {
  const opening=monthKey(loan.asOfDate);
- const match=typeof loan.note==='string'&&loan.note.match(/^(?:Расчётный период: (?:Зарплата|Аванс)\r?\n)?Первый взнос из Excel: (\d{4}-\d{2}-\d{2})\r?\nСрок из Excel: /);
- if(!match)return opening;
- const date=match[1],month=monthKey(date);
+ const matches=typeof loan.note==='string'
+  ? [...loan.note.matchAll(/^Первый взнос из Excel: (\d{4}-\d{2}-\d{2})\r?\nСрок из Excel: /gm)] : [];
+ if(matches.length!==1)return opening;
+ const date=matches[0][1],month=monthKey(date);
  return /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(date)&&month>opening&&dayInMonth(month,loan.dueDay)===date?month:opening;
 }
 export function getMonthEvents(state,month){

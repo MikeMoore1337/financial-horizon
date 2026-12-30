@@ -2,7 +2,7 @@
  * Reuse the authenticated snapshot and atomic, independently verified import
  * protocol. The original workbook is unchanged and is not sent to the server.
  */
-import {emptyState,entryDueDate} from '../../finance.js';
+import {emptyState} from '../../finance.js';
 import {previewImportChanges} from '../../excel-import.js';
 import {captureFinanceSpace,scopeFinanceTransport} from './family-space.mjs';
 import {AccountOnlineController} from './account-online-controller.mjs';
@@ -49,12 +49,6 @@ export function previewAccountExcelChanges(parsed,entities){
       const base={id:entity.id,title:d.title,kind:d.direction,amountCents:d.amount_minor,
         date:d.starts_on,recurrence:RECURRENCE[d.recurrence_unit],recurrenceEvery:d.recurrence_every,category:d.category,note:d.note};
       current.entries.push(base);
-      const candidateMonths=new Set(parsed.entries.filter(row=>row.recurrence===base.recurrence&&
-        (row.recurrenceEvery??1)===base.recurrenceEvery).map(row=>row.date.slice(0,7)));
-      if(base.recurrence!=='once')for(const month of candidateMonths){
-        const date=entryDueDate(base,month);
-        if(date&&date!==base.date)current.entries.push({...base,date});
-      }
       if(typeof d.category==='string'&&!current.categories.includes(d.category))current.categories.push(d.category);
     }else if(entity.kind==='loan'){
       if(typeof d.title!=='string'||!Number.isSafeInteger(d.opening_minor)||d.opening_minor<0||
@@ -130,7 +124,7 @@ export async function prepareAccountExcelImportCandidate({
     throw Error('Бюджет превышает предел полного проверяемого импорта Excel');
   const snapshot=emptyState();
   const record=({source,...data})=>{
-    if(!/^[AI]\d{1,4}$/.test(source||''))throw Error('Не удалось определить исходную строку Excel');
+    if(!/^(?:A\d{1,4}|I\d{1,4}(?::(?:[1-9]|1[012]))?)$/.test(source||''))throw Error('Не удалось определить исходную строку Excel');
     // Stable provenance for the same workbook/row even after a lost response,
     // a later calendar month or a user edit. The server independently checks
     // this ID inside its scoped transaction, never trusting it as an actor.
