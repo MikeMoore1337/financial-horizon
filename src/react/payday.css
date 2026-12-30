@@ -117,7 +117,7 @@ body .page .pay-card h2 { font-size: 20px; color: var(--ink); margin: 0 0 3px; }
   align-items: center;
   column-gap: 9px;
   text-align: left;
-  grid-template-columns: 23px minmax(0,1fr) 81px 92px 116px 14px;
+  grid-template-columns: 23px minmax(0,1fr) 81px 108px 116px 14px;
   grid-template-areas: "icon name due sum state arrow" "icon account due sum state arrow";
   font-size: 12px;
   color: var(--sub);
@@ -160,7 +160,7 @@ body .page .pay-card h2 { font-size: 20px; color: var(--ink); margin: 0 0 3px; }
 .pay-status strong { display: block; font-size: 12px; margin: 2px 0 0 18px; }
 .pay-sr { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
 @container (min-width: 700px) {
-  .pay-fields,.pay-row { grid-template-columns: 22px minmax(0,1fr) 92px 123px 100px 131px 16px; column-gap: 12px; grid-template-areas: "icon name due account sum state arrow"; }
+  .pay-fields,.pay-row { grid-template-columns: 22px minmax(0,1fr) 92px 123px 110px 131px 16px; column-gap: 12px; grid-template-areas: "icon name due account sum state arrow"; }
   .pay-fields span:nth-child(3) { display:block; }
   .pay-row { min-height: 46px; }
 }
@@ -172,6 +172,9 @@ body .page .pay-card h2 { font-size: 20px; color: var(--ink); margin: 0 0 3px; }
   .pay-metrics { grid-template-columns: minmax(0,.94fr) minmax(0,.9fr) minmax(0,1.28fr); gap: 4px; font-size: 12px; padding: 10px 0; border-bottom: none; }
   .pay-metrics>div+div { border: none; padding: 0; }
   .pay-metrics strong,.pay-metrics>div:last-child strong { font-size: 15px; }
+  .pay-metrics.wide-sums { grid-template-columns: minmax(0,1fr); gap: 2px; }
+  .pay-metrics.wide-sums > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; justify-content: space-between; }
+  .wide-sums strong { margin: 0; }
   .pay-fields { display: none; }
   .pay-row {
     grid-template-columns: 20px auto minmax(0,1fr) minmax(75px,max-content) 10px;
@@ -188,7 +191,7 @@ body .page .pay-card h2 { font-size: 20px; color: var(--ink); margin: 0 0 3px; }
 }
 @container (max-width: 320px) {
   .pay-row { grid-template-columns: 18px minmax(0,1fr) minmax(64px,max-content) 9px; gap: 2px 6px; grid-template-areas: "icon name sum arrow" "icon account state arrow" "icon due state arrow"; }
-  .pay-status,.pay-sum { max-width: 92px; }
+  .pay-status,.pay-sum { max-width: 106px; }
   .pay-status { grid-row: 2 / 4; font-size: 11px; }
   .pay-account { border: none; padding: 0; }
   .pay-metrics { font-size: 11px; }

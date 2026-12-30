@@ -76,7 +76,7 @@ export function paydayPlan(
       planner.loans.some((e) => readPayPeriod(e.note));
     const names = new Map(planner.entries.map((e) => [e.id, e.title]));
     const assigned = new Set(
-      groups.flatMap((g) =>
+      (configured ? groups : []).flatMap((g) =>
         g.assignments.map((e) =>
           JSON.stringify([(e.source === 'loan' ? 'loan:' : '') + e.id, e.date]),
         ),
@@ -129,7 +129,8 @@ export function paymentAccounts(view: ReservesServerView, links: Record<string, 
     const reserve = relevant.find((r) => r.source.currentDueDate === e.date);
     const paid =
       settled.get(series + ':' + e.date) ?? settled.get(series + ':' + e.date.slice(0, 7));
-    const planned = accounts.get(reserve?.accountId ?? links[series] ?? '');
+    const known = paid?.size === 1 ? Array.from(paid)[0] : undefined;
+    const planned = accounts.get(reserve?.accountId ?? links[series] ?? known ?? '');
     const active = planned && !planned.archived ? planned : undefined;
     const names = Array.from(paid ?? [], (id) => accounts.get(id)?.name).filter(Boolean);
     const label = names.length ? names.join(', ') : active?.name;

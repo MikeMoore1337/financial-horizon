@@ -56,7 +56,10 @@ export function DailyPayments({
     id: string,
     date: string,
     amount: string,
-    reserve?: { id: string; account: string },
+    launch?: {
+      target: NonNullable<AddIntent['payment']>;
+      reserve?: { id: string; account: string };
+    },
   ) => void;
 }) {
   const [period, setPeriod] = useState(initialPeriod);
@@ -205,12 +208,10 @@ export function DailyPayments({
       report(true);
       return;
     }
-    pay(
-      event.id,
-      event.date,
-      ((event.plannedCents - event.paidCents) / 100).toFixed(2),
-      matches[0],
-    );
+    pay(event.id, event.date, ((event.plannedCents - event.paidCents) / 100).toFixed(2), {
+      target,
+      reserve: matches[0],
+    });
   }, [target, disabled, visible, profile, actor, revision, result, submit, entities, pay]);
   const link = (e: Event) =>
     target &&

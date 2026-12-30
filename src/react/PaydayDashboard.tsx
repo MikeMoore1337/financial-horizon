@@ -263,6 +263,10 @@ export function PaydayDashboard({
   };
   const card = (p: (typeof periods)[number]) => {
     const description = options.find((o) => o.key === p.key)!.description;
+    const allocated = money(p.expenseCents);
+    const outstanding = money(p.unpaidCents);
+    const balance = money(p.netCents);
+    const wide = [allocated, outstanding, balance].some((amount) => amount.length > 9);
     return (
       <article className="surface pay-card" key={p.key} aria-label={description}>
         <header>
@@ -277,16 +281,16 @@ export function PaydayDashboard({
             {received(p.receivedCents, p.date)}
           </div>
         </header>
-        <div className="pay-metrics">
+        <div className={wide ? 'pay-metrics wide-sums' : 'pay-metrics'}>
           <div>
-            Назначено<strong>{money(p.expenseCents)}</strong>
+            Назначено<strong>{allocated}</strong>
           </div>
           <div>
-            К оплате<strong>{money(p.unpaidCents)}</strong>
+            К оплате<strong>{outstanding}</strong>
           </div>
           <div className={p.netCents < 0 ? 'deficit' : ''}>
             {p.netCents < 0 ? 'Дефицит по плану' : 'Остаток по плану'}
-            <strong>{money(p.netCents)}</strong>
+            <strong>{balance}</strong>
           </div>
         </div>
         {rows(p, description)}

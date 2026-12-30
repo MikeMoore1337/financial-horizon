@@ -396,6 +396,27 @@ export function OfflineSyncAccounts({
   const [paymentOccurrence, setPaymentOccurrence] = useState('');
   const [paymentReserve, setPaymentReserve] = useState('');
   const [paymentReservedUsed, setPaymentReservedUsed] = useState('0');
+  const [paymentOrigin, setPaymentOrigin] = useState<AddIntent['payment']>();
+  // A collapsed form survives a foreground refresh. Never submit the old
+  // occurrence against the refreshed ledger revision.
+  const stalePayment =
+    !!paymentOrigin &&
+    (paymentOrigin.actor !== actor ||
+      paymentOrigin.profile !== state?.cloud.profileId ||
+      paymentOrigin.revision !== state?.cloud.revision ||
+      state?.readOnly);
+  useEffect(() => {
+    if (!stalePayment || busy) return;
+    setPaymentOrigin(undefined);
+    setPaymentObligation('');
+    setPaymentOccurrence('');
+    setPaymentDate('');
+    setPaymentAmount('');
+    setPaymentAccount('');
+    setPaymentReserve('');
+    setPaymentReservedUsed('0');
+    if (paymentAmount) setMessage('План изменился. Откройте платёж заново.');
+  }, [stalePayment, busy, paymentAmount]);
   const [loanId, setLoanId] = useState('');
   const [loanAccount, setLoanAccount] = useState('');
   const [loanAmount, setLoanAmount] = useState('');
@@ -1859,6 +1880,7 @@ export function OfflineSyncAccounts({
   const recordSettlement = async (event: FormEvent) => {
     event.preventDefault();
     if (
+      stalePayment ||
       !state ||
       busy ||
       state.status === 'CONFLICT' ||
@@ -2716,7 +2738,9 @@ export function OfflineSyncAccounts({
                 entities={state.cloud.entities}
                 today={localCalendarDate(new Date())}
                 disabled={busy || accountWriteBlocked || state.status === 'CONFLICT'}
-                pay={(id, date, amount, reserve) => {
+                pay={(id, date, amount, launch) => {
+                  const reserve = launch?.reserve;
+                  setPaymentOrigin(launch?.target);
                   setPaymentObligation(id);
                   setPaymentOccurrence(date);
                   setPaymentAmount(amount);
@@ -3846,7 +3870,9 @@ export function OfflineSyncAccounts({
               <button
                 type="submit"
                 className="button-secondary"
-                disabled={busy || state.status === 'CONFLICT' || accountWriteBlocked}
+                disabled={
+                  stalePayment || busy || state.status === 'CONFLICT' || accountWriteBlocked
+                }
               >
                 {accountOnly ? 'Сохранить оплату' : 'Сохранить оплату в очередь'}
               </button>

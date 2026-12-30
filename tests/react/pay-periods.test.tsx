@@ -277,6 +277,18 @@ it('keeps same-type paydays distinct, excludes unassigned extra income and disti
   expect(screen.getByText(/Премия/)).toBeTruthy();
   expect(screen.getByText('Ожидается', { selector: '.pay-income span' })).toBeTruthy();
 });
+it('keeps upcoming expenses in the feed until a payday dashboard exists', () => {
+  const state = {
+    ...emptyState(),
+    entries: [{ ...bill, note: note + '\nРасчётный период: Зарплата' }],
+  };
+  const events = getMonthEvents(state, '2027-01');
+  const plan = paydayPlan(server(state).planner, '2027-01', 'profile', events, false)!;
+  expect(plan.configured).toBe(false);
+  expect(plan.other?.assignments).toHaveLength(1);
+  expect(plan.assigned.size).toBe(0);
+});
+
 it('never reuses a known account or reserve from a different weekly occurrence', () => {
   const view = server({
     ...emptyState(),
@@ -305,6 +317,9 @@ it('never reuses a known account or reserve from a different weekly occurrence',
     unpaidCents: 300,
   };
   expect(account(event).label).toBe('Карта');
+  expect(account(event).account).toBe('1');
+  expect(account({ ...event, date: '2027-01-17' }).account).toBe('2');
+  expect(account({ ...event, date: '2027-01-24' }).account).toBeUndefined();
   expect(account({ ...event, date: '2027-01-17' }).reserve?.id).toBe('r');
   expect(account({ ...event, date: '2027-01-24' }).label).toBe('Счёт не указан');
 });

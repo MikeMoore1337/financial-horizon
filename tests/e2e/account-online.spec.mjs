@@ -3124,7 +3124,9 @@ test('#379 #380 декабрьский аванс в январе, точная 
       {obligation_id:first,occurrence_on:'2027-01-10',paid_on:'2027-01-05',amount_minor:90000,voided_at:null},
     ]);
     await row(page).click();
+    await expect(row(page)).toHaveAttribute('data-account',card);
     await expect(sheet.locator('.quick-amount')).toHaveValue('1500');
+    await expect(sheet.getByRole('combobox',{name:'Счёт',exact:true})).toHaveValue(card);
     await second.reload();
     await row(second).click();
     await expect(second.locator('.payment-sheet .quick-amount')).toHaveValue('1500');
@@ -3189,6 +3191,12 @@ test('#378 #379 2 и 18 назначений, дефицит, видимость
       await page.getByRole('group',{name:'Выбор выплаты'}).getByRole('button',{name:/Зарплата/}).click();
     }
     await expect(salary.locator('.pay-row').last()).toContainText(/1\s?234\s?567,89 ₽/);
+    const lines=await salary.locator('.pay-metrics strong,.pay-sum').evaluateAll(elements=>elements.map(el=>{
+      const range=document.createRange();
+      range.selectNodeContents(el);
+      return new Set([...range.getClientRects()].map(r=>Math.round(r.y))).size;
+    }));
+    expect(Math.max(...lines),'Amounts should be readable at '+width+'px').toBe(1);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
   }
   await page.getByRole('button',{name:'Скрыть суммы'}).click();
@@ -3267,5 +3275,18 @@ test('#380 обычный кредит, отдельный взнос и рез�
   await page.goBack();
   await expect(protectedBill).toBeFocused();
   expect((await ledger(context)).revision).toBe(before.revision);
+  await protectedBill.click();
+  await expect(page.getByLabel('Резерв для оплаты')).toHaveValue(reserve);
+  const save=page.getByRole('button',{name:'Сохранить оплату',exact:true});
+  await expect(save).toBeEnabled();
+  const summary=page.getByText('Записать оплату обязательства',{exact:true});
+  await summary.click();
+  await add('С другого устройства','2027-01-13',21000,'Аванс');
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(page.locator('.daily-row').filter({hasText:'С другого устройства'})).toBeVisible();
+  await summary.click();
+  await expect(page.getByLabel('Дата периода обязательства')).toHaveValue('');
+  await expect(page.getByLabel('Резерв для оплаты')).toHaveValue('');
+  expect((await ledger(context)).revision).toBe(before.revision+1);
   watch.assertClean();
 });
