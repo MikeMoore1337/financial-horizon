@@ -211,7 +211,12 @@ export function PlannerRecords(props: Props) {
       const d = captured.data;
       if (captured.operation === 'create' || captured.operation === 'update') {
         payload.title = field('title');
-        const note = withPayPeriod(field('note'), field('payPeriod'));
+        const note =
+          typeof d.note === 'string' &&
+          field('payPeriod') === readPayPeriod(d.note) &&
+          field('note') === withoutPayPeriod(d.note).replace(/\r\n?/g, '\n').trim()
+            ? d.note
+            : withPayPeriod(field('note'), field('payPeriod'));
         if (note || Object.hasOwn(d, 'note')) payload.note = note || null;
         if (captured.kind === 'obligation') {
           Object.assign(payload, {

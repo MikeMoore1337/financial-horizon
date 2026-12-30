@@ -2,7 +2,7 @@
  * Simulated repayments are calculation-only, never actual postings or facts.
  * Monthly interest uses precisely the existing legacy model; no bank parity.
  */
-import { loanLedger } from '../../../finance.js';
+import { firstLoanMonth, loanLedger } from '../../../finance.js';
 import { addCents, cents } from './adapters.ts';
 import { addMonthsAnchored, dayNumber } from './calendar.ts';
 
@@ -93,9 +93,11 @@ export function projectEstimatedLoanSchedule(loans:readonly EstimatedLoanInput[]
         amountCents:amount,strategy:'term',createdAt:'9999-12-31T23:59:59.999Z'});
     };
     let catchUpApplied=false;
+    const firstMonth=firstLoanMonth(loan);
     for(let i=0;i<count;i++){
       const due=addMonthsAnchored(openingMonth,i,loan.dueDay);
       if(due>endDate) break;
+      if(due.slice(0,7)<firstMonth) continue;
       const thisMonth=month(due);
       const paid=actual.filter(p=>month(p.date)===thisMonth)
         .reduce((sum,p)=>addCents(sum,p.amountCents),0);

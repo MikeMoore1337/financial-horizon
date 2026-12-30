@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseBudgetRows,previewImportChanges,readXlsxRows,applyExcelRowReview,applyExcelPaymentReview} from '../excel-import.js';
 import {emptyState,getMonthEvents,monthTotals} from '../finance.js';
-import {readPayPeriod} from '../src/domain/planner/pay-periods.mjs';
+import {projectPayPeriods,readPayPeriod} from '../src/domain/planner/pay-periods.mjs';
+import {projectEstimatedLoanOccurrences} from '../src/domain/cashflow/estimated-loans.ts';
 
 function sampleRows(){
  const r=Array.from({length:30},()=>[]);
@@ -31,7 +32,7 @@ test('two-period spreadsheet, loans, income and expenses without duplicate manda
  assert.equal(p.entries.filter(x=>x.kind==='income').length,2);
  assert.equal(p.entries.filter(x=>x.kind==='expense').length,5);
  assert.equal(p.entries.find(x=>x.title==='Мобильная связь').date,'2026-11-22');
- assert.equal(p.entries.find(x=>x.title==='Досрочная ипотека').date,'2026-11-11');
+ assert.equal(p.entries.find(x=>x.title==='Досрочная ипотека').date,'2026-12-11');
  assert.equal(p.entries.find(x=>x.title==='Подписка').recurrence,'monthly');
  assert.equal(p.entries.find(x=>x.title==='Подписка').recurrenceEvery,3);
  assert.equal(p.entries.some(x=>x.title==='Ипотека'),false);
@@ -110,8 +111,15 @@ test('total forecast counts mandatory loan once and includes extra planned payme
  state.loans=parsed.loans.map((x,i)=>({...x,id:'l'+i}));
  const totals=monthTotals(getMonthEvents(state,'2026-11'));
  assert.equal(totals.incomeCents,16500000);
- assert.equal(totals.expenseCents,2305000+2100000);
- assert.equal(totals.netPlanCents,12095000);
+ assert.equal(totals.expenseCents,1255000+2100000);
+ assert.equal(totals.netPlanCents,13145000);
+ const december=getMonthEvents(state,'2026-12');
+ assert.equal(monthTotals(december).expenseCents,2305000+2100000);
+ assert.deepEqual(december.filter(x=>x.date<'2026-12-15').map(x=>[x.title,x.date]),
+  [['Подписка','2026-12-08'],['Досрочная ипотека','2026-12-11']]);
+ const periods=projectPayPeriods(state,'2026-11','profile');
+ assert.equal(periods.reduce((sum,row)=>sum+row.netCents,0),12095000);
+ assert.deepEqual(periods.map(x=>[x.name,x.expenseCents]),[['Зарплата',2635000],['Аванс',1770000]]);
 });
 
 test('monthly provisions remain monthly when the explicit bill and period agree',()=>{
@@ -153,7 +161,8 @@ test('explicit calendar dates survive import, annual and multi-month schedules r
  assert.equal(p.entries.find(x=>x.title==='Досрочная ипотека').date,'2028-01-09');
  const state=emptyState();state.entries=p.entries.map((x,i)=>({...x,id:'p'+i}));
  assert.equal(getMonthEvents(state,'2027-01').some(x=>x.title==='Подписка'),false);
- assert.equal(getMonthEvents(state,'2027-02').some(x=>x.title==='Подписка'),true);
+ assert.equal(getMonthEvents(state,'2027-02').some(x=>x.title==='Подписка'),false);
+ assert.equal(getMonthEvents(state,'2027-03').find(x=>x.title==='Подписка').date,'2027-03-08');
  assert.equal(getMonthEvents(state,'2027-04').some(x=>x.title==='Мобильная связь'),true);
 });
 
@@ -214,4 +223,39 @@ test('monthly allocation starts in import month even when the full bill is due l
   assert.equal(events.length,1);
   assert.equal(events[0].plannedCents,480000);
  }
+});
+
+test('advance loan starts with the referenced instalment, leaving debt and separate extra plan intact', () => {
+ const rows=sampleRows();
+ rows[3][8]='';
+ rows[16][8]='Ипотека';
+ rows[16][9]=21000;
+ rows[16][10]='10 число';
+ rows[16][11]='Комментарий из файла';
+ const parsed=parseBudgetRows(rows,'2026-12-30');
+ const planner={...emptyState(),entries:parsed.entries.map(e=>({...e,id:e.source})),
+  loans:parsed.loans.map(l=>({...l,id:l.source}))};
+ const loan=planner.loans[0];
+ assert.equal(loan.asOfDate,'2026-12-30');
+ assert.equal(loan.openingCents,130000000);
+ assert.match(loan.note,/Комментарий из файла/);
+ assert.equal(getMonthEvents(planner,'2026-12').some(e=>e.source==='loan'),false);
+ const advance=projectPayPeriods(planner,'2026-12','A').find(row=>row.name==='Аванс');
+ assert.deepEqual(advance.assignments.filter(e=>e.category==='Кредиты').map(e=>[e.source,e.id,e.date]),
+  [['loan','A4','2027-01-10'],['entry','I18','2027-01-11']]);
+ assert.deepEqual(projectEstimatedLoanOccurrences(planner.loans,[],loan.asOfDate,'2027-01-31')
+   .map(e=>[e.loanId,e.date,e.remainingCents]),[['A4','2027-01-10',2100000]]);
+ assert.deepEqual(planner.loanPayments,[]);
+});
+
+test('ambiguous loan references require a decision and cannot silently duplicate a payment',()=>{
+ const rows=sampleRows();
+ rows[4][0]='Второй банк';rows[4][1]='Ипотека';rows[4][3]=21000;rows[4][4]=0;rows[4][6]=350000;
+ rows[5][0]='ИТОГО';
+ const parsed=parseBudgetRows(rows,'2026-12-01');
+ assert.deepEqual(parsed.loans.map(l=>readPayPeriod(l.note)),['','']);
+ assert.equal(parsed.entries.some(row=>row.source==='I4'),false);
+ assert.equal(parsed.reviewRows.find(row=>row.source==='I4').suggestedAmountCents,2100000);
+ assert.throws(()=>applyExcelRowReview(parsed,[]));
+ assert.equal(applyExcelRowReview(parsed,[{source:'I4',action:'skip'}]).reviewRows.length,0);
 });

@@ -182,12 +182,21 @@ export function previewLoanPayment(loan,payments,inputCents,date,strategy='term'
     baselineMonths:previous.months, savedMonths:previous.months===null||projected.months===null?null:Math.max(0,previous.months-projected.months),
     canApply:inputCents <= previous.outstandingCents+Math.round(previous.outstandingCents*loanRate(loan))+previous.unpaidInterestCents};
 }
+// A new two-payday workbook can specify a first due month later than the
+// balance snapshot. Never change the debt date or the legacy monthly anchor.
+export function firstLoanMonth(loan) {
+ const opening=monthKey(loan.asOfDate);
+ const match=typeof loan.note==='string'&&loan.note.match(/^(?:Расчётный период: (?:Зарплата|Аванс)\r?\n)?Первый взнос из Excel: (\d{4}-\d{2}-\d{2})\r?\nСрок из Excel: /);
+ if(!match)return opening;
+ const date=match[1],month=monthKey(date);
+ return /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(date)&&month>opening&&dayInMonth(month,loan.dueDay)===date?month:opening;
+}
 export function getMonthEvents(state,month){
  const entries=(state.entries||[]).filter(isActive).flatMap(entry=>entry.recurrence==='weekly'?weeklyDates(entry,month).map(date=>({entry,date})):[{entry,date:entryDueDate(entry,month)}]).map(({entry,date})=>{ if(!date)return null;
    const paid=(state.settlements||[]).filter(s=>s.entryId===entry.id&&!s.voidedAt&&s.occurrence===month&&(entry.recurrence!=='weekly'||s.exactDate===date)).reduce((a,s)=>a+s.amountCents,0);
    return {key:`entry:${entry.id}`+(entry.recurrence==="weekly"?":"+date:""),id:entry.id,source:'entry',title:entry.title,date,kind:entry.kind,plannedCents:entry.amountCents,paidCents:paid,category:entry.category||'',recurrence:entry.recurrence};
  }).filter(Boolean);
- const loans=(state.loans||[]).filter(isActive).filter(l=>monthIndex(month)>=monthIndex(monthKey(l.asOfDate))).map(l=>{
+ const loans=(state.loans||[]).filter(isActive).filter(l=>month>=firstLoanMonth(l)).map(l=>{
    const past=(state.loanPayments||[]).filter(p=>p.loanId===l.id&&!p.voidedAt&&monthKey(p.date)<month);
    const loan=loanLedger(l,past);
    if(loan.outstandingCents<=0)return null;

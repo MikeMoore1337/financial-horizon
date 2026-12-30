@@ -20,7 +20,7 @@ import {
   shiftMonth,
 } from '../../finance.js';
 import { Overview, PeriodBudget, type OverviewProps } from './Overview';
-import { projectPayPeriods } from '../domain/planner/pay-periods.mjs';
+import { payPeriodSummary, projectPayPeriods } from '../domain/planner/pay-periods.mjs';
 import { projectOverviewCategories, projectOverviewLoan } from './OverviewModels';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
@@ -348,7 +348,11 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         directory={settings.value}
       />
     );
-    const payPeriods = projectPayPeriods(events, planner.entries, planner.loans);
+    const payPeriods =
+      view.planner.serverLoanCount &&
+      (!props.accountLinked || !view.loanPlanner || view.loanPlanner.missing)
+        ? []
+        : payPeriodSummary(projectPayPeriods(planner, month, view.profileId, events));
     // CSS pairs a single upcoming event with setup instead of moving the totals.
     const summaryInFeed = desktop && props.cashflowEnabled;
     const periodsInFeed = summaryInFeed && !view.accounts.some((a) => !a.archived);
