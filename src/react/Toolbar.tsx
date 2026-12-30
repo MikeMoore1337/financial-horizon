@@ -22,6 +22,7 @@ export type AddIntent = {
   date?: string;
   token: number;
   recordId?: string;
+  payment?: Identity & { source: string; id: string; occurrence: string; revision: number };
 };
 const addGroups: readonly {
   label: string;

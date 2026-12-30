@@ -46,12 +46,9 @@ export interface OverviewProps {
   monthTitle: string;
   hasData: boolean;
   totals: OverviewTotals;
-  payPeriods?: readonly {
-    name: string;
-    incomeCents: number;
-    expenseCents: number;
-    netCents: number;
-  }[];
+  paydayNavigation?: import('./payday-model').PaydayNavigation;
+  payday?: ReactNode;
+  assigned?: ReadonlySet<string>;
   categories: readonly OverviewCategory[];
   upcoming: readonly CalendarEvent[];
   loan: OverviewLoan | null;
@@ -218,32 +215,6 @@ function ForecastAvailability({
   );
 }
 
-export function PeriodBudget({
-  payPeriods = [],
-  rubles,
-}: Pick<OverviewProps, 'payPeriods' | 'rubles'>) {
-  if (!payPeriods.length) return null;
-  return (
-    <section className="surface period-budget" aria-label="Бюджет по поступлениям">
-      <h2>Бюджет по поступлениям</h2>
-      {payPeriods.map((period) => (
-        <div className="allocation-row" key={period.name}>
-          <div className="allocation-label">
-            <span>{period.name}</span>
-            <strong>{rubles(period.netCents)}</strong>
-          </div>
-          <p className="small-hint">
-            Доходы: {rubles(period.incomeCents)} · План: {rubles(period.expenseCents)}
-          </p>
-        </div>
-      ))}
-      <p className="small-hint">
-        Распределение исходных обязательств, не остаток счёта. Резервы показаны отдельно.
-      </p>
-    </section>
-  );
-}
-
 export function Overview({
   situation,
   feedFallback,
@@ -254,7 +225,8 @@ export function Overview({
   monthTitle,
   hasData,
   totals,
-  payPeriods = [],
+  payday,
+  assigned,
   categories,
   upcoming,
   loan,
@@ -469,20 +441,30 @@ export function Overview({
   );
   const monthBlock = (
     <Fragment key="month">
-      <PageHeader
-        title="Обзор месяца"
-        spaceName={spaceName}
-        currentDate={currentDate}
-        formatDate={formatDate}
-        subtitle={monthTitle + ' · план и факт'}
-      >
-        <button className="button-secondary" data-action="prev-month" aria-label="Предыдущий месяц">
-          <Icon name="chevron" />
-        </button>
-        <button className="button-secondary" data-action="next-month" aria-label="Следующий месяц">
-          <Icon name="chevron" />
-        </button>
-      </PageHeader>
+      {!payday && (
+        <PageHeader
+          title="Обзор месяца"
+          spaceName={spaceName}
+          currentDate={currentDate}
+          formatDate={formatDate}
+          subtitle={monthTitle + ' · план и факт'}
+        >
+          <button
+            className="button-secondary"
+            data-action="prev-month"
+            aria-label="Предыдущий месяц"
+          >
+            <Icon name="chevron" />
+          </button>
+          <button
+            className="button-secondary"
+            data-action="next-month"
+            aria-label="Следующий месяц"
+          >
+            <Icon name="chevron" />
+          </button>
+        </PageHeader>
+      )}
       {serverView ? (
         <section aria-labelledby="month-plan-title">
           <div className="section-title" style={{ marginTop: 0 }}>
@@ -513,14 +495,32 @@ export function Overview({
     </Fragment>
   );
   // Keep the DOM and keyboard order in sync without resetting open disclosures on resize.
-  const fundsBlock = <Fragment key="funds">{situation}</Fragment>;
+  const fundsBlock = (
+    <Fragment key="funds">
+      {situation}
+      {payday && !cashflowEnabled && (
+        <>
+          {showBalances && <ConfirmedBalances view={serverReserveView} rubles={rubles} />}
+          {calendar && !!calendar.overdue.length && (
+            <OverduePayments
+              view={serverReserveView}
+              items={calendar.overdue}
+              showForecast={false}
+            />
+          )}
+          {payday}
+        </>
+      )}
+    </Fragment>
+  );
   return (
     <>
-      {planFirst ? [monthBlock, fundsBlock] : [fundsBlock, monthBlock]}
+      {planFirst && !payday ? [monthBlock, fundsBlock] : [fundsBlock, monthBlock]}
       <div className={serverView ? 'overview-grid account-overview' : 'overview-grid'}>
         <div className="overview-column">
-          {showBalances && <ConfirmedBalances view={serverReserveView} rubles={rubles} />}
-          <PeriodBudget payPeriods={payPeriods} rubles={rubles} />
+          {!payday && showBalances && (
+            <ConfirmedBalances view={serverReserveView} rubles={rubles} />
+          )}
         </div>
         {serverView ? (
           <>
@@ -528,7 +528,7 @@ export function Overview({
             {activity}
             {calendar && (
               <>
-                {!!calendar.overdue.length && (
+                {!payday && !!calendar.overdue.length && (
                   <OverduePayments
                     view={serverReserveView}
                     items={calendar.overdue}
@@ -537,7 +537,7 @@ export function Overview({
                 )}
                 <EventFeed
                   view={serverReserveView}
-                  events={calendar.events}
+                  events={calendar.events.filter((e) => !assigned?.has(e.key))}
                   day={currentDate}
                   pendingFallback={feedFallback?.pending}
                 />
@@ -570,6 +570,15 @@ export function Overview({
           </div>
         )}
       </div>
+      {!payday && assigned && (
+        <p className="small-hint">
+          Выплаты не настроены. Чтобы увидеть назначения, укажите расчётный период в разделе{' '}
+          <button type="button" className="button-text" data-view="obligations">
+            Планы
+          </button>
+          .
+        </p>
+      )}
       {options}
       <div className={serverView ? 'p2-ordered overview-extras' : 'p2-ordered'}>
         {(

@@ -19,8 +19,9 @@ import {
   loanLedger,
   shiftMonth,
 } from '../../finance.js';
-import { Overview, PeriodBudget, type OverviewProps } from './Overview';
-import { payPeriodSummary, projectPayPeriods } from '../domain/planner/pay-periods.mjs';
+import { Overview, type OverviewProps } from './Overview';
+import { PaydayDashboard } from './PaydayDashboard';
+import { paydayPlan, relevantMonth, type PaydayNavigation } from './payday-model';
 import { projectOverviewCategories, projectOverviewLoan } from './OverviewModels';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
@@ -35,6 +36,8 @@ function subscribeDesktop(notify: () => void) {
 }
 
 function ServerOverview(props: OverviewProps & { actor: string }) {
+  const [localNavigation] = useState<PaydayNavigation>({});
+  const navigation = props.paydayNavigation ?? localNavigation;
   const desktop = useSyncExternalStore(subscribeDesktop, () => desktopQuery?.matches ?? false);
   const gateway = useMemo(() => new ReservesFinanceGateway(), [props.actor]);
   const [view, setView] = useState<ReservesServerView | null>(null);
@@ -74,6 +77,9 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         if (controller.signal.aborted) return;
         // A queued foreground read must not reopen a rejected session.
         if (snapshotErrorCode(reason) === 'locked') {
+          delete navigation.choice;
+          delete navigation.returnTo;
+          delete navigation.manual;
           controller.abort();
           retryAfterLoad = false;
           clearForecastPreview();
@@ -113,7 +119,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       window.removeEventListener('offline', goOffline);
       window.removeEventListener(FOREGROUND_ACCOUNT_REFRESH_EVENT, refresh);
     };
-  }, [gateway, props.actor, props.currentDate, attemptNumber]);
+  }, [gateway, props.actor, props.currentDate, attemptNumber, navigation]);
   const settings = useDaily(
     props.actor,
     view && props.cashflowEnabled && !offline ? view.profileId : '',
@@ -261,11 +267,22 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
       </p>
     );
   try {
-    const month = props.month ?? props.currentDate.slice(0, 7);
+    const requested = props.month ?? props.currentDate.slice(0, 7);
     const planner =
       props.accountLinked && view.loanPlanner
         ? { ...view.planner, ...view.loanPlanner }
         : view.planner;
+    // Only the first mobile visit is automatic. Calendar arrows are explicit.
+    const previous = navigation.choice;
+    const month =
+      !desktop &&
+      props.accountLinked &&
+      !navigation.manual &&
+      requested === props.currentDate.slice(0, 7)
+        ? previous?.profile === view.profileId
+          ? previous.month
+          : relevantMonth(planner, props.currentDate)
+        : requested;
     const events = getMonthEvents(planner, month);
     const lastDay = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0))
       .toISOString()
@@ -348,20 +365,23 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         directory={settings.value}
       />
     );
-    const payPeriods =
-      view.planner.serverLoanCount &&
-      (!props.accountLinked || !view.loanPlanner || view.loanPlanner.missing)
-        ? []
-        : payPeriodSummary(projectPayPeriods(planner, month, view.profileId, events));
-    // CSS pairs a single upcoming event with setup instead of moving the totals.
-    const summaryInFeed = desktop && props.cashflowEnabled;
-    const periodsInFeed = summaryInFeed && !view.accounts.some((a) => !a.archived);
-    const feedTotals = summaryInFeed && payments && (
-      <>
-        {payments.totals}
-        {periodsInFeed && <PeriodBudget payPeriods={payPeriods} rubles={formatSummaryMinor} />}
-      </>
+    const plan = paydayPlan(
+      planner,
+      month,
+      view.profileId,
+      events,
+      !!view.planner.serverLoanCount &&
+        (!props.accountLinked || !view.loanPlanner || view.loanPlanner.missing),
     );
+    const payday = plan?.configured ? (
+      <PaydayDashboard
+        key={view.profileId + month}
+        {...{ plan, day: props.currentDate, view, month, desktop, navigation }}
+        links={rules?.accounts}
+      />
+    ) : null;
+    const summaryInFeed = desktop && props.cashflowEnabled;
+    const feedTotals = summaryInFeed && payments?.totals;
     const situation = (
       <>
         {props.cashflowEnabled && (
@@ -370,6 +390,8 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
             refreshing={refreshing}
             pendingFallback={feedFallback.pending}
             monthly={feedTotals}
+            payday={payday}
+            assigned={plan?.assigned}
             activity={desktop || !hasMonthlyData ? activity : null}
             links={rules?.accounts}
             fallback={fallback}
@@ -409,6 +431,9 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         {historyIncomplete && (
           <p role="alert">История платежей неполна. Проверьте обязательства по месяцам.</p>
         )}
+        {!plan && (
+          <p role="status">Данные для распределения неполны. Проверьте сроки и условия в планах.</p>
+        )}
         <Overview
           {...props}
           feedFallback={feedFallback}
@@ -420,7 +445,18 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           totals={totals}
           monthPayments={summaryInFeed ? null : payments?.totals}
           activity={!desktop && hasMonthlyData ? activity : null}
-          payPeriods={periodsInFeed ? [] : payPeriods}
+          payday={payday}
+          assigned={plan?.assigned}
+          month={month}
+          monthTitle={
+            month === requested
+              ? props.monthTitle
+              : new Date(month + '-01T12:00Z').toLocaleDateString('ru-RU', {
+                  timeZone: 'UTC',
+                  month: 'long',
+                  year: 'numeric',
+                })
+          }
           categories={projectOverviewCategories(events)}
           upcoming={fallback}
           loan={summary}

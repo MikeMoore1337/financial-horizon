@@ -232,7 +232,7 @@ function revokeDisplayedLedger(){
 }
 function resetNavigation(){
  if(typeof ui==='undefined')return;
- ui.positions?.clear();ui.menuY=null;ui.scopeVersion=(ui.scopeVersion??0)+1;
+ ui.payday={};ui.positions?.clear();ui.menuY=null;ui.scopeVersion=(ui.scopeVersion??0)+1;
  ui.addIntent=null;
 }
 function clearSpaceViews(){
@@ -547,7 +547,7 @@ function render(){
    const loan=state.loans.find(isActive)||null;
    const snapshot=loan?loanLedger(loan,state.loanPayments):null;
    const loanSummary=projectOverviewLoan(loan,snapshot);
-   screenRoot.render({view:'overview',props:{analyticsEnabled:accountOnlyMode&&financeAnalyticsEnabled&&financeSyncEnabled&&financeAccountsEnabled,goalsEnabled:financeGoalsEnabled,displayScope:displayScope(),spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,cashflowEnabled:financeCashflowEnabled&&financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
+   screenRoot.render({view:'overview',props:{paydayNavigation:ui.payday??={},analyticsEnabled:accountOnlyMode&&financeAnalyticsEnabled&&financeSyncEnabled&&financeAccountsEnabled,goalsEnabled:financeGoalsEnabled,displayScope:displayScope(),spaceName:selectedFamily()?.name,spaceReadOnly:selectedFamily()?.writable===false,currentDate,month:ui.month,monthTitle:monthLabel(ui.month),hasData:hasData(),totals,categories,upcoming,loan:loanSummary,rubles,formatDate,financeEnabled:financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId,cashflowEnabled:financeCashflowEnabled&&financeSyncEnabled&&Boolean(activeUserId)&&emailSession.userId===activeUserId,accountLinked:usingAccountBudget(),connectionAvailable:!accountOnlyMode&&canLinkAccount()&&!accountSyncLink,verifiedActorUserId:emailSession.userId||null,onSourceChange:source=>{ui.overviewSource=source;syncStorageContext();syncAccountControls();}}});
   }else if(ui.view==='obligations'){
    const rows=projectObligationRows(state.entries,state.settlements,ui.month,ui.filter,dayInMonth);
    const totals=monthTotals(monthEvents()),currentDate=today();
@@ -1079,6 +1079,16 @@ async function handleAction(button){
  if(type==='edit-loan'){openLoan(id);return;}
  if(type==='pay'){openPayment(id);return;}
  if(type==='edit-payment'){const p=state.loanPayments.find(x=>x.id===id&&!x.voidedAt);if(p)openPayment(p.loanId,id);return;}
+ if(accountOnlyMode&&type==='open-server-payments'&&button.dataset.special){
+  const {profile,revision,source,special,occurrence}=button.dataset;
+  if(!canLinkAccount()||!profile||profile!==(captureFinanceSpace()?.profileId??accountResetStatus?.profileId)){
+   toast('Бюджет изменился. Обновите данные.','error');return;
+  }
+  ui.obligationsSection='due';ui.paymentSource='server';
+  navigation('obligations',{kind:'payment-month',date:occurrence.slice(0,7),token:++addIntentSequence,
+   payment:{source,id:special,occurrence,profile,actor:activeUserId,revision:Number(revision)}});
+  return;
+ }
  if(accountOnlyMode&&(type==='expense-details'||type==='open-server-payments'&&button.dataset.plan)){
   const {profile,revision,transaction,plan,occurrence}=button.dataset;
   if(!canLinkAccount()||!profile||profile!==(captureFinanceSpace()?.profileId??accountResetStatus?.profileId)){
@@ -1086,7 +1096,7 @@ async function handleAction(button){
   }
   button.focus({preventScroll:true});
   const launch=new CustomEvent('fh-payment',{cancelable:true,detail:{
-   actor:activeUserId,profile,revision:Number(revision),transaction,plan,occurrence,
+   actor:activeUserId,profile,revision:Number(revision),transaction,plan,occurrence,account:button.dataset.account,source:button.dataset.source,
    all:()=>{
     if(!canLinkAccount()||profile!==(captureFinanceSpace()?.profileId??accountResetStatus?.profileId))return;
     ui.obligationsSection='due';ui.paymentSource='server';
@@ -1094,7 +1104,7 @@ async function handleAction(button){
    }
   }});
   if(!window.dispatchEvent(launch))return;
-  if(type==='expense-details'){toast('Обновите данные бюджета.','error');return;}
+  if(type==='expense-details'||button.dataset.payKey){toast('Обновите данные бюджета.','error');return;}
  }
  if(type==='open-server-payments'){
   if(financeReservesEnabled&&!guestMode&&emailSession.userId===activeUserId){
@@ -1110,7 +1120,10 @@ async function handleAction(button){
  if(type==='select-loan'){ui.selectedLoan=id;render();return;}
  if(type==='overview-day'){const date=button.dataset.date;if(ui.view==='overview'&&/^\d{4}-\d{2}-\d{2}$/.test(date)){ui.month=date.slice(0,7);ui.selectedDate=date;navigation('calendar');}return;}
  if(type==='select-day'){ui.selectedDate=button.dataset.date;render();document.querySelector('.cal-day.selected')?.focus({preventScroll:true});return;}
- if(type==='prev-month'||type==='next-month'){ui.month=shiftMonth(ui.month,type==='prev-month'?-1:1);ui.selectedDate=dayInMonth(ui.month,Math.min(Number(ui.selectedDate.slice(-2))||1,28));render();return;}
+ if(type==='prev-month'||type==='next-month'){
+  const month=button.dataset.paydayMonth;
+  if(ui.view==='overview'||ui.view==='calendar')ui.payday={manual:true};
+  ui.month=shiftMonth(validMonth(month)?month:ui.month,type==='prev-month'?-1:1);ui.selectedDate=dayInMonth(ui.month,Math.min(Number(ui.selectedDate.slice(-2))||1,28));render();return;}
  if(type==='filter'){ui.filter=button.dataset.filter;render();return;}
  if(type==='theme'){themeSet(button.dataset.theme);render();return;}
  if(type==='persist'){const ok=await askPersistentStorage();toast(ok?'Браузер подтвердил постоянное хранение':'Браузер не предоставил постоянное хранение. Экспортируйте копии.',ok?'success':'error');renderStorageStatus();return;}

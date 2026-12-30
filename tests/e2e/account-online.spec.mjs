@@ -1990,8 +1990,9 @@ test('#358 one upcoming event keeps the payment and income cards at their conten
   await page.goto('/');
   await expect(page.locator('.fh-top > div > *')).toHaveCount(1);
   await expect(page.locator('.overdue-count')).toHaveText('3');
-  await expect(page.locator('.period-budget .allocation-row')).toHaveCount(3);
-  const cards = page.locator('.situation-pair > :is(.month-payments,.period-budget)');
+  await expect(page.locator('.pay-other .pay-row')).toHaveCount(3);
+  await expect(page.locator('.pay-card').first()).toContainText('На эту выплату ничего не назначено');
+  const cards = page.locator('.payday .pay-card');
   await expect(cards).toHaveCount(2);
   await page.evaluate(() => document.fonts.ready);
   for (const width of [901, 1200, 1201, 2560, 1920]) {
@@ -2045,8 +2046,8 @@ test('#358 long plans do not stretch setup or bury overdue payments',async({page
     await expect(totals).toHaveCount(1);
     await expect(page.getByRole('region',{name:'Бюджет по поступлениям'})).toHaveCount(1);
     if(width>900){
-      await expect(totals).toBeInViewport({ratio:0.99});
-      await expect(rows.first()).toBeInViewport({ratio:0.99});
+      await expect(page.locator('.pay-card').first()).toBeInViewport({ratio:0.99});
+      await expect(page.locator('.pay-other .pay-row').first()).toBeInViewport({ratio:0.99});
       expect(Math.abs((await feed.boundingBox()).y-(await totals.boundingBox()).y)).toBeLessThan(2);
       expect((await overdue.boundingBox()).y).toBeLessThan((await feed.boundingBox()).y);
     }
@@ -2913,9 +2914,9 @@ test('#373 #377 automatic XLSX keeps the December advance separate from January 
   expect(imported.entities.some(e=>['transaction','settlement'].includes(e.kind))).toBe(false);
   await configureForecast(context,actor,profile,card,byName('Аванс').id);
   await view(page,'overview');
-  const advance=page.locator('.period-budget .allocation-row').filter({hasText:'Аванс'});
+  const advance=page.getByRole('article',{name:/^Аванс/});
   const december=async()=>{
-    await expect(advance).toContainText(/Аванс\s*14\s?000 ₽.*Доходы:\s*20\s?000 ₽.*План:\s*6\s?000 ₽/);
+    await expect(advance).toContainText(/Аванс.*Доход по плану\s*20\s?000 ₽.*Назначено\s*6\s?000 ₽.*Остаток по плану\s*14\s?000 ₽/);
     await expect(page.locator('.month-payments')).toContainText('Платежи за декабрь');
   };
   await december();
@@ -2932,7 +2933,8 @@ test('#373 #377 automatic XLSX keeps the December advance separate from January 
     }
   }
   await page.getByLabel('Следующий месяц').first().press('Enter');
-  await expect(advance).toContainText(/Аванс\s*20\s?000 ₽.*План:\s*0 ₽/);
+  await page.getByRole('button',{name:/^Аванс · 30 января/}).click();
+  await expect(advance).toContainText(/Аванс.*Назначено\s*0 ₽.*Остаток по плану\s*20\s?000 ₽/);
   await view(page,'calendar');
   for(const [date,title] of [['2027-01-10','Первый взнос'],['2027-01-11','Второй взнос']]){
     const cell=page.locator('.cal-day[data-date="'+date+'"]');
@@ -2994,8 +2996,8 @@ test('#375 #377 existing notes resolve without import and survive editing a recu
     timezone:'UTC',recurrence_unit:'month',recurrence_every:1,category:null});
   const before=await ledger(context);
   await page.goto('/');
-  const advance=page.locator('.period-budget .allocation-row').filter({hasText:'Аванс'});
-  await expect(advance).toContainText(/17\s?600 ₽.*План:\s*2\s?400 ₽/);
+  const advance=page.getByRole('article',{name:/^Аванс/});
+  await expect(advance).toContainText(/Назначено\s*2\s?400 ₽.*Остаток по плану\s*17\s?600 ₽/);
   await page.getByRole('button',{name:'Скрыть суммы'}).click();
   await expect(advance).not.toContainText('₽');
   await page.getByRole('button',{name:'Показать суммы'}).click();
@@ -3011,7 +3013,7 @@ test('#375 #377 existing notes resolve without import and survive editing a recu
   await expect(form).not.toBeVisible();
   await page.reload();
   await view(page,'overview');
-  await expect(advance).toContainText(/17\s?300 ₽.*План:\s*2\s?700 ₽/);
+  await expect(advance).toContainText(/Назначено\s*2\s?700 ₽.*Остаток по плану\s*17\s?300 ₽/);
   const updated=await ledger(context);
   expect(updated.entities.find(e=>e.id===bill).data).toMatchObject({note,starts_on:'2026-12-10',amount_minor:270000});
   expect(updated.revision).toBe(before.revision+1);
@@ -3046,15 +3048,224 @@ test('#375 #377 February XLSX keeps March 30, the regular loan and a distinct ex
   expect(imported.entities.some(e=>['transaction','loan_payment','settlement'].includes(e.kind))).toBe(false);
   await page.reload();
   await view(page,'overview');
-  const advance=page.locator('.period-budget .allocation-row').filter({hasText:'Аванс'});
-  await expect(advance).toContainText(/14\s?000 ₽.*План:\s*6\s?000 ₽/);
+  const advance=page.getByRole('article',{name:/^Аванс/});
+  await expect(advance).toContainText(/Назначено\s*6\s?000 ₽.*Остаток по плану\s*14\s?000 ₽/);
   await page.getByLabel('Следующий месяц').first().press('Enter');
-  await expect(advance).toContainText(/17\s?500 ₽.*План:\s*2\s?500 ₽/);
+  if(page.viewportSize().width<=900)await page.getByRole('button',{name:/^Аванс · 30 марта/}).click();
+  await expect(advance).toContainText(/Назначено\s*2\s?500 ₽.*Остаток по плану\s*17\s?500 ₽/);
   await view(page,'settings');
   await page.locator('#main [data-action="excel-import"]').click();
   await page.locator('#excel-file').setInputFiles(file);
   await expect(page.locator('#excel-import-summary')).toContainText('Пропущено повторов: 6');
   await expect(page.locator('#excel-import-confirm')).toBeDisabled();
   expect((await ledger(context)).entities).toEqual(imported.entities);
+  watch.assertClean();
+});
+
+async function paydayFixtures(context,page,day){
+  const fixture=await startPackageTwo(page,context,day);
+  const card=await fixture.account('Карта выплат');
+  async function add(title,starts_on,amount_minor,period,direction='expense',recurrence_unit='none'){
+    const id=randomUUID();
+    await fixture.create('planner.obligation.create',{id,title,starts_on,amount_minor,direction,timezone:'UTC',
+      ...(period?{note:'Расчётный период: '+period}:{}),recurrence_unit,recurrence_every:1,category:null});
+    return id;
+  }
+  await add('Зарплата','2026-12-15',4200000,'Зарплата','income','month');
+  const advance=await add('Аванс','2026-12-30',2000000,'Аванс','income','month');
+  await fixture.pay(card,advance,2000000,'2026-12-30');
+  return {...fixture,card,add};
+}
+
+test('#379 #380 декабрьский аванс в январе, точная оплата и возврат в список',async({page,context,browser})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  test.setTimeout(120000);
+  await page.setViewportSize({width:393,height:852});
+  const {watch,card,add,email}=await paydayFixtures(context,page,'2027-01-05');
+  await add('Страхование','2026-12-20',240000,'Зарплата');
+  const first=await add('Страхование','2027-01-10',240000,'Аванс');
+  await add('Репетитор','2027-01-11',360000,'Аванс');
+  const before=await ledger(context);
+  const other=await browser.newContext({baseURL:ORIGIN,viewport:page.viewportSize()});
+  try {
+    const second=await other.newPage(),watchSecond=await observe(other,second);
+    await second.clock.setFixedTime(new Date('2027-01-05T12:00:00Z'));
+    await loginViaUi(second,email);
+    await page.goto('/');
+    const panel=page.getByRole('article',{name:/Аванс · 30 декабря 2026/});
+    const picker=page.getByRole('group',{name:'Выбор выплаты'});
+    const metrics=panel.locator('.pay-metrics');
+    const row=tab=>tab.locator('.payday').getByRole('button',{name:/Страхование.*Срок 10\.01\.2027/});
+    await expect(picker.getByRole('button',{name:/Аванс/})).toHaveAttribute('aria-pressed','true');
+    await expect(panel).toContainText(/Получено 20\s?000 ₽/);
+    await expect(metrics).toContainText(/Назначено6\s?000 ₽К оплате6\s?000 ₽Остаток по плану14\s?000 ₽/);
+    await expect(row(page)).toHaveAttribute('data-plan',first);
+    await expect(page.locator('.fh-top')).not.toContainText('Страхование');
+    await picker.getByRole('button',{name:/Зарплата/}).click();
+    await expect(page.locator('.pay-row')).toHaveAttribute('data-occurrence','2026-12-20');
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(picker.getByRole('button',{name:/Зарплата/})).toHaveAttribute('aria-pressed','true');
+    await picker.getByRole('button',{name:/Аванс/}).click();
+    const sheet=page.locator('.payment-sheet');
+    await row(page).press('Enter');
+    await expect(sheet.locator('.bill-card')).toContainText('10.01.2027');
+    await expect(sheet.getByLabel('Дата списания')).toHaveValue('2027-01-05');
+    await page.goBack();
+    await expect(row(page)).toBeFocused();
+    expect((await ledger(context)).revision).toBe(before.revision);
+    await row(page).click();
+    await sheet.locator('.quick-amount').fill('900');
+    await sheet.locator('.button-primary').click();
+    await expect(row(page)).toContainText(/Частично.*Ещё 1\s?500 ₽/);
+    await expect(metrics).toContainText(/Назначено6\s?000 ₽К оплате5\s?100 ₽Остаток по плану14\s?000 ₽/);
+    await expect(row(page)).toBeFocused();
+    const after=await ledger(context);
+    expect(after.entities.filter(e=>e.kind==='settlement'&&e.data.obligation_id===first).map(e=>e.data)).toEqual([
+      {obligation_id:first,occurrence_on:'2027-01-10',paid_on:'2027-01-05',amount_minor:90000,voided_at:null},
+    ]);
+    await row(page).click();
+    await expect(sheet.locator('.quick-amount')).toHaveValue('1500');
+    await second.reload();
+    await row(second).click();
+    await expect(second.locator('.payment-sheet .quick-amount')).toHaveValue('1500');
+    await second.locator('.payment-sheet .button-primary').click();
+    await expect(second.locator('.quick-notice')).toContainText('Оплата записана');
+    watch.assertClean();
+    const conflict=page.waitForResponse(r=>r.url().endsWith('/v2/automation')&&r.request().postDataJSON()?.action==='quickSave');
+    await sheet.locator('.button-primary').click();
+    expect((await conflict).status()).toBe(409);
+    await expect(sheet).toContainText('Этот платёж уже оплачен');
+    await expect(sheet.locator('.button-primary')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(metrics).toContainText(/К оплате3\s?600 ₽/);
+    await expect(panel.locator('.pay-row').last()).toContainText('Репетитор');
+    await row(page).click();
+    await expect(sheet).toContainText('Повторного списания не будет');
+    await sheet.getByRole('button',{name:'Закрыть',exact:true}).click();
+    expect((await ledger(context)).revision).toBe(after.revision+1);
+    await page.getByRole('button',{name:'Следующий месяц'}).first().click();
+    await picker.getByRole('button',{name:/Аванс · 30 января/}).click();
+    await expect(page.locator('.payday .pay-row')).toHaveCount(0);
+    await expect(page.locator('.payday')).toContainText('Ожидается');
+    await view(page,'calendar');
+    for(const date of ['2027-01-10','2027-01-11'])await expect(page.locator('.cal-day[data-date="'+date+'"] .cal-tokens i.expense')).toHaveCount(1);
+    expect(watch.exceptions).toEqual([]);
+    expect(watch.unplanned).toEqual([]);
+    expect(watch.consoleErrors.length).toBeLessThanOrEqual(1);
+    expect(watch.consoleErrors.filter(m=>!/^Failed to load resource: .*409\b/.test(m))).toEqual([]);
+    watchSecond.assertClean();
+  }finally{await other.close();}
+});
+
+test('#378 #379 2 и 18 назначений, дефицит, видимость и возврат к предыдущей выплате',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  test.setTimeout(150000);
+  const {watch,card,add,pay}=await paydayFixtures(context,page,'2026-12-30');
+  for(let i=0;i<18;i++){
+    const date=i<16?'2026-12-'+(16+i):'2027-01-0'+(i-15);
+    const id=await add(i===17?'Страхование загородного дома и дополнительного оборудования на следующий год':'Взнос '+(i+1),date,i===17?123456789:240000,'Зарплата');
+    if(i===0)await pay(card,id,240000,date);
+    if(i===15)await pay(card,id,90000,date,'2026-12-30');
+  }
+  await add('Взнос 1','2027-01-02',240000,'Аванс');
+  await add('Взнос 2','2027-01-03',240000,'Аванс');
+  await add('Не назначен','2026-12-31',9300,'');
+  await page.setViewportSize({width:1920,height:1080});
+  await page.goto('/');
+  const salary=page.getByRole('article',{name:/^Зарплата/}),advance=page.getByRole('article',{name:/^Аванс/});
+  await expect(salary.locator('.pay-row')).toHaveCount(18);
+  await expect(advance.locator('.pay-row')).toHaveCount(2);
+  await expect(salary).toContainText('Дефицит по плану');
+  await expect(page.locator('.pay-other')).toContainText('Не назначен');
+  expect((await salary.boundingBox()).height-(await advance.boundingBox()).height).toBeGreaterThan(500);
+  for(const width of [1920,1440,960,720,430,393,320]){
+    await page.setViewportSize({width,height:width>=1440?1080:852});
+    if(width>900){
+      for(const section of [salary,advance]){
+        await expect(section.locator('.pay-row').first()).toBeInViewport({ratio:0.99});
+        await expect(section.locator('.pay-metrics')).toBeInViewport({ratio:0.99});
+      }
+    }else{
+      await page.getByRole('group',{name:'Выбор выплаты'}).getByRole('button',{name:/Зарплата/}).click();
+    }
+    await expect(salary.locator('.pay-row').last()).toContainText(/1\s?234\s?567,89 ₽/);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  }
+  await page.getByRole('button',{name:'Скрыть суммы'}).click();
+  await expect(page.locator('.payday')).not.toContainText('₽');
+  expect(await salary.ariaSnapshot()).not.toContain('₽');
+  await page.getByRole('button',{name:'Показать суммы'}).click();
+  const exact=salary.locator('.pay-row[data-occurrence="2026-12-29"]');
+  await exact.evaluate(el=>el.scrollIntoView({block:'center'}));
+  await exact.focus();
+  const top=(await exact.boundingBox()).y;
+  const before=await ledger(context);
+  await exact.press('Enter');
+  const sheet=page.locator('.payment-sheet');
+  await expect(sheet).toContainText('29.12.2026');
+  await page.keyboard.press('Escape');
+  await expect(exact).toBeFocused();
+  expect(Math.abs((await exact.boundingBox()).y-top)).toBeLessThan(3);
+  expect((await ledger(context)).revision).toBe(before.revision);
+  await exact.click();
+  await sheet.locator('.quick-amount').fill('900');
+  await sheet.locator('.button-primary').click();
+  await expect(exact).toContainText(/Ещё 1\s?500 ₽/);
+  const refresh=page.waitForResponse(r=>r.url().includes('/finance/v1/state')&&r.request().method()==='GET');
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.visibilityState;
+  });
+  await refresh;
+  await expect(exact).toBeFocused();
+  expect(Math.abs((await exact.boundingBox()).y-top)).toBeLessThan(5);
+  await page.locator('.pay-filter').click();
+  await expect(salary.locator('.pay-row')).toHaveCount(17);
+  await page.getByRole('button',{name:'Весь месяц'}).click();
+  await expect(advance).toBeVisible();
+  await expect(page.locator('.pay-other')).toContainText('Не назначен');
+  watch.assertClean();
+});
+
+test('#380 обычный кредит, отдельный взнос и резерв открывают свой срок без проводок',async({page,context})=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  test.setTimeout(90000);
+  const {watch,create,card,add}=await paydayFixtures(context,page,'2026-12-30');
+  const loan=randomUUID(),reserve=randomUUID();
+  await create('planner.loan.create',{id:loan,title:'Автомобиль',opening_minor:1000000,
+    payment_minor:100000,apr_basis_points:900,term_months:12,due_day:10,as_of_date:'2026-12-30',
+    note:'Расчётный период: Аванс'});
+  const extra=await add('Досрочный взнос','2027-01-11',100000,'Аванс');
+  const bill=await add('Страхование','2027-01-12',500000,'Аванс');
+  await create('reserve.create',{id:reserve,obligation_id:bill,account_id:card,title:'Резерв на страхование',
+    target_minor:500000,opened_on:'2026-12-12',first_due_on:'2027-01-12',period_months:1,
+    due_day:12,contribution_mode:'auto',opening_reserved_minor:0},[card,bill]);
+  const before=await ledger(context);
+  await page.goto('/');
+  const rows=page.locator('.payday');
+  const regular=rows.getByRole('button',{name:/Автомобиль.*10\.01\.2027/});
+  await expect(regular).toHaveAttribute('data-source','loan');
+  await regular.click();
+  const confirm=page.getByRole('region',{name:'Подтверждение оплаты'});
+  await expect(confirm).toContainText('Автомобиль · 2027-01-10');
+  await confirm.getByRole('button',{name:'Отмена'}).click();
+  await page.goBack();
+  await expect(regular).toBeFocused();
+  const payment=rows.getByRole('button',{name:/Досрочный взнос/});
+  await expect(payment).toHaveAttribute('data-plan',extra);
+  await payment.click();
+  await expect(page.locator('.payment-sheet .bill-card')).toContainText('11.01.2027');
+  await page.keyboard.press('Escape');
+  await expect(payment).toBeFocused();
+  const protectedBill=rows.getByRole('button',{name:/Страхование.*Резерв/});
+  await protectedBill.click();
+  await expect(page.getByLabel('Дата периода обязательства')).toHaveValue('2027-01-12');
+  await expect(page.getByLabel('Резерв для оплаты')).toHaveValue(reserve);
+  await page.goBack();
+  await expect(protectedBill).toBeFocused();
+  expect((await ledger(context)).revision).toBe(before.revision);
   watch.assertClean();
 });

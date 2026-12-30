@@ -2707,20 +2707,23 @@ export function OfflineSyncAccounts({
                   addIntent?.kind === 'payment-month' ? addIntent.token : null,
                 ])}
                 initialPeriod={addIntent?.kind === 'payment-month' ? addIntent.date : undefined}
+                target={addIntent?.kind === 'payment-month' ? addIntent.payment : undefined}
+                actor={actor}
+                profile={state.cloud.profileId}
                 revision={state.cloud.revision}
                 submit={state.readOnly ? undefined : submitDaily}
                 canPlan={!!state.canPlanner}
                 entities={state.cloud.entities}
                 today={localCalendarDate(new Date())}
                 disabled={busy || accountWriteBlocked || state.status === 'CONFLICT'}
-                pay={(id, date, amount) => {
+                pay={(id, date, amount, reserve) => {
                   setPaymentObligation(id);
                   setPaymentOccurrence(date);
                   setPaymentAmount(amount);
                   setPaymentDate(localCalendarDate(new Date()));
-                  setPaymentReserve('');
+                  setPaymentReserve(reserve?.id ?? '');
                   setPaymentReservedUsed('0');
-                  setPaymentAccount('');
+                  setPaymentAccount(reserve?.account ?? '');
                   if (paymentRef.current) {
                     paymentRef.current.open = true;
                     paymentRef.current.querySelector('select')?.focus();

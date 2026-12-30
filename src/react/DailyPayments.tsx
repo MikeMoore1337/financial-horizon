@@ -1,6 +1,7 @@
 ﻿import { Icon } from './Calendar';
 import { metrics } from '../domain/metric-labels.mjs';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useRef, useEffect } from 'react';
+import type { AddIntent } from './Toolbar';
 import {
   getMonthEvents,
   getReminderMonthEvents,
@@ -30,6 +31,9 @@ type Event = {
 };
 export function DailyPayments({
   initialPeriod = '',
+  target,
+  profile,
+  actor,
   revision,
   entities,
   today,
@@ -40,12 +44,20 @@ export function DailyPayments({
 }: {
   revision?: number;
   initialPeriod?: string;
+  target?: AddIntent['payment'];
+  profile?: string;
+  actor?: string;
   entities: SyncState['cloud']['entities'];
   today: string;
   disabled: boolean;
   canPlan: boolean;
   submit?: (action: string, payload: Record<string, unknown>, ids: string[]) => Promise<boolean>;
-  pay: (id: string, date: string, amount: string) => void;
+  pay: (
+    id: string,
+    date: string,
+    amount: string,
+    reserve?: { id: string; account: string },
+  ) => void;
 }) {
   const [period, setPeriod] = useState(initialPeriod);
   const month = period || today.slice(0, 7);
@@ -139,6 +151,77 @@ export function DailyPayments({
         x.kind === 'reserve' && d.obligation_id === id && d.period_months != null && !d.archived_at
       );
     });
+  function startLoan(e: Event) {
+    openLoan(e);
+    setValue(((e.plannedCents - e.paidCents) / 100).toFixed(2));
+    setDate(today.slice(0, 7) === e.date.slice(0, 7) ? today : e.date);
+    setAccount('');
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>('[aria-label="Подтверждение оплаты"] select')?.focus(),
+    );
+  }
+  const launched = useRef(false);
+  const [unavailable, report] = useState(false);
+  useEffect(() => {
+    if (!target || launched.current || disabled) return;
+    launched.current = true;
+    const event = visible.find(
+      (e) => e.source === target.source && e.id === target.id && e.date === target.occurrence,
+    );
+    if (
+      !event ||
+      profile !== target.profile ||
+      actor !== target.actor ||
+      target.revision !== revision ||
+      !result ||
+      result.missing
+    ) {
+      report(true);
+      return;
+    }
+    if (!submit || paid(event) || document.body.dataset.privateMoney === 'true') {
+      document.querySelector<HTMLElement>('[data-linked-payment]')?.focus();
+      return;
+    }
+    if (event.source === 'loan') {
+      startLoan(event);
+      return;
+    }
+    const matches = entities.flatMap((r) => {
+      const d = r.data as {
+        obligation_id: string;
+        target_on: string;
+        account_id: string;
+        archived_at: string | null;
+      };
+      return r.kind === 'reserve' &&
+        d.archived_at === null &&
+        d.obligation_id === event.id &&
+        d.target_on === event.date
+        ? [{ id: r.id, account: d.account_id }]
+        : [];
+    });
+    if (matches.length > 1) {
+      report(true);
+      return;
+    }
+    pay(
+      event.id,
+      event.date,
+      ((event.plannedCents - event.paidCents) / 100).toFixed(2),
+      matches[0],
+    );
+  }, [target, disabled, visible, profile, actor, revision, result, submit, entities, pay]);
+  const link = (e: Event) =>
+    target &&
+    target.revision === revision &&
+    profile === target.profile &&
+    actor === target.actor &&
+    e.source === target.source &&
+    e.id === target.id &&
+    e.date === target.occurrence
+      ? { 'data-linked-payment': true, tabIndex: -1 }
+      : {};
   const chosen = visible
     .filter((e) => !paid(e))
     .filter((e) => e.source === 'entry' && selected.includes(e.id + e.date));
@@ -196,6 +279,9 @@ export function DailyPayments({
   }
   return (
     <section className="daily surface" aria-label="Платежи">
+      {unavailable && (
+        <p role="alert">Платёж изменился или недоступен. Проверьте обновлённый план.</p>
+      )}
       <div className="setting-actions">
         <button className="button-secondary" aria-pressed={!repeat} onClick={() => toggle(false)}>
           К оплате
@@ -491,14 +577,14 @@ export function DailyPayments({
           )}
           {visible.map((e) =>
             paid(e) ? (
-              <div className="daily-row payment-line" key={e.source + e.id + e.date}>
+              <div className="daily-row payment-line" {...link(e)} key={e.source + e.id + e.date}>
                 <span>{e.title}</span>
                 <time dateTime={e.date}>{e.date.split('-').reverse().join('.')}</time>
                 <span>Оплачено</span>
                 <strong>Внесено {formatRubMinor(e.paidCents)}</strong>
               </div>
             ) : (
-              <div className="daily-row payment-line" key={e.source + e.id + e.date}>
+              <div className="daily-row payment-line" {...link(e)} key={e.source + e.id + e.date}>
                 <span>
                   {submit &&
                     e.source === 'entry' &&
@@ -548,17 +634,7 @@ export function DailyPayments({
                       className="button-secondary"
                       disabled={disabled || confirming || !!loan}
                       onClick={() => {
-                        openLoan(e);
-                        setValue(((e.plannedCents - e.paidCents) / 100).toFixed(2));
-                        setDate(today.slice(0, 7) === e.date.slice(0, 7) ? today : e.date);
-                        setAccount('');
-                        requestAnimationFrame(() =>
-                          document
-                            .querySelector<HTMLElement>(
-                              '[aria-label="Подтверждение оплаты"] select',
-                            )
-                            ?.focus(),
-                        );
+                        startLoan(e);
                       }}
                     >
                       Оплатить кредит

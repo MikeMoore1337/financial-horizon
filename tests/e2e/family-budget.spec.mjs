@@ -279,8 +279,8 @@ test('family UI: editor XLSX target, duplicate prevention, role change, archive 
     await editorPage.evaluate(()=>window.dispatchEvent(new Event('focus')));
     await expect(editorPage.getByText('Только чтение',{exact:true})).toBeVisible({timeout:30000});
     await view(editorPage,'overview');
-    const sharedAdvance=editorPage.locator('.period-budget .allocation-row').filter({hasText:'Аванс'});
-    await expect(sharedAdvance).toContainText(/81\s?500 ₽.*План:\s*1\s?500 ₽/);
+    const sharedAdvance=editorPage.getByRole('article',{name:/^Аванс/});
+    await expect(sharedAdvance).toContainText(/Назначено\s*1\s?500 ₽.*Остаток по плану\s*81\s?500 ₽/);
     expect((await state(context,owner,first)).revision).toBe(bankState.revision);
     await view(editorPage,'settings');
     await expect(editorPage.locator('[data-action="excel-import"]')).toHaveCount(0);
@@ -295,7 +295,7 @@ test('family UI: editor XLSX target, duplicate prevention, role change, archive 
     await select(page,second);
     expect((await state(context,owner,second)).entities).toEqual([]);
     await view(page,'overview');
-    await expect(page.locator('.period-budget')).toHaveCount(0);
+    await expect(page.locator('.payday')).toHaveCount(0);
   }finally{await editorContext.close();}
 });
 
