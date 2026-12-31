@@ -120,6 +120,24 @@ def local_app(directory):
     finance_requests = {}
     reserves_stub = ReserveStub()
 
+    if account_only:
+        from contextvars import ContextVar
+        from datetime import datetime, timezone
+        from backend.finance_db import ledger_service
+
+        # The XLSX scenario freezes browser time. Keep its reversal on the same
+        # day without changing the clock for concurrent requests or the database.
+        payday_clock = ContextVar("payday_clock", default=False)
+
+        class LedgerClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                if payday_clock.get() and tz is timezone.utc:
+                    return datetime(2026, 12, 30, 12, tzinfo=tz)
+                return super().now(tz)
+
+        ledger_service.datetime = LedgerClock
+
     @app.middleware("http")
     async def synthetic_import_capability(request: Request, call_next):
         # Only the explicitly opted-in, real AuthStore test identity can see
@@ -130,6 +148,14 @@ def local_app(directory):
                 return JSONResponse({"authenticated": True, "user": user,
                                      "finance_legacy_import_v1": True},
                                     headers={"Cache-Control": "no-store"})
+        if (account_only and request.method == "POST"
+                and request.url.path == "/api/finance/v2/commands"
+                and request.headers.get("X-E2E-Payday-Clock") == "december"):
+            token = payday_clock.set(True)
+            try:
+                return await call_next(request)
+            finally:
+                payday_clock.reset(token)
         return await call_next(request)
 
     @app.post("/api/finance/v1/__e2e__/synthetic-loan")
