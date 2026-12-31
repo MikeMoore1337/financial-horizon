@@ -282,4 +282,19 @@ def apply_planner_candidate(session, scope, command, versions):
                     WHERE profile_id=:p AND id=:id
                 """), values)
     entity = _entity(session, p, target, kind)
+    if kind == "obligation" and operation in ("create", "restore", "update") and entity["data"]["direction"]=="income":
+        from .distribution import label, latest
+        incoming = entity["data"]
+        if label(incoming):
+            for config, note in session.execute(text("""
+                SELECT a.payload,o.note FROM automation_records a
+                JOIN obligations o ON o.profile_id=a.profile_id AND CAST(o.id AS text)=a.payload->'payday'->>0
+                WHERE a.profile_id=:p AND a.record_key LIKE 'dist:row:%'
+                AND a.payload->>'inactive' IS NULL AND o.id<>:target
+            """), dict(p=p,target=target)):
+                if label({"note":note}) != label(incoming):
+                    continue
+                candidate = latest(incoming, _date(config["date"]))
+                if candidate and candidate >= _date(config["payday"][1]):
+                    raise _conflict("Доход изменит настроенное распределение. Проверьте даты выплат")
     return target, entity["entity_revision"], {"entity": entity}

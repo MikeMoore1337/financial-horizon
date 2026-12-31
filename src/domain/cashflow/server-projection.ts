@@ -382,7 +382,7 @@ export function projectAuthorizedCashflow(
     const release=Math.min(c.amount,remaining);
     const on=c.due<asOfDate?asOfDate:c.due;
     movement(c.id+':use',on,-release,'planned');
-    if(release)allocations.push({account:c.account,date:on,delta:release,series:c.series});
+    if(release)allocations.push({account:c.account,date:on,delta:release,series:c.series,planId:planned.id});
   }
   const result = forecastCashflow(adaptCashflowSources(base));
   if (result.confirmedAsOfBalanceCents !== ledger.confirmedAsOfBalanceCents ||

@@ -311,7 +311,8 @@ export function Distribution({
         К оплате {money(r.unpaidCents)}
         <small>Подготовлено {money(r.prepared)}</small>
       </div>
-      {writable && r.unpaidCents > 0 && (
+      {r.mismatch && <p>Сверьте срок и сумму в разделе «Накопления».</p>}
+      {writable && !r.mismatch && r.unpaidCents > 0 && (
         <div>
           {!r.config ? (
             action(r, 'configure')
@@ -775,7 +776,7 @@ export function Distribution({
                       <details>
                         <summary>Способы и счета</summary>
                         {rows
-                          .filter((r) => r.unpaidCents)
+                          .filter((r) => r.unpaidCents && !r.mismatch)
                           .map((r) => (
                             <div className="dist-item" key={r.key}>
                               {r.title} · {date(r.date)}

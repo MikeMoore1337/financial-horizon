@@ -120,7 +120,6 @@ def row(b, payday, ident, date, *, unwind=False):
         if e["kind"] == "reserve"
         and not e["data"]["archived_at"]
         and e["data"]["obligation_id"] == ident
-        and e["data"]["target_on"] == date
     ]
     reserve = (config or {}).get("reserve") or (linked[0] if linked else None)
     if reserve:
@@ -130,6 +129,8 @@ def row(b, payday, ident, date, *, unwind=False):
         not plan.get("archived_at") and (not plan.get("period_months") or plan["target_on"] == date),
         "Изменился цикл резерва",
     )
+    check(unwind or not plan.get("period_months") or plan["target_minor"] == d["amount_minor"],
+          "Сверьте сумму периодического резерва в накоплениях")
     prepared = plan.get("allocated_minor", 0)
     if config and config.get("goal"):
         check(not reserve)
@@ -200,6 +201,7 @@ def options(b, writable, goals=False):
             "amount": e["data"]["allocated_minor"],
             "account": e["data"]["account_id"],
             "plan": e["data"]["obligation_id"],
+            "target": e["data"]["target_minor"],
             "date": e["data"]["target_on"],
         }
         for i, e in b.entities.items()
@@ -499,6 +501,11 @@ def transfer_capacity(b, payday, source, dest):
             continue
         if c["id"] not in b.entities or b.entities[c["id"]]["data"].get("deleted_at"):
             continue
+        active = next((e["data"] for e in b.entities.values() if e["kind"]=="reserve"
+                       and not e["data"]["archived_at"] and e["data"]["obligation_id"]==c["id"]),None)
+        if active and (active["target_on"]!=c["date"] or
+                       active["target_minor"]!=b.entities[c["id"]]["data"]["amount_minor"]):
+            continue
         r = row(b, payday, c["id"], c["date"])
         need = max(0, r["outstanding"] - r["prepared"])
         if not need:
@@ -636,6 +643,7 @@ def record(b, payday, args, posting):
     for item in rows:
         event["parts"].append(
             dict(
+                periodic=item["periodic"],
                 goalEvent=item.get("goalEvent"),
                 goal=item["config"].get("goal"),
                 **{k: item[k] for k in ("id", "date", "amount", "reserve", "cycle", "title")},
@@ -654,7 +662,7 @@ def cancel(b, payday, args, posting):
     rows = []
     for part in e["parts"]:
         r = row(b, payday, part["id"], part["date"], unwind=True)
-        if e["kind"] == "pay" and not e["used"] and not part["reserve"]:
+        if e["kind"] == "pay" and not e["used"] and not part.get("periodic", bool(part["reserve"])):
             # An unrelated reserve created after this cash payment must not
             # change the account or the reserve linkage of the reversal.
             r["periodic"] = False

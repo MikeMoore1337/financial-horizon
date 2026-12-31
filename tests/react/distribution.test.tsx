@@ -76,6 +76,16 @@ it('separates excess from coverage after a plan correction without releasing fun
   expect(d.transfers[0]!.amount).toBe(360000);
   expect(o.reserves[0]!.amount).toBe(241001);
 });
+it('never offers an additional transfer for a conflicting periodic schedule', () => {
+  const { p, o } = example();
+  o.reserves[0]!.target = 250000;
+  expect(distribution(p, o).transfers[0]!.amount).toBe(360000);
+  o.configs[0]!.reserve = 'one';
+  o.reserves[0]!.date = '2027-01-11';
+  const d = distribution(p, o);
+  expect(d.rows[0]).toMatchObject({ prepared: 0, mismatch: true });
+  expect(d.transfers[0]!.amount).toBe(360000);
+});
 it('conserves every kopeck across partial preparations and payments', () => {
   const { p, o } = example();
   for (let i = 0; i < 500; i++) {

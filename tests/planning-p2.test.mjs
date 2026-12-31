@@ -39,6 +39,14 @@ test('280: individual risk despite consolidated surplus, protected funds and amb
  const same={...r,occurrences:[...r.occurrences,{planId:'more',kind:'income',remainingCents:1500000,date:'2027-01-12'}]}
  assert.equal(risk(same,w,{rent:'a',more:'a'},[]).rows[0].ambiguous,true)
 })
+test('382: exact prepared occurrence overrides the series wallet only for that instalment',()=>{
+ const first='occ:'+JSON.stringify(['rent','2027-01-03']),second='occ:'+JSON.stringify(['rent','2027-01-08'])
+ const r={asOfDate:today,occurrences:[first,second].map((planId,i)=>({planId,date:i?'2027-01-08':'2027-01-03',remainingCents:i?40000:360000,kind:'obligation'}))}
+ const wallets=[{id:'a',available:0},{id:'b',available:0}]
+ const covered=risk(r,wallets,{rent:'a'},[{date:today,account:'b',series:'rent',planId:first,delta:360000}])
+ assert.deepEqual(covered.rows.map(row=>row.minimum),[-40000,0])
+ assert.equal(covered.rows.reduce((n,row)=>n+row.minimum,0),-40000)
+})
 test('281: remainder, partial funding, date change and exact final cents',()=>{
  assert.equal(contribution(6000000,0,6).each,1000000)
  assert.equal(contribution(6000000,1500000,6).each,750000)

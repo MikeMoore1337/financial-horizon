@@ -30,7 +30,14 @@ export type Options = {
   events: EventRecord[];
   goals: { id: string; title: string; account: string; left: number }[];
   accounts: { id: string; name: string; available: number }[];
-  reserves: { id: string; amount: number; account?: string; plan?: string; date: string }[];
+  reserves: {
+    id: string;
+    amount: number;
+    account?: string;
+    plan?: string;
+    date: string;
+    target?: number;
+  }[];
   matches: {
     id: string;
     kind: string;
@@ -52,15 +59,22 @@ export function distribution(p: Payday, o: Options) {
   const accounts = new Map(o.accounts.map((a) => [a.id, a]));
   const rows = p.assignments.map((e) => {
     const config = o.configs.find((c) => same(c) && c.id === e.id && c.date === e.date);
-    const reserve = o.reserves.find(
-      (r) => (r.plan === e.id && r.date === e.date) || r.id === config?.reserve,
+    const reserve = o.reserves.find((r) =>
+      r.plan ? r.plan === e.id && r.date === e.date : r.id === config?.reserve,
     );
+    const periodic = o.reserves.find((r) => r.plan === e.id);
+    const mismatch =
+      !!periodic &&
+      (periodic.date !== e.date ||
+        (periodic.target !== undefined && periodic.target !== e.plannedCents));
     const held = config?.goal ? (config.saved ?? 0) : (reserve?.amount ?? 0);
     const prepared = Math.min(e.unpaidCents, held);
     const excess = held - prepared;
     const need = e.unpaidCents - prepared;
     const valid =
-      config && [config.source, config.account, config.receiving].every((a) => accounts.has(a));
+      !mismatch &&
+      config &&
+      [config.source, config.account, config.receiving].every((a) => accounts.has(a));
     const status = !e.unpaidCents
       ? 'Оплачено'
       : prepared
@@ -70,7 +84,16 @@ export function distribution(p: Payday, o: Options) {
             ? 'Отложено'
             : 'На счёте'
         : 'Запланировано';
-    return { ...e, prepared, excess, need, status, config: valid ? config : undefined, reserve };
+    return {
+      ...e,
+      mismatch,
+      prepared,
+      excess,
+      need,
+      status,
+      config: valid ? config : undefined,
+      reserve,
+    };
   });
   const remaining = new Map(o.accounts.map((a) => [a.id, Math.max(0, a.available)]));
   const groups = new Map<string, typeof rows>();

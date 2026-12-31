@@ -166,6 +166,46 @@ def test_periodic_contribution_cannot_be_voided_outside_distribution(context, mo
     assert snapshot(*context)[1][rid]["data"]["allocated_minor"]==0
 
 
+def test_cash_reversal_with_empty_reserve_and_changed_account(context):
+    book, request, parts, dest = setup(context)
+    here=request("here",parts=parts[1:],total=360000)
+    book.send(here)
+    book.send(request("cancel",original=here["token"]))
+    pay=request("pay",parts=[dict(parts[1],amount=90000)],total=90000)
+    book.send(pay)
+    book.send(request("configure",**parts[1],method="pay",account=book.account,
+                      source=book.account,receiving=book.account))
+    book.send(request("cancel",original=pay["token"]))
+    assert snapshot(*context)[1][dest]["data"]["balance_minor"]==600000
+
+
+def test_new_income_must_not_steal_prepared_item(context):
+    from backend.finance_db.ledger_service import FinanceCommandError
+
+    book, request, parts, _ = setup(context)
+    before=snapshot(*context)
+    with pytest.raises(FinanceCommandError), book.session() as session:
+        b=Batch(session,book.scope,*before)
+        b.plan(["Аванс",10000,"2100-01-05","Доход","","Разово",1,"Расчётный период: Аванс"])
+    assert snapshot(*context)==before
+    book.send(request("transfer",parts=parts[:1],total=120000))
+
+
+@pytest.mark.parametrize("due,amount",[("2100-01-12",360000),("2100-01-11",410000)])
+def test_periodic_mismatch_blocks_second_reserve(context,due,amount):
+    from backend.finance_db.tests.test_reserve_v2_candidate import reserve_input, submit
+
+    book, request, parts, dest = setup(context)
+    plan=reserve_input(dest,parts[1]["id"],opening=0)
+    plan.update(opened_on="2099-02-11",first_due_on=due,due_day=int(due[-2:]),target_minor=amount)
+    assert submit(*context,"reserve.create",plan,[dest,parts[1]["id"]]).status==201
+    before=snapshot(*context)
+    with pytest.raises(HTTPException):
+        book.send(request("transfer",parts=parts[1:],total=360000))
+    assert snapshot(*context)==before
+    book.send(request("transfer",parts=parts[:1],total=120000))
+
+
 def test_atomic_rollback(context, monkeypatch):
     from backend.finance_db.distribution import Posting
 
