@@ -1876,11 +1876,11 @@ async function startPackageTwo(page,context,day='2026-12-29'){
   const session=await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}});
   expect(session.status()).toBe(200);
   const profile=(await session.json()).profile_id;
-  async function create(action,payload,ids=[]){
+  async function create(action,payload,ids=[],{paydayClock=false}={}){
     const read=await context.request.get('/api/finance/v1/state');
     const state=await read.json(),mutation=randomUUID();
     const response=await context.request.post('/api/finance/v2/commands',{
-      headers:{Origin:ORIGIN,'If-Match':read.headers().etag,'Idempotency-Key':mutation,'X-FH-Offline-Sync':'1','X-FH-Expected-Actor':actor,'X-FH-Expected-Profile':profile},
+      headers:{...(paydayClock?{'X-E2E-Payday-Clock':'december'}:{}),Origin:ORIGIN,'If-Match':read.headers().etag,'Idempotency-Key':mutation,'X-FH-Offline-Sync':'1','X-FH-Expected-Actor':actor,'X-FH-Expected-Profile':profile},
       data:{schema_version:2,client_mutation_id:mutation,base_revision:state.revision,action,payload,
         expected_entity_revisions:Object.fromEntries(ids.map(id=>[id,state.entities.find(e=>e.id===id).entity_revision]))},
     });
@@ -2971,7 +2971,9 @@ test('#373 #377 automatic XLSX keeps the December advance separate from January 
   };
   await forecast(/Осталось 1\s?500,00 ₽/);
   await create('settlement.payment.void',{account_id:card,transaction_id:tx.id,fact_id:fact.id,
-    reason:'Синтетическая отмена'},[card,tx.id,fact.id]);
+    reason:'Синтетическая отмена'},[card,tx.id,fact.id],{paydayClock:true});
+  const reversal=(await ledger(context)).entities.find(e=>e.kind==='transaction'&&e.data.reversed_transaction_id===tx.id);
+  expect(reversal.data.occurred_on).toBe('2026-12-30');
   await view(page,'overview');
   await page.reload();
   await view(page,'overview');
