@@ -56,7 +56,7 @@ export function Amount({
 }
 const date = (d: string) => d.split('-').reverse().join('.');
 type Bill = { plan?: string; occurrence?: string };
-function billTarget(view: ReservesServerView | undefined, row: Bill) {
+export function billTarget(view: ReservesServerView | undefined, row: Bill) {
   if (
     !view ||
     !row.plan ||
@@ -284,7 +284,13 @@ type PlannedEvent = {
 // and forecast. A rescheduled date only changes its position in the feed.
 const feedKey = (series: string, occurrence: string) => JSON.stringify([series, occurrence]);
 
-export function calendarFeed(items: readonly PlannedEvent[], day: string) {
+type Assigned = import('./payday-model').PaydayPlan['assigned'];
+function amountDue(assigned: Assigned | undefined, series: string, due: string, remaining: number) {
+  const row = assigned?.get(feedKey(series, due));
+  return row?.capped ? row.unpaidCents : remaining;
+}
+
+export function calendarFeed(items: readonly PlannedEvent[], day: string, assigned?: Assigned) {
   const unpaid = items.filter((e) => e.plannedCents > e.paidCents);
   return {
     events: unpaid
@@ -306,8 +312,14 @@ export function calendarFeed(items: readonly PlannedEvent[], day: string) {
         occurrence: e.date,
         title: e.title,
         date: e.date,
-        remainingCents: e.plannedCents - e.paidCents,
-      })),
+        remainingCents: amountDue(
+          assigned,
+          (e.source === 'loan' ? 'loan:' : '') + e.id,
+          e.date,
+          e.plannedCents - e.paidCents,
+        ),
+      }))
+      .filter((e) => e.remainingCents > 0),
   };
 }
 
@@ -315,6 +327,8 @@ export function Situation({
   caption,
   activity,
   monthly,
+  payday,
+  assigned,
   refreshing,
   pendingFallback,
   fallback,
@@ -335,6 +349,8 @@ export function Situation({
   caption?: ReactNode;
   activity?: ReactNode;
   monthly?: ReactNode;
+  payday?: ReactNode;
+  assigned?: Assigned;
   refreshing?: boolean;
   pendingFallback?: RefObject<boolean>;
   fallback: readonly PlannedEvent[];
@@ -378,7 +394,7 @@ export function Situation({
       cents: o.remainingCents,
       paid: o.settledCents,
     }));
-  const calendar = calendarFeed(fallback, day);
+  const calendar = calendarFeed(fallback, day, assigned);
   events.push(...calendar.events.filter((e) => !r || e.date > r.endDate));
   const overdue = projection
     ? bills
@@ -388,8 +404,9 @@ export function Situation({
           occurrence: o.occurrenceDate,
           title: title(o.planId),
           date: o.date,
-          remainingCents: o.remainingCents,
+          remainingCents: amountDue(assigned, source(o.planId), o.occurrenceDate, o.remainingCents),
         }))
+        .filter((o) => o.remainingCents > 0)
     : calendar.overdue;
   const risks = (check?.rows ?? [])
     .filter((w) => w.first && w.first <= until)
@@ -496,8 +513,46 @@ export function Situation({
       <p>Страховой остаток −{money(a.floor)}</p>
     </>
   );
+  const forecastTools = (
+    <>
+      {!incomplete && projection && check && (
+        <Assistant
+          key={view.profileId + day + view.revision}
+          p={projection}
+          cap={a ?? null}
+          defaultFloor={defaultFloor}
+          check={check}
+          selected={selected}
+          title={title}
+          links={links}
+          linked={new Set(view.ledger?.paymentLinks?.map((l) => l.transactionId))}
+        />
+      )}
+
+      {a ? (
+        <div className="until-income">
+          <Amount label={'До дохода ' + date(a.next).slice(0, 5)} value={money(a.minimum)}>
+            {breakdown}
+            <p>
+              {warning ? 'Не хватает до страхового остатка' : 'Можно потратить до дохода'} ·{' '}
+              {money(Math.abs(a.margin))}
+            </p>
+            <p>
+              В день · {money(a.daily)} на {a.days} дн. Округление вниз до копейки.
+            </p>
+          </Amount>
+          <small>Минимум до зачисления</small>
+        </div>
+      ) : (
+        accounts.length > 0 && basics
+      )}
+    </>
+  );
   return (
-    <section className="fh-situation" aria-label="Финансовая ситуация">
+    <section
+      className={payday ? 'fh-situation with-payday' : 'fh-situation'}
+      aria-label="Финансовая ситуация"
+    >
       <div className="situation-hero">
         <div className="situation-numbers">
           {accounts.length > 0 ? (
@@ -526,36 +581,26 @@ export function Situation({
               {!a && basics}
             </div>
           )}
-          {!incomplete && projection && check && (
-            <Assistant
-              key={view.profileId + day + view.revision}
-              p={projection}
-              cap={a ?? null}
-              defaultFloor={defaultFloor}
-              check={check}
-              selected={selected}
-              title={title}
-              links={links}
-              linked={new Set(view.ledger?.paymentLinks?.map((l) => l.transactionId))}
-            />
-          )}
-
-          {a ? (
-            <div className="until-income">
-              <Amount label={'До дохода ' + date(a.next).slice(0, 5)} value={money(a.minimum)}>
-                {breakdown}
-                <p>
-                  {warning ? 'Не хватает до страхового остатка' : 'Можно потратить до дохода'} ·{' '}
-                  {money(Math.abs(a.margin))}
-                </p>
-                <p>
-                  В день · {money(a.daily)} на {a.days} дн. Округление вниз до копейки.
-                </p>
-              </Amount>
-              <small>Минимум до зачисления</small>
-            </div>
+          {payday ? (
+            <>
+              <div className="pay-accounts">
+                {accounts.map((w) => (
+                  <button type="button" data-view="accounts-connected" key={w.id}>
+                    <Icon name="vf-card" />
+                    <span>
+                      {w.name}
+                      <strong>{money(w.balanceMinor)}</strong>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="button-text pay-forecast" data-view="cashflow">
+                <Icon name="vf-trend" />
+                Прогноз <Icon name="chevron" />
+              </button>
+            </>
           ) : (
-            accounts.length > 0 && basics
+            forecastTools
           )}
           <div className={'fh-signal ' + tone} role="status">
             {danger && (
@@ -602,21 +647,32 @@ export function Situation({
             )}
           </div>
         </div>
-        {a && r && <BalanceTimeline key={day + a.next + view.revision} report={r} until={a.next} />}
+        {!payday && a && r && (
+          <BalanceTimeline key={day + a.next + view.revision} report={r} until={a.next} />
+        )}
       </div>
+      {payday}
       <div className="situation-pair">
         <EventFeed
           view={view}
           key={view.profileId}
-          events={events}
+          events={events.filter((e) => !assigned?.has(e.key))}
           day={day}
-          end={overdue.length ? undefined : r?.endDate}
+          end={payday || overdue.length ? undefined : r?.endDate}
           refreshing={refreshing}
           pendingFallback={pendingFallback}
         />
         {monthly}
         {monthly && activity ? <div className="activity-stack">{activity}</div> : activity}
       </div>
+      {payday && !!accounts.length && (
+        <div className="pay-forecast-tools">
+          {forecastTools}
+          {a && r && (
+            <BalanceTimeline key={day + a.next + view.revision} report={r} until={a.next} />
+          )}
+        </div>
+      )}
       <div className="situation-notes">
         {a && r && (
           <details className="atlas-forecast">

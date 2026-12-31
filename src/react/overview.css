@@ -3,7 +3,7 @@
 .setup-funds h2 { margin: 0; font-size: 19px; line-height: 1.25; }
 body .situation-numbers:has(.setup-funds) > .fh-signal { grid-row: auto; }
 @media (min-width: 901px) {
-  .fh-situation:has(.setup-funds):not(:has(.balance-line,.fh-assistant)) {
+  .fh-situation:has(.setup-funds):not(.with-payday,:has(.balance-line,.fh-assistant)) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     reading-flow: grid-rows;
 
@@ -27,7 +27,7 @@ body .situation-numbers:has(.setup-funds) > .fh-signal { grid-row: auto; }
       & .setup-funds { grid-area: 1 / 1; }
       & .situation-pair { display: contents; }
       & .fh-top { grid-area: 1 / 2; }
-      & .situation-pair:not(:has(.period-budget, .activity-stack:not(:empty))) .month-payments {
+      & .situation-pair:not(:has(.activity-stack:not(:empty))) .month-payments {
         grid-column: 1 / -1;
       }
     }
@@ -62,10 +62,6 @@ body .page :is(.month-payments,.overview-extras,.account-overview) .section-titl
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.period-budget h2 { margin: 0 0 12px; }
-.period-budget .allocation-row { padding-block: 10px; margin: 0; border-top: 1px solid var(--line); }
-.period-budget p { margin: 0; }
-.period-budget > .small-hint { padding-top: 8px; }
 .payment-totals { padding-block: 6px 12px; }
 .payment-totals .remaining { margin: 8px 0 0; font-weight: 650; }
 .payment-totals .remaining strong { font-size: 19px; }
@@ -87,10 +83,9 @@ body .page .overview-extras .surface > :last-child { margin-bottom: 0; }
     grid-template-columns: repeat(2, minmax(0,1fr));
   }
   body .page .account-overview { align-items: start; }
-  .period-budget h2 { display: flex; align-items: center; min-height: 44px; margin-bottom: 10px; }
 }
 @media (min-width: 901px) {
-  body .page .account-overview > .month-payments, body .page .account-overview .period-budget {
+  body .page .account-overview > .month-payments {
     padding-block: 12px;
   }
   body .page .overview-extras .section-title { flex-wrap: nowrap; }
@@ -180,14 +175,14 @@ body .fh-top small { overflow-wrap: anywhere; }
 .fh-top .feed-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
 .fh-top:has(header [aria-expanded=true]) { grid-column: 1 / -1; }
 @media (min-width: 1201px) {
-  body .page .situation-pair:has(.fh-top):has(.month-payments):where(:has(.activity-stack:not(:empty), .period-budget)) {
+  body .page .situation-pair:has(.fh-top):has(.month-payments):where(:has(.activity-stack:not(:empty))) {
     grid-template-columns: minmax(0, 1.15fr) repeat(2, minmax(0, 1fr));
   }
 }
 @media (min-width: 901px) {
   body .page .situation-pair:has(.fh-top [aria-expanded=true]) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    &:not(:has(.activity-stack:not(:empty), .period-budget)) .month-payments {
+    &:not(:has(.activity-stack:not(:empty))) .month-payments {
       grid-column: 1 / -1;
     }
   }
@@ -197,9 +192,4 @@ body .fh-top small { overflow-wrap: anywhere; }
     column-gap: 32px;
   }
   .fh-top:has(header [aria-expanded=true]) > div > :nth-child(2) { border-top: 0; }
-}
-@media (min-width: 901px) and (max-width: 1200px) {
-  .situation-pair:has(.fh-top > div > :nth-child(2)):not(:has(.fh-top [aria-expanded=true])) > .period-budget {
-    grid-column: 1 / -1;
-  }
 }

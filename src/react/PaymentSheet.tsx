@@ -11,6 +11,8 @@ import type { Identity } from './QuickEntry';
 export type PaymentTarget = Identity & {
   revision: number;
   plan?: string;
+  account?: string;
+  source?: string;
   occurrence?: string;
   transaction?: string;
   all: () => void;
@@ -223,6 +225,7 @@ export function PaymentSheet({
     attempt = useRef<Record<string, unknown> | null>(null);
   const { actor, profile, transaction, plan, occurrence } = target;
   const read = async (): Promise<Options> => {
+    if (target.source && target.source !== 'entry') throw Error('Источник платежа изменился');
     const data: Options = await (
       await automate({ actor, profile, revision: 0 }, { action: 'paymentOptions', transaction })
     ).json();
@@ -303,7 +306,8 @@ export function PaymentSheet({
           );
           if (bill) set(String(bill.left / 100).replace('.', ','));
           from(
-            data.recent.find((id) => data.accounts.some((a) => a.id === id)) ||
+            data.accounts.find((a) => a.id === target.account)?.id ||
+              data.recent.find((id) => data.accounts.some((a) => a.id === id)) ||
               (data.accounts.length === 1 ? data.accounts[0]!.id : ''),
           );
         }
