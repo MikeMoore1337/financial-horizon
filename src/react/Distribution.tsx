@@ -424,7 +424,7 @@ export function Distribution({
       </label>
     );
     const max = (r: Row) =>
-      kind === 'pay' ? r.unpaidCents : kind === 'release' ? r.prepared : r.need;
+      kind === 'pay' ? r.unpaidCents : kind === 'release' ? r.prepared + r.excess : r.need;
     async function submit(form: HTMLFormElement) {
       const data = new FormData(form);
       let body: Record<string, unknown> = { kind };
@@ -561,13 +561,22 @@ export function Distribution({
                     name={'part' + i}
                     required
                     inputMode="decimal"
-                    defaultValue={decimal(max(r))}
+                    defaultValue={decimal(kind === 'release' && r.excess ? r.excess : max(r))}
                   />
                 </label>
               ))}
               {items.length > 1 && (
                 <output>Итого · {subtotal ?? money(sum(items.map(max)))}</output>
               )}
+              {p.receivedCents < p.incomeCents &&
+                kind !== 'release' &&
+                (kind !== 'pay' || first!.prepared < first!.unpaidCents) && (
+                  <label>
+                    <input type="checkbox" required />
+                    Получено {money(p.receivedCents)} из {money(p.incomeCents)}. Подтверждаю
+                    использование свободного остатка, если поступления не хватит.
+                  </label>
+                )}
               {!!matches.length && (
                 <label>
                   Сверка с журналом
@@ -627,6 +636,15 @@ export function Distribution({
           </div>
           {!o.writable && <p>Только просмотр</p>}
           {hidden && <p>Покажите суммы, чтобы подтвердить действие.</p>}
+          {rows
+            .filter((r) => r.excess > 0)
+            .map((r) => (
+              <section key={r.key} role="alert">
+                {r.title} · {date(r.date)}. Сверх суммы долга отложено {money(r.excess)}. Сверьте
+                резерв.
+                {writable && r.config && action(r, 'release')}
+              </section>
+            ))}
           <div className="dist-grid">
             <div>
               {section(

@@ -90,6 +90,25 @@ def test_distribution(context):
     verify(600000, 120000, 0)
 
 
+def test_immediate_partial_payment_and_partial_transfer(context):
+    book, request, parts, dest = setup(context)
+    book.send(
+        request("configure", **parts[1], method="pay", account=dest, source=dest, receiving=dest)
+    )
+    payment = request("pay", parts=[dict(parts[1], amount=90001)], total=90001)
+    book.send(payment)
+    after = snapshot(*context)[1][dest]["data"]
+    assert after["balance_minor"] == 509999 and after["reserved_minor"] == 120000
+    book.send(request("cancel", original=payment["token"]))
+    partial = request("transfer", parts=[dict(parts[0], amount=1)], total=1)
+    book.send(partial)
+    after = snapshot(*context)[1][dest]["data"]
+    assert after["balance_minor"] == 600001 and after["reserved_minor"] == 120001
+    book.send(request("cancel", original=partial["token"], keepTransfer=True))
+    after = snapshot(*context)[1][dest]["data"]
+    assert after["balance_minor"] == 600001 and after["reserved_minor"] == 120000
+
+
 def test_atomic_rollback(context, monkeypatch):
     from backend.finance_db.distribution import Posting
 

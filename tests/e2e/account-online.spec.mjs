@@ -3381,9 +3381,27 @@ test('#381–384 B+ перевод, частичная оплата, возвр�
   await click('Деньги уже на счёте');
   await form.locator('input[name=part0]').fill('1200');
   await form.locator('input[name=part1]').fill('0');
+  await expect(form.locator('output')).toContainText(/1\s?200/);
   await confirm();
   await expect(work.locator('.dist-amount')).toContainText(/4\s?800/);
   await capture('prepare');
+  const original=page.viewportSize();
+  for(const theme of ['light','dark']){
+    if(await page.locator('body').getAttribute('data-theme')!==theme){
+      await click('‹ Назад');
+      await page.locator('#theme-toggle').click();
+      await panel.getByRole('button',{name:/Распределить деньги/}).click();
+    }
+    await expect(page.locator('body')).toHaveAttribute('data-theme',theme);
+    for(const width of original.width<900?[320,393,430]:[1440,1920,2560]){
+      await page.setViewportSize({width,height:width>=1920?1080:width>=1440?900:852});
+      await expect(work.locator('.dist-amount')).toContainText(/4\s?800/);
+      await expect.poll(()=>work.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+      await work.evaluate(el=>el.scrollTop=0);
+      await capture(theme+'-'+width);
+    }
+    await page.setViewportSize(original);
+  }
   await page.reload();
   await expect(work.locator('.dist-amount')).toContainText(/4\s?800/);
   const second=await browser.newContext({baseURL:ORIGIN,viewport:page.viewportSize()});

@@ -68,6 +68,14 @@ it('groups exact dates, spends capacity once and keeps payment and funding indep
   o.configs[1]!.method = 'save';
   expect(distribution(p, o).transfers).toHaveLength(0);
 });
+it('separates excess from coverage after a plan correction without releasing funds', () => {
+  const { p, o } = example();
+  o.reserves[0]!.amount = 241001;
+  const d = distribution(p, o);
+  expect(d.rows[0]).toMatchObject({ prepared: 240000, excess: 1001, need: 0 });
+  expect(d.transfers[0]!.amount).toBe(360000);
+  expect(o.reserves[0]!.amount).toBe(241001);
+});
 it('conserves every kopeck across partial preparations and payments', () => {
   const { p, o } = example();
   for (let i = 0; i < 500; i++) {

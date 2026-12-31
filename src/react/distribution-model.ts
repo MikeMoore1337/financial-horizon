@@ -55,10 +55,9 @@ export function distribution(p: Payday, o: Options) {
     const reserve = o.reserves.find(
       (r) => (r.plan === e.id && r.date === e.date) || r.id === config?.reserve,
     );
-    const prepared = Math.min(
-      e.unpaidCents,
-      config?.goal ? (config.saved ?? 0) : (reserve?.amount ?? 0),
-    );
+    const held = config?.goal ? (config.saved ?? 0) : (reserve?.amount ?? 0);
+    const prepared = Math.min(e.unpaidCents, held);
+    const excess = held - prepared;
     const need = e.unpaidCents - prepared;
     const valid =
       config && [config.source, config.account, config.receiving].every((a) => accounts.has(a));
@@ -71,7 +70,7 @@ export function distribution(p: Payday, o: Options) {
             ? 'Отложено'
             : 'На счёте'
         : 'Запланировано';
-    return { ...e, prepared, need, status, config: valid ? config : undefined, reserve };
+    return { ...e, prepared, excess, need, status, config: valid ? config : undefined, reserve };
   });
   const remaining = new Map(o.accounts.map((a) => [a.id, Math.max(0, a.available)]));
   const groups = new Map<string, typeof rows>();
