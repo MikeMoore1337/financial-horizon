@@ -304,7 +304,7 @@ class Batch:
 
 
 def execute(engine, scope, args, decoded, *, goals=False):
-    quick_write = args.get("action") in ("quickSave", "quickUndo", "expenseLink")
+    quick_write = args.get("action") in ("quickSave", "quickUndo", "expenseLink", "distribution")
     try:
         revision, entities = snapshot(engine, scope)
     except FinanceCommandError as error:
@@ -314,7 +314,7 @@ def execute(engine, scope, args, decoded, *, goals=False):
         revision, entities = None, {}
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
         from .snapshot import _locked_profile
-        if args["action"] in ("familyActivity","uploadHistory","paymentOptions"):
+        if args["action"] in ("familyActivity","uploadHistory","paymentOptions","distributionOptions"):
             locked = _locked_profile(session,scope)["revision"]
         else:
             if args["action"]=="shareSave" and not session.scalar(text("SELECT finance.family_write_allowed()")):
@@ -333,10 +333,21 @@ def execute(engine, scope, args, decoded, *, goals=False):
         if args["action"] == "paymentOptions":
             from .expense_links import payment_options
             return payment_options(Batch(session, scope, revision, entities), args, writable)
+        if args["action"] == "distributionOptions":
+            from .distribution import options
+            return options(Batch(session,scope,revision,entities),writable,goals)
         if not writable:
             raise HTTPException(403)
         batch = Batch(session, scope, locked, entities)
         action = args["action"]
+        if action == "distributionResolve":
+            from .distribution import resolve
+            return resolve(batch,args)
+        if action == "distribution":
+            from .distribution import perform
+            if decoded is not None:
+                raise HTTPException(422)
+            return perform(batch,args,locked==revision,goals)
         if action in ("uploadCheck","uploadUndo"):
             from .import_history import undo
             return undo(batch,args)
@@ -430,7 +441,7 @@ def handle(engine, scope, body, *, goals=False, match=None):
                 decoded = x.isolated_decode(base64.b64decode(raw, validate=True))
             except Exception:
                 raise HTTPException(422, "Проверьте структуру XLSX, даты и формулы") from None
-        if args.get("action") in ("quickSave", "quickUndo", "expenseLink", "uploadUndo", "uploadCheck", "shareSave") and (not match or match != args.get("etag")):
+        if args.get("action") in ("quickSave", "quickUndo", "expenseLink", "distribution", "uploadUndo", "uploadCheck", "shareSave") and (not match or match != args.get("etag")):
             raise HTTPException(412, "Проверьте версию бюджета")
         result = execute(engine, scope, args, decoded, goals=goals)
         if isinstance(result, tuple):

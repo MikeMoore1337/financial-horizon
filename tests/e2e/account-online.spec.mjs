@@ -3347,3 +3347,75 @@ test('#379 неполный план листается от отображён�
   await expect(page.locator('.pay-tools')).toContainText(/ноябрь 2026/i);
   watch.assertClean();
 });
+test('#381–384 B+ перевод, частичная оплата, возврат к авансу',async({page,context,browser},testInfo)=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  test.setTimeout(120000);
+  const {account,add,card,email}=await paydayFixtures(context,page,'2026-12-31');
+  const capture=async name=>{
+    if(process.env.FH_BPLUS_EVIDENCE)await page.screenshot({path:testInfo.outputPath(name+'.png')});
+  };
+  const target=await account('Для платежей');
+  await add('Интернет','2027-01-10',240000,'Аванс');
+  await add('ЖКХ','2027-01-11',360000,'Аванс');
+  await page.goto('/');
+  const panel=page.getByRole('article',{name:/Аванс · 30 декабря 2026/});
+  await panel.getByRole('button',{name:/Распределить деньги/}).click();
+  const work=page.getByRole('dialog',{name:/Аванс/});
+  const form=page.locator('dialog.dist form');
+  const click=async title=>work.getByRole('button',{name:title,exact:true}).first().click();
+  const confirm=async()=>{
+    await form.getByRole('button',{name:'Подтвердить'}).click();
+    await expect(form).toHaveCount(0);
+    await expect(work.getByText('Обновляем суммы…')).toHaveCount(0);
+  };
+  for(let i=0;i<2;i++){
+    await click('Настроить');
+    await form.locator('[name=method]').selectOption('transfer');
+    await form.locator('[name=receiving]').selectOption(card);
+    await form.locator('[name=source]').selectOption(card);
+    await form.locator('[name=account]').selectOption(target);
+    await form.getByRole('button',{name:'Сохранить'}).click();
+    await expect(form).toHaveCount(0);
+    await expect(work.getByRole('button',{name:'Настроить',exact:true}).filter({visible:true})).toHaveCount(1-i);
+  }
+  await click('Деньги уже на счёте');
+  await form.locator('input[name=part0]').fill('1200');
+  await form.locator('input[name=part1]').fill('0');
+  await confirm();
+  await expect(work.locator('.dist-amount')).toContainText(/4\s?800/);
+  await capture('prepare');
+  await page.reload();
+  await expect(work.locator('.dist-amount')).toContainText(/4\s?800/);
+  const second=await browser.newContext({baseURL:ORIGIN,viewport:page.viewportSize()});
+  try {
+    const other=await second.newPage();
+    await other.clock.setFixedTime(new Date('2026-12-31T12:00:00Z'));
+    await loginViaUi(other,email);
+    await other.goto('/');
+    await other.getByRole('button',{name:/Распределить деньги/}).first().click();
+    const mirror=other.getByRole('dialog',{name:/Аванс/});
+    await expect(mirror.locator('.dist-amount')).toContainText(/4\s?800/);
+    await click('Перевёл');
+    await confirm();
+    await expect(work).toContainText('Все деньги распределены');
+    await other.reload();
+    await expect(mirror).toContainText('Все деньги распределены');
+    await expect(mirror.locator('.dist-amount')).toHaveCount(0);
+  } finally {await second.close()}
+  await capture('funded');
+  await expect(work.getByText('Перевёл',{exact:true})).toHaveCount(0);
+  await click('Оплатил');
+  await form.locator('input[name=part0]').fill('900');
+  await confirm();
+  await expect(work).toContainText(/Осталось оплатить · 5\s?100/);
+  await click('Отменить');
+  await confirm();
+  await expect(work).toContainText(/Осталось оплатить · 6\s?000/);
+  await work.getByText(/Выполнено ·/).click();
+  await click('Отменить действие');
+  await confirm();
+  await expect(work.locator('.dist-amount')).toContainText(/4\s?800/);
+  await click('‹ Назад');
+  await capture('dashboard');
+  await expect(panel).toContainText(/Распределено 1\s?200/);
+});

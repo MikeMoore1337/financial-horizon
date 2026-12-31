@@ -12,6 +12,7 @@ import {
 } from './payday-model';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import './payday.css';
+import { Distribution, useDistribution } from './Distribution';
 
 const dateName = (date: string, full = true) =>
   new Date(date + 'T12:00Z')
@@ -102,7 +103,11 @@ function PaymentRow({
   account,
   navigation,
   index,
+  funding,
+  quick,
 }: {
+  funding?: string;
+  quick?: () => void;
   event: Assignment;
   day: string;
   month: string;
@@ -133,7 +138,7 @@ function PaymentRow({
       ? ' ' + e.date.slice(0, 4)
       : '');
   return (
-    <li>
+    <li className={quick ? 'dist-direct' : undefined}>
       <button
         type="button"
         className={'pay-row ' + tone}
@@ -162,6 +167,7 @@ function PaymentRow({
         <span className="pay-status">
           <span aria-hidden="true">{!e.unpaidCents ? '✓' : late ? '!' : partial ? '◐' : '◷'}</span>
           {status}
+          {funding && <strong>{funding}</strong>}
           {(partial || (e.capped && e.unpaidCents > 0)) && (
             <strong>Ещё {money(e.unpaidCents)}</strong>
           )}
@@ -174,11 +180,21 @@ function PaymentRow({
           Срок {fullDate(e.date)}. {period}. Платёж {index + 1}
         </span>
       </button>
+      {quick && (
+        <button
+          type="button"
+          onClick={quick}
+          aria-label={'Оплатил · ' + e.title + ' · ' + fullDate(e.date)}
+        >
+          Оплатил
+        </button>
+      )}
     </li>
   );
 }
 
 export function PaydayDashboard({
+  actor,
   plan,
   view,
   day,
@@ -187,6 +203,7 @@ export function PaydayDashboard({
   links,
   navigation,
 }: {
+  actor?: string;
   plan: PaydayPlan;
   view: ReservesServerView;
   day: string;
@@ -196,6 +213,12 @@ export function PaydayDashboard({
   navigation: PaydayNavigation;
 }) {
   const { periods, other, standard, extras, names } = plan;
+  const dist = useDistribution(
+    actor,
+    view.profileId,
+    view.revision,
+    periods.some((p) => p.assignments.length > 0),
+  );
   const saved = navigation.choice;
   const current = saved?.profile === view.profileId && saved.month === month ? saved : undefined;
   const [choice, select] = useState(current?.key);
@@ -255,6 +278,21 @@ export function PaydayDashboard({
               index={i}
               period={description}
               account={account(e)}
+              funding={dist.funding(p, e)}
+              quick={
+                dist.options?.writable &&
+                !dist.busy &&
+                e.unpaidCents &&
+                dist.options.configs.some(
+                  (c) =>
+                    c.id === e.id &&
+                    c.date === e.date &&
+                    c.payday[0] === p.id &&
+                    c.payday[1] === p.date,
+                )
+                  ? () => dist.quickPay(e.key)
+                  : undefined
+              }
               {...{ view, day, navigation, month }}
             />
           ))}
@@ -298,6 +336,21 @@ export function PaydayDashboard({
             <strong>{balance}</strong>
           </div>
         </div>
+        {p.assignments.length > 0 && !dist.options && dist.error && (
+          <div role="alert">
+            {dist.error} <button onClick={dist.reload}>Повторить загрузку</button>
+          </div>
+        )}
+        {p.assignments.length > 0 && dist.options && (
+          <Distribution
+            p={p}
+            view={view}
+            day={day}
+            account={account}
+            controller={dist}
+            options={dist.options}
+          />
+        )}
         {rows(p, description)}
       </article>
     );

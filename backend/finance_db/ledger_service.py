@@ -713,7 +713,7 @@ def _is_obligation_occurrence(starts: date, unit: str, every: int, occurrence: d
                 occurrence.day == min(starts.day, monthrange(occurrence.year, occurrence.month)[1]))
 
 
-def _check_settlement(session, p, versions, fact_source, payload, amount, *, batch=False):
+def _check_settlement(session, p, versions, fact_source, payload, amount, *, batch=False, distribution=False):
     """Lock and validate one schedule occurrence for both ways to settle it."""
     source = session.execute(text("""
         SELECT direction,entity_revision,deleted_at,amount_minor,starts_on,
@@ -725,6 +725,15 @@ def _check_settlement(session, p, versions, fact_source, payload, amount, *, bat
                                   "Обязательство недоступно", 409)
     _require_revision(versions, fact_source, source["entity_revision"])
     occurrence = _date(payload["occurrence_on"])
+    if not distribution and session.scalar(text("""
+        SELECT 1 FROM automation_records a JOIN reserve_allocations r
+          ON r.profile_id=a.profile_id AND r.reserve_id=CAST(a.payload->>'reserve' AS uuid)
+        WHERE a.profile_id=:p AND a.record_key=:key
+        GROUP BY r.reserve_id HAVING SUM(r.delta_minor)>0
+        UNION ALL SELECT 1 FROM automation_records
+        WHERE profile_id=:p AND record_key=:key AND CAST(payload->>'saved' AS bigint)>0
+    """),dict(p=p,key=f"dist:row:{fact_source}:{occurrence}")) and "reserve_id" not in payload:
+        raise _reject("Используйте подготовленные средства в распределении")
     if source["direction"] not in ("income", "expense"):
         raise _reject("Неизвестное направление обязательства")
     if source["direction"] == "expense" and "reserve_id" not in payload:
@@ -836,10 +845,38 @@ def _compound(session, scope, cmd, versions, revision, replacement=None):
 
 
 def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any],
-           versions: Mapping[str, int], new_revision: int, *, batch=False, correction_date=None):
+           versions: Mapping[str, int], new_revision: int, *, batch=False, correction_date=None, distribution=False):
     p = scope.profile_id
     payload = cmd["payload"]
     action = cmd["action"]
+    if not distribution and action=="loan.payment.record" and session.scalar(text("""
+        SELECT 1 FROM automation_records a JOIN reserve_allocations r
+          ON r.profile_id=a.profile_id AND r.reserve_id=CAST(a.payload->>'reserve' AS uuid)
+        WHERE a.profile_id=:p AND a.record_key LIKE :key
+        GROUP BY r.reserve_id HAVING SUM(r.delta_minor)>0
+    """),dict(p=p,key="dist:row:"+str(_uuid(payload["loan_id"]))+":"+_date(payload["paid_on"]).isoformat()[:7]+"-%")):
+        raise _reject("Используйте средства в распределении")
+    if not distribution and action=="goal.append":
+        event=payload["event"]
+        if event["type"]=="void" and session.scalar(text("""
+            SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key=:key
+        """),dict(p=p,key="dist:protected:"+str(_uuid(event["eventId"])))):
+            raise _reject("Отмените взнос в распределении")
+        if event["type"] in ("archive","complete","use","void"):
+            held=session.scalar(text("""
+                SELECT SUM(CAST(payload->>'saved' AS bigint)) FROM automation_records
+                WHERE profile_id=:p AND record_key LIKE 'dist:row:%' AND payload->>'goal'=:g
+            """),dict(p=p,g=payload["goal_id"]))
+            if held:
+                raise _reject("Сначала освободите средства в распределении")
+    if not distribution and action in ("transaction.reverse","settlement.payment.void",
+                                       "loan.payment.void","reserve.allocate"):
+        ident = payload.get("transaction_id") if action != "reserve.allocate" else payload.get("reserve_id")
+        if session.scalar(text("""
+            SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key=:key
+              AND payload->>'active'='true'
+        """),dict(p=p,key="dist:protected:"+str(_uuid(ident)))):
+            raise _reject("Сначала отмените действие в распределении")
     target: UUID
     affected_revision: int
     change_kind = "upsert"
@@ -1000,7 +1037,7 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
         fact_source = _uuid(payload["obligation_id"] if is_settlement else payload["loan_id"])
         if is_settlement:
             source, occurrence = _check_settlement(
-                session, p, versions, fact_source, payload, amount, batch=batch,
+                session, p, versions, fact_source, payload, amount, batch=batch, distribution=distribution,
             )
             signed = amount if source["direction"] == "income" else -amount
             session.execute(text("""
@@ -1975,7 +2012,8 @@ def _publish_changes(session, p, action, changes, new_revision):
     if not action.startswith(("budget.", "goal.", "planner.preferences.")):
         _reject_budget_id_collision(session, p, (
             change[1] for change in changes if not (
-                action in ("transaction.correct", "expense.link") and change[3]["entity"]["kind"] == "budget_assignment"
+                (action in ("transaction.correct", "expense.link") and change[3]["entity"]["kind"] == "budget_assignment")
+                or (action == "distribution" and change[3]["entity"]["kind"] == "goal")
             )
         ))
     for ordinal, (kind, entity_id, entity_revision, event_payload) in enumerate(changes):
