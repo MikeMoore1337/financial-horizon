@@ -277,6 +277,9 @@ def get_finance_snapshot(
                 if full_page:
                     break
 
+        from .distribution import attach_goal_coverage
+        attach_goal_coverage(session, scope.profile_id, entities)
+
         # Reserve totals alone are not enough to reconstruct which account
         # can safely release which earmarked funds after a 410 re-snapshot.
         reserves = {

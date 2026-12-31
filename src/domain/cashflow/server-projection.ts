@@ -134,9 +134,43 @@ export function projectAuthorizedCashflow(
       amountCents: Math.abs(delta), status});
   }
 
+  const coverage: {id:string; series:string; account:string; due:string; amount:number}[] = [];
   for (const row of entities.filter(e => e.kind === 'reserve')) {
     const source = decodeServerReserve(row);
-    if (source === null) return fail('Старый резерв не содержит подтверждённой истории по датам');
+    if (source === null) {
+      // Only B+ allocations have an immutable event, exact assignment and source account.
+      const log=row.data.event_log;
+      if (!Array.isArray(log) || !log.length) return fail('Старый резерв не содержит подтверждённой истории по датам');
+      const due=date(row.data.target_on);
+      const balances=new Map<string,number>(), initial=new Map<string,number>();
+      let previous=0, series='';
+      for(const entry of log){
+        const e=object(entry), link=object(e.distribution), account=link.account;
+        const on=date(e.occurred_on);
+        if(typeof account!=='string'||typeof link.assignment!=='string'||on>asOfDate||
+          e.reserve_id!==row.id || !e.allocation_id || (e.kind!=='contribution' && e.kind!=='release'))
+          return fail('Некорректная история распределения');
+        previous=integer(e.revision,previous+1,ledger.revision);
+        if(series && series!==link.assignment) return fail('Изменилось назначение резерва');
+        series=link.assignment;
+        const delta=(e.kind==='release'?-1:1)*integer(e.amount_minor,1,MAX_MINOR);
+        const next=addCents(balances.get(account)??0,delta);
+        if(next<0) return fail('Недостаточно подготовленных средств');
+        balances.set(account,next);
+        if(on<opening) initial.set(account,next);
+        else movement('dist:'+row.id+':'+previous,on,delta,'actual');
+      }
+      let total=0;
+      for(const [account,amount] of balances){
+        total=addCents(total,amount);
+        addAccount(account,amount);
+        const id='dist:'+row.id+':'+account;
+        reserves.push({id,accountId:account,openingReservedCents:initial.get(account)??0});
+        if(amount)coverage.push({id,account,amount,due,series:planRows.has(series)?series:'loan:'+series});
+      }
+      if(total!==row.data.allocated_minor) return fail('Не сходится остаток распределения');
+      continue;
+    }
     const def = source.definition;
     const obligation = planRows.get(source.obligationId);
     if (!obligation || obligation.kind !== 'expense' || reserveObligations.has(source.obligationId))
@@ -323,6 +357,32 @@ export function projectAuthorizedCashflow(
       plan('loan:' + row.loanId, row.date, 'loan', row.plannedCents, true, false,
         row.paidCents, row.remainingCents);
     }
+  }
+  const goalRemaining=new Map(view.goals.map(g=>[g.id,g.savedMinor]));
+  for(const plan of entities.filter(e=>e.kind==='obligation' && e.data.goal_coverage)){
+    const links=plan.data.goal_coverage;
+    if(!Array.isArray(links)) return fail('Некорректные привязки цели');
+    for(const entry of links){
+      const link=object(entry), goal=view.goals.find(g=>g.id===link.goal);
+      if(!goal) return fail('Не найдена цель распределения');
+      const due=date(link.date), amount=integer(link.saved,1,goalRemaining.get(goal.id)!);
+      goalRemaining.set(goal.id,goalRemaining.get(goal.id)!-amount);
+      coverage.push({id:'goal-use:'+plan.id+':'+due,account:goal.accountId,amount,due,series:plan.id});
+    }
+  }
+  const byId=new Map(plans.map(p=>[p.id,p]));
+  for(const c of coverage){
+    const key=occurrenceKey(c.series,c.due);
+    if(Object.hasOwn(funded,key))return fail('Повторное покрытие платежа');
+    funded[key]=c.amount;
+    if(c.due>end)continue;
+    const planned=byId.get(planIds.get(key)??'');
+    if(!planned || planned.cancelled)continue;
+    const remaining=planned.loanExposureCents ?? Math.max(0,planned.amountCents-(paidByOccurrence.get(key)??0));
+    const release=Math.min(c.amount,remaining);
+    const on=c.due<asOfDate?asOfDate:c.due;
+    movement(c.id+':use',on,-release,'planned');
+    if(release)allocations.push({account:c.account,date:on,delta:release,series:c.series,planId:planned.id});
   }
   const result = forecastCashflow(adaptCashflowSources(base));
   if (result.confirmedAsOfBalanceCents !== ledger.confirmedAsOfBalanceCents ||

@@ -173,7 +173,7 @@ export function runway(b: {cashflow:Pick<ScenarioBasis['cashflow'],'asOfDate'|'o
 }
 
 export type Wallet = { id: string; name: string; available: number; revision: number };
-export type Allocation = { account: string; date: string; delta: number; series?: string };
+export type Allocation = { account: string; date: string; delta: number; series?: string; planId?: string };
 export function risk(
   r: CashflowResult,
   wallets: Wallet[],
@@ -189,10 +189,15 @@ export function risk(
     list.push(event);
     events.set(id, list);
   };
+  // Two overdue instalments can share a release date but use different wallets.
+  const prepared = new Map<string, Allocation>();
+  for (const move of moves) {
+    if (move.planId && move.delta > 0) prepared.set(move.planId, move);
+  }
   for (const o of r.occurrences) {
     if (!o.remainingCents || (o.kind === 'income' && o.date <= r.asOfDate)) continue;
     const series = source(o.planId),
-      id = links[series];
+      id = prepared.get(o.planId)?.account ?? links[series];
     if (!id || !byId.has(id)) {
       if (o.kind !== 'income') unknown.add(series);
       continue;
@@ -204,7 +209,9 @@ export function risk(
     });
   }
   for (const m of moves) {
-    if (m.delta > 0 && (!m.series || links[m.series] !== m.account)) continue;
+    if (m.delta > 0) {
+      if (m.planId ? prepared.get(m.planId) !== m : !m.series || links[m.series] !== m.account) continue;
+    }
     put(m.account, { date: m.date, amount: m.delta, release: m.delta > 0, series: m.series ?? '' });
   }
   const rows = wallets.map((w) => {

@@ -376,6 +376,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     const payday = plan?.configured ? (
       <PaydayDashboard
         key={view.profileId + month}
+        actor={props.actor}
         {...{ plan, day: props.currentDate, view, month, desktop, navigation }}
         links={rules?.accounts}
       />

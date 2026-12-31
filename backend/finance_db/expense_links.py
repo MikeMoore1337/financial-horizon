@@ -10,6 +10,8 @@ from .ledger_service import (
 
 
 def require_unlinked(b, ident):
+    if (b.get("dist:protected:"+ident) or {}).get("active"):
+        raise HTTPException(409, "Сначала отмените распределение")
     if b.s.scalar(text("""
         SELECT 1 FROM settlements WHERE profile_id=:p AND expense_transaction_id=:tx AND voided_at IS NULL
     """), dict(p=b.p, tx=_uuid(ident))):
@@ -92,10 +94,12 @@ def stage_quick_undo(b, ident):
     return _stage(b.s, b.scope, command, versions, b.rev, correction_date=_date(entry["occurred_on"]))
 
 
-def apply_link(b, ident, expected, plan, occurrence, *, draft=None, reverse=False):
+def apply_link(b, ident, expected, plan, occurrence, *, draft=None, reverse=False, distribution=False, staged=None):
     """One SQL commit and one indivisible delta, including quick save/undo if requested."""
     tx = _uuid(ident)
     changes = []
+    if not distribution and (b.get("dist:protected:"+ident) or {}).get("active"):
+        raise HTTPException(409, "Сначала снимите связь в распределении")
     b.rev += 1
 
     def stage(action, payload, versions):
@@ -138,7 +142,7 @@ def apply_link(b, ident, expected, plan, occurrence, *, draft=None, reverse=Fals
     if plan is not None:
         target = _uuid(plan)
         source, due = _check_settlement(b.s, b.p, {plan: b.entities[plan]["entity_revision"]},
-                                        target, dict(occurrence_on=occurrence), expense.amount)
+                                        target, dict(occurrence_on=occurrence), expense.amount, distribution=distribution)
         if source["direction"] != "expense":
             raise HTTPException(422, "Выберите расходное обязательство")
         fact = uuid4()
@@ -150,6 +154,11 @@ def apply_link(b, ident, expected, plan, occurrence, *, draft=None, reverse=Fals
         publish(fact)
     if reverse:
         changes.extend(stage_quick_undo(b, ident))
-    _publish_changes(b.s, b.p, "expense.link", changes, b.rev)
+    if staged is None:
+        _publish_changes(b.s, b.p, "expense.link", changes, b.rev)
+    else:
+        staged.extend(changes)
     b.put(f"expense-link:{ident}:{b.rev}", dict(before=before, after=after, actor=b.scope.user_id))
+    if staged is not None:
+        b.rev -= 1
     return after["fact"] if after else None

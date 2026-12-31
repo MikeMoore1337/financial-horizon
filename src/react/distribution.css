@@ -1,0 +1,186 @@
+.dist-refresh {
+  visibility: hidden;
+}
+.dist-progress {
+  font-size: 13px;
+  display: grid;
+  gap: 4px;
+  padding-block: 8px;
+  color: var(--sub);
+}
+.dist-progress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--action);
+}
+dialog.dist {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  width: min(980px, 96vw);
+  max-height: 92dvh;
+  padding: 16px 16px max(16px, env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+dialog.dist::backdrop {
+  background: rgb(8 22 45/0.55);
+}
+.dist:has(form) {
+  width: min(460px, 96vw);
+  background: var(--surface);
+}
+.dist header,
+.dist-item,
+.dist-amount {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dist h2,
+.dist h3 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.dist h2 {
+  margin: 0;
+}
+.dist-item {
+  border-top: 1px solid var(--line);
+  padding-block: 10px;
+}
+.dist small {
+  display: block;
+  color: var(--sub);
+  margin-block: 5px;
+  font-size: 13px;
+}
+.dist section,
+.dist-pin {
+  background: var(--surface);
+  padding: 16px;
+  border-radius: 14px;
+  margin: 12px 0;
+}
+.dist-pin {
+  position: sticky;
+  top: -16px;
+  z-index: 1;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.dist-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 14px;
+}
+.dist :is(button, input, select),
+.pay-card .dist-cta {
+  font: inherit;
+  min-height: 44px;
+  background: var(--shade);
+  border: 1px solid var(--line);
+  color: var(--action);
+  border-radius: 10px;
+  padding: 8px 12px;
+  max-width: 100%;
+  cursor: pointer;
+}
+.dist button {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 3px;
+}
+.dist :is(input:not([type='checkbox']), select) {
+  width: 100%;
+  color: var(--ink);
+  font-size: 16px;
+  background: var(--surface);
+}
+.dist label {
+  display: block;
+  margin: 14px 0;
+}
+.dist .dist-cta,
+.pay-card .dist-cta {
+  background: #205be3;
+  color: white;
+  width: 100%;
+  font-weight: 650;
+  margin: 0 0 10px;
+}
+.dist-amount {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--action);
+}
+.dist summary {
+  cursor: pointer;
+  padding: 12px 0;
+  color: var(--action);
+}
+.dist [role='alert'] {
+  color: var(--red);
+}
+.dist :focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 1px;
+}
+.dist * {
+  scroll-margin-top: 160px;
+  min-width: 0;
+}
+.dist button:disabled {
+  opacity: 0.6;
+}
+@media (max-width: 720px) {
+  .dist-grid {
+    display: block;
+  }
+  dialog.dist:not(:has(form)) {
+    width: 100%;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    padding: max(10px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom));
+  }
+  .dist-pin {
+    top: 0;
+  }
+  .dist section {
+    padding: 12px;
+  }
+}
+.dist-direct {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.dist-direct > button:last-child {
+  padding: 5px;
+  color: var(--action);
+  background: var(--shade);
+  border: 0;
+  border-radius: 8px;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+body[data-private-money='true'] .dist-direct > button:last-child {
+  display: none;
+}
+@container (max-width:480px) {
+  .dist-direct {
+    display: block;
+  }
+  .dist-direct > button:last-child {
+    display: block;
+    margin-left: auto;
+  }
+}

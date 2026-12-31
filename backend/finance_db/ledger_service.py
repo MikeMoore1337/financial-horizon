@@ -443,8 +443,13 @@ def _reserve_history(
     rows = session.execute(text("""
         SELECT id,reserve_id,kind,occurred_on,cycle_number,revision,
                amount_minor,reserved_used_minor,target_minor,slot_on,note,target_event_id,
-               allocation_id,transaction_id
-        FROM reserve_events
+               allocation_id,transaction_id,
+               (SELECT jsonb_build_object('assignment',d.payload->>'assignment','account',a.account_id)
+                FROM reserve_allocations a JOIN automation_records d ON d.profile_id=a.profile_id
+                  AND d.record_key='dist:protected:'||CAST(a.reserve_id AS text)
+                WHERE a.profile_id=e.profile_id AND a.id=e.allocation_id
+                  AND d.payload->>'assignment' IS NOT NULL) AS distribution
+        FROM reserve_events e
         WHERE profile_id=:p AND reserve_id=ANY(:ids)
         ORDER BY reserve_id,revision,id
         LIMIT :n
@@ -461,6 +466,7 @@ def _reserve_history(
         if key not in history:
             raise FinanceCommandError("service_unavailable", "Чужая запись в журнале", 503)
         history[key].append({
+            **({"distribution":row["distribution"]} if row["distribution"] else {}),
             "id": str(row["id"]), "reserve_id": str(key), "kind": row["kind"],
             "occurred_on": row["occurred_on"].isoformat(),
             "cycle_number": int(row["cycle_number"]), "revision": int(row["revision"]),
@@ -713,7 +719,7 @@ def _is_obligation_occurrence(starts: date, unit: str, every: int, occurrence: d
                 occurrence.day == min(starts.day, monthrange(occurrence.year, occurrence.month)[1]))
 
 
-def _check_settlement(session, p, versions, fact_source, payload, amount, *, batch=False):
+def _check_settlement(session, p, versions, fact_source, payload, amount, *, batch=False, distribution=False):
     """Lock and validate one schedule occurrence for both ways to settle it."""
     source = session.execute(text("""
         SELECT direction,entity_revision,deleted_at,amount_minor,starts_on,
@@ -725,6 +731,15 @@ def _check_settlement(session, p, versions, fact_source, payload, amount, *, bat
                                   "Обязательство недоступно", 409)
     _require_revision(versions, fact_source, source["entity_revision"])
     occurrence = _date(payload["occurrence_on"])
+    if not distribution and session.scalar(text("""
+        SELECT 1 FROM automation_records a JOIN reserve_allocations r
+          ON r.profile_id=a.profile_id AND r.reserve_id=CAST(a.payload->>'reserve' AS uuid)
+        WHERE a.profile_id=:p AND a.record_key=:key
+        GROUP BY r.reserve_id HAVING SUM(r.delta_minor)>0
+        UNION ALL SELECT 1 FROM automation_records
+        WHERE profile_id=:p AND record_key=:key AND CAST(payload->>'saved' AS bigint)>0
+    """),dict(p=p,key=f"dist:row:{fact_source}:{occurrence}")) and "reserve_id" not in payload:
+        raise _reject("Используйте подготовленные средства в распределении")
     if source["direction"] not in ("income", "expense"):
         raise _reject("Неизвестное направление обязательства")
     if source["direction"] == "expense" and "reserve_id" not in payload:
@@ -836,10 +851,40 @@ def _compound(session, scope, cmd, versions, revision, replacement=None):
 
 
 def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any],
-           versions: Mapping[str, int], new_revision: int, *, batch=False, correction_date=None):
+           versions: Mapping[str, int], new_revision: int, *, batch=False, correction_date=None, distribution=False):
     p = scope.profile_id
     payload = cmd["payload"]
     action = cmd["action"]
+    if not distribution and action=="loan.payment.record" and session.scalar(text("""
+        SELECT 1 FROM automation_records a JOIN reserve_allocations r
+          ON r.profile_id=a.profile_id AND r.reserve_id=CAST(a.payload->>'reserve' AS uuid)
+        WHERE a.profile_id=:p AND a.record_key LIKE :key
+        GROUP BY r.reserve_id HAVING SUM(r.delta_minor)>0
+    """),dict(p=p,key="dist:row:"+str(_uuid(payload.get("loan_id")))+":"+_date(payload.get("paid_on")).isoformat()[:7]+"-%")):
+        raise _reject("Используйте средства в распределении")
+    if not distribution and action=="goal.append":
+        event=payload.get("event")
+        if not isinstance(event,dict) or "type" not in event:
+            raise _reject("Проверьте событие цели")
+        if event["type"]=="void" and session.scalar(text("""
+            SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key=:key
+        """),dict(p=p,key="dist:protected:"+str(_uuid(event.get("eventId"))))):
+            raise _reject("Отмените взнос в распределении")
+        if event["type"] in ("archive","complete","use","void"):
+            held=session.scalar(text("""
+                SELECT SUM(CAST(payload->>'saved' AS bigint)) FROM automation_records
+                WHERE profile_id=:p AND record_key LIKE 'dist:row:%' AND payload->>'goal'=:g
+            """),dict(p=p,g=str(_uuid(payload.get("goal_id")))))
+            if held:
+                raise _reject("Сначала освободите средства в распределении")
+    if not distribution and action in ("transaction.reverse","settlement.payment.void",
+                                       "loan.payment.void","reserve.allocate"):
+        ident = payload.get("transaction_id") if action != "reserve.allocate" else payload.get("reserve_id")
+        if session.scalar(text("""
+            SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key=:key
+              AND payload->>'active'='true'
+        """),dict(p=p,key="dist:protected:"+str(_uuid(ident)))):
+            raise _reject("Сначала отмените действие в распределении")
     target: UUID
     affected_revision: int
     change_kind = "upsert"
@@ -948,6 +993,12 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
             """), {"p": p, "id": target, "name": name.strip(), "kind": payload["kind"]})
             change_payload = {"name": name.strip(), "type": payload["kind"]}
         else:
+            if action == "account.archive" and session.scalar(text("""
+                SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key LIKE 'dist:event:%'
+                AND payload->>'cancelled' IS NULL AND (payload->>'account'=:aid
+                    OR (payload->>'kind'='transfer' AND payload->>'source'=:aid))
+            """), dict(p=p,aid=str(target))):
+                raise _reject("Сначала проверьте операции распределения по счёту")
             if (entity["archived_at"] is not None) == (action == "account.archive"):
                 raise FinanceCommandError("semantic_conflict", "Счёт уже в указанном состоянии", 409)
             session.execute(text("""
@@ -1000,7 +1051,7 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
         fact_source = _uuid(payload["obligation_id"] if is_settlement else payload["loan_id"])
         if is_settlement:
             source, occurrence = _check_settlement(
-                session, p, versions, fact_source, payload, amount, batch=batch,
+                session, p, versions, fact_source, payload, amount, batch=batch, distribution=distribution,
             )
             signed = amount if source["direction"] == "income" else -amount
             session.execute(text("""
@@ -1383,7 +1434,11 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
             WHERE profile_id=:p AND obligation_id=:obligation AND archived_at IS NULL
             FOR UPDATE
         """), {"p": p, "obligation": obligation_id}).first()
-        if duplicate:
+        if duplicate or session.scalar(text("""
+            SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key LIKE 'dist:row:%'
+            AND payload->>'id'=:oid AND payload->>'inactive' IS NULL
+            AND (payload->>'reserve' IS NOT NULL OR payload->>'goal' IS NOT NULL)
+        """),dict(p=p,oid=str(obligation_id))):
             raise FinanceCommandError("semantic_conflict", "У обязательства уже есть резерв", 409)
         if opening > 0 and opening > _account_sync_entity(
             session, p, account_id,
@@ -1648,6 +1703,10 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
         target = _uuid(payload["reserve_id"])
         account_id = _uuid(payload["account_id"])
         original_id = _uuid(payload["target_event_id"])
+        if session.scalar(text("""
+            SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key=:key
+        """),dict(p=p,key="dist:protected:"+str(original_id))):
+            raise _reject("Отмените действие в распределении")
         when = _date(payload["occurred_on"])
         reason = payload["reason"]
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
@@ -1822,16 +1881,21 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
             "p": p, "id": allocation_id, "reserve": target,
             "account": account_id, "delta": delta,
         })
-        if reserve["period_months"] is not None:
+        if distribution or reserve["period_months"] is not None:
             recorded_on = _date(payload["occurred_on"]) if "occurred_on" in payload else datetime.now(timezone.utc).date()
-            if recorded_on < reserve["opened_on"]:
+            if reserve["opened_on"] and recorded_on < reserve["opened_on"]:
                 raise _reject("Пополнение раньше открытия резерва")
-            _reserve_append_event(
+            recorded_event = _reserve_append_event(
                 session, p, target,
                 kind="contribution" if delta > 0 else "release",
                 on=recorded_on, cycle=int(reserve["cycle_number"]), revision=new_revision,
                 amount=abs(delta), allocation_id=allocation_id,
             )
+            if distribution:
+                session.execute(text("""
+                    INSERT INTO automation_records(profile_id,record_key,payload)
+                    VALUES (:p,:k,'{"active": true}'::jsonb)
+                """), dict(p=p,k="dist:protected:"+str(recorded_event)))
         session.execute(text("""
             UPDATE reserves SET entity_revision=entity_revision+1, updated_at=now()
             WHERE profile_id=:p AND id=:id
@@ -1975,7 +2039,8 @@ def _publish_changes(session, p, action, changes, new_revision):
     if not action.startswith(("budget.", "goal.", "planner.preferences.")):
         _reject_budget_id_collision(session, p, (
             change[1] for change in changes if not (
-                action in ("transaction.correct", "expense.link") and change[3]["entity"]["kind"] == "budget_assignment"
+                (action in ("transaction.correct", "expense.link") and change[3]["entity"]["kind"] == "budget_assignment")
+                or (action == "distribution" and change[3]["entity"]["kind"] == "goal")
             )
         ))
     for ordinal, (kind, entity_id, entity_revision, event_payload) in enumerate(changes):

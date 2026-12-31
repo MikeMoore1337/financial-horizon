@@ -12,6 +12,8 @@ import {
 } from './payday-model';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import './payday.css';
+import { distribution } from './distribution-model';
+import { Distribution, useDistribution } from './Distribution';
 
 const dateName = (date: string, full = true) =>
   new Date(date + 'T12:00Z')
@@ -102,7 +104,11 @@ function PaymentRow({
   account,
   navigation,
   index,
+  funding,
+  quick,
 }: {
+  funding?: string;
+  quick?: () => void;
   event: Assignment;
   day: string;
   month: string;
@@ -133,7 +139,7 @@ function PaymentRow({
       ? ' ' + e.date.slice(0, 4)
       : '');
   return (
-    <li>
+    <li className={quick ? 'dist-direct' : undefined}>
       <button
         type="button"
         className={'pay-row ' + tone}
@@ -162,6 +168,7 @@ function PaymentRow({
         <span className="pay-status">
           <span aria-hidden="true">{!e.unpaidCents ? '✓' : late ? '!' : partial ? '◐' : '◷'}</span>
           {status}
+          {funding && <strong>{funding}</strong>}
           {(partial || (e.capped && e.unpaidCents > 0)) && (
             <strong>Ещё {money(e.unpaidCents)}</strong>
           )}
@@ -174,11 +181,21 @@ function PaymentRow({
           Срок {fullDate(e.date)}. {period}. Платёж {index + 1}
         </span>
       </button>
+      {quick && (
+        <button
+          type="button"
+          onClick={quick}
+          aria-label={'Оплатил · ' + e.title + ' · ' + fullDate(e.date)}
+        >
+          Оплатил
+        </button>
+      )}
     </li>
   );
 }
 
 export function PaydayDashboard({
+  actor,
   plan,
   view,
   day,
@@ -187,6 +204,7 @@ export function PaydayDashboard({
   links,
   navigation,
 }: {
+  actor?: string;
   plan: PaydayPlan;
   view: ReservesServerView;
   day: string;
@@ -196,9 +214,17 @@ export function PaydayDashboard({
   navigation: PaydayNavigation;
 }) {
   const { periods, other, standard, extras, names } = plan;
+  const dist = useDistribution(
+    actor,
+    view.profileId,
+    view.revision,
+    periods.some((p) => p.assignments.length > 0),
+  );
   const saved = navigation.choice;
   const current = saved?.profile === view.profileId && saved.month === month ? saved : undefined;
-  const [choice, select] = useState(current?.key);
+  const [choice, select] = useState(
+    () => periods.find((p) => p.key === dist.resume)?.key ?? current?.key,
+  );
   const [unpaid, filter] = useState(current?.unpaid ?? false);
   const byDate = [...periods].sort((a, b) => a.date.localeCompare(b.date));
   const initial = byDate.filter((p) => p.date <= day).at(-1) ?? byDate[0];
@@ -237,6 +263,11 @@ export function PaydayDashboard({
       <span>{date > day ? 'Ожидается' : 'Получение не подтверждено'}</span>
     );
   const rows = (p: Payday, description: string) => {
+    const details = new Map(
+      (dist.options?.revision === view.revision ? distribution(p, dist.options).rows : []).map(
+        (r) => [r.key, r],
+      ),
+    );
     const items = p.assignments.filter((e) => !unpaid || e.unpaidCents > 0);
     return items.length ? (
       <>
@@ -248,16 +279,26 @@ export function PaydayDashboard({
           <span>Статус</span>
         </div>
         <ul>
-          {items.map((e, i) => (
-            <PaymentRow
-              key={e.key}
-              event={e}
-              index={i}
-              period={description}
-              account={account(e)}
-              {...{ view, day, navigation, month }}
-            />
-          ))}
+          {items.map((e, i) => {
+            const row = details.get(e.key);
+            const configured = row?.config;
+            return (
+              <PaymentRow
+                key={e.key}
+                event={e}
+                index={i}
+                period={description}
+                account={account(e, configured?.account)}
+                funding={row?.prepared ? row.status : undefined}
+                quick={
+                  dist.options?.writable && !dist.busy && e.unpaidCents && configured
+                    ? () => dist.quickPay(e.key)
+                    : undefined
+                }
+                {...{ view, day, navigation, month }}
+              />
+            );
+          })}
         </ul>
       </>
     ) : (
@@ -298,6 +339,21 @@ export function PaydayDashboard({
             <strong>{balance}</strong>
           </div>
         </div>
+        {p.assignments.length > 0 && !dist.options && dist.error && (
+          <div role="alert">
+            {dist.error} <button onClick={dist.reload}>Повторить загрузку</button>
+          </div>
+        )}
+        {p.assignments.length > 0 && dist.options && (
+          <Distribution
+            p={p}
+            view={view}
+            day={day}
+            account={account}
+            controller={dist}
+            options={dist.options}
+          />
+        )}
         {rows(p, description)}
       </article>
     );
