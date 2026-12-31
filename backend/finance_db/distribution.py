@@ -661,12 +661,13 @@ def cancel(b, payday, args, posting):
     account(b, dest)
     rows = []
     for part in e["parts"]:
-        r = row(b, payday, part["id"], part["date"], unwind=True)
         if e["kind"] == "pay" and not e["used"] and not part.get("periodic", bool(part["reserve"])):
-            # An unrelated reserve created after this cash payment must not
-            # change the account or the reserve linkage of the reversal.
-            r["periodic"] = False
+            # Use only the original fact and account. A later reserve may have
+            # a different due date, and has no financial link to this payment.
+            r = dict(id=part["id"], date=part["date"], periodic=False,
+                     loan=b.entities[part["id"]]["kind"] == "loan")
         else:
+            r = row(b, payday, part["id"], part["date"], unwind=True)
             check(
                 r["config"]["account"] == dest
                 and r["reserve"] == part["reserve"]

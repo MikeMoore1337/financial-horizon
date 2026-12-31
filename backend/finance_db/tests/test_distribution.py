@@ -179,6 +179,22 @@ def test_cash_reversal_with_empty_reserve_and_changed_account(context):
     assert snapshot(*context)[1][dest]["data"]["balance_minor"]==600000
 
 
+def test_cash_reversal_ignores_later_periodic_plan(context):
+    from backend.finance_db.tests.test_reserve_v2_candidate import reserve_input, submit
+
+    book, request, parts, dest = setup(context)
+    pay=request("pay",parts=[dict(parts[1],amount=90000)],total=90000)
+    book.send(pay)
+    plan=reserve_input(dest,parts[1]["id"],opening=0)
+    plan.update(opened_on="2099-02-11",first_due_on="2100-01-12",due_day=12,target_minor=360000)
+    assert submit(*context,"reserve.create",plan,[dest,parts[1]["id"]]).status==201
+    before=snapshot(*context)[1][plan["id"]]
+    book.send(request("cancel",original=pay["token"]))
+    after=snapshot(*context)[1]
+    assert after[plan["id"]]==before
+    assert after[dest]["data"]["balance_minor"]==600000
+
+
 def test_new_income_must_not_steal_prepared_item(context):
     from backend.finance_db.ledger_service import FinanceCommandError
 

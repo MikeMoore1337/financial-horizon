@@ -216,7 +216,7 @@ export function Distribution({
 }) {
   const hidden = useHiddenMoney();
   const current = o.revision === view.revision;
-  const money = (n: number) => (hidden || !current ? '••••' : formatSummaryMinor(n));
+  const money = (n: number) => (hidden ? '••••' : formatSummaryMinor(n));
   const open = ctl.opened === p.key;
   const restored = useRef(false);
   const show = (v: boolean) => {
@@ -643,7 +643,11 @@ export function Distribution({
       {/* Keep the row anchor stable while ledger and distribution revisions converge. */}
       <div className={o.revision === view.revision ? undefined : 'dist-refresh'}>{progress}</div>
       {!open && feedback && <small role="status">{feedback}</small>}
-      <button disabled={!current} className="dist-cta" onClick={() => show(true)}>
+      <button
+        disabled={!current}
+        className={current ? 'dist-cta' : 'dist-cta dist-refresh'}
+        onClick={() => show(true)}
+      >
         Распределить деньги · {money(left)}
       </button>
       {open && (
