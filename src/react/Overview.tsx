@@ -518,7 +518,7 @@ export function Overview({
   );
   return (
     <>
-      {planFirst && !payday ? [monthBlock, fundsBlock] : [fundsBlock, monthBlock]}
+      {planFirst ? [monthBlock, fundsBlock] : [fundsBlock, monthBlock]}
       <div className={serverView ? 'overview-grid account-overview' : 'overview-grid'}>
         <div className="overview-column">
           {!payday && showBalances && (

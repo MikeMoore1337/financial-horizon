@@ -328,6 +328,7 @@ export function Situation({
   activity,
   monthly,
   payday,
+  setupLast = false,
   assigned,
   refreshing,
   pendingFallback,
@@ -350,6 +351,7 @@ export function Situation({
   activity?: ReactNode;
   monthly?: ReactNode;
   payday?: ReactNode;
+  setupLast?: boolean;
   assigned?: Assigned;
   refreshing?: boolean;
   pendingFallback?: RefObject<boolean>;
@@ -548,109 +550,119 @@ export function Situation({
       )}
     </>
   );
+  const overdueNotice = overdue.length > 0 && (
+    <OverduePayments
+      view={view}
+      key={view.profileId}
+      items={overdue}
+      showForecast={!otherWarning}
+    />
+  );
+  const hero = (
+    <div className="situation-hero">
+      <div className="situation-numbers">
+        {accounts.length > 0 ? (
+          <div className="current-funds">
+            <Amount
+              label="Доступно сейчас"
+              value={money(view.availableMinor)}
+              target="accounts-connected"
+            >
+              <p>
+                {space || 'Личный бюджет'} · {date(day)}
+              </p>
+              <p>
+                Остаток на счетах {money(view.totalMinor)} − резервы {money(view.reservedMinor)}
+              </p>
+              {accounts.map((w) => (
+                <p key={w.id}>
+                  {w.name} · {money(w.availableMinor)}
+                </p>
+              ))}
+            </Amount>
+          </div>
+        ) : (
+          <div className="setup-funds">
+            <h2>Начните с первого счёта</h2>
+            {!a && basics}
+          </div>
+        )}
+        {payday ? (
+          <>
+            <div className="pay-accounts">
+              {accounts.map((w) => (
+                <button type="button" data-view="accounts-connected" key={w.id}>
+                  <Icon name="vf-card" />
+                  <span>
+                    {w.name}
+                    <strong>{money(w.balanceMinor)}</strong>
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button type="button" className="button-text pay-forecast" data-view="cashflow">
+              <Icon name="vf-trend" />
+              Прогноз <Icon name="chevron" />
+            </button>
+          </>
+        ) : (
+          forecastTools
+        )}
+        <div className={'fh-signal ' + tone} role="status">
+          {danger && (
+            <p>
+              Дефицит бюджета ·{' '}
+              {view.availableMinor < 0
+                ? date(day) + ' · ' + money(-view.availableMinor)
+                : gap &&
+                  date(gap.date) +
+                    ' · ' +
+                    money(gap.projectedIncomeCents - gap.expectedAvailableCents)}
+            </p>
+          )}
+          {!setupLast && overdueNotice}
+          {risks.map((w) => (
+            <p key={w.id}>
+              Пополните счёт «{w.name}» к {date(w.first)} на{' '}
+              {money(-(w.lows.get(w.first) ?? w.available))}
+            </p>
+          ))}
+          {!!check?.unknown.length && <p>Уточните счета списания в прогнозе</p>}
+          {warning && (
+            <p>
+              До страхового остатка на {date(a.at)} не хватает {money(-a.margin)}
+            </p>
+          )}
+          {tone === 'green' && (
+            <button type="button" className="button-text" data-view="cashflow">
+              На платежи до {date(until).slice(0, 5)} хватит <Icon name="chevron" />
+            </button>
+          )}
+
+          {otherWarning && (
+            <button type="button" className="button-text" data-view="cashflow">
+              Проверить прогноз
+            </button>
+          )}
+        </div>
+      </div>
+      {!payday && a && r && (
+        <BalanceTimeline key={day + a.next + view.revision} report={r} until={a.next} />
+      )}
+    </div>
+  );
   return (
     <section
       className={payday ? 'fh-situation with-payday' : 'fh-situation'}
       aria-label="Финансовая ситуация"
     >
-      <div className="situation-hero">
-        <div className="situation-numbers">
-          {accounts.length > 0 ? (
-            <div className="current-funds">
-              <Amount
-                label="Доступно сейчас"
-                value={money(view.availableMinor)}
-                target="accounts-connected"
-              >
-                <p>
-                  {space || 'Личный бюджет'} · {date(day)}
-                </p>
-                <p>
-                  Остаток на счетах {money(view.totalMinor)} − резервы {money(view.reservedMinor)}
-                </p>
-                {accounts.map((w) => (
-                  <p key={w.id}>
-                    {w.name} · {money(w.availableMinor)}
-                  </p>
-                ))}
-              </Amount>
-            </div>
-          ) : (
-            <div className="setup-funds">
-              <h2>Начните с первого счёта</h2>
-              {!a && basics}
-            </div>
-          )}
-          {payday ? (
-            <>
-              <div className="pay-accounts">
-                {accounts.map((w) => (
-                  <button type="button" data-view="accounts-connected" key={w.id}>
-                    <Icon name="vf-card" />
-                    <span>
-                      {w.name}
-                      <strong>{money(w.balanceMinor)}</strong>
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <button type="button" className="button-text pay-forecast" data-view="cashflow">
-                <Icon name="vf-trend" />
-                Прогноз <Icon name="chevron" />
-              </button>
-            </>
-          ) : (
-            forecastTools
-          )}
-          <div className={'fh-signal ' + tone} role="status">
-            {danger && (
-              <p>
-                Дефицит бюджета ·{' '}
-                {view.availableMinor < 0
-                  ? date(day) + ' · ' + money(-view.availableMinor)
-                  : gap &&
-                    date(gap.date) +
-                      ' · ' +
-                      money(gap.projectedIncomeCents - gap.expectedAvailableCents)}
-              </p>
-            )}
-            {overdue.length > 0 && (
-              <OverduePayments
-                view={view}
-                key={view.profileId}
-                items={overdue}
-                showForecast={!otherWarning}
-              />
-            )}
-            {risks.map((w) => (
-              <p key={w.id}>
-                Пополните счёт «{w.name}» к {date(w.first)} на{' '}
-                {money(-(w.lows.get(w.first) ?? w.available))}
-              </p>
-            ))}
-            {!!check?.unknown.length && <p>Уточните счета списания в прогнозе</p>}
-            {warning && (
-              <p>
-                До страхового остатка на {date(a.at)} не хватает {money(-a.margin)}
-              </p>
-            )}
-            {tone === 'green' && (
-              <button type="button" className="button-text" data-view="cashflow">
-                На платежи до {date(until).slice(0, 5)} хватит <Icon name="chevron" />
-              </button>
-            )}
-
-            {otherWarning && (
-              <button type="button" className="button-text" data-view="cashflow">
-                Проверить прогноз
-              </button>
-            )}
-          </div>
+      {setupLast ? (
+        <div className={'fh-signal ' + tone} role="status">
+          {overdueNotice}
         </div>
-        {!payday && a && r && (
-          <BalanceTimeline key={day + a.next + view.revision} report={r} until={a.next} />
-        )}
-      </div>
+      ) : (
+        hero
+      )}
       {payday}
       <div className="situation-pair">
         <EventFeed
@@ -741,6 +753,7 @@ export function Situation({
         </details>
         {caption}
       </div>
+      {setupLast && hero}
     </section>
   );
 }

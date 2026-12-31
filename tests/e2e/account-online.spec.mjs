@@ -2022,7 +2022,7 @@ test('#358 one upcoming event keeps the payment and income cards at their conten
   watch.assertClean();
 });
 
-test('#358 long plans do not stretch setup or bury overdue payments',async({page,context})=>{
+test('#358 monthly plan precedes overdue payments and account setup follows the feed',async({page,context})=>{
   test.skip(!enabled,'requires account-only PostgreSQL');
   const {watch,due,create}=await startPackageTwo(page,context);
   for(let n=1;n<=10;n++)await due('Долг '+n,'2026-12-'+(10+n),10000);
@@ -2040,7 +2040,12 @@ test('#358 long plans do not stretch setup or bury overdue payments',async({page
     await page.setViewportSize({width,height:width>900?1080:852});
     await expect(setup).toBeVisible();
     await expect.poll(async()=>(await setup.boundingBox()).height).toBeLessThan(160);
+    const plan=page.getByRole('region',{name:'План месяца и доходы'});
+    await expect(plan).toBeInViewport({ratio:0.99});
     await expect(overdue.locator('summary')).toBeInViewport({ratio:0.99});
+    const monthlyPlan=await plan.boundingBox();
+    expect(monthlyPlan.y+monthlyPlan.height).toBeLessThanOrEqual((await overdue.boundingBox()).y+1);
+    expect((await setup.boundingBox()).y).toBeGreaterThan((await feed.boundingBox()).y);
     await expect(rows).toHaveCount(3);
     await expect(rows.first()).toContainText('Доход');
     await expect(totals).toHaveCount(1);
