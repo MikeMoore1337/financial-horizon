@@ -383,6 +383,11 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     ) : null;
     const summaryInFeed = desktop && props.cashflowEnabled;
     const feedTotals = summaryInFeed && payments?.totals;
+    const setupLast =
+      !!payday &&
+      !!props.cashflowEnabled &&
+      hasMonthlyData &&
+      !view.accounts.some((w) => !w.archived);
     const situation = (
       <>
         {props.cashflowEnabled && (
@@ -392,6 +397,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
             pendingFallback={feedFallback.pending}
             monthly={feedTotals}
             payday={payday}
+            setupLast={setupLast}
             assigned={plan?.assigned}
             activity={desktop || !hasMonthlyData ? activity : null}
             links={rules?.accounts}
@@ -439,7 +445,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
           {...props}
           feedFallback={feedFallback}
           situation={situation}
-          planFirst={desktop}
+          planFirst={setupLast || (desktop && !payday)}
           rubles={formatSummaryMinor}
           hasData={hasMonthlyData}
           planResult={view.loanPlanner?.missing ? undefined : planResult}
