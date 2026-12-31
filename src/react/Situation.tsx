@@ -550,6 +550,14 @@ export function Situation({
       )}
     </>
   );
+  const overdueNotice = overdue.length > 0 && (
+    <OverduePayments
+      view={view}
+      key={view.profileId}
+      items={overdue}
+      showForecast={!otherWarning}
+    />
+  );
   const hero = (
     <div className="situation-hero">
       <div className="situation-numbers">
@@ -612,14 +620,7 @@ export function Situation({
                     money(gap.projectedIncomeCents - gap.expectedAvailableCents)}
             </p>
           )}
-          {overdue.length > 0 && (
-            <OverduePayments
-              view={view}
-              key={view.profileId}
-              items={overdue}
-              showForecast={!otherWarning}
-            />
-          )}
+          {!setupLast && overdueNotice}
           {risks.map((w) => (
             <p key={w.id}>
               Пополните счёт «{w.name}» к {date(w.first)} на{' '}
@@ -655,7 +656,13 @@ export function Situation({
       className={payday ? 'fh-situation with-payday' : 'fh-situation'}
       aria-label="Финансовая ситуация"
     >
-      {!setupLast && hero}
+      {setupLast ? (
+        <div className={'fh-signal ' + tone} role="status">
+          {overdueNotice}
+        </div>
+      ) : (
+        hero
+      )}
       {payday}
       <div className="situation-pair">
         <EventFeed
