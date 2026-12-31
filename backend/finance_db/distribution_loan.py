@@ -43,7 +43,7 @@ def limit(b, ident, due):
         if current < start:
             continue
         if current > month(due):
-            raise ValueError("Есть более поздние платежи")
+            return 0  # Later facts close this slot for new payments, never for release.
         interest += (current - last) * ((principal * d["apr_basis_points"] + 60000) // 120000)
         last = current
         amount = fact["amount_minor"]
@@ -57,5 +57,5 @@ def limit(b, ident, due):
             rate = Decimal(d["apr_basis_points"]) / 120000
             value = principal * rate / (1 - (1 + rate) ** (-n)) if rate else Decimal(principal) / n
             scheduled = int(value.to_integral_value(rounding=ROUND_CEILING))
-    accrued = (month(due) - last) * ((principal * d["apr_basis_points"] + 60000) // 120000)
+    accrued = min(1, month(due) - last) * ((principal * d["apr_basis_points"] + 60000) // 120000)
     return min(max(0, scheduled - paid), principal + interest + accrued)

@@ -12,6 +12,7 @@ import {
 } from './payday-model';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import './payday.css';
+import { distribution } from './distribution-model';
 import { Distribution, useDistribution } from './Distribution';
 
 const dateName = (date: string, full = true) =>
@@ -221,7 +222,9 @@ export function PaydayDashboard({
   );
   const saved = navigation.choice;
   const current = saved?.profile === view.profileId && saved.month === month ? saved : undefined;
-  const [choice, select] = useState(current?.key);
+  const [choice, select] = useState(
+    () => periods.find((p) => p.key === dist.resume)?.key ?? current?.key,
+  );
   const [unpaid, filter] = useState(current?.unpaid ?? false);
   const byDate = [...periods].sort((a, b) => a.date.localeCompare(b.date));
   const initial = byDate.filter((p) => p.date <= day).at(-1) ?? byDate[0];
@@ -260,6 +263,11 @@ export function PaydayDashboard({
       <span>{date > day ? 'Ожидается' : 'Получение не подтверждено'}</span>
     );
   const rows = (p: Payday, description: string) => {
+    const details = new Map(
+      (dist.options?.revision === view.revision ? distribution(p, dist.options).rows : []).map(
+        (r) => [r.key, r],
+      ),
+    );
     const items = p.assignments.filter((e) => !unpaid || e.unpaidCents > 0);
     return items.length ? (
       <>
@@ -271,31 +279,26 @@ export function PaydayDashboard({
           <span>Статус</span>
         </div>
         <ul>
-          {items.map((e, i) => (
-            <PaymentRow
-              key={e.key}
-              event={e}
-              index={i}
-              period={description}
-              account={account(e)}
-              funding={dist.funding(p, e)}
-              quick={
-                dist.options?.writable &&
-                !dist.busy &&
-                e.unpaidCents &&
-                dist.options.configs.some(
-                  (c) =>
-                    c.id === e.id &&
-                    c.date === e.date &&
-                    c.payday[0] === p.id &&
-                    c.payday[1] === p.date,
-                )
-                  ? () => dist.quickPay(e.key)
-                  : undefined
-              }
-              {...{ view, day, navigation, month }}
-            />
-          ))}
+          {items.map((e, i) => {
+            const row = details.get(e.key);
+            const configured = row?.config;
+            return (
+              <PaymentRow
+                key={e.key}
+                event={e}
+                index={i}
+                period={description}
+                account={account(e, configured?.account)}
+                funding={row?.prepared ? row.status : undefined}
+                quick={
+                  dist.options?.writable && !dist.busy && e.unpaidCents && configured
+                    ? () => dist.quickPay(e.key)
+                    : undefined
+                }
+                {...{ view, day, navigation, month }}
+              />
+            );
+          })}
         </ul>
       </>
     ) : (

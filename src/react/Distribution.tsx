@@ -5,7 +5,7 @@ import { useHiddenMoney } from './PaymentSheet';
 import { formatSummaryMinor, parseRubMinor } from './accounts-view-model';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
 import { distribution, sum, type Row, type Options, type EventRecord } from './distribution-model';
-import type { Payday, Assignment, paymentAccounts } from './payday-model';
+import type { Payday, paymentAccounts } from './payday-model';
 import type { ReservesServerView } from './reserves-finance-gateway';
 import './distribution.css';
 
@@ -127,11 +127,6 @@ export function useDistribution(
       lock.current = false;
     }
   }
-  function funding(p: Payday, e: Assignment) {
-    if (options?.revision !== revision || !e.unpaidCents) return;
-    const r = distribution(p, options).rows.find((x) => x.key === e.key);
-    return r?.prepared ? r.status : undefined;
-  }
   return {
     options,
     resume,
@@ -141,7 +136,6 @@ export function useDistribution(
     opened,
     openPayday,
     send,
-    funding,
     error,
     notice,
     receipt,
@@ -221,10 +215,12 @@ export function Distribution({
   account: ReturnType<typeof paymentAccounts>;
 }) {
   const hidden = useHiddenMoney();
-  const money = (n: number) => (hidden ? '••••' : formatSummaryMinor(n));
+  const current = o.revision === view.revision;
+  const money = (n: number) => (hidden || !current ? '••••' : formatSummaryMinor(n));
   const open = ctl.opened === p.key;
   const restored = useRef(false);
   const show = (v: boolean) => {
+    tell('');
     ctl.openPayday(v ? p.key : undefined);
     try {
       if (v) sessionStorage.setItem(ctl.resumeKey, p.key);
@@ -241,7 +237,10 @@ export function Distribution({
   }, [p.key, ctl.resume, ctl.resumeKey, ctl.openPayday]);
   const [edit, change] = useState<Edit>();
   useEffect(() => {
-    if (hidden) change(undefined);
+    if (hidden) {
+      change(undefined);
+      tell('');
+    }
   }, [hidden]);
   const [message, tell] = useState('');
   const { rows, accounts, transfers, prepared, left, paid, events } = distribution(p, o);
@@ -374,6 +373,19 @@ export function Distribution({
   );
   const dialog = () => {
     if (!edit || hidden) return null;
+    if (!writable || edit.revision !== o.revision)
+      return (
+        <Sheet
+          title="Данные изменились"
+          close={() => {
+            change(undefined);
+            tell('');
+          }}
+        >
+          <p>Откройте действие заново.</p>
+        </Sheet>
+      );
+    const reviewedRevision = edit.revision;
     const { kind, rows: items, event } = edit;
     const first = items[0],
       c = first?.config;
@@ -426,6 +438,13 @@ export function Distribution({
     const max = (r: Row) =>
       kind === 'pay' ? r.unpaidCents : kind === 'release' ? r.prepared + r.excess : r.need;
     async function submit(form: HTMLFormElement) {
+      if (
+        !writable ||
+        ctl.busy ||
+        reviewedRevision !== o.revision ||
+        reviewedRevision !== view.revision
+      )
+        return;
       const data = new FormData(form);
       let body: Record<string, unknown> = { kind };
       try {
@@ -471,7 +490,13 @@ export function Distribution({
       }
     }
     return (
-      <Sheet title={labels[kind]} close={() => change(undefined)}>
+      <Sheet
+        title={labels[kind]}
+        close={() => {
+          change(undefined);
+          tell('');
+        }}
+      >
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -605,13 +630,9 @@ export function Distribution({
           )}
           {notice}
           {message && <p role="alert">{message}</p>}
-          {edit.revision !== o.revision ? (
-            <p>Данные изменились. Откройте действие заново.</p>
-          ) : (
-            <button className="dist-cta" disabled={ctl.busy || !writable} type="submit">
-              {kind === 'configure' ? 'Сохранить' : 'Подтвердить'}
-            </button>
-          )}
+          <button className="dist-cta" disabled={ctl.busy || !writable} type="submit">
+            {kind === 'configure' ? 'Сохранить' : 'Подтвердить'}
+          </button>
         </form>
       </Sheet>
     );
@@ -621,149 +642,155 @@ export function Distribution({
       {/* Keep the row anchor stable while ledger and distribution revisions converge. */}
       <div className={o.revision === view.revision ? undefined : 'dist-refresh'}>{progress}</div>
       {!open && feedback && <small role="status">{feedback}</small>}
-      <button className="dist-cta" onClick={() => show(true)}>
+      <button disabled={!current} className="dist-cta" onClick={() => show(true)}>
         Распределить деньги · {money(left)}
       </button>
       {open && (
         <Sheet title={p.name + ' · ' + date(p.date!)} close={() => show(false)}>
-          <div className="dist-pin">
-            {!done && <b>Осталось распределить · {money(left)}</b>}
-            {progress}
-            {done && <b>Осталось оплатить · {money(p.unpaidCents)}</b>}
-            {notice}
-            {ctl.notice === 'Действие подтверждено' && confirmed && writable && (
-              <button onClick={() => start('cancel', [], confirmed)}>Отменить</button>
-            )}
-          </div>
-          {!o.writable && <p>Только просмотр</p>}
-          {hidden && <p>Покажите суммы, чтобы подтвердить действие.</p>}
-          {rows
-            .filter((r) => r.excess > 0)
-            .map((r) => (
-              <section key={r.key} role="alert">
-                {r.title} · {date(r.date)}. Сверх суммы долга отложено {money(r.excess)}. Сверьте
-                резерв.
-                {writable && r.config && action(r, 'release')}
-              </section>
-            ))}
-          <div className="dist-grid">
-            <div>
-              {section(
-                'Выберите способ',
-                rows.filter((r) => !r.config && r.unpaidCents),
-              )}
-              {section(
-                'Оплатить сразу',
-                rows.filter((r) => r.config?.method === 'pay' && r.need),
-              )}
-              {transfers.map((g) => (
-                <section key={g.key}>
-                  <h3>Перевести на счёт</h3>
-                  <b>
-                    {name(g.source)} → {name(g.account)}
-                  </b>
-                  <div className="dist-amount">
-                    {money(g.amount)}
-                    {!hidden && (
-                      <button
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(decimal(g.amount));
-                            tell('Сумма скопирована');
-                          } catch {
-                            tell('Скопируйте сумму вручную');
-                          }
-                        }}
-                      >
-                        Копировать
-                      </button>
-                    )}
-                  </div>
-                  <small>Доступно для перевода {money(g.available)}</small>
-                  {g.shortfall > 0 && <p role="alert">Не хватает {money(g.shortfall)}</p>}
-                  {writable && (
-                    <div>
-                      <button
-                        disabled={ctl.busy}
-                        onClick={() => start('transfer', g.parts, undefined, g.available)}
-                      >
-                        Перевёл
-                      </button>
-                      <button disabled={ctl.busy} onClick={() => start('here', g.parts)}>
-                        Деньги уже на счёте
-                      </button>
-                    </div>
+          {!current ? (
+            <p role="status">Обновляем суммы…</p>
+          ) : (
+            <>
+              <div className="dist-pin">
+                {!done && <b>Осталось распределить · {money(left)}</b>}
+                {progress}
+                {done && <b>Осталось оплатить · {money(p.unpaidCents)}</b>}
+                {notice}
+                {ctl.notice === 'Действие подтверждено' && confirmed && writable && (
+                  <button onClick={() => start('cancel', [], confirmed)}>Отменить</button>
+                )}
+              </div>
+              {!o.writable && <p>Только просмотр</p>}
+              {hidden && <p>Покажите суммы, чтобы подтвердить действие.</p>}
+              {rows
+                .filter((r) => r.excess > 0)
+                .map((r) => (
+                  <section key={r.key} role="alert">
+                    {r.title} · {date(r.date)}. Сверх суммы долга отложено {money(r.excess)}.
+                    Сверьте резерв.
+                    {writable && r.config && action(r, 'release')}
+                  </section>
+                ))}
+              <div className="dist-grid">
+                <div>
+                  {section(
+                    'Выберите способ',
+                    rows.filter((r) => !r.config && r.unpaidCents),
                   )}
-                  <details open>
-                    <summary>Состав перевода · {g.parts.length}</summary>
-                    {g.parts.map((r) => (
-                      <div key={r.key} className="dist-item">
-                        <div>
-                          {r.title} · {date(r.date)}
-                          {r.date < day ? ' · Просрочено' : ''}
-                          <small>
-                            К оплате {money(r.unpaidCents)} · Подготовлено {money(r.prepared)}
-                          </small>
-                        </div>
-                        <b>{money(r.need)}</b>
-                      </div>
-                    ))}
-                  </details>
-                </section>
-              ))}
-              {message && <p role="status">{message}</p>}
-              {section(
-                'Отложить',
-                rows.filter((r) => r.config?.method === 'save' && r.need),
-              )}
-              {section(
-                'Подготовлено к оплате',
-                rows.filter((r) => r.config && !r.need && r.unpaidCents),
-              )}
-              {events.length > 0 && (
-                <section>
-                  <details>
-                    <summary>Выполнено · {events.length}</summary>
-                    {events.map((e) => (
-                      <div className="dist-item" key={e.token}>
-                        <div>
-                          {labels[e.kind as keyof typeof labels]} · {money(e.total)}
-                          <small>
-                            {e.parts.map((a) => a.title + ' · ' + date(a.date)).join(', ')}
-                          </small>
-                        </div>
-                        {writable && (
-                          <button disabled={ctl.busy} onClick={() => start('cancel', [], e)}>
-                            Отменить действие
+                  {section(
+                    'Оплатить сразу',
+                    rows.filter((r) => r.config?.method === 'pay' && r.need),
+                  )}
+                  {transfers.map((g) => (
+                    <section key={g.key}>
+                      <h3>Перевести на счёт</h3>
+                      <b>
+                        {name(g.source)} → {name(g.account)}
+                      </b>
+                      <div className="dist-amount">
+                        {money(g.amount)}
+                        {!hidden && (
+                          <button
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(decimal(g.amount));
+                                tell('Сумма скопирована');
+                              } catch {
+                                tell('Скопируйте сумму вручную');
+                              }
+                            }}
+                          >
+                            Копировать
                           </button>
                         )}
                       </div>
-                    ))}
-                  </details>
-                </section>
-              )}
-            </div>
-            <aside>
-              {summary}
-              {writable && (
-                <section>
-                  <details>
-                    <summary>Способы и счета</summary>
-                    {rows
-                      .filter((r) => r.unpaidCents)
-                      .map((r) => (
-                        <div className="dist-item" key={r.key}>
-                          {r.title} · {date(r.date)}
-                          {action(r, 'configure')}
-                          {!!r.prepared && r.config && action(r, 'release')}
+                      <small>Доступно для перевода {money(g.available)}</small>
+                      {g.shortfall > 0 && <p role="alert">Не хватает {money(g.shortfall)}</p>}
+                      {writable && (
+                        <div>
+                          <button
+                            disabled={ctl.busy}
+                            onClick={() => start('transfer', g.parts, undefined, g.available)}
+                          >
+                            Перевёл
+                          </button>
+                          <button disabled={ctl.busy} onClick={() => start('here', g.parts)}>
+                            Деньги уже на счёте
+                          </button>
                         </div>
-                      ))}
-                  </details>
-                </section>
-              )}
-              <small>Выполните операции в банке, затем подтвердите их здесь.</small>
-            </aside>
-          </div>
+                      )}
+                      <details open>
+                        <summary>Состав перевода · {g.parts.length}</summary>
+                        {g.parts.map((r) => (
+                          <div key={r.key} className="dist-item">
+                            <div>
+                              {r.title} · {date(r.date)}
+                              {r.date < day ? ' · Просрочено' : ''}
+                              <small>
+                                К оплате {money(r.unpaidCents)} · Подготовлено {money(r.prepared)}
+                              </small>
+                            </div>
+                            <b>{money(r.need)}</b>
+                          </div>
+                        ))}
+                      </details>
+                    </section>
+                  ))}
+                  {!hidden && !edit && message && <p role="status">{message}</p>}
+                  {section(
+                    'Отложить',
+                    rows.filter((r) => r.config?.method === 'save' && r.need),
+                  )}
+                  {section(
+                    'Подготовлено к оплате',
+                    rows.filter((r) => r.config && !r.need && r.unpaidCents),
+                  )}
+                  {events.length > 0 && (
+                    <section>
+                      <details>
+                        <summary>Выполнено · {events.length}</summary>
+                        {events.map((e) => (
+                          <div className="dist-item" key={e.token}>
+                            <div>
+                              {labels[e.kind as keyof typeof labels]} · {money(e.total)}
+                              <small>
+                                {e.parts.map((a) => a.title + ' · ' + date(a.date)).join(', ')}
+                              </small>
+                            </div>
+                            {writable && (
+                              <button disabled={ctl.busy} onClick={() => start('cancel', [], e)}>
+                                Отменить действие
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </details>
+                    </section>
+                  )}
+                </div>
+                <aside>
+                  {summary}
+                  {writable && (
+                    <section>
+                      <details>
+                        <summary>Способы и счета</summary>
+                        {rows
+                          .filter((r) => r.unpaidCents)
+                          .map((r) => (
+                            <div className="dist-item" key={r.key}>
+                              {r.title} · {date(r.date)}
+                              {action(r, 'configure')}
+                              {!!r.prepared && r.config && action(r, 'release')}
+                            </div>
+                          ))}
+                      </details>
+                    </section>
+                  )}
+                  <small>Выполните операции в банке, затем подтвердите их здесь.</small>
+                </aside>
+              </div>
+            </>
+          )}
         </Sheet>
       )}
       {dialog()}

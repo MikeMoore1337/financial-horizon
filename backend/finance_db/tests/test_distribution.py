@@ -109,6 +109,63 @@ def test_immediate_partial_payment_and_partial_transfer(context):
     assert after["balance_minor"] == 600001 and after["reserved_minor"] == 120000
 
 
+def test_cash_reversal_survives_later_preparation(context):
+    book, request, parts, dest = setup(context)
+    payment = request("pay", parts=[dict(parts[1], amount=90000)], total=90000)
+    book.send(payment)
+    held = request("here", parts=[dict(parts[1], amount=270000)], total=270000)
+    book.send(held)
+    book.send(request("cancel", original=held["token"]))
+    book.send(request("cancel", original=payment["token"]))
+    assert snapshot(*context)[1][dest]["data"]["balance_minor"] == 600000
+    book.send(request("here", parts=parts[1:], total=360000))
+    row = snapshot(*context)[1][dest]["data"]
+    assert row["reserved_minor"] == 480000
+
+
+def test_planner_keeps_active_coverage_and_drops_archived_neighbour(context):
+    from backend.finance_db.ledger_service import FinanceCommandError
+
+    book, request, parts, _ = setup(context)
+    def archive(ident):
+        with book.session() as session:
+            b = Batch(session, book.scope, *snapshot(*context))
+            b.run("planner.obligation.archive", dict(id=ident), ident)
+
+    for target in [parts[0]["id"], request("transfer")["payday"][0]]:
+        with pytest.raises((FinanceCommandError, HTTPException)):
+            archive(target)
+    archive(parts[1]["id"])
+    book.send(request("transfer", parts=parts[:1], total=120000))
+    assert len(book.send({"action":"distributionOptions"})["configs"]) == 1
+
+
+def test_periodic_contribution_cannot_be_voided_outside_distribution(context, monkeypatch):
+    from backend.finance_db.tests.test_reserve_v2_candidate import reserve_input, submit
+    from backend.finance_db.ledger_service import FinanceCommandError
+
+    book, request, parts, dest = setup(context)
+    init = Batch.__init__
+    def fixed(self, *args):
+        init(self,*args)
+        self.today = "2099-12-30"
+    monkeypatch.setattr(Batch,"__init__",fixed)
+    plan = reserve_input(dest,parts[1]["id"],opening=0)
+    plan.update(opened_on="2099-01-11",first_due_on=parts[1]["date"],due_day=11,target_minor=360000)
+    rid = plan["id"]
+    assert submit(*context,"reserve.create",plan,[dest,parts[1]["id"]]).status == 201
+    held = request("transfer",parts=parts[1:],total=360000)
+    book.send(held)
+    before=snapshot(*context)
+    event = before[1][rid]["data"]["event_log"][0]
+    with pytest.raises(FinanceCommandError):
+        submit(*context,"reserve.event.void",dict(reserve_id=rid,account_id=dest,
+            target_event_id=event["id"],occurred_on="2099-12-31",reason="Отмена"),[dest,rid])
+    assert snapshot(*context) == before
+    book.send(request("cancel",original=held["token"]))
+    assert snapshot(*context)[1][rid]["data"]["allocated_minor"]==0
+
+
 def test_atomic_rollback(context, monkeypatch):
     from backend.finance_db.distribution import Posting
 
@@ -239,6 +296,23 @@ def test_loan_preparation_does_not_pay(context, monkeypatch):
     book.send(pay)
     book.send(request("cancel", original=pay["token"]))
     assert snapshot(*context)[1][dest]["data"]["reserved_minor"] == 220000
+    with book.session() as session:
+        b = Batch(session, book.scope, *snapshot(*context))
+        b.run("loan.payment.record", dict(transaction_id=str(uuid4()),fact_id=str(uuid4()),account_id=dest, loan_id=loan, amount_minor=10000,
+              paid_on="2100-02-15", strategy="term"),dest,loan)
+    book.send(request("release",parts=[part],total=100000))
+    assert snapshot(*context)[1][dest]["data"]["reserved_minor"] == 120000
+
+
+def test_overdue_loan_limit_matches_ui():
+    from types import SimpleNamespace
+    from datetime import date
+    from backend.finance_db.distribution_loan import limit
+
+    loan=dict(as_of_date="2026-01-01", calculation_version=1, due_day=15,
+              opening_minor=100000,payment_minor=200000,apr_basis_points=1200)
+    batch=SimpleNamespace(entities={"loan":{"kind":"loan","data":loan}})
+    assert limit(batch,"loan",date(2026,3,15))==101000
 
 
 def test_family_readonly_and_profile_fence(context):

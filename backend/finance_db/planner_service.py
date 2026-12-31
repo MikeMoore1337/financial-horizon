@@ -135,8 +135,11 @@ def _entity(session, profile, ident, kind):
     from .snapshot import _as_json
     data = {key: _as_json(value) for key, value in row.items()
             if key != "entity_revision" and (key not in ("payment_methods", "note") or value is not None)}
-    return {"id": str(ident), "kind": kind, "entity_revision": int(row["entity_revision"]),
-            "data": data}
+    entity = {"id": str(ident), "kind": kind, "entity_revision": int(row["entity_revision"]),
+              "data": data}
+    from .distribution import attach_goal_coverage
+    attach_goal_coverage(session, profile, [entity])
+    return entity
 
 
 def apply_planner_candidate(session, scope, command, versions):
@@ -178,6 +181,33 @@ def apply_planner_candidate(session, scope, command, versions):
             values["note"] = (payload.get("note") or None) if "note" in payload else old.get("note")
         if (old["deleted_at"] is not None) != (operation == "restore"):
             raise _conflict("Запись уже находится в другом состоянии")
+        from .distribution import label
+        structural = operation == "archive" or (operation == "update" and (
+            label(old) != label(values) or any(
+                old[key] != payload[key] for key in
+                ((_OBLIGATION - {"title", "category"}) if kind=="obligation" else (_LOAN - {"title"}))
+            )
+        ))
+        if structural:
+            records = session.execute(text("""
+                SELECT record_key,payload FROM automation_records WHERE profile_id=:p
+                AND record_key LIKE 'dist:row:%'
+                AND (payload->>'id'=:key OR payload->'payday'->>0=:key)
+            """),dict(p=p,key=str(target))).all()
+            for key, config in records:
+                if config.get("saved") or session.scalar(text("""
+                    SELECT 1 FROM reserve_allocations WHERE profile_id=:p AND reserve_id=:rid
+                    HAVING SUM(delta_minor)>0
+                """),dict(p=p,rid=_uuid(config["reserve"]) if config.get("reserve") else None)) or session.scalar(text("""
+                    SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key LIKE 'dist:event:%'
+                    AND payload->>'cancelled' IS NULL AND payload->>'kind'='pay'
+                    AND payload->'parts' @> CAST(:part AS jsonb)
+                """),dict(p=p,part=json.dumps([{"id":config["id"],"date":config["date"]}]))):
+                    raise _conflict("Сначала проверьте оплату и подготовленные деньги в распределении")
+                session.execute(text("""
+                    UPDATE automation_records SET payload=payload || '{"inactive": true}'::jsonb,
+                        version=version+1 WHERE profile_id=:p AND record_key=:k
+                """),dict(p=p,k=key))
         if kind == "obligation":
             active_reserve = session.execute(text("""
                 SELECT 1 FROM reserves WHERE profile_id=:p AND obligation_id=:id

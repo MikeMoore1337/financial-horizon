@@ -142,7 +142,7 @@ export function paymentAccounts(view: ReservesServerView, links: Record<string, 
   for (const p of view.loanPlanner?.loanPayments ?? [])
     add('loan:' + p.loanId + ':' + p.date.slice(0, 7), p.id);
   const reserves = view.reserves.filter((r) => !r.archived);
-  return (e: Assignment) => {
+  return (e: Assignment, configured?:string) => {
     const loan = e.source === 'loan';
     const series = loan ? 'loan:' + e.id : e.id;
     const relevant = loan ? [] : reserves.filter((r) => r.obligationId === e.id);
@@ -150,7 +150,7 @@ export function paymentAccounts(view: ReservesServerView, links: Record<string, 
     const paid =
       settled.get(series + ':' + e.date) ?? settled.get(series + ':' + e.date.slice(0, 7));
     const known = paid?.size === 1 ? Array.from(paid)[0] : undefined;
-    const planned = accounts.get(reserve?.accountId ?? links[series] ?? known ?? '');
+    const planned = accounts.get(reserve?.accountId ?? configured ?? links[series] ?? known ?? '');
     const active = planned && !planned.archived ? planned : undefined;
     const names = Array.from(paid ?? [], (id) => accounts.get(id)?.name).filter(Boolean);
     const label = names.length ? names.join(', ') : active?.name;

@@ -219,6 +219,7 @@ export interface ReservesServerView {
   readonly planner: ReturnType<typeof projectServerPaymentPlanner>;
   readonly loanPlanner?: ReturnType<typeof readServerBudgetLoanInputs>;
   readonly ledger: AccountServerView['ledger'];
+  readonly prepared?: readonly {id:string;title:string;date:string;account:string;amount:number}[];
   readonly reserves: readonly ReserveViewRow[];
   readonly totalMinor: number;
   readonly reservedMinor: number;
@@ -262,12 +263,24 @@ function decodeReserves(
   const accountIds = new Set(totals.rows.map((account) => account.id));
   const obligationIds = new Set(obligations.map((obligation) => obligation.id));
   const reserves: ReserveViewRow[] = [];
+  const prepared: NonNullable<ReservesServerView["prepared"]>[number][]=[];
   for (const item of entities) {
     if (item.kind !== 'reserve') continue;
     const source = projectServerReserve({
       id: item.id, kind: item.kind, entity_revision: item.revision, data: item.data,
     }, asOfDate);
-    if (!source) continue; // Legacy non-recurring reserve, not a #6 cycle.
+    if (!source) {
+      const log=item.data.event_log;
+      if(Array.isArray(log) && log.length && log.every(e=>object(e)&&object(e.distribution)) &&
+          Array.isArray(item.data.allocations_by_account)){
+        for(const pair of item.data.allocations_by_account){
+          if(object(pair)&&typeof pair.allocated_minor==='number' && pair.allocated_minor>0)
+            prepared.push({id:item.id,title:String(item.data.title),date:String(item.data.target_on),
+              account:entityId(pair.account_id),amount:pair.allocated_minor});
+        }
+      }
+      continue;
+    }
     const decoded = source;
     const rawRecord = {
       id: item.id, kind: item.kind, entity_revision: item.revision, data: item.data,
@@ -320,7 +333,7 @@ function decodeReserves(
   return {
     planningSnapshot:()=>raw,profileId, revision: accountState.ledger.revision, accounts: totals.rows, goals: accountState.goals,
     obligations, planner: projectServerPaymentPlanner(raw.entities), loanPlanner, ledger: accountState.ledger,
-    reserves, totalMinor: totals.totalMinor,
+    prepared, reserves, totalMinor: totals.totalMinor,
     reservedMinor: totals.reservedMinor, availableMinor: totals.availableMinor,
     entityRevisions: revisions,
   };

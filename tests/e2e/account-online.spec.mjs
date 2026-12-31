@@ -3350,7 +3350,18 @@ test('#379 неполный план листается от отображён�
 test('#381–384 B+ перевод, частичная оплата, возврат к авансу',async({page,context,browser},testInfo)=>{
   test.skip(!enabled,'requires account-only PostgreSQL');
   test.setTimeout(120000);
-  const {account,add,card,email}=await paydayFixtures(context,page,'2026-12-31');
+  const {account,add,card,email,actor,profile}=await paydayFixtures(context,page,'2026-12-31');
+  await page.setExtraHTTPHeaders({'X-E2E-Payday-Clock':'distribution'});
+  const {projectAuthorizedCashflow}=await import('../../src/domain/cashflow/server-projection.ts');
+  async function forecast(reserved,paid=0){
+    const raw=await ledger(context);
+    const checkpoint={profileId:profile,revision:raw.revision,openingDate:'2026-12-30',
+      accounts:[card,target].map(id=>({id,currency:'RUB',openingBalanceCents:5000000}))};
+    const {result}=projectAuthorizedCashflow(raw,profile,actor,checkpoint,'2026-12-31',1);
+    expect(result.confirmedAsOfBalanceCents).toBe(12000000-paid);
+    expect(result.confirmedAsOfReservedCents).toBe(reserved);
+    expect(result.days.find(d=>d.date==='2027-01-11').expectedAvailableCents).toBe(11400000);
+  }
   const capture=async name=>{
     if(process.env.FH_BPLUS_EVIDENCE)await page.screenshot({path:testInfo.outputPath(name+'.png')});
   };
@@ -3378,12 +3389,14 @@ test('#381–384 B+ перевод, частичная оплата, возвр�
     await expect(form).toHaveCount(0);
     await expect(work.getByRole('button',{name:'Настроить',exact:true}).filter({visible:true})).toHaveCount(1-i);
   }
+  await forecast(0);
   await click('Деньги уже на счёте');
   await form.locator('input[name=part0]').fill('1200');
   await form.locator('input[name=part1]').fill('0');
   await expect(form.locator('output')).toContainText(/1\s?200/);
   await confirm();
   await expect(work.locator('.dist-amount')).toContainText(/4\s?800/);
+  await forecast(120000);
   await capture('prepare');
   const original=page.viewportSize();
   for(const theme of ['light','dark']){
@@ -3420,20 +3433,47 @@ test('#381–384 B+ перевод, частичная оплата, возвр�
     await expect(mirror).toContainText('Все деньги распределены');
     await expect(mirror.locator('.dist-amount')).toHaveCount(0);
   } finally {await second.close()}
+  await forecast(600000);
   await capture('funded');
   await expect(work.getByText('Перевёл',{exact:true})).toHaveCount(0);
   await click('Оплатил');
   await form.locator('input[name=part0]').fill('900');
   await confirm();
   await expect(work).toContainText(/Осталось оплатить · 5\s?100/);
+  await forecast(510000,90000);
   await click('Отменить');
   await confirm();
+  await forecast(600000);
   await expect(work).toContainText(/Осталось оплатить · 6\s?000/);
   await work.getByText(/Выполнено ·/).click();
   await click('Отменить действие');
   await confirm();
   await expect(work.locator('.dist-amount')).toContainText(/4\s?800/);
   await click('‹ Назад');
+  await forecast(120000);
   await capture('dashboard');
   await expect(panel).toContainText(/Распределено 1\s?200/);
+  await expect(panel.locator('.pay-row').first()).toHaveAttribute('data-account',target);
+  await panel.getByRole('button',{name:/^Оплатил · Интернет/}).first().click();
+  await form.locator('input[name=part0]').fill('1');
+  await add('Проверка обновления','2026-12-22',1200,'Зарплата');
+  const changed=await ledger(context);
+  await page.evaluate(()=>{
+    for(const state of ['hidden','visible']){
+      Object.defineProperty(document,'visibilityState',{configurable:true,value:state});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+    delete document.visibilityState;
+  });
+  const stale=page.getByRole('dialog',{name:'Данные изменились'});
+  await expect(stale).toBeVisible();
+  await expect(form).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  expect((await ledger(context)).revision).toBe(changed.revision);
+  if(await stale.isVisible())await stale.getByRole('button',{name:'‹ Назад'}).click();
+  if(page.viewportSize().width<=900)await page.getByRole('group',{name:'Выбор выплаты'}).getByRole('button',{name:/Зарплата/}).click();
+  const salary=page.getByRole('article',{name:/^Зарплата/});
+  await salary.getByRole('button',{name:/Распределить деньги/}).click();
+  await page.reload();
+  await expect(page.getByRole('dialog',{name:/Зарплата/})).toContainText('Проверка обновления');
 });

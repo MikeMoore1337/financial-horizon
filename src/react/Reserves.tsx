@@ -799,95 +799,108 @@ export function ConnectedReserves({
             </p>
           ) : null}
           <div className="fh-reserve-list">
-            {visibleReserves.length ? (
-              visibleReserves.map((reserve) => {
-                const p = reserve.projection;
-                const done = p.fundingGapCents <= 0;
-                let pillStatus = 'Осталось: ' + rubles(p.fundingGapCents);
-                if (done) pillStatus = 'Накоплено';
-                if (p.cyclePaid) pillStatus = 'Оплачено';
-                return (
-                  <article key={reserve.id} className="surface fh-reserve-card">
-                    <div className="fh-reserve-card-head">
-                      <div className="fh-reserve-card-title">
-                        <span className="fh-reserve-card-icon">
-                          <Icon name="credit" />
-                        </span>
-                        <div>
-                          <h3>{reserve.source.definition.title}</h3>
-                          <p>
-                            Цель: {rubles(p.targetCents)} · Срок: {displayDate(p.dueDate)}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="fh-reserve-pill">{pillStatus}</span>
-                    </div>
-                    <div
-                      className="fh-reserve-track"
-                      role="progressbar"
-                      aria-label={'Накоплено на ' + reserve.source.definition.title}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={percentage(p.reservedCents, p.targetCents)}
-                    >
-                      <span style={{ width: percentage(p.reservedCents, p.targetCents) + '%' }} />
-                    </div>
-                    <div className="fh-reserve-progress-label">
-                      <span>
-                        {rubles(p.reservedCents)} из {rubles(p.targetCents)}
-                      </span>
-                      <strong>{percentage(p.reservedCents, p.targetCents)} %</strong>
-                    </div>
-                    <div className="fh-reserve-secondary">
-                      <span>
-                        {p.overdue ? 'Срок оплаты прошёл' : 'До оплаты: ' + p.daysUntilDue + ' дн.'}
-                      </span>
-                      <span>
-                        {modeLabel(p.contributionMode)}:{' '}
-                        {p.nextContribution
-                          ? rubles(p.nextContribution.amountCents)
-                          : 'новый взнос не требуется'}
-                      </span>
-                      {p.projectedShortfallCents > 0 ? (
-                        <span className="fh-reserve-error">
-                          Прогноз дефицита: {rubles(p.projectedShortfallCents)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="fh-reserve-actions">
-                      <button
-                        type="button"
-                        className="button-secondary"
-                        disabled={blocked || busy}
-                        onClick={() => openDialog('fund', reserve)}
-                      >
-                        <Icon name="plus" /> Пополнить
-                      </button>
-                      <button
-                        type="button"
-                        className="button-secondary"
-                        disabled={blocked || busy || p.remainingObligationCents <= 0}
-                        onClick={() => openDialog('pay', reserve)}
-                      >
-                        <Icon name="check" /> Отметить оплату
-                      </button>
-                      <button
-                        type="button"
-                        className="button-text"
-                        onClick={() => openDialog('history', reserve)}
-                      >
-                        Подробнее
-                      </button>
-                    </div>
-                  </article>
-                );
-              })
-            ) : (
-              <div className="surface fh-reserve-no-items">
-                <h3>Пока нет накоплений</h3>
-                <p>Создайте резерв для существующего обязательства и выберите счёт.</p>
+            {view.prepared?.map((item) => (
+              <div className="surface" key={item.id + item.account}>
+                <h3>{item.title}</h3>
+                <p>
+                  {displayDate(item.date)} ·{' '}
+                  {view.accounts.find((a) => a.id === item.account)?.name}
+                </p>
+                <strong>Подготовлено · {rubles(item.amount)}</strong>
+                <p>Управление на главной в разделе «Распределить деньги».</p>
               </div>
-            )}
+            ))}
+            {visibleReserves.length
+              ? visibleReserves.map((reserve) => {
+                  const p = reserve.projection;
+                  const done = p.fundingGapCents <= 0;
+                  let pillStatus = 'Осталось: ' + rubles(p.fundingGapCents);
+                  if (done) pillStatus = 'Накоплено';
+                  if (p.cyclePaid) pillStatus = 'Оплачено';
+                  return (
+                    <article key={reserve.id} className="surface fh-reserve-card">
+                      <div className="fh-reserve-card-head">
+                        <div className="fh-reserve-card-title">
+                          <span className="fh-reserve-card-icon">
+                            <Icon name="credit" />
+                          </span>
+                          <div>
+                            <h3>{reserve.source.definition.title}</h3>
+                            <p>
+                              Цель: {rubles(p.targetCents)} · Срок: {displayDate(p.dueDate)}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="fh-reserve-pill">{pillStatus}</span>
+                      </div>
+                      <div
+                        className="fh-reserve-track"
+                        role="progressbar"
+                        aria-label={'Накоплено на ' + reserve.source.definition.title}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={percentage(p.reservedCents, p.targetCents)}
+                      >
+                        <span style={{ width: percentage(p.reservedCents, p.targetCents) + '%' }} />
+                      </div>
+                      <div className="fh-reserve-progress-label">
+                        <span>
+                          {rubles(p.reservedCents)} из {rubles(p.targetCents)}
+                        </span>
+                        <strong>{percentage(p.reservedCents, p.targetCents)} %</strong>
+                      </div>
+                      <div className="fh-reserve-secondary">
+                        <span>
+                          {p.overdue
+                            ? 'Срок оплаты прошёл'
+                            : 'До оплаты: ' + p.daysUntilDue + ' дн.'}
+                        </span>
+                        <span>
+                          {modeLabel(p.contributionMode)}:{' '}
+                          {p.nextContribution
+                            ? rubles(p.nextContribution.amountCents)
+                            : 'новый взнос не требуется'}
+                        </span>
+                        {p.projectedShortfallCents > 0 ? (
+                          <span className="fh-reserve-error">
+                            Прогноз дефицита: {rubles(p.projectedShortfallCents)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="fh-reserve-actions">
+                        <button
+                          type="button"
+                          className="button-secondary"
+                          disabled={blocked || busy}
+                          onClick={() => openDialog('fund', reserve)}
+                        >
+                          <Icon name="plus" /> Пополнить
+                        </button>
+                        <button
+                          type="button"
+                          className="button-secondary"
+                          disabled={blocked || busy || p.remainingObligationCents <= 0}
+                          onClick={() => openDialog('pay', reserve)}
+                        >
+                          <Icon name="check" /> Отметить оплату
+                        </button>
+                        <button
+                          type="button"
+                          className="button-text"
+                          onClick={() => openDialog('history', reserve)}
+                        >
+                          Подробнее
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })
+              : !view.prepared?.length && (
+                  <div className="surface fh-reserve-no-items">
+                    <h3>Пока нет накоплений</h3>
+                    <p>Создайте резерв для существующего обязательства и выберите счёт.</p>
+                  </div>
+                )}
           </div>
           {archivedReserves.length ? (
             <details className="fh-reserve-archive">

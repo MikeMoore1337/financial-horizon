@@ -123,7 +123,7 @@ def local_app(directory):
     if account_only:
         from contextvars import ContextVar
         from datetime import datetime, timezone
-        from backend.finance_db import ledger_service
+        from backend.finance_db import ledger_service, automation
 
         # The XLSX scenario freezes browser time. Keep its reversal on the same
         # day without changing the clock for concurrent requests or the database.
@@ -133,10 +133,10 @@ def local_app(directory):
             @classmethod
             def now(cls, tz=None):
                 if payday_clock.get() and tz is timezone.utc:
-                    return datetime(2026, 12, 30, 12, tzinfo=tz)
+                    return datetime(2026, 12, payday_clock.get(), 12, tzinfo=tz)
                 return super().now(tz)
 
-        ledger_service.datetime = LedgerClock
+        ledger_service.datetime = automation.datetime = LedgerClock
 
     @app.middleware("http")
     async def synthetic_import_capability(request: Request, call_next):
@@ -149,9 +149,9 @@ def local_app(directory):
                                      "finance_legacy_import_v1": True},
                                     headers={"Cache-Control": "no-store"})
         if (account_only and request.method == "POST"
-                and request.url.path == "/api/finance/v2/commands"
-                and request.headers.get("X-E2E-Payday-Clock") == "december"):
-            token = payday_clock.set(True)
+                and request.url.path in ("/api/finance/v2/commands","/api/finance/v2/automation")
+                and request.headers.get("X-E2E-Payday-Clock") in ("december","distribution")):
+            token = payday_clock.set(30 if request.headers["X-E2E-Payday-Clock"]=="december" else 31)
             try:
                 return await call_next(request)
             finally:

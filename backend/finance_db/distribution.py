@@ -72,7 +72,7 @@ def account(b, ident):
     return d
 
 
-def row(b, payday, ident, date):
+def row(b, payday, ident, date, *, unwind=False):
     income, day = payday
     _uuid(ident)
     d = b.entities[ident]["data"]
@@ -82,7 +82,7 @@ def row(b, payday, ident, date):
     if loan:
         from .distribution_loan import limit
 
-        outstanding = limit(b, ident, when)
+        outstanding = MAX_MINOR if unwind else limit(b, ident, when)
     else:
         check(b.entities[ident]["kind"] == "obligation" and d["direction"] == "expense" and occurs(d, when))
     dates = [
@@ -112,6 +112,8 @@ def row(b, payday, ident, date):
     )
     key = f"dist:row:{ident}:{date}"
     config = b.get(key)
+    if config and config.get("inactive"):
+        config = None
     linked = [
         i
         for i, e in b.entities.items()
@@ -156,6 +158,22 @@ def goal_data(b, ident):
     return replay(e["data"]["event_log"])
 
 
+def attach_goal_coverage(session, profile, entities):
+    plans = {e["id"]: e["data"] for e in entities if e["kind"] == "obligation"}
+    if not plans:
+        return
+    for data in plans.values():
+        data.pop("goal_coverage", None)
+    for (item,) in session.execute(text("""
+        SELECT payload FROM automation_records WHERE profile_id=:p
+        AND record_key LIKE 'dist:row:%' AND payload->>'id'=ANY(:ids)
+        AND CAST(payload->>'saved' AS bigint)>0 ORDER BY record_key
+    """), dict(p=profile, ids=list(plans))):
+        plans[item["id"]].setdefault("goal_coverage", []).append(
+            {key: item[key] for key in ("goal","date","saved")}
+        )
+
+
 def options(b, writable, goals=False):
     configs, events = [], []
     for key, data in b.s.execute(
@@ -167,7 +185,8 @@ def options(b, writable, goals=False):
         {"p": b.p},
     ):
         if key.startswith("dist:row:"):
-            configs.append(data)
+            if not data.get("inactive"):
+                configs.append(data)
         elif not data.get("cancelled"):
             events.append(data)
     accounts = [
@@ -193,6 +212,22 @@ def options(b, writable, goals=False):
         if e["kind"] == "transaction" and e["data"].get("reversed_transaction_id")
     }
     used = {e["tx"] for e in events}
+    # Exclude protected journal entries before truncation, then recheck on write.
+    used.update(str(v) for v in b.s.scalars(text("""
+        SELECT transaction_id FROM ledger_payment_links WHERE profile_id=:p
+        UNION ALL SELECT transaction_id FROM bank_import_rows WHERE profile_id=:p
+        UNION ALL SELECT target_id FROM import_record_map WHERE profile_id=:p
+        UNION ALL SELECT ledger_transaction_id FROM goal_events WHERE profile_id=:p
+        UNION ALL SELECT linked_transaction_id FROM reserve_allocations WHERE profile_id=:p
+    """),dict(p=b.p)) if v)
+    for key, data in b.s.execute(text("""
+        SELECT record_key,payload FROM automation_records WHERE profile_id=:p
+        AND split_part(record_key,':',1) IN ('share','parts','refund-link','upload')
+    """),dict(p=b.p)):
+        if key.startswith("upload:"):
+            used.update(x.get("target") for x in data.get("items",[]))
+        else:
+            used.add(key.split(":",1)[1])
     for i, e in b.entities.items():
         d = e["data"]
         if (
@@ -305,6 +340,9 @@ class Posting:
         self.changes.extend(changes)
         c["saved"] += delta
         b.put(r["key"], c)
+        plan = b.entities[r["id"]]
+        attach_goal_coverage(b.s, b.p, [plan])
+        self.changes.append(("upsert", _uuid(r["id"]), plan["entity_revision"], {"entity": plan}))
         b.put("dist:protected:" + event["id"], {"active": True})
         r["goalEvent"] = event["id"]
 
@@ -331,8 +369,14 @@ class Posting:
             )
             c["reserve"] = r["reserve"] = str(ident)
             b.put(r["key"], c)
-            b.put("dist:protected:" + str(ident), {"active": True})
+            b.put("dist:protected:" + str(ident), {"active": True, "assignment":r["id"]})
             self.versions[str(ident)] = 1
+        elif delta > 0 and not r["periodic"]:
+            # A partial cash payment may have been reversed since creation.
+            b.s.execute(text("""
+                UPDATE reserves SET target_minor=GREATEST(target_minor,:amount)
+                WHERE profile_id=:p AND id=:rid AND period_months IS NULL
+            """), dict(p=b.p,rid=_uuid(r["reserve"]),amount=r["prepared"]+delta))
         self.stage(
             "reserve.allocate",
             reserve_id=r["reserve"],
@@ -356,6 +400,16 @@ def configure(b, payday, args, posting):
     check(method in ("pay", "transfer", "save") and (method != "transfer" or dest != source))
     check(not r["bound"] or r["bound"] == dest, "Проверьте счёт резерва")
     old = r["config"]
+    # A payment may be reversed later. Do not lose the account or goal that
+    # must receive its restored coverage even if the current reserve is empty.
+    if old and (old["account"] != dest or old.get("goal") != args.get("goal")):
+        import json
+        check(not b.s.scalar(text("""
+            SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key LIKE 'dist:event:%'
+            AND payload->>'cancelled' IS NULL AND payload->>'kind'='pay'
+            AND CAST(payload->>'used' AS bigint)>0 AND payload->'parts' @> CAST(:part AS jsonb)
+        """),dict(p=b.p,part=json.dumps([{"id":r["id"],"date":r["date"]}]))),
+              "Сначала отмените оплату из резерва")
     check(
         not old or not r["prepared"] or (old["account"] == dest and old["payday"] == payday),
         "Сначала освободите резерв",
@@ -435,8 +489,15 @@ def transfer_capacity(b, payday, source, dest):
     """),
         {"p": b.p, "income": payday[0], "day": payday[1]},
     ):
+        if c.get("inactive"):
+            continue
         transfer = c["method"] == "transfer"
         if c["source" if transfer else "account"] != source:
+            continue
+        if any(i not in b.entities or b.entities[i]["data"].get("archived_at")
+               for i in (c["account"], c["receiving"], c["source"])):
+            continue
+        if c["id"] not in b.entities or b.entities[c["id"]]["data"].get("deleted_at"):
             continue
         r = row(b, payday, c["id"], c["date"])
         need = max(0, r["outstanding"] - r["prepared"])
@@ -462,7 +523,7 @@ def record(b, payday, args, posting):
     )
     rows = []
     for part in parts:
-        r = row(b, payday, part["id"], part["date"])
+        r = row(b, payday, part["id"], part["date"], unwind=kind == "release")
         c = r["config"]
         check(c and c["payday"] == payday and (not r["bound"] or r["bound"] == c["account"]))
         amount = _integer(part["amount"], 1, MAX_MINOR)
@@ -488,8 +549,9 @@ def record(b, payday, args, posting):
     check(all((item["config"]["account"], item["config"]["source"]) == (dest, source) for item in rows))
     account(b, dest)
     for item in rows:
-        account(b, item["config"]["receiving"])
-        account(b, item["config"]["source"])
+        if kind != "release":
+            account(b, item["config"]["receiving"])
+            account(b, item["config"]["source"])
     match = args.get("match")
     if match is not None:
         _uuid(match)
@@ -591,13 +653,27 @@ def cancel(b, payday, args, posting):
     account(b, dest)
     rows = []
     for part in e["parts"]:
-        r = row(b, payday, part["id"], part["date"])
-        check(
-            r["config"]["account"] == dest
-            and r["reserve"] == part["reserve"]
-            and (not r["periodic"] or r["cycle"] == part["cycle"])
-        )
-        check(part.get("goal") == r["config"].get("goal"))
+        r = row(b, payday, part["id"], part["date"], unwind=True)
+        if e["kind"] == "pay" and not e["used"] and not part["reserve"]:
+            # An unrelated reserve created after this cash payment must not
+            # change the account or the reserve linkage of the reversal.
+            r["periodic"] = False
+        else:
+            check(
+                r["config"]["account"] == dest
+                and r["reserve"] == part["reserve"]
+                and (not r["periodic"] or r["cycle"] == part["cycle"])
+            )
+            check(part.get("goal") == r["config"].get("goal"))
+        if r["periodic"] and e["kind"] != "pay":
+            check(not b.s.scalar(text("""
+                SELECT 1 FROM reserve_events v WHERE v.profile_id=:p AND v.reserve_id=:rid
+                AND v.revision>:rev AND v.kind IN ('release','payment')
+                AND NOT EXISTS (SELECT 1 FROM reserve_events u WHERE u.profile_id=:p AND u.target_event_id=v.id)
+                AND NOT EXISTS (SELECT 1 FROM automation_records a WHERE a.profile_id=:p
+                    AND a.record_key='dist:protected:'||CAST(v.id AS text))
+            """), dict(p=b.p,rid=_uuid(r["reserve"]),rev=e["revision"])),
+                  "Сначала отмените последующее использование резерва")
         r["goalEvent"] = part.get("goalEvent")
         rows.append((r, part["amount"]))
     if e["kind"] != "pay" or e["used"] or rows[0][0]["loan"]:
