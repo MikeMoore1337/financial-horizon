@@ -92,6 +92,19 @@ jobs:
           retention-days: 7
 
   finance-sync-browser:
+    needs: finance-browser-suites
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all real PostgreSQL browser suites
+        run: test "${{ needs.finance-browser-suites.result }}" = success
+
+  finance-browser-suites:
+    # Each lane owns its PostgreSQL service. Keep tests serial within each database.
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [account, sync]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
@@ -133,19 +146,23 @@ jobs:
       - run: alembic -c backend/finance_db/alembic.ini upgrade head
       - run: npm run build
       - name: Run account-only workflow on two devices against real PostgreSQL
+        if: matrix.suite == 'account'
         env:
           FH_E2E_ACCOUNT_RESET: "yes"
           FH_E2E_ACCOUNT_ONLY: "yes"
         run: npx playwright test tests/e2e/account-online.spec.mjs --project=chromium-desktop --project=webkit-mobile
       - name: Run family spaces against real PostgreSQL in two browser engines
+        if: matrix.suite == 'account'
         env:
           FH_E2E_ACCOUNT_RESET: "yes"
           FH_E2E_ACCOUNT_ONLY: "yes"
           FH_E2E_FAMILY: "yes"
         run: npx playwright test tests/e2e/family-budget.spec.mjs --project=chromium-desktop --project=webkit-mobile
       - name: Run real finance sync and legacy import browser integration
+        if: matrix.suite == 'sync'
         run: npx playwright test tests/e2e/finance-real-multidevice.spec.mjs tests/e2e/finance-real-personal-merge.spec.mjs tests/e2e/finance-real-guest-merge.spec.mjs tests/e2e/personal-import-source-lock.spec.mjs --project=chromium-desktop --project=webkit-mobile
       - name: Run account reset against two real browser contexts and PostgreSQL
+        if: matrix.suite == 'sync'
         env:
           FH_E2E_ACCOUNT_RESET: "yes"
         run: npx playwright test tests/e2e/account-reset.spec.mjs --project=chromium-desktop --project=webkit-mobile
@@ -153,7 +170,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: finance-sync-browser-failures
+          name: finance-sync-browser-failures-${{ matrix.suite }}
           path: test-results/e2e/
           if-no-files-found: ignore
           retention-days: 7
