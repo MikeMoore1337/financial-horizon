@@ -1,3 +1,6 @@
+.dist-refresh {
+  visibility: hidden;
+}
 .dist-progress {
   font-size: 13px;
   display: grid;

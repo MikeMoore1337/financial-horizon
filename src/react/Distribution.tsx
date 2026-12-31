@@ -618,7 +618,8 @@ export function Distribution({
   };
   return (
     <>
-      {o.revision === view.revision && progress}
+      {/* Keep the row anchor stable while ledger and distribution revisions converge. */}
+      <div className={o.revision === view.revision ? undefined : 'dist-refresh'}>{progress}</div>
       {!open && feedback && <small role="status">{feedback}</small>}
       <button className="dist-cta" onClick={() => show(true)}>
         Распределить деньги · {money(left)}
