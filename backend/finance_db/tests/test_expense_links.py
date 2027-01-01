@@ -184,7 +184,10 @@ def test_family_readonly_profile_and_protected_splits(context):
         b.send(args, personal)
     b.send(args)
     req = dict(action="familyActivity", month="2099-12")
-    assert b.send(req, read)["pending"] == RENT
+    report = b.send(req, read)
+    assert report["pending"] == RENT
+    assert report["settlement"]["state"] == "incomplete" and not report["settlement"]["pairs"]
+    assert next(item for item in report["items"] if item["id"] == tx)["issue"] == "linked"
     def share():
         return b.request("shareSave", id=tx, month="2099-12", payer=owner, weights={owner: 1}, mode="equal")
     with pytest.raises(HTTPException):
