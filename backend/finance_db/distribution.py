@@ -155,21 +155,34 @@ def attach_goal_coverage(session, profile, entities):
     for data in plans.values():
         data.pop("goal_coverage", None)
         data.pop("goal_links", None)
+    choices = {}
     for (item,) in session.execute(text("""
         SELECT payload FROM automation_records WHERE profile_id=:p
         AND record_key LIKE 'dist:row:%' AND payload->>'id'=ANY(:ids)
         AND payload->>'inactive' IS NULL ORDER BY record_key
     """), dict(p=profile, ids=list(plans))):
-        # Even a choice without posted money supersedes a recurring goal link.
-        inherited = effective(plans[item["id"]], "rule", item["date"]) or {}
-        if item.get("goal") != inherited.get("goal"):
-            plans[item["id"]].setdefault("goal_links", []).append(
-                dict(date=item["date"], goal=item.get("goal")))
+        choices.setdefault((item["id"], item["date"]), []).append(item.get("goal"))
         if not item.get("saved"):
             continue
         plans[item["id"]].setdefault("goal_coverage", []).append(
             {key: item[key] for key in ("goal","date","saved")}
         )
+
+    # A recommendation belongs to the whole due date. A choice of "no goal" for
+    # one part must not cancel a link on the other. Unconfigured parts inherit.
+    for (ident, day), parts in choices.items():
+        data = plans[ident]
+        inherited = (effective(data, "rule", day) or {}).get("goal")
+        split = (effective(data, "move", day) or {}).get("fixed")
+        goals = {goal for goal in parts if goal}
+        if split and len(parts) == 1 and inherited:
+            goals.add(inherited)
+        # Freezing an unchanged preference during payment must leave the
+        # snapshot identical to the client state reconstructed from the delta.
+        if goals != ({inherited} if inherited else set()):
+            data.setdefault("goal_links", []).extend(
+                dict(date=day, goal=goal) for goal in (sorted(goals) or [None])
+            )
 
 
 def options(b, writable, goals=False):

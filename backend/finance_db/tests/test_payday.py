@@ -491,3 +491,37 @@ def test_split_after_payment_reversal_can_cover_both_parts_without_a_duplicate_d
     assert state[goal]["data"]["saved_minor"] == 180000
     assert state[s.account]["data"]["balance_minor"] == 5000000
     assert state[s.account]["data"]["available_minor"] == 4820000
+
+
+def test_goal_links_use_both_parts_of_an_existing_exception(context):
+    """The forecast replaces one recommendation for the entire due date."""
+    s = Scenario(context)
+    s.send(s.book.request("quickSave", draft=dict(kind="goal",account=s.account,day="2100-01-11",
+                                                 title="Отпуск",amount=5000000)))
+    goal = s.options()["goals"][0]["id"]
+    may = [s.salary[0], "2099-05-15"]
+    original = [s.advance[0], "2099-04-30"]
+    part = dict(id=s.bill,date="2099-05-22")
+    def configure(pair, goal_id):
+        s.send(s.cmd(pair, **part,kind="configure",goal=goal_id,**s.pref))
+    def links():
+        data = snapshot(*context)[1][s.bill]["data"]
+        inherited = payday.effective(data,"rule",part["date"])
+        override = [r["goal"] for r in data.get("goal_links",[]) if r["date"] == part["date"]]
+        return override or [inherited["goal"]]
+
+    configure(original, None)
+    pay = s.cmd(original,kind="pay",parts=[dict(part,amount=50000)],total=50000)
+    s.send(pay)
+    s.send(s.change(original,kind="move",target=may,**part))
+    s.send(s.cmd(original,kind="cancel",original=pay["token"]))
+    configure(may, goal)
+    assert links() == [goal]
+    s.send(s.change(s.advance,kind="rule",target=s.advance,goal=goal,**s.part,**s.pref))
+    assert links() == [goal]
+    configure(may, None)
+    assert links() == [None]
+    configure(original, goal)
+    assert links() == [goal]
+    configure(may, goal)
+    assert links() == [goal]
