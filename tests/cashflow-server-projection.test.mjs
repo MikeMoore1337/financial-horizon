@@ -292,3 +292,40 @@ test('#365 выписка распознаёт действующий зачёт
     assert.equal(rows[0].amountCents,20000);
   }
 });
+
+function openGoal(){
+  const record=createGoal({id:G,eventId:GE,on:'2026-11-02',title:'Отпуск',
+    targetCents:300_000,targetDate:'2027-02-02',openingCents:0});
+  return entity('goal',G,{account_id:A,saved_minor:0,event_log:record.events},record.events.length);
+}
+test('#385 cumulative payday contributions stop at the target, including an already reached goal',()=>{
+  const salary=obligation(SALARY,'income','2026-11-15',2_000_000,'month');
+  salary.data.payday=[{kind:'contribution',active:true,id:SALARY,date:'2026-11-15',revision:1,
+    account:A,goal:G,amount:300_000}];
+  const p=project(wire([salary,openGoal()]),3);
+  assert.equal(on(p,'2026-11-15').expectedReservedCents,300_000);
+  assert.equal(p.result.expectedClosingReservedCents,300_000);
+  assert.equal(project(wire([salary,goal()],100_000),3).result.expectedClosingReservedCents,100_000);
+});
+test('#385 exact B+ goal choice replaces the monthly recommendation before money is posted',()=>{
+  const bill=obligation(BILL,'expense','2026-12-12',300_000,'month');
+  const reserved=()=>on(project(wire([bill,openGoal()]),3),'2026-12-02').expectedReservedCents;
+  assert.equal(reserved(),100_000);
+  bill.data.goal_links=[{date:'2026-12-12',goal:G}];
+  assert.equal(reserved(),0);
+  bill.data.payday=[{kind:'rule',active:true,id:BILL,date:'2026-12-12',revision:1,goal:G}];
+  bill.data.goal_links=[{date:'2026-12-12',goal:null}];
+  assert.equal(reserved(),100_000);
+});
+
+test('#386 both funded portions release once after reversing the initial partial payment',()=>{
+  const bill=obligation(BILL,'expense','2026-11-12',100_000,'month');
+  bill.data.payday=[{kind:'move',id:BILL,date:'2026-11-12',active:true,revision:1,fixed:30000}];
+  bill.data.goal_coverage=[30000,70000].map(saved=>({date:'2026-11-12',goal:G,saved}));
+  const p=project(wire([bill,goal()],100000));
+  assert.equal(p.result.confirmedAsOfReservedCents,100000);
+  assert.equal(on(p,'2026-11-12').projectedExpenseCents,100000);
+  assert.equal(on(p,'2026-11-12').expectedReservedCents,0);
+  bill.data.payday=[];
+  assert.throws(()=>project(wire([bill,goal()],100000)),/Повторное покрытие/);
+});

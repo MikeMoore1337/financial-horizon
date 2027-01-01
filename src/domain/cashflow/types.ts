@@ -24,6 +24,7 @@ export interface PlannedFlowDto {
 }
 
 export interface OccurrenceOverrideDto {
+  closed?: boolean; // No more installments expected, leave plan and actuals intact.
   planId: string;
   occurrenceDate: string; // original recurrence date, not rescheduled date
   /** Replacement effective due date; cancellation takes precedence. */

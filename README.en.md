@@ -19,6 +19,8 @@ Financial Horizon shows planned expenses, the money already set aside and the ba
 2. **Allocate the money.** Choose the accounts and amounts. If funds are already in the right account, earmark them without recording another transfer.
 3. **Record the payment.** Match a journal entry or add one. Setting money aside leaves the outstanding debt unchanged.
 
+**Example.** You normally set aside rent from your advance. This month you want to use your next paycheck instead. Select «Перенести» (Move) and compare the two remaining balances. A one-time change preserves the due date and the rule for future months.
+
 Make transfers through your bank. The app records the result without connecting to bank accounts. [How allocation works (RU)](docs/payday-distribution.md)
 
 ## See it in action

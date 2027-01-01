@@ -732,6 +732,15 @@ def _check_settlement(session, p, versions, fact_source, payload, amount, *, bat
     _require_revision(versions, fact_source, source["entity_revision"])
     occurrence = _date(payload["occurrence_on"])
     if not distribution and session.scalar(text("""
+        SELECT CAST(payload->>'active' AS boolean) AND CAST(payload->>'fixed' AS bigint)>0
+        FROM automation_records WHERE profile_id=:p AND record_key LIKE 'pd4:%'
+        AND payload->>'id'=:i AND payload->>'kind'='move'
+        AND left(payload->>'date', :n)=left(:day, :n)
+        ORDER BY CAST(payload->>'revision' AS bigint) DESC LIMIT 1
+    """), dict(p=p,i=str(fact_source),day=occurrence.isoformat(),
+               n=10 if source["recurrence_unit"]=="week" else 7)):
+        raise _reject("Подтвердите часть платежа в распределении")
+    if not distribution and session.scalar(text("""
         SELECT 1 FROM automation_records a JOIN reserve_allocations r
           ON r.profile_id=a.profile_id AND r.reserve_id=CAST(a.payload->>'reserve' AS uuid)
         WHERE a.profile_id=:p AND a.record_key=:key
@@ -772,7 +781,7 @@ def _check_settlement(session, p, versions, fact_source, payload, amount, *, bat
         """), {"p": p, "obligation": fact_source, "occurrence": occurrence,"weekly":source["recurrence_unit"]=="week"}).scalar_one())
         if batch and (source["direction"] != "expense" or paid + amount != int(source["amount_minor"])):
             raise FinanceCommandError("semantic_conflict", "Проверьте состав и остатки платежей", 409)
-        if paid + amount > int(source["amount_minor"]):
+        if paid + amount > (MAX_MINOR if distribution and source["direction"] == "income" else int(source["amount_minor"])):
             raise FinanceCommandError(
                 "semantic_conflict", "Оплата превышает остаток обязательства", 409,
             )
@@ -874,6 +883,7 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
             held=session.scalar(text("""
                 SELECT SUM(CAST(payload->>'saved' AS bigint)) FROM automation_records
                 WHERE profile_id=:p AND record_key LIKE 'dist:row:%' AND payload->>'goal'=:g
+                AND payload->>'id'<>:g
             """),dict(p=p,g=str(_uuid(payload.get("goal_id")))))
             if held:
                 raise _reject("Сначала освободите средства в распределении")

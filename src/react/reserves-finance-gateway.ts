@@ -131,12 +131,14 @@ function asEntity(raw: unknown): { id: string; kind: string; revision: number; d
   };
 }
 
+import { decisions, type Decision } from '../domain/planner/payday-rules.ts';
+
 /** Read-only adapter for the existing calendar/reminder model. It never writes
  * local records or infers a relationship between server and legacy IDs. */
 export function projectServerPaymentPlanner(raw: unknown): {
   entries: Array<{id: string; title: string; kind: 'income' | 'expense'; amountCents: number;
     date: string; recurrence: 'once' | 'weekly' | 'monthly' | 'yearly'; recurrenceEvery: number;
-    category: string; deletedAt: string | null; note?: string}>;
+    category: string; deletedAt: string | null; note?: string; payday?: Decision[]}>;
   settlements: Array<{id: string; entryId: string; occurrence: string; exactDate?:string; date: string;
     amountCents: number; voidedAt: string | null}>;
   loans: never[]; loanPayments: never[]; serverLoanCount: number;
@@ -161,6 +163,7 @@ export function projectServerPaymentPlanner(raw: unknown): {
         (d.category != null && typeof d.category !== 'string')) throw new ReservesFinanceError('error');
     ids.add(item.id);
     entries.push({id: item.id, title: d.title, kind: d.direction,
+      ...(d.payday !== undefined ? {payday: decisions(d.payday, item.id)} : {}),
       amountCents: integer(d.amount_minor, 0, 1_000_000_000_000), date: d.starts_on,
       recurrence: d.recurrence_unit === 'week' ? 'weekly' : d.recurrence_unit === 'none' ? 'once' : d.recurrence_unit === 'month' ? 'monthly' : 'yearly',
       recurrenceEvery: integer(d.recurrence_every, 1, 120), category: d.category ?? '',

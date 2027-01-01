@@ -38,7 +38,8 @@ class Batch:
         self.s, self.scope, self.rev, self.entities = session, scope, revision, entities
         self.p = scope.profile_id
         self.parts = portions(session, self.p)
-        self.today = datetime.now(timezone.utc).date().isoformat()
+        self.now = datetime.now(timezone.utc)
+        self.today = self.now.date().isoformat()
 
     def get(self, key, fresh=False):
         return self.s.scalar(text("""
@@ -304,7 +305,20 @@ class Batch:
 
 
 def execute(engine, scope, args, decoded, *, goals=False):
-    quick_write = args.get("action") in ("quickSave", "quickUndo", "expenseLink", "distribution")
+    # A concurrent write can land between the paged snapshot and the profile lock.
+    # Retry only this read, with a new complete snapshot and no repeated mutations.
+    for attempt in range(3):
+        try:
+            return _execute(engine, scope, args, decoded, goals=goals)
+        except (HTTPException, FinanceCommandError) as exc:
+            if (args.get("action") != "distributionOptions" or attempt == 2 or
+                    (getattr(exc, "status_code", getattr(exc, "status", None)) != 409 and
+                     getattr(exc, "code", None) != "stale_revision")):
+                raise
+
+
+def _execute(engine, scope, args, decoded, *, goals=False):
+    quick_write = args.get("action") in ("quickSave", "quickUndo", "expenseLink", "distribution", "paydayChange")
     try:
         revision, entities = snapshot(engine, scope)
     except FinanceCommandError as error:
@@ -314,7 +328,7 @@ def execute(engine, scope, args, decoded, *, goals=False):
         revision, entities = None, {}
     with finance_transaction(engine, verified_user_id=scope.user_id, profile_id=scope.profile_id) as session:
         from .snapshot import _locked_profile
-        if args["action"] in ("familyActivity","uploadHistory","paymentOptions","distributionOptions"):
+        if args["action"] in ("familyActivity","uploadHistory","paymentOptions","distributionOptions","paydayPreview"):
             locked = _locked_profile(session,scope)["revision"]
         else:
             if args["action"]=="shareSave" and not session.scalar(text("SELECT finance.family_write_allowed()")):
@@ -335,7 +349,12 @@ def execute(engine, scope, args, decoded, *, goals=False):
             return payment_options(Batch(session, scope, revision, entities), args, writable)
         if args["action"] == "distributionOptions":
             from .distribution import options
-            return options(Batch(session,scope,revision,entities),writable,goals)
+            result = options(Batch(session,scope,revision,entities),writable,goals)
+            if args.get("schema") == 4:
+                result["paydayVersion"] = 4
+            elif any(x["data"].get("payday") for x in entities.values()):
+                raise HTTPException(422, "Обновите приложение для работы с правилами выплат")
+            return result
         if not writable:
             raise HTTPException(403)
         batch = Batch(session, scope, locked, entities)
@@ -343,7 +362,13 @@ def execute(engine, scope, args, decoded, *, goals=False):
         if action == "distributionResolve":
             from .distribution import resolve
             return resolve(batch,args)
-        if action == "distribution":
+        if action == "paydayPreview":
+            from .payday import preview
+            batch.goals = goals
+            return preview(batch,args)
+        if action in ("distribution", "paydayChange"):
+            if args.get("schema") != 4 and any(x["data"].get("payday") for x in entities.values()):
+                raise HTTPException(422, "Обновите приложение")
             from .distribution import perform
             if decoded is not None:
                 raise HTTPException(422)
@@ -430,9 +455,12 @@ def execute(engine, scope, args, decoded, *, goals=False):
         return result
 
 
-def handle(engine, scope, body, *, goals=False, match=None):
+def handle(engine, scope, body, *, goals=False, match=None, payday_read=False):
     try:
         args = json.loads(body)
+        if payday_read and (args.get("action") not in ("distributionOptions", "paydayPreview")
+                            or "file" in args):
+            raise HTTPException(422, "Доступен только просмотр распределения")
         raw = args.pop("file", None)
         decoded = None
         if raw:
@@ -441,7 +469,7 @@ def handle(engine, scope, body, *, goals=False, match=None):
                 decoded = x.isolated_decode(base64.b64decode(raw, validate=True))
             except Exception:
                 raise HTTPException(422, "Проверьте структуру XLSX, даты и формулы") from None
-        if args.get("action") in ("quickSave", "quickUndo", "expenseLink", "distribution", "uploadUndo", "uploadCheck", "shareSave") and (not match or match != args.get("etag")):
+        if args.get("action") in ("quickSave", "quickUndo", "expenseLink", "distribution", "paydayPreview", "paydayChange", "uploadUndo", "uploadCheck", "shareSave") and (not match or match != args.get("etag")):
             raise HTTPException(412, "Проверьте версию бюджета")
         result = execute(engine, scope, args, decoded, goals=goals)
         if isinstance(result, tuple):
@@ -453,4 +481,7 @@ def handle(engine, scope, body, *, goals=False, match=None):
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, BadZipFile):
         raise HTTPException(422, "Проверьте значения, принадлежность записей и срок книги") from None
     except SQLAlchemyError:
+        if args.get("action") in ("distribution", "paydayChange", "distributionResolve"):
+            # Connection loss during COMMIT cannot establish a rollback.
+            raise HTTPException(503, "Сверьте результат операции перед повтором") from None
         raise HTTPException(409, "Изменения не сохранены. Обновите бюджет.") from None

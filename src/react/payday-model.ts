@@ -3,6 +3,9 @@ import { getMonthEvents, shiftMonth, loanLedger } from '../../finance.js';
 import { projectPayPeriods, readPayPeriod } from '../domain/planner/pay-periods.mjs';
 import type { ReservesServerView } from './reserves-finance-gateway';
 
+import type { Config, Options } from './distribution-model';
+import type { Decision } from '../domain/planner/payday-rules';
+
 type Planner =
   | ReservesServerView['planner']
   | (Omit<ReservesServerView['planner'], 'loans' | 'loanPayments'> &
@@ -18,6 +21,12 @@ export interface Assignment {
   plannedCents: number;
   settledCents: number;
   capped?: boolean;
+  config?: Config;
+  rule?: Decision;
+  move?: Decision;
+  late?: boolean;
+  attention?: boolean;
+  recurrence?: string;
   unpaidCents: number;
 }
 export interface Payday {
@@ -25,6 +34,8 @@ export interface Payday {
   name: string;
   id?: string;
   date?: string;
+  expected?: string;
+  closed?: boolean;
   incomeCents: number;
   receivedCents: number;
   expenseCents: number;
@@ -62,10 +73,11 @@ export function paydayPlan(
   profile: string,
   events: Calendar,
   incomplete: boolean,
+  options?: Options,
 ) {
   if (incomplete) return null;
   try {
-    const groups: Payday[] | null = projectPayPeriods(planner, month, profile, events);
+    const groups: Payday[] | null = projectPayPeriods(planner, month, profile, events, options);
     if (!groups) return null;
     // The projection owns the plan and the allocation. Only the amount still
     // payable can be smaller, e.g. when the last instalment clears the loan.
@@ -142,7 +154,7 @@ export function paymentAccounts(view: ReservesServerView, links: Record<string, 
   for (const p of view.loanPlanner?.loanPayments ?? [])
     add('loan:' + p.loanId + ':' + p.date.slice(0, 7), p.id);
   const reserves = view.reserves.filter((r) => !r.archived);
-  return (e: Assignment, configured?:string) => {
+  return (e: Assignment, configured?: string) => {
     const loan = e.source === 'loan';
     const series = loan ? 'loan:' + e.id : e.id;
     const relevant = loan ? [] : reserves.filter((r) => r.obligationId === e.id);

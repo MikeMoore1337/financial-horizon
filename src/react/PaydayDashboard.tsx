@@ -1,9 +1,14 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { getMonthEvents } from '../../finance.js';
+import { useHiddenMoney } from './PaymentSheet';
+import { PaydayRules, fundingPeriods, type Panel } from './PaydayRules';
+import { funding as fundingStatus } from './payday-funding';
 import { Icon } from './Calendar';
 import { billTarget } from './Situation';
 import { formatSummaryMinor as money } from './accounts-view-model';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
 import {
+  paydayPlan,
   paymentAccounts,
   type Assignment,
   type Payday,
@@ -26,7 +31,7 @@ const dateName = (date: string, full = true) =>
     .replace(/ г\.$|\./g, '');
 const fullDate = (date: string) => date.split('-').reverse().join('.');
 const marker = (key: string, top: number) => ({ key, top });
-function usePosition(navigation: PaydayNavigation) {
+function usePosition(navigation: PaydayNavigation, refreshing: boolean) {
   const root = useRef<HTMLElement>(null);
   const position = useRef<ReturnType<typeof marker> | undefined>(undefined);
   const focused = useRef(false);
@@ -77,6 +82,9 @@ function usePosition(navigation: PaydayNavigation) {
       row.focus({ preventScroll: true });
     const delta = row.getBoundingClientRect().top - saved.top;
     if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+    // The ledger and distribution read can finish in separate renders. Keep
+    // the same anchor until the risk summary above this payment is reconciled.
+    if (refreshing) position.current = saved;
   });
   return root;
 }
@@ -105,9 +113,11 @@ function PaymentRow({
   navigation,
   index,
   funding,
+  controls,
   quick,
 }: {
   funding?: string;
+  controls?: React.ReactNode;
   quick?: () => void;
   event: Assignment;
   day: string;
@@ -190,6 +200,7 @@ function PaymentRow({
           Оплатил
         </button>
       )}
+      {controls}
     </li>
   );
 }
@@ -213,26 +224,56 @@ export function PaydayDashboard({
   links?: Record<string, string>;
   navigation: PaydayNavigation;
 }) {
-  const { periods, other, standard, extras, names } = plan;
-  const dist = useDistribution(
-    actor,
-    view.profileId,
-    view.revision,
-    periods.some((p) => p.assignments.length > 0),
-  );
+  const dist = useDistribution(actor, view.profileId, view.revision, !!plan.periods.length);
+  const hidden = useHiddenMoney();
+  const [panel, setPanel] = useState<Panel>();
+  const opts =
+    dist.options?.revision === view.revision && dist.options.paydayVersion === 4
+      ? dist.options
+      : undefined;
+  const planner = view.loanPlanner ? { ...view.planner, ...view.loanPlanner } : view.planner;
+  const { periods, other, standard, extras, names } =
+    (opts &&
+      paydayPlan(
+        planner,
+        month,
+        view.profileId,
+        getMonthEvents(planner, month),
+        !!view.loanPlanner?.missing,
+        opts,
+      )) ||
+    plan;
+  const risks =
+    opts && !hidden ? fundingStatus(fundingPeriods(view, opts, periods), view, opts) : undefined;
+  const open = (mode: Panel['mode'], p: Payday, row?: Assignment, goal?: string) =>
+    setPanel({ mode, p, row, goal, revision: view.revision });
+  const writable = dist.options?.paydayVersion === 4 && dist.options?.writable && !hidden;
+  const editable = writable && !dist.busy && !!opts;
+  const first = periods[0];
+  const close = () => {
+    setPanel(undefined);
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body)
+        root.current
+          ?.querySelector<HTMLButtonElement>('.pd-all:not(:disabled), .pay-filter')
+          ?.focus({ preventScroll: true });
+    });
+  };
   const saved = navigation.choice;
   const current = saved?.profile === view.profileId && saved.month === month ? saved : undefined;
   const [choice, select] = useState(
     () => periods.find((p) => p.key === dist.resume)?.key ?? current?.key,
   );
   const [unpaid, filter] = useState(current?.unpaid ?? false);
-  const byDate = [...periods].sort((a, b) => a.date.localeCompare(b.date));
-  const initial = byDate.filter((p) => p.date <= day).at(-1) ?? byDate[0];
+  const byDate = [...periods].sort((a, b) =>
+    (a.expected ?? a.date).localeCompare(b.expected ?? b.date),
+  );
+  const initial = byDate.filter((p) => (p.expected ?? p.date) <= day).at(-1) ?? byDate[0];
   const selected =
     choice === 'all' || periods.some((p) => p.key === choice) ? choice! : (initial?.key ?? 'all');
   const all = desktop || selected === 'all';
   const visible = all ? periods : periods.filter((p) => p.key === selected);
-  const root = usePosition(navigation);
+  const root = usePosition(navigation, !!dist.options && dist.options.revision !== view.revision);
   useLayoutEffect(() => {
     navigation.choice = { profile: view.profileId, month, key: selected, unpaid };
   }, [navigation, view.profileId, month, selected, unpaid]);
@@ -247,7 +288,7 @@ export function PaydayDashboard({
     description:
       label(p) +
       ' · ' +
-      dateName(p.date) +
+      dateName(p.expected ?? p.date) +
       (periods.some((q) => q !== p && q.name === p.name && q.date === p.date)
         ? ' · №' + (i + 1)
         : ''),
@@ -268,7 +309,9 @@ export function PaydayDashboard({
         (r) => [r.key, r],
       ),
     );
-    const items = p.assignments.filter((e) => !unpaid || e.unpaidCents > 0);
+    const items = p.assignments.filter(
+      (e) => !unpaid || (e.source === 'goal' ? !!details.get(e.key)?.need : e.unpaidCents > 0),
+    );
     return items.length ? (
       <>
         <div className="pay-fields" aria-hidden="true">
@@ -282,10 +325,95 @@ export function PaydayDashboard({
           {items.map((e, i) => {
             const row = details.get(e.key);
             const configured = row?.config;
+            if (e.source === 'goal')
+              return (
+                <li key={e.key} className="pd-goal">
+                  <div>
+                    <b>
+                      {e.title} · {money(e.plannedCents)}
+                    </b>
+                    <small>
+                      {!row
+                        ? 'Взнос не сверён'
+                        : row.attention
+                          ? 'Требует внимания · проверьте цель'
+                          : row.need
+                            ? 'Осталось внести ' + money(row.need)
+                            : 'Взнос внесён'}
+                    </small>
+                  </div>
+                  {writable && row?.attention && (
+                    <button disabled={!editable} onClick={() => open('goal', p, undefined, e.id)}>
+                      Изменить правило
+                    </button>
+                  )}
+                  {editable && row?.need && configured ? (
+                    <button onClick={() => dist.quickPay(e.key)}>Внести</button>
+                  ) : null}
+                </li>
+              );
+            const controls =
+              !p.id && e.attention ? (
+                <div className="pd-row">
+                  <small>Выплата недоступна. Проверьте назначение.</small>
+                  {writable && first && !e.move && e.recurrence !== 'once' && (
+                    <button disabled={!editable} onClick={() => open('rule', first, e)}>
+                      Выбрать выплату
+                    </button>
+                  )}
+                </div>
+              ) : (
+                writable &&
+                p.id &&
+                e.source === 'entry' && (
+                  <div
+                    className="pd-row"
+                    role="group"
+                    aria-label={e.title + ' · ' + fullDate(e.date)}
+                  >
+                    {row?.attention && <small>Требует внимания</small>}
+                    {e.late && <small>Выплата после срока</small>}
+                    {e.move ? (
+                      !e.key.endsWith(':fixed') ? (
+                        <button disabled={!editable} onClick={() => open('return', p, e)}>
+                          Вернуть по правилу
+                        </button>
+                      ) : (
+                        <small>Защищённая часть</small>
+                      )
+                    ) : (
+                      e.recurrence !== 'once' && (
+                        <button
+                          disabled={!editable}
+                          aria-label={
+                            (e.rule ? 'Повторяется · ' : 'Правило · ') +
+                            fullDate(e.date) +
+                            ' · № ' +
+                            (i + 1)
+                          }
+                          onClick={() => open('rule', p, e)}
+                        >
+                          {e.rule ? 'Повторяется' : 'Правило'}
+                        </button>
+                      )
+                    )}
+                    {!!e.unpaidCents && !e.move?.fixed && (
+                      <button
+                        disabled={!editable}
+                        aria-label={'Перенести · ' + fullDate(e.date) + ' · № ' + (i + 1)}
+                        onClick={() => open('move', p, e)}
+                      >
+                        Перенести
+                      </button>
+                    )}
+                  </div>
+                )
+              );
             return (
               <PaymentRow
                 key={e.key}
                 event={e}
+                controls={controls}
                 index={i}
                 period={description}
                 account={account(e, configured?.account)}
@@ -310,7 +438,15 @@ export function PaydayDashboard({
   const card = (p: (typeof periods)[number]) => {
     const description = options.find((o) => o.key === p.key)!.description;
     const allocated = money(p.expenseCents);
-    const outstanding = money(p.unpaidCents);
+    const outstanding = money(
+      p.assignments.filter((r) => r.source !== 'goal').reduce((n, r) => n + r.unpaidCents, 0),
+    );
+    const risk = risks?.get(p.key);
+    const late = risk?.rows.some((x) => x.late);
+    const attention = risk?.rows.some(
+      (x) => x.attention || x.sameDay || (p.receivedCents > 0 && x.accountGap),
+    );
+    const lack = risk && (p.receivedCents > 0 || (p.expected ?? p.date) <= day) ? risk.missing : 0;
     const balance = money(p.netCents);
     const wide = [allocated, outstanding, balance].some((amount) => amount.length > 9);
     return (
@@ -318,13 +454,32 @@ export function PaydayDashboard({
         <header>
           <div>
             <h2>{label(p)}</h2>
-            <time dateTime={p.date}>{dateName(p.date)}</time>
+            <time dateTime={p.expected ?? p.date}>{dateName(p.expected ?? p.date)}</time>
           </div>
           <div className="pay-income">
             <div>
               Доход по плану <b>{money(p.incomeCents)}</b>
             </div>
-            {received(p.receivedCents, p.date)}
+            {p.closed && !p.receivedCents ? (
+              <span>Ожидание закрыто</span>
+            ) : p.receivedCents > 0 && p.receivedCents < p.incomeCents ? (
+              <span className="pay-received">
+                {p.closed ? 'Получено' : 'Получено частично'}{' '}
+                <span className="pd-receipt">· {money(p.receivedCents)}</span>
+              </span>
+            ) : (
+              received(p.receivedCents, p.expected ?? p.date)
+            )}
+            {writable && (
+              <button
+                disabled={!editable}
+                className="pd-edit"
+                aria-label={'Изменить поступление · ' + description}
+                onClick={() => open('income', p)}
+              >
+                Изменить
+              </button>
+            )}
           </div>
         </header>
         <div className={wide ? 'pay-metrics wide-sums' : 'pay-metrics'}>
@@ -339,7 +494,20 @@ export function PaydayDashboard({
             <strong>{balance}</strong>
           </div>
         </div>
-        {p.assignments.length > 0 && !dist.options && dist.error && (
+        {risk && (!!lack || late || attention) && (
+          <button disabled={!opts} className="pd-alert" onClick={() => open('risk', p)}>
+            <b>
+              {lack ? 'Не хватает ' + money(lack) : late ? 'Риск опоздания' : 'Требует внимания'}
+            </b>
+            <small>
+              {risk.rows
+                .filter((x) => x.missing || x.late || x.attention || x.sameDay || x.accountGap)
+                .map((x) => x.title)
+                .join(', ')}
+            </small>
+          </button>
+        )}
+        {!dist.options && dist.error && (
           <div role="alert">
             {dist.error} <button onClick={dist.reload}>Повторить загрузку</button>
           </div>
@@ -382,7 +550,20 @@ export function PaydayDashboard({
     list.reduce((sum, p) => sum + 3 + p.assignments.length, 0);
   const short = height(rails[0]!) <= height(rails[1]!) ? 0 : 1;
   return (
-    <section ref={root} className="payday" aria-label="Бюджет по поступлениям">
+    <section
+      ref={root}
+      className="payday"
+      aria-label="Бюджет по поступлениям"
+      onClickCapture={(e) => {
+        // WebKit does not always focus a tapped button before showModal().
+        const opener =
+          e.target instanceof Element &&
+          e.target.closest<HTMLButtonElement>(
+            '.pd-alert,.pd-edit,.pd-all,.pd-row button,.pd-goal button',
+          );
+        if (opener) opener.focus({ preventScroll: true });
+      }}
+    >
       <div className="pay-tools">
         <h1>План по выплатам</h1>
         <div>
@@ -408,6 +589,16 @@ export function PaydayDashboard({
             <Icon name="chevron" />
           </button>
         </div>
+        {dist.options?.paydayVersion === 4 && first && !hidden && (
+          <button
+            disabled={!opts}
+            className="pd-all"
+            type="button"
+            onClick={() => open('list', first)}
+          >
+            Все правила
+          </button>
+        )}
         <button
           type="button"
           className="pay-filter"
@@ -418,6 +609,15 @@ export function PaydayDashboard({
           <Icon name={unpaid ? 'check' : 'vf-filter'} />К оплате
         </button>
       </div>
+      {actor && panel && dist.options && !hidden && (
+        <PaydayRules
+          key={panel.mode + panel.p.key + (panel.row?.key ?? '')}
+          {...{ actor, panel, view, day, close }}
+          options={dist.options}
+          ctl={dist}
+          open={setPanel}
+        />
+      )}
       {!desktop && !!periods.length && (
         <div className="pay-picker" role="group" aria-label="Выбор выплаты">
           {standard || periods.length === 1 ? (

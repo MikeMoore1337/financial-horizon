@@ -6,11 +6,13 @@
 import { decodeCompleteFinanceState } from '../accounts/server-snapshot.ts';
 import { readServerBudgetLoanInputs } from '../budgets/server-loan-plan.mjs';
 import { projectEstimatedLoanOccurrences } from './estimated-loans.ts';
+import { calculateGoal } from '../goals/engine.ts';
 import { buildGoalCashflowBundle } from '../goals/cashflow-bridge.ts';
 import { calculateReserve, type ReserveEvent } from '../reserves/index.ts';
 import { decodeServerReserve, projectServerReserve } from '../reserves/server-snapshot.ts';
 import { addMonthsAnchored, dayNumber, isoDay } from './calendar.ts';
 import { addCents, adaptCashflowSources } from './adapters.ts';
+import { decisions, effective } from '../planner/payday-rules.ts';
 import { forecastCashflow } from './engine.ts';
 import { readConfirmedCashflowLedger, type ConfirmedCashflowCheckpoint } from './confirmed-ledger.ts';
 import type { ScenarioBasis } from './scenarios.ts';
@@ -301,10 +303,47 @@ export function projectAuthorizedCashflow(
     }
   }
 
+  const overrides: import('./types.ts').OccurrenceOverrideDto[] = [];
+  const preferences = new Map(entities.filter(e=>e.kind==='obligation').map(e=>[e.id,
+    {payday:decisions(e.data.payday,e.id)}]));
+  // A B+ setup can override a recurring link even before the first contribution.
+  const goalLinks = new Map<string, Set<string>>();
+  for (const e of entities.filter(e=>e.kind==='obligation')) {
+    for(const field of ['goal_links','goal_coverage']){
+      const links=e.data[field];
+      if(links===undefined)continue;
+      if(!Array.isArray(links))return fail('Некорректные привязки цели');
+      for(const entry of links){
+        const row=object(entry),key=occurrenceKey(e.id,date(row.date));
+        const goals=goalLinks.get(key)??new Set<string>();
+        if(row.goal!==null){
+          if(typeof row.goal!=='string')return fail('Неизвестный формат цели');
+          goals.add(row.goal);
+        }
+        goalLinks.set(key,goals);
+      }
+    }
+  }
+  const goalDates = new Map<string, Set<string>>();
+  const goalPlans: {id:string; goal:string; account:string; date:string; amount:number}[] = [];
+  const cover = new Map<string,number>();
+  for (const e of entities.filter(e=>e.kind==='obligation' && e.data.contribution_coverage)) {
+    const saved=e.data.contribution_coverage;
+    if(!Array.isArray(saved))return fail('Неизвестный формат взносов');
+    for(const entry of saved) {
+      const row=object(entry);
+      const key=JSON.stringify([e.id,row.goal,date(row.date)]);
+      if(cover.has(key))return fail('Повторная привязка взноса');
+      cover.set(key,integer(row.saved,1,MAX_MINOR));
+    }
+  }
   let generated = plans.length;
   for (const p of planRows.values()) {
     const reserveStart = reserveStarts.get(p.id);
-    const limit = latest.get(p.id) ?? end;
+    const prefs = preferences.get(p.id)!;
+    let limit = latest.get(p.id) ?? end;
+    for (const x of prefs.payday)
+      if (x.kind === 'plan' && x.expected && x.expected <= end && x.date > limit) limit = x.date;
     for (let n = 0; n <= 20_000; n++) {
       const due = p.weeks ? isoDay(dayNumber(p.start)+n*p.weeks*7) : n === 0 ? p.start : addMonthsAnchored(p.start, n * p.months);
       if (due > limit || reserveStart && due >= reserveStart.opened) break;
@@ -315,6 +354,26 @@ export function projectAuthorizedCashflow(
       if (!p.deleted || factOccurrences.has(occurrenceKey(p.id, due))) {
         const kind = p.kind === 'income' ? 'income' : p.months||p.weeks ? 'obligation' : 'irregular';
         plan(p.id, due, kind, p.amount, p.kind === 'expense', p.deleted);
+        const edit = effective(prefs, 'plan', due);
+        if (edit && kind === 'income') overrides.push({planId:planIds.get(occurrenceKey(p.id,due))!,
+          occurrenceDate:due, date:edit.expected, amountCents:edit.amount, closed:edit.closed});
+        const exact=goalLinks.get(occurrenceKey(p.id,due));
+        if (!p.deleted && (prefs.payday.length || exact)) {
+          const on=edit?.expected??due;
+          const inherited=effective(prefs,'rule',due)?.goal;
+          const linked=exact??new Set(inherited?[inherited]:[]);
+          const candidates=new Set([...linked,...prefs.payday.map(x=>x.goal).filter((x):x is string=>!!x)]);
+          for(const goal of candidates){
+            const contribution=effective(prefs,'contribution',due,goal);
+            if(!contribution && !linked.has(goal)) continue;
+            const dates=goalDates.get(goal)??new Set<string>();
+            dates.add(on.slice(0,7));goalDates.set(goal,dates);
+            if(!contribution || on<asOfDate || on>end)continue;
+            const key=JSON.stringify([p.id,goal,due]);
+            const amount=integer(contribution.amount,1,MAX_MINOR)-(cover.get(key)??0);
+            if(amount>0)goalPlans.push({id:key,goal,account:contribution.account!,date:on,amount});
+          }
+        }
       }
       if (!p.months&&!p.weeks) break;
       if (n === 20_000) fail('История обязательства слишком велика');
@@ -329,7 +388,7 @@ export function projectAuthorizedCashflow(
   });
 
   const base: CashflowSourcesDto = {openingDate: opening, asOfDate, horizonMonths,
-    accounts: ledger.accounts, actuals, plans, reserves, reserveMovements: movements};
+    accounts: ledger.accounts, actuals, plans, reserves, reserveMovements: movements, ...(overrides.length ? {overrides} : {})};
   // #37's existing bridge replays each goal once. Compare its opening +
   // movements with the authoritative allocation, before summing #6 and #37.
   for (const goal of view.goals) {
@@ -340,9 +399,29 @@ export function projectAuthorizedCashflow(
       .reduce((s, e) => addCents(s, e.kind === 'allocate' ? e.amountCents : -e.amountCents), total);
     if (actual !== goal.savedMinor) return fail('История финансовой цели не сходится');
     reserves.push(...bundle.openingReserves);
-    movements.push(...bundle.movements);
-    for(const e of bundle.movements) if(e.status==='planned'&&e.kind==='allocate')
-      allocations.push({account:goal.accountId,date:e.date,delta:-e.amountCents});
+    // Replay facts unconditionally. Only forecast money still needed by this goal.
+    movements.push(...bundle.movements.filter(e=>e.status==='actual'));
+    const status=calculateGoal(goal.record,asOfDate);
+    if(status.status==='active' && !status.reached) {
+      let remaining=status.remainingCents;
+      const proposals=bundle.movements.filter(e=>e.status==='planned' &&
+        !goalDates.get(goal.id)?.has(e.date.slice(0,7))).map(e=>({...e,fixed:false}));
+      for(const entry of goalPlans){
+        if(entry.goal!==goal.id || entry.account!==goal.accountId)continue;
+        proposals.push({id:'goal-rule:'+entry.id, date:entry.date, amountCents:entry.amount,
+          kind:'allocate',status:'planned',fixed:true});
+      }
+      proposals.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
+      for(const entry of proposals){
+        if(!remaining)break;
+        // A fixed payment above the remaining target needs the owner's attention.
+        if(entry.fixed && entry.amountCents>remaining)continue;
+        const amount=Math.min(remaining,entry.amountCents);
+        movement(entry.id,entry.date,amount,'planned');
+        allocations.push({account:goal.accountId,date:entry.date,delta:-amount});
+        remaining-=amount;
+      }
+    }
     addAccount(goal.accountId, actual);
   }
   for (const [id, total] of accountTotals) {
@@ -362,24 +441,32 @@ export function projectAuthorizedCashflow(
   for(const plan of entities.filter(e=>e.kind==='obligation' && e.data.goal_coverage)){
     const links=plan.data.goal_coverage;
     if(!Array.isArray(links)) return fail('Некорректные привязки цели');
-    for(const entry of links){
+    for(const [part,entry] of links.entries()){
       const link=object(entry), goal=view.goals.find(g=>g.id===link.goal);
       if(!goal) return fail('Не найдена цель распределения');
       const due=date(link.date), amount=integer(link.saved,1,goalRemaining.get(goal.id)!);
       goalRemaining.set(goal.id,goalRemaining.get(goal.id)!-amount);
-      coverage.push({id:'goal-use:'+plan.id+':'+due,account:goal.accountId,amount,due,series:plan.id});
+      // The server emits exact coverage in dist:row key order (original before :rest).
+      coverage.push({id:'goal-use:'+plan.id+':'+due+':'+part,account:goal.accountId,amount,due,series:plan.id});
     }
   }
   const byId=new Map(plans.map(p=>[p.id,p]));
+  const seenCoverage=new Set<string>();
   for(const c of coverage){
     const key=occurrenceKey(c.series,c.due);
-    if(Object.hasOwn(funded,key))return fail('Повторное покрытие платежа');
-    funded[key]=c.amount;
+    const already=funded[key]??0;
+    if(Object.hasOwn(funded,key)){
+      const prefs=preferences.get(c.series);
+      if(!prefs || !effective(prefs,'move',c.due)?.fixed || seenCoverage.has(key))
+        return fail('Повторное покрытие платежа');
+      seenCoverage.add(key);
+    }
+    funded[key]=addCents(already,c.amount);
     if(c.due>end)continue;
     const planned=byId.get(planIds.get(key)??'');
     if(!planned || planned.cancelled)continue;
     const remaining=planned.loanExposureCents ?? Math.max(0,planned.amountCents-(paidByOccurrence.get(key)??0));
-    const release=Math.min(c.amount,remaining);
+    const release=Math.min(c.amount,Math.max(0,remaining-already));
     const on=c.due<asOfDate?asOfDate:c.due;
     movement(c.id+':use',on,-release,'planned');
     if(release)allocations.push({account:c.account,date:on,delta:release,series:c.series,planId:planned.id});

@@ -6,6 +6,8 @@ export interface CalendarEvent {
   kind: 'income' | 'expense';
   source: string;
   date: string;
+  anchor?: string;
+  closed?: boolean;
   category: string;
   plannedCents: number;
   paidCents: number;
@@ -52,8 +54,15 @@ export function EventRow({
   formatDate: CalendarProps['formatDate'];
   serverView?: boolean;
 }) {
-  const remaining = Math.max(0, event.plannedCents - event.paidCents);
-  const status = event.paidCents <= 0 ? 'Ожидается' : remaining === 0 ? 'Оплачено' : 'Частично';
+  const closed = event.kind === 'income' && event.closed;
+  const remaining = closed ? 0 : Math.max(0, event.plannedCents - event.paidCents);
+  const status = closed
+    ? 'Ожидание закрыто'
+    : event.paidCents <= 0
+      ? 'Ожидается'
+      : remaining === 0
+        ? 'Оплачено'
+        : 'Частично';
   const isIncome = event.kind === 'income';
   return (
     <div className="list-row">
@@ -71,7 +80,7 @@ export function EventRow({
             type="button"
             className="button-text"
             data-action="edit-obligation"
-            data-date={event.date}
+            data-date={event.anchor ?? event.date}
             data-id={event.id}
           >
             Изменить запись
@@ -105,7 +114,9 @@ export function EventRow({
             event.source === 'loan' ? 'pay' : serverView ? 'open-server-payments' : 'settle'
           }
           data-id={event.id}
-          data-month={event.source === 'loan' ? undefined : event.date.slice(0, 7)}
+          data-month={
+            event.source === 'loan' ? undefined : (event.anchor ?? event.date).slice(0, 7)
+          }
         >
           <Icon name="check" />
         </button>

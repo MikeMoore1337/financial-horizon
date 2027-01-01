@@ -12,19 +12,23 @@ export async function automate(c: Context, data: Record<string, unknown>) {
   const space = captureFinanceSpace();
   if (space && (space.profileId !== c.profile || space.actor !== c.actor))
     throw Error('Бюджет изменился');
-  const response = await scopeFinanceTransport(fetch, space)('/api/finance/v2/automation', {
-    method: 'POST',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    headers: {
-      ...(typeof data.etag === 'string' ? { 'If-Match': data.etag } : {}),
-      'X-FH-Expected-Actor': c.actor,
-      'X-FH-Expected-Profile': c.profile,
-      'Content-Type': 'application/json',
+  const read = data.action === 'distributionOptions' || data.action === 'paydayPreview';
+  const response = await scopeFinanceTransport(fetch, space)(
+    '/api/finance/v2/automation' + (read ? '?read=payday' : ''),
+    {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        ...(typeof data.etag === 'string' ? { 'If-Match': data.etag } : {}),
+        'X-FH-Expected-Actor': c.actor,
+        'X-FH-Expected-Profile': c.profile,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ revision: c.revision, ...data }),
     },
-    body: JSON.stringify({ revision: c.revision, ...data }),
-  });
+  );
   if (space?.signal.aborted) throw Error('Бюджет изменился');
   if (!response.ok) {
     const failure = Error(
