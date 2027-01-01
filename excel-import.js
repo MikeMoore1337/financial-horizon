@@ -10,8 +10,8 @@ const key=value=>clean(value).toLocaleLowerCase('ru-RU').replace(/\s+/g,' ');
 const get=(row,col)=>row?.[col]??null;
 function read32(view,pos){return view.getUint32(pos,true);}
 function bad(message){throw new Error(message);}
-function zipEntries(bytes){
- if(bytes.byteLength<22||bytes.byteLength>MAX_FILE)bad('XLSX повреждён или превышает 4 МБ');
+function zipEntries(bytes,limit=MAX_FILE){
+ if(bytes.byteLength<22||bytes.byteLength>limit)bad('XLSX повреждён или превышает 4 МБ');
  const dv=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
  let end=-1;
  for(let i=bytes.length-22;i>=Math.max(0,bytes.length-65557);i--){
@@ -113,10 +113,10 @@ function parseCells(sheet,strings){
  }
  return rows;
 }
-export async function readXlsxRows(arrayBuffer,index=null,listOnly=false){
+export async function readXlsxRows(arrayBuffer,index=null,listOnly=false,limit=MAX_FILE){
  const bytes=arrayBuffer instanceof Uint8Array?arrayBuffer:new Uint8Array(arrayBuffer);
- if(bytes.byteLength>MAX_FILE)bad('Файл Excel больше 4 МБ');
- const entries=zipEntries(bytes);
+ if(bytes.byteLength>Math.min(limit,10485760))bad('Файл Excel больше 4 МБ');
+ const entries=zipEntries(bytes,limit);
  const workbook=await readXml(entries,'xl/workbook.xml');
  const relations=await readXml(entries,'xl/_rels/workbook.xml.rels');
  if(!workbook||!relations)bad('В XLSX не найдена структура книги');

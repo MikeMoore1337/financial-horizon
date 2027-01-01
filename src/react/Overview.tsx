@@ -328,7 +328,7 @@ export function Overview({
               <section className="surface p3-panel">
                 <h2>С чего начнём?</h2>
                 <button className="button-primary" data-action="map-excel">
-                  Импортировать XLSX
+                  Загрузить файл
                 </button>
                 <button className="button-secondary" data-action="p5-setup">
                   Настроить вручную

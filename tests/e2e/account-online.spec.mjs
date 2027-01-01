@@ -1247,7 +1247,9 @@ test('#284 FH/2 workbook: authenticated download and unchanged reimport',async({
  const [download]=await Promise.all([page.waitForEvent('download',{timeout:20000}),workbook.getByRole('button',{name:'Скачать для редактирования',exact:true}).click()]);
  const path=info.outputPath('fh2.xlsx');
  await download.saveAs(path);
- await workbook.locator('input[type=file]').setInputFiles(path);
+ const chooser=page.waitForEvent('filechooser');
+ await page.locator('[data-action="map-excel"]').first().click();
+ await (await chooser).setFiles(path);
  await expect(workbook.getByText('Что изменилось · FH/2')).toBeVisible({timeout:30000});
  await expect(workbook.getByRole('button',{name:'Проверить выбор · 0'})).toBeDisabled();
  for(const width of [360,390,430,768,1280,1440,1920]){
