@@ -570,3 +570,144 @@ test('#363–365 семейный расход, права просмотра и
     watch.assertClean();
   }finally{await viewerContext.close();}
 });
+
+test.describe('Семейный отчёт',()=>{
+test.use({locale:'ru-RU'});
+test('#368/#369 family settlements are private, scoped and read-only',async({browser,page,context},testInfo)=>{
+  test.skip(!enabled,'requires disposable family PostgreSQL fixture');
+  test.setTimeout(150000);
+  const viewerContext=await browser.newContext({baseURL:ORIGIN,viewport:page.viewportSize()});
+  try{
+    const watch=await observe(context,page);
+    const owner=await signed(context),viewer=await signed(viewerContext);
+    const spaces=await (await context.request.get(prefix+'/spaces')).json();
+    const personal=spaces.spaces.find(s=>s.type==='personal').profile_id;
+    function fixture(args={}){
+      return JSON.parse(execFileSync(process.env.FH_E2E_PYTHON,['-B',resolve('tests/e2e/family_settlements.py')],{
+        input:JSON.stringify({owner:owner.id,viewer:viewer.id,personal,...args}),encoding:'utf8',
+      }));
+    }
+    const before=fixture(),family=before.family;
+    const report=page.locator('.p6-family');
+    const toggle=report.locator('summary').first();
+    const answer=report.locator('.family-pairs li');
+    async function month(value,panel=report){
+      const [year,number]=value.split('-');
+      const yearControl=panel.getByLabel('Год',{exact:true});
+      if(await yearControl.inputValue()!==year)await yearControl.fill(year);
+      await panel.getByRole('combobox',{name:'Месяц',exact:true}).selectOption(number);
+      await expect(yearControl).toHaveValue(year);
+      await expect(panel.getByRole('combobox',{name:'Месяц',exact:true})).toHaveValue(number);
+    }
+    async function open(){
+      await select(page,family);
+      await view(page,'accounts-connected');
+      await toggle.press('Enter');
+      await month('2026-12');
+      const result=page.waitForResponse(r=>r.url().endsWith('/automation')&&r.request().postDataJSON().action==='familyActivity');
+      await report.getByText('Показать расходы и историю').click();
+      const response=await result;
+      expect(response.status()).toBe(200);
+      expect(response.headers()['cache-control']).toContain('no-store');
+      await expect(answer).toHaveCount(1);
+      await expect(answer).toContainText(/Плательщик Участник \d+ → Получатель Вы.*2\s000\s₽/);
+    }
+    await page.goto('/');
+    await open();
+    await report.getByText('Как рассчитано',{exact:true}).press('Enter');
+    await expect(report.getByText('Вклад участников')).toBeVisible();
+    await expect(report.locator('.family-contribution')).toHaveCount(2);
+    async function shot(key){
+      await report.evaluate(el=>window.scrollBy({top:el.getBoundingClientRect().top-(innerWidth<=540?122:80),behavior:'instant'}));
+      await page.screenshot({path:testInfo.outputPath(key+'.png'),animations:'disabled'});
+    }
+    await report.getByText('Вклад участников').click();
+    for(const mode of ['light','dark']){
+      if(await page.locator('body').getAttribute('data-theme')!==mode)await page.locator('#theme-toggle').click();
+      await expect(page.locator('body')).toHaveAttribute('data-theme',mode);
+      for(const width of [320,375,393,430,1440,1920]){
+        await page.setViewportSize({width,height:width===1920?1080:width>430?900:852});
+        await expect(answer).toBeVisible();
+        expect(await report.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth+1&&
+          document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+        if(width===1440||width===393)await shot('settlements-'+width+'-'+mode);
+      }
+    }
+    const mobile=testInfo.project.name==='webkit-mobile';
+    await page.setViewportSize(mobile?{width:393,height:852}:{width:1440,height:900});
+    const axe=await new AxeBuilder({page}).include('.p6-family').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+    expect(axe.violations).toEqual([]);
+    await page.getByRole('button',{name:'Скрыть суммы',exact:true}).first().click();
+    await expect(report).toContainText('Данные отчёта скрыты');
+    expect(await report.innerHTML()).not.toMatch(/Участник \d|Продукты|₽|<progress|Плательщик/);
+    await shot('private');
+    await page.getByRole('button',{name:'Показать суммы',exact:true}).first().click();
+    await expect(answer).toBeVisible();
+    await toggle.click();
+    await expect(answer).toHaveCount(0);
+    await toggle.click();
+    await expect(answer).toBeVisible();
+    await report.getByText('Обновить',{exact:true}).click();
+    await expect(answer).toBeVisible();
+    await month('2026-10');
+    await expect(answer).toHaveCount(2);
+    await expect(report.locator('.family-pairs')).toContainText(/1\s000\s₽/);
+    await expect(report.locator('.family-pairs')).toContainText(/4\s000\s₽/);
+    await shot('three');
+    await month('2026-09');
+    await expect(report).toContainText('Компенсация не нужна');
+    await month('2026-08');
+    await expect(report).toContainText('В этом месяце нет общих расходов');
+    // Delay only delivery to React, retaining the actual HTTP request, body and access checks.
+    await page.evaluate(()=>{
+      const original=window.fetch;
+      window.fetch=async(...args)=>{
+        const response=await original(...args);
+        if(response.url.endsWith('/automation')&&JSON.parse(args[1].body).action==='familyActivity'){
+          window.fetch=original;
+          const decode=response.json.bind(response);
+          response.json=async()=>{
+            const data=await decode();
+            await new Promise(resolve=>{window.releaseOldReport=resolve;});
+            return data;
+          };
+        }
+        return response;
+      };
+    });
+    await month('2026-10');
+    await page.waitForFunction(()=>typeof window.releaseOldReport==='function');
+    await expect(report).toContainText('Загружаем расчёт');
+    await month('2026-11');
+    const inspect=report.getByRole('button',{name:'Проверить расходы'});
+    await expect(inspect).toBeVisible();
+    await page.evaluate(()=>window.releaseOldReport());
+    await expect(inspect).toBeVisible();
+    await expect(answer).toHaveCount(0);
+    await shot('incomplete');
+    await inspect.press('Enter');
+    await expect(report.locator('select[name=payer]')).toBeFocused();
+    await select(page,personal);
+    await expect(report).toHaveCount(0);
+    await page.reload();
+    await open();
+    const reader=await viewerContext.newPage();
+    await observe(viewerContext,reader);
+    await reader.goto('/');
+    await select(reader,family);
+    await view(reader,'accounts-connected');
+    const panel=reader.locator('.p6-family');
+    await panel.locator('summary').first().click();
+    await month('2026-12',panel);
+    await panel.getByText('Показать расходы и историю').click();
+    await expect(panel.locator('.family-pairs')).toContainText(/Плательщик Вы → Получатель Участник \d/);
+    await expect(panel.getByText('Только чтение')).toBeVisible();
+    await expect(panel.getByText('Распределить',{exact:true})).toHaveCount(0);
+    expect(fixture({family})).toEqual(before);
+    watch.assertClean();
+    fixture({family,revoke:true});
+    await reader.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(panel).toHaveCount(0);
+  }finally{await viewerContext.close();}
+});
+});

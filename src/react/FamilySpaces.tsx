@@ -304,6 +304,7 @@ export function FamilySpaces({
         ...(target ? { target_user: target } : {}),
         ...(nextRole ? { role: nextRole } : {}),
       });
+      window.dispatchEvent(new Event('fh-family-members-changed'));
       setMessage('Действие выполнено.');
     });
   };

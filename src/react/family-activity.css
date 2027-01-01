@@ -1,0 +1,142 @@
+body .p6-family .fh-auto {
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.p6-family .family-month, .family-heading, .family-heading span,
+.p6-family .family-heading label, .p6-family .family-month label,
+.family-pairs li, .family-issue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.p6-family .family-month { padding: 6px 0 16px; }
+.p6-family .family-month :is(label,input,select,button), .p6-family .family-heading :is(label,select) {
+  min-width: 0;
+  margin: 0;
+}
+.p6-family label, .family-settlements p, .family-row small, .family-heading span,
+.family-contribution span, .family-row > div:first-child {
+  font-size: 14px;
+  color: var(--sub);
+}
+.p6-family .family-month button { width: auto; font-size: 14px; }
+.p6-family .family-month select { width: 136px; }
+body .p6-family .family-month input[type="text"] { width: 66px; padding-inline: 5px; text-align: center; }
+.p6-family .family-month { gap: 8px; }
+.p6-family [role=status]:empty { margin: 0; }
+.family-settlements {
+  padding: 18px 0 12px;
+  margin-bottom: 14px;
+  border-block: 1px solid var(--line);
+}
+.family-heading, .family-pairs li { justify-content: space-between; }
+.p6-family .family-heading h3, .family-settlements h4 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -.02em;
+}
+.family-settlements .family-heading h3 { font-size: 20px; }
+.family-heading span.family-complete { color: var(--green); gap: 5px; }
+.family-settlements svg { width: 16px; height: 16px; vertical-align: middle; }
+.family-settlements p { margin: 10px 0 4px; max-width: 68ch; }
+.family-pairs, .family-outcome, .family-warning {
+  padding: 0 16px;
+  background: var(--bg);
+  border-radius: 12px;
+  margin: 12px 0 0;
+  list-style: none;
+}
+.family-pairs li { padding: 12px 0; font-size: 17px; font-weight: 600; }
+.family-pairs li + li, .family-contribution + .family-contribution, .family-issue + .family-issue {
+  border-top: 1px solid var(--line);
+}
+.family-pairs strong, .family-arrow {
+  color: var(--accent-deep);
+  font-size: 22px;
+  line-height: 1.25;
+}
+.family-arrow { margin-inline: 5px; }
+.family-warning, .family-outcome { padding-block: 12px; }
+.family-warning { background: color-mix(in srgb, #f39817 17%, var(--surface)); }
+.family-warning p { color: var(--ink); margin-top: 4px; }
+.family-issue { padding-top: 14px; }
+.family-issue > div { flex: 1 1 45%; }
+.family-issue p { margin-top: 4px; }
+.family-settlements h4 { margin: 16px 0 6px; }
+.family-contribution {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.family-contribution > div:last-child:not(.atlas-compare) { text-align: right; }
+.family-contribution strong { display: block; font-size: 18px; margin-top: 4px; }
+body .family-contribution .atlas-compare progress { height: 5px; accent-color: var(--sub); }
+body .family-contribution .atlas-compare > div:first-child progress { accent-color: var(--accent); }
+.family-row small { display: block; margin-top: 3px; font-size: 13px; }
+.p6-family .fh-auto article.family-row {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr 1.5fr;
+  gap: 10px;
+  align-items: center;
+}
+.p6-family .family-row:first-of-type { border: 0; }
+.family-row > :is(details,button) { justify-self: end; min-width: 0; }
+.family-row details[open], .family-allocation { grid-column: 1/-1; justify-self: stretch; }
+.family-row:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.family-row :is(summary, select) { scroll-margin-block: 120px; }
+@media (max-width: 840px) {
+  .p6-family .fh-auto article.family-row { grid-template-columns: minmax(0,1fr) auto; gap: 5px; }
+  .family-row > div:nth-child(2) { grid-row: 1; }
+  .family-row > b { grid-column: 2; grid-row: 1; max-width: 34vw; text-align: right; }
+  .family-row > :is(details,button,div:first-child) { grid-column: 1/-1; justify-self: stretch; }
+  .family-contribution { grid-template-columns: minmax(0,1fr); gap: 0; padding-block: 12px; }
+  .family-contribution > div:last-child:not(.atlas-compare) {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  }
+}
+@media (max-width: 540px) {
+  .p6-family .family-month { gap: 8px; }
+  .p6-family .family-month label { flex: 1 1 110px; }
+  .p6-family .family-month label span { position: absolute; clip-path: inset(50%); }
+  body .p6-family .family-month select { width: 100%; font-size: 15px; padding-inline: 6px; }
+  .p6-family .family-month button { padding-inline: 10px; flex-grow: 1; }
+  .p6-family .family-heading label { width: 100%; }
+  .family-heading select { flex: 1; }
+  .family-pairs { padding-inline: 12px; }
+  .family-pairs li { font-size: 15px; gap: 6px; }
+  .family-pairs strong, .family-arrow { font-size: 18px; }
+  .family-arrow { margin-inline: 3px 6px; }
+  .family-issue button { width: 100%; }
+}
+.p6-family .family-settlements summary,
+.p6-family .family-row summary { display: flex; align-items: center; gap: 10px; }
+.p6-family summary::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-block-start: 1.5px solid currentColor;
+  border-inline-end: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  flex-shrink: 0;
+  margin-inline: 4px;
+}
+.p6-family details[open] > summary::after, .p6-family[open] > summary::after { transform: rotate(135deg); }
+.p6-family summary { list-style: none; }
+.p6-family summary::-webkit-details-marker { display:none; }
+body .p6-family > summary { color: var(--ink); font-size: 17px; }
+.p6-family > summary::after { margin-left: 9px; }
+.family-row > details { border: none; margin: 0; padding: 0; }
+.family-contribution .atlas-compare progress { appearance: none; --bar: var(--sub); background: var(--line); }
+.family-contribution .atlas-compare > div:first-child progress { --bar: var(--accent); }
+.family-contribution progress::-webkit-progress-bar { background-color: var(--line); }
+.family-contribution progress::-webkit-progress-value { background-color: var(--bar); border-radius: 6px; }
+.family-contribution progress::-moz-progress-bar { background-color: var(--bar); }
+@media (forced-colors: active) {
+  .family-contribution .atlas-compare progress { appearance: auto; }
+}
