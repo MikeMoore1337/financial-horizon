@@ -833,7 +833,9 @@ test('#258 #259 #260 mapped plan, scope, cancellation and safe export',async({pa
  const state=await ledger(context);
  expect(state.entities).toHaveLength(1);
  expect(state.entities[0].data).toMatchObject({title:'=Дом',amount_minor:125050,direction:'expense'});
- await page.locator('[data-p3-receipt] button').click();
+ const receipt=page.locator('[data-p3-receipt]');
+ await expect(receipt.getByRole('button',{name:'Настроить прогноз'})).toBeVisible();
+ await receipt.getByRole('button',{name:'Готово'}).click();
  await view(page,'accounts-connected');
  await page.getByText('Экспорт в Excel',{exact:true}).click();
  const panel=page.locator('.p3-panel').filter({hasText:'Скачать XLSX'});
@@ -1247,8 +1249,9 @@ test('#284 FH/2 workbook: authenticated download and unchanged reimport',async({
  const [download]=await Promise.all([page.waitForEvent('download',{timeout:20000}),workbook.getByRole('button',{name:'Скачать для редактирования',exact:true}).click()]);
  const path=info.outputPath('fh2.xlsx');
  await download.saveAs(path);
+ await view(page,'settings');
  const chooser=page.waitForEvent('filechooser');
- await page.locator('[data-action="map-excel"]').first().click();
+ await page.locator('[data-action="map-excel"]').click();
  await (await chooser).setFiles(path);
  await expect(workbook.getByText('Что изменилось · FH/2')).toBeVisible({timeout:30000});
  await expect(workbook.getByRole('button',{name:'Проверить выбор · 0'})).toBeDisabled();
