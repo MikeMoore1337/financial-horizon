@@ -205,7 +205,8 @@ export function firstLoanMonth(loan) {
 export function getMonthEvents(state,month){
  const entries=(state.entries||[]).filter(isActive).flatMap(entry=>entry.recurrence==='weekly'?weeklyDates(entry,month).map(date=>({entry,date})):[{entry,date:entryDueDate(entry,month)}]).map(({entry,date})=>{ if(!date)return null;
    const paid=(state.settlements||[]).filter(s=>s.entryId===entry.id&&!s.voidedAt&&s.occurrence===month&&(entry.recurrence!=='weekly'||s.exactDate===date)).reduce((a,s)=>a+s.amountCents,0);
-   return {key:`entry:${entry.id}`+(entry.recurrence==="weekly"?":"+date:""),id:entry.id,source:'entry',title:entry.title,date,kind:entry.kind,plannedCents:entry.amountCents,paidCents:paid,category:entry.category||'',recurrence:entry.recurrence};
+   const edit=entry.kind==='income' && Array.isArray(entry.payday) ? entry.payday.findLast(x=>x.kind==='plan'&&x.date===date) : null;
+   return {key:`entry:${entry.id}`+(entry.recurrence==="weekly"?":"+date:""),id:entry.id,source:'entry',title:entry.title,date,kind:entry.kind,plannedCents:edit?.amount??entry.amountCents,paidCents:paid,category:entry.category||'',recurrence:entry.recurrence,...(edit?{expected:edit.expected,closed:edit.closed}:{})};
  }).filter(Boolean);
  const loans=(state.loans||[]).filter(isActive).filter(l=>month>=firstLoanMonth(l)).map(l=>{
    const past=(state.loanPayments||[]).filter(p=>p.loanId===l.id&&!p.voidedAt&&monthKey(p.date)<month);
@@ -215,6 +216,19 @@ export function getMonthEvents(state,month){
    return {key:`loan:${l.id}`,id:l.id,source:'loan',title:l.title,date:dayInMonth(month,l.dueDay),kind:'expense',plannedCents:loan.monthlyCents,paidCents:paid,category:'Кредиты'};
  }).filter(Boolean);
  return [...entries,...loans].sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title,'ru'));
+}
+// Display a rescheduled receipt on its expected date without re-keying the
+// occurrence used by settlements, the next recurrence or the payday board.
+export function expectedMonthEvents(state,month) {
+ const anchors=new Set([month]);
+ for(const entry of state.entries||[]){
+   if(!isActive(entry)||entry.kind!=='income'||!Array.isArray(entry.payday))continue;
+   for(const x of entry.payday)if(x.kind==='plan'&&monthKey(x.expected)===month)anchors.add(monthKey(x.date));
+ }
+ return [...anchors].flatMap(m=>getMonthEvents(state,m))
+  .filter(e=>monthKey(e.expected??e.date)===month)
+  .map(e=>e.expected?{...e,anchor:e.date,date:e.expected}:e)
+  .sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title,'ru'));
 }
 /** Reuse the calendar's occurrence model for every outstanding historical period. */
 export function getReminderMonthEvents(state,currentMonth,includeOlderOnce=false){

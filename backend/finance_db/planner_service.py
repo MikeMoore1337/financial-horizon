@@ -188,6 +188,28 @@ def apply_planner_candidate(session, scope, command, versions):
                 ((_OBLIGATION - {"title", "category"}) if kind=="obligation" else (_LOAN - {"title"}))
             )
         ))
+        if structural and kind == "obligation":
+            # Never silently reinterpret occurrence keys or migrate paid splits.
+            # An amount-only edit still uses the original obligation as its source.
+            reanchor = operation == "archive" or label(old) != label(values) or any(
+                old[key] != payload[key] for key in _OBLIGATION - {"title", "category", "amount_minor"}
+            )
+            if session.scalar(text("""
+                WITH decisions AS (
+                    SELECT payload, row_number() OVER (
+                        PARTITION BY payload->>'id', payload->>'kind',
+                            CASE WHEN payload->>'kind'='contribution' THEN payload->>'goal'
+                                 WHEN payload->>'kind' IN ('move','plan') THEN payload->>'date' END
+                        ORDER BY payload->>'date' DESC, CAST(payload->>'revision' AS bigint) DESC
+                    ) AS priority
+                    FROM automation_records WHERE profile_id=:p AND record_key LIKE 'pd4:%'
+                )
+                SELECT 1 FROM decisions WHERE priority=1 AND payload->>'active'='true'
+                AND (payload->>'id'=:key OR payload->'target'->>0=:key
+                     OR payload->'original'->>0=:key)
+                AND (:reanchor OR CAST(payload->>'fixed' AS bigint)>0) LIMIT 1
+            """), dict(p=p, key=str(target), reanchor=reanchor)):
+                raise _conflict("Сначала проверьте правила, даты и перенесённые части в плане выплат")
         if structural:
             records = session.execute(text("""
                 SELECT record_key,payload FROM automation_records WHERE profile_id=:p
