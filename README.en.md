@@ -1,154 +1,98 @@
+<p align="center">
+  <a href="https://fin-horizon.mikemoore.top/"><img src="docs/branding/horizon-en.svg" width="100%" alt="Financial Horizon - personal finance"></a>
+</p>
+
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
-  <img src="assets/brand/logo-light.svg" width="680" alt="Financial Horizon - personal finance tracker">
-</picture>
+**Which bills can this paycheck cover, and what can wait until the next one?**<br>
+Financial Horizon shows planned expenses, the money already set aside and the balance left over for each payday.
 
-<h1>Your finances. A clearer horizon.</h1>
+[**Open the app**](https://fin-horizon.mikemoore.top/) · [Import from Excel](#working-with-budget-data) · [Run locally](#quick-start) · [Русский](README.md)
 
-<p>Track income, expenses, recurring payments, and loans in one place.<br>
-A responsive web app and installable PWA - a shared account across devices, no bank API connection.</p>
-
-<p>
-  <a href="https://fin-horizon.mikemoore.top/"><strong>Open the app</strong></a>
-  &nbsp;·&nbsp;
-  <a href="#features">Features</a>
-  &nbsp;·&nbsp;
-  <a href="#quick-start">Run locally</a>
-  &nbsp;·&nbsp;
-  <a href="README.md">Русский</a>
-</p>
-
-<p>
-  <a href="https://github.com/MikeMoore1337/financial-horizon/actions/workflows/tests.yml">
-    <img src="https://github.com/MikeMoore1337/financial-horizon/actions/workflows/tests.yml/badge.svg?branch=main" alt="GitHub Actions status">
-  </a>
-  <br>
-  <sub>React 19 · TypeScript · Vite · PWA · PostgreSQL · FastAPI</sub>
-</p>
+[![Checks on main](https://github.com/MikeMoore1337/financial-horizon/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/MikeMoore1337/financial-horizon/actions/workflows/tests.yml)
 
 </div>
 
----
+## From payday to payment
+
+1. **Select an advance or salary payment.** Review income, bills and the projected balance for that payday.
+2. **Allocate the money.** Choose the accounts and amounts. If funds are already in the right account, earmark them without recording another transfer.
+3. **Record the payment.** Match a journal entry or add one. Setting money aside leaves the outstanding debt unchanged.
+
+**Example.** You normally set aside rent from your advance. This month you want to use your next paycheck instead. Select «Перенести» (Move) and compare the two remaining balances. A one-time change preserves the due date and the rule for future months.
+
+Make transfers through your bank. The app records the result without connecting to bank accounts. [How allocation works (RU)](docs/payday-distribution.md)
 
 ## See it in action
 
-A responsive interface with light and dark modes. Screenshots use demonstration data.
+[![Desktop budget overview in dark mode](docs/ux-audits/desktop-plan-first/after-home.png)](docs/ux-audits/desktop-plan-first/after-home.png)
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="docs/screenshots/overview_desktop_light.png">
-        <img src="docs/screenshots/overview_desktop_light.png" width="480" alt="Desktop budget overview in light mode">
-      </a>
-      <br><sub>Overview · light mode</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="docs/screenshots/overview_desktop_dark.png">
-        <img src="docs/screenshots/overview_desktop_dark.png" width="480" alt="Desktop budget overview in dark mode">
-      </a>
-      <br><sub>Overview · dark mode</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <a href="docs/screenshots/calendar_mobile_dark.png">
-        <img src="docs/screenshots/calendar_mobile_dark.png" width="260" alt="Mobile payment calendar">
-      </a>
-      <br><sub>Calendar · mobile</sub>
-    </td>
-    <td align="center">
-      <a href="docs/screenshots/obligations_mobile_dark.png">
-        <img src="docs/screenshots/obligations_mobile_dark.png" width="260" alt="Mobile payment obligations">
-      </a>
-      <br><sub>Payments · mobile</sub>
-    </td>
-  </tr>
-</table>
+<details>
+<summary>Payment calendar and upcoming bills on mobile</summary>
+
+<p align="center">
+  <img src="docs/ux-audits/mobile-overdue/after-calendar.png" width="42%" alt="Mobile payment calendar">
+  <img src="docs/ux-audits/mobile-overdue/after-obligations.png" width="42%" alt="Upcoming bills and partial payments">
+</p>
+
+</details>
+
+The screenshots show the Russian interface with sample data. Layout and features depend on the version and configuration.
 
 ## Features
 
-| | What you can do |
+| Task | Tools |
 | --- | --- |
-| **Budget overview** | Track income, expenses, categories, planned amounts, and actual payments. |
-| **Payment calendar** | See upcoming obligations; record full or partial payments and undo mistaken entries. |
-| **Recurring transactions** | Plan one-off and repeating income and expenses. |
-| **Loans** | Track outstanding balances and estimate the impact of early repayments by reducing the term or monthly payment. |
-| **Imports** | Preview compatible XLSX worksheets, detect duplicates, and import CSV loan schedules for reference. |
-| **Encrypted backups** | Export and restore data using an AES-256-GCM encrypted file. |
-| **Installable PWA** | Use light/dark themes and load the cached app shell; internet access is required for current financial records and changes. |
+| Track your money | Accounts, income, expenses, transaction history and planned versus actual amounts by category. |
+| Plan payments | Calendar, recurring bills, partial payments and corrections. |
+| Look ahead | Daily balance projections, spending analysis, reserves and savings goals. |
+| Track loans | Outstanding balances and early repayment scenarios. Annuity estimates may differ from your lender’s schedule. |
+| Share a budget | Separate personal and family records, member roles and expense splits. |
+| Move data | XLSX plans, CSV/XLSX statements, editable FH/2 workbooks and encrypted backups. |
 
-Entries can be edited, archived, and restored. Personal and family budgets are separate; family access depends on the member's role.
+## Working with budget data
 
-## Privacy by design - and its boundaries
+- **First import.** Select an XLSX workbook and review the detected salary and advance payment sections. For other layouts, pick the sheet and columns. Confirm before saving. [Workbook format (RU)](docs/EXCEL_IMPORT.md)
+- **Plan updates.** Download an editable FH/2 workbook, keep the service sheet and confirm selected rows within 15 minutes of reconciliation. Omitting a row preserves the record. [Import and export (RU)](docs/EXCEL_EXPERIENCE.md)
+- **History and undo.** For supported journal changes, check whether you can undo the entire batch within 30 days. Dependent records block the operation. FH/2 undo excludes the initial migration.
+- **Bank statements.** Import statements separately from your plan. Check the target account, transactions and possible duplicates.
+- **Family expenses.** In Accounts, choose the month, payer and participants. Each difference shows the amount paid above or below a member's share. Settlement is manual.
 
-Financial Horizon uses **account-only storage**:
+### Storage and access
 
-- Financial records are stored in server-side PostgreSQL. Signing into the same account provides access to the budget across devices. The app does not directly connect to bank accounts.
-- Sign-in is required to access a budget; guest mode is no longer supported. Email and enabled OAuth providers are available.
-- Personal records are not shared with family-budget members. Owner, editor, and viewer roles have different permissions within the family space.
-- If records from an older version remain on a device, use the explicit migration flow if available. Old records are not automatically merged.
-- Service Worker caching covers the application shell, **not** current financial responses; an internet connection is required to work with a budget.
+Account budgets live in PostgreSQL. Sign in with the same account on another device using email or an enabled provider. Family members can see shared records according to their roles. Personal budgets stay separate.
 
-> **Loan projections are estimates**, not official bank repayment schedules. Actual interest calculations, fees, and payment dates may differ.
+Signing in leaves old IndexedDB records in place. Use explicit recovery to transfer them. Local and guest flows depend on configuration. Account-only mode requires sign-in and network access. The PWA caches the shell and excludes private finance API responses.
 
 ## Quick start
 
-[Sign into your account](https://fin-horizon.mikemoore.top/), or build and serve the application locally with Vite (serving raw source HTML is no longer supported):
+For everyday use, [open the app](https://fin-horizon.mikemoore.top/). For a local interface preview, use Git, Node.js 24, npm and Python 3.
 
-~~~bash
+```bash
 git clone https://github.com/MikeMoore1337/financial-horizon.git
 cd financial-horizon
 npm ci
 npm run build
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist
-~~~
+```
 
-Open **http://127.0.0.1:8765/** to inspect the app shell. Full local use requires configured isolated authentication and financial API services with PostgreSQL. On Windows, use `py` instead of `python3`. Avoid opening `index.html` directly from a `file://` URL.
-
-HTTPS is required to install the hosted PWA. The installed app uses the same account budget; signing in on another device does not require transferring records.
+Open <http://127.0.0.1:8765/>. On Windows, use `py` in place of `python3`. This serves the built interface only. Sign-in and server-backed budgets also require isolated authentication and finance services with PostgreSQL. Public PWA installation requires HTTPS.
 
 ## Technology
 
-| Layer | Implementation |
+| Component | Source |
 | --- | --- |
-| Frontend | Vite 8, TypeScript 6, React 19 (all five main screens; staged shell/forms migration), HTML/CSS and existing ES modules |
-| Storage | PostgreSQL, server-side finance APIs; compatibility with legacy IndexedDB data |
-| Backup encryption | Web Crypto API, AES-256-GCM, PBKDF2-SHA256 |
-| Offline | Web App Manifest, Service Worker |
-| Authentication | Python, FastAPI, SQLite, Argon2id, external TLS email relay, Turnstile |
-| Quality | Node.js test runner, pytest, real-browser Playwright E2E, GitHub Actions |
+| React, TypeScript, Vite | [Screens](src/react/) · [Paydays](src/react/PaydayDashboard.tsx) · [Allocation](src/react/Distribution.tsx) |
+| Import and recovery | [Excel](src/excel/) · [Bank statements](src/importers/bank-statements/) · [Backups](backup.js) |
+| FastAPI and PostgreSQL | [Authentication](backend/fh_email_auth/) · [Finance API](backend/finance_api/) · [Ledger and migrations](backend/finance_db/) |
+| On-device storage | [Service worker](sw.js) · [IndexedDB](storage.js) · [Migrations](state-migrations.ts) |
 
 <details>
-<summary><strong>Repository layout and test commands</strong></summary>
+<summary>Unit, backend and browser checks</summary>
 
-~~~text
-index.html / app.js / styles.css   UI entry point and shell
-src/react/Calendar.tsx             React Calendar (stage #72)
-src/react/Overview.tsx             React Overview (stage #72)
-src/react/Obligations.tsx          React obligations
-src/react/Loans.tsx                React loans
-src/react/Settings.tsx             React settings
-src/react/ScreenRoot.tsx           Shared React root for financial screens
-src/react/AppShell.tsx             React-owned navigation and toolbar
-src/react/Toolbar.tsx              React account, theme and storage-context toolbar
-src/react/AuthBoundary.tsx         Read-only auth presentation gate
-legacy/app.js                      Older installed PWA compatibility
-finance.js / ledger-operations.js  Financial calculations and ledger
-storage.js / state-migrations.js   IndexedDB and migrations
-backup.js / excel-import.js        Encrypted backup and imports
-account.html / account.js          Authentication UI
-backend/fh_email_auth/             Independent email-auth API
-tests/ and backend/tests/          Unit, backend, and browser tests
-docs/                               Technical and operational docs
-deploy/                             Deployment configuration example
-~~~
+After `npm ci`, prepare a separate Python 3.12 virtual environment.
 
-**Unit and backend tests** (Node.js 24, Python 3.12+):
-
-~~~bash
-npm ci
+```bash
 npm run lint
 npm run typecheck
 npm run test:component
@@ -157,41 +101,21 @@ npm run test:build
 npm test
 python3 -m pip install -r backend/requirements-test.txt
 python3 -m pytest -q backend/tests/
-~~~
+```
 
-**Real-browser E2E** (Linux, Chromium):
+For browser testing on Linux, install both Playwright engines.
 
-~~~bash
-npx playwright install --with-deps chromium
+```bash
+npx playwright install --with-deps chromium webkit
 FH_E2E_PYTHON=python3 npm run test:e2e
-~~~
+```
 
-E2E tests start isolated FastAPI/SQLite services and use synthetic test data. See [docs/E2E.md](docs/E2E.md) for Linux/Windows setup. CI runs these checks on pull requests to `main`.
+Use synthetic data and a disposable PostgreSQL instance for finance API and database tests. [E2E setup (RU)](docs/E2E.md) · [Current CI workflow](.github/workflows/tests.yml)
 
 </details>
 
-## Roadmap
-
-Current code and public availability are deliberately distinguished:
-
-- **Implemented:** account-based budgeting, family budgets, loan projections, imports, email/OAuth sign-in, PWA and real-browser E2E.
-- **In progress:** [UX and feature development #248](https://github.com/MikeMoore1337/financial-horizon/issues/248).
-- **Quality work:** [accessibility and PWA improvements #44](https://github.com/MikeMoore1337/financial-horizon/issues/44).
-
-See [GitHub Issues](https://github.com/MikeMoore1337/financial-horizon/issues) for the current status. Code or passing automated checks alone do **not** imply a feature is enabled in production.
-
 ## Documentation
 
-[XLSX import (RU)](docs/EXCEL_IMPORT.md) ·
-[Data model (RU)](docs/DATA_MODEL.md) ·
-[Browser E2E (RU)](docs/E2E.md) ·
-[Email authentication operations](docs/EMAIL_AUTH_OPERATIONS.md) ·
-[Brand assets (RU)](docs/BRANDING.md)
+[Data model (RU)](docs/DATA_MODEL.md) · [Analytics](docs/FINANCIAL_ANALYTICS.md) · [Authentication](docs/EMAIL_AUTH_OPERATIONS.md) · [Brand assets (RU)](docs/BRANDING.md) · [Project issues](https://github.com/MikeMoore1337/financial-horizon/issues)
 
-Share feature ideas and bug reports through [GitHub Issues](https://github.com/MikeMoore1337/financial-horizon/issues). Never post passwords, tokens, financial records, or personal details in public issues.
-
----
-
-<div align="center">
-  <sub>Financial Horizon · Clearer plans. Better financial visibility.</sub>
-</div>
+Use fictional examples in public reports. Remove personal records, bank details, passwords and tokens from attachments.
