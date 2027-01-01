@@ -12,6 +12,9 @@ test('#366 local detection, isolation and cancellation',async({page})=>{
  try{return await window.unified.detect(file,profile)}catch{return 'blocked'}
  },{data:[...data],profile,csv:typeof sheets==='string'})
  }
+ const statement=[['Дата операции','Сумма'],['01.01.2026',1]];
+ expect(await run({План:[['Справка']],Data:statement})).toBe('bank');
+ expect(await run({План:[['Повтор','Сумма'],['Нет',1]],Data:statement})).toBe('ask');
  const meta={_FH:[['format','space'],['FH/2','mine']]};
  expect(await run(meta)).toBe('update');
  expect(await run(meta,'other')).toBe('blocked');

@@ -267,7 +267,7 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
   const blocked=props.mode==='account'&&props.blocked;
   const savedRules=props.daily?.value?.ruleset
   useEffect(()=>{
-    if(props.mode!=='account'||blocked||props.stale||confirmed||!savedRules?.opening||!savedRules.balances||!savedRules.incomes.length||m.historical?.length)return
+    if(props.mode!=='account'||blocked||props.stale||confirmed||!savedRules?.opening||!savedRules.balances||m.historical?.length)return
     const proof:Confirmation={revision:savedRules.revision,date:savedRules.opening,links:[],accounts:Object.entries(savedRules.balances).map(([id,openingBalanceCents])=>({id,currency:'RUB',openingBalanceCents}))}
     try{calculate(props,m,proof,horizon);setConfirmed(proof);setEditing(false)}catch{ /* Require a new explicit confirmation. */ }
   },[savedRules,blocked,props,confirmed,m,horizon])

@@ -675,7 +675,7 @@ export function Planning({
           {write ? 'Сохраните правила для бюджета.' : 'Только просмотр.'}
         </p>
       )}
-      {write && (dirty || Boolean(saved && (saved.opening!==b.cashflow.openingDate || b.cashflow.accounts.some(a=>saved.balances?.[a.id]!==a.openingBalanceCents)))) && (
+      {write && (dirty || !saved || Boolean(saved && (saved.opening!==b.cashflow.openingDate || b.cashflow.accounts.some(a=>saved.balances?.[a.id]!==a.openingBalanceCents)))) && (
         <button
           type="button"
           className="button-primary"

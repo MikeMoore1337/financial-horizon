@@ -25,23 +25,34 @@ export async function detect(file, profile) {
     await readBankXlsx(bytes);
     return 'bank';
   }
-  if (info.sheets.length > 1 && info.sheets.includes('План')) return 'budget';
-  let data;
-  try {
-    data = await readXlsxRows(bytes, info.index);
-  } catch {
-    await readBankXlsx(bytes);
-    return 'bank';
+
+  if (info.sheets.length > 12) return 'ask';
+  const kinds = new Set();
+  for (const index of info.sheets.keys()) {
+    let data;
+    try {
+      data = await readXlsxRows(bytes, index);
+    } catch {
+      await readBankXlsx(bytes, { sheetName: info.sheets[index] });
+      kinds.add('bank');
+      continue;
+    }
+    if (isPayrollTemplate(data)) {
+      kinds.add('budget');
+      continue;
+    }
+    const h = (data.rows[0] || []).join('|').toLowerCase();
+    const bank =
+      (/дата/.test(h) && /сумма/.test(h) && /описание/.test(h)) ||
+      /дата операции|дата транзакции|банковский id|номер карты|списание|зачисление|transaction|описание операции/.test(
+        h,
+      );
+    const plan = /направление|повтор|план|периодичность|дата платежа/.test(h);
+    if (bank) kinds.add('bank');
+    if (plan) kinds.add('budget');
+    if (!plan && !bank && data.rows.length > 1) kinds.add('ask');
   }
-  if (isPayrollTemplate(data)) return 'budget';
-  const h = (data.rows[0] || []).join('|').toLowerCase();
-  const bank =
-    (/дата/.test(h) && /сумма/.test(h) && /описание/.test(h)) ||
-    /дата операции|дата транзакции|банковский id|номер карты|списание|зачисление|transaction|описание операции/.test(
-      h,
-    );
-  const plan = /направление|повтор|план|периодичность|дата платежа/.test(h);
-  return bank === plan ? 'ask' : bank ? 'bank' : 'budget';
+  return kinds.size === 1 ? [...kinds][0] : 'ask';
 }
 export function askKind(signal) {
   return new Promise((resolve) => {

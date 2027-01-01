@@ -1,6 +1,6 @@
 import { UploadHistory } from './UploadHistory';
 import { exportBlocked } from './Privacy';
-import { take } from '../excel/unified.mjs';
+import { detect, take } from '../excel/unified.mjs';
 import { useEffect, useState } from 'react';
 import { captureFinanceSpace, scopeFinanceTransport } from '../cloud/family-space.mjs';
 import { formatRubMinor as money, parseRubMinor } from './accounts-view-model';
@@ -215,6 +215,8 @@ export function Workbook({
         filter(false);
         showAll(false);
         if (input.size > 10485760) throw Error('Файл больше 10 МБ');
+        if ((await detect(input, ctx.profile)) !== 'update')
+          throw Error('Для этой таблицы используйте «Загрузить файл».');
         const bytes = new Uint8Array(await input.arrayBuffer());
         let binary = '';
         for (let i = 0; i < bytes.length; i += 16384)
