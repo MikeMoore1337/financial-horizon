@@ -254,3 +254,97 @@ it('refreshes changed membership while open and discards late results after hidi
   await act(async () => end(Response.json(sample())));
   expect(ui.container.innerHTML).not.toMatch(/Участник 2|₽|Продукты|Бывший участник/);
 });
+
+it('keeps unsaved payer and shares on identical focus revalidation but clears them on rejection', async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(pending()))
+    .mockResolvedValueOnce(Response.json(pending()))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  vi.stubGlobal('fetch', fetcher);
+  await start();
+  fireEvent.click(await screen.findByText('Проверить расходы'));
+  const payer = screen.getByLabelText('Кто оплатил') as HTMLSelectElement;
+  fireEvent.change(payer, { target: { value: ctx.actor } });
+  const share = document.querySelector<HTMLInputElement>('input[name="' + ctx.actor + '"]')!;
+  fireEvent.click(share);
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(payer.isConnected && payer.value === ctx.actor && share.checked).toBe(true);
+  fireEvent(window, new Event('focus'));
+  await screen.findByText('Семейный бюджет недоступен.');
+  expect(payer.isConnected).toBe(false);
+});
+
+it.each([false, true])(
+  'explains only confirmed refunds in an incomplete report (mixed %s)',
+  async (mixed) => {
+    const d = sample();
+    const bad = {
+      id: 'bad',
+      day: '2026-12-03',
+      author: 'Вы',
+      kind: 'refund',
+      amount: -1000,
+      reversed: false,
+      issue: 'refund' as const,
+    };
+    d.items = [bad];
+    if (mixed) {
+      d.items.push({
+        id: 'good',
+        day: '2026-12-04',
+        author: 'Вы',
+        kind: 'refund',
+        amount: -2000,
+        reversed: false,
+        payerId: 'a',
+        allocatedBy: 'Вы',
+        allocations: { a: -1000, b: -1000 },
+      });
+      d.totals[0]!.paid = -2000;
+      d.totals.forEach((t) => {
+        t.part = -1000;
+      });
+    } else d.totals = [];
+    d.settlement = { ...d.settlement, state: 'incomplete', pairs: [], itemCount: d.items.length };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(d)));
+    await start();
+    await screen.findByText('Не удалось сверить возврат с покупкой');
+    expect(screen.queryByText(/^Возвраты учтены/)).toBeNull();
+    expect(!!screen.queryByText(/Подтверждённые возвраты учтены/)).toBe(mixed);
+  },
+);
+
+it('retains the legacy contributions, history and authorised editor without deriving settlement IDs', async () => {
+  const d = pending();
+  const legacy = {
+    ...d,
+    settlement: undefined,
+    totals: d.totals.map(({ name, paid, part }) => ({ name, paid, part })),
+    items: d.items.map(({ allocations, payerId, issue, ...row }) =>
+      allocations ? { ...row, payer: 'Вы', parts: { Вы: 200000, 'Участник 2': 200000 } } : row,
+    ),
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(legacy))
+      .mockResolvedValueOnce(Response.json({ ...legacy, profileId: 'wrong' })),
+  );
+  await start();
+  await screen.findByText('Взаиморасчёты пока недоступны');
+  expect(screen.getByText('Вклад участников')).toBeTruthy();
+  expect(screen.getByText('Продукты')).toBeTruthy();
+  expect(screen.queryByText('Как рассчитано')).toBeNull();
+  expect(screen.queryByRole('listitem')).toBeNull();
+  fireEvent.click(screen.getByText('Следующие'));
+  fireEvent.click(screen.getByText('Распределить'));
+  expect(screen.getByLabelText('Кто оплатил')).toBeTruthy();
+  fireEvent.click(screen.getByText('Обновить'));
+  await screen.findByText(/Недостаточно данных/);
+  expect(screen.queryByText('Вклад участников')).toBeNull();
+});

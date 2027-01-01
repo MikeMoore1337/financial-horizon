@@ -10,6 +10,8 @@ export type Entry = {
   amount?: number;
   credit?: number;
   reversed: boolean;
+  payer?: string;
+  parts?: Record<string, number>;
   payerId?: string;
   allocatedBy?: string;
   allocations?: Record<string, number>;
@@ -34,6 +36,12 @@ export type Report = {
   };
 };
 
+// The pre-settlement endpoint has presentation labels only. Never reconstruct IDs from them.
+export type LegacyReport = Omit<Report, 'totals' | 'settlement'> & {
+  settlement?: never;
+  totals: { id?: never; name: string; paid: number; part: number }[];
+};
+
 const text = (value: string | undefined) => typeof value === 'string' && value.trim().length > 0;
 const unique = (rows: { id: string }[]) =>
   Array.isArray(rows) &&
@@ -41,28 +49,100 @@ const unique = (rows: { id: string }[]) =>
   new Set(rows.map((r) => r.id)).size === rows.length;
 const minor = Number.isSafeInteger;
 
+function validLegacy(data: LegacyReport): boolean {
+  const keys = [
+    'revision',
+    'etag',
+    'writable',
+    'members',
+    'items',
+    'purchases',
+    'pending',
+    'totals',
+  ];
+  if (Object.keys(data).some((k) => !keys.includes(k))) return false;
+  let pending = 0,
+    confirmed = 0n;
+  for (const row of data.items) {
+    if ('issue' in row || 'allocations' in row || 'payerId' in row) return false;
+    if (row.reversed || !['expense', 'refund'].includes(row.kind)) {
+      if (row.amount !== undefined || row.parts || row.payer) return false;
+      continue;
+    }
+    const n = row.amount;
+    if (n === undefined || !minor(n) || (row.kind === 'expense' ? n <= 0 : n >= 0)) return false;
+    if (!('parts' in row)) {
+      if (row.kind !== 'expense' || 'payer' in row || 'allocatedBy' in row) return false;
+      pending += n;
+      continue;
+    }
+    if (
+      !text(row.payer) ||
+      !text(row.allocatedBy) ||
+      !row.parts ||
+      typeof row.parts !== 'object' ||
+      Array.isArray(row.parts)
+    )
+      return false;
+    let left = BigInt(n);
+    for (const [label, part] of Object.entries(row.parts)) {
+      if (!text(label) || !minor(part) || (n > 0 && part < 0)) return false;
+      left -= BigInt(part);
+    }
+    if (left !== 0n) return false;
+    confirmed += BigInt(n);
+  }
+  let paid = 0n,
+    part = 0n;
+  for (const t of data.totals) {
+    if ('id' in t || !text(t.name) || !minor(t.paid) || !minor(t.part) || !minor(t.paid - t.part))
+      return false;
+    paid += BigInt(t.paid);
+    part += BigInt(t.part);
+  }
+  return pending === data.pending && paid === confirmed && part === confirmed;
+}
+
 // Check the server's proof against the selected journal before displaying any result.
 // Never match participants by labels or construct replacement recommendations here.
-export function validReport(data: Report, ctx: Context, month: string): boolean {
+export function validReport(data: Report | LegacyReport, ctx: Context, month: string): boolean {
   const { settlement: s, items, members, totals, purchases } = data;
   if (
-    !s ||
-    s.profileId !== ctx.profile ||
-    s.month !== month ||
-    s.currency !== 'RUB' ||
     !minor(data.revision) ||
     data.revision < ctx.revision ||
     !text(data.etag) ||
     !minor(data.pending) ||
     typeof data.writable !== 'boolean' ||
-    !Array.isArray(s.pairs) ||
     !unique(items) ||
-    items.length !== s.itemCount ||
     !unique(members) ||
     !members.some((m) => m.id === ctx.actor) ||
     !members.every((m) => /^[a-f0-9]{32}$/.test(m.id) && text(m.name)) ||
     !unique(purchases) ||
     !purchases.every((p) => text(p.day) && minor(p.left) && p.left > 0) ||
+    !Array.isArray(totals)
+  )
+    return false;
+  for (const row of items) {
+    if (
+      !text(row.author) ||
+      !text(row.kind) ||
+      !text(row.day) ||
+      !row.day.startsWith(month + '-') ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(row.day) ||
+      typeof row.reversed !== 'boolean' ||
+      (row.note != null && typeof row.note !== 'string') ||
+      (row.credit !== undefined && (!minor(row.credit) || row.credit <= 0 || row.kind !== 'income'))
+    )
+      return false;
+  }
+  if (!('settlement' in data)) return validLegacy(data);
+  if (
+    !s ||
+    s.profileId !== ctx.profile ||
+    s.month !== month ||
+    s.currency !== 'RUB' ||
+    !Array.isArray(s.pairs) ||
+    items.length !== s.itemCount ||
     !unique(totals) ||
     new Set(totals.map((t) => t.name)).size !== totals.length
   )
@@ -83,16 +163,6 @@ export function validReport(data: Report, ctx: Context, month: string): boolean 
     reversed = false,
     refund = false;
   for (const row of items) {
-    if (
-      !text(row.author) ||
-      !text(row.kind) ||
-      !row.day.startsWith(month + '-') ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(row.day) ||
-      typeof row.reversed !== 'boolean' ||
-      (row.note != null && typeof row.note !== 'string') ||
-      (row.credit !== undefined && (!minor(row.credit) || row.credit <= 0 || row.kind !== 'income'))
-    )
-      return false;
     if (row.reversed || !['expense', 'refund'].includes(row.kind)) {
       if (row.issue || row.amount !== undefined || row.allocations) return false;
       reversed ||= row.reversed && row.kind === 'expense';

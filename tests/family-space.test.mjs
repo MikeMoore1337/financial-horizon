@@ -100,3 +100,25 @@ test('verified bootstrap capability is pinned without cookies or financial state
   assert.throws(()=>selectFinanceSpace(actor,personal,{...bootstrap,profile_id:family.profile_id}),/сессия/);
   assert.equal(scope.signal.aborted,false);
 });
+
+test('only the scoped family report read is exempt from the pending share write fence',async()=>{
+  const scope=selectFinanceSpace(actor,family);
+  const responses=[];
+  const request=scopeFinanceTransport(async(_,init)=>new Promise(resolve=>responses.push({resolve,signal:init.signal})));
+  const post=action=>request('/api/finance/v2/automation',{method:'POST',body:JSON.stringify({action})});
+  const read=post('familyActivity');
+  assert.equal(scope.hasPendingWrite(),false);
+  const save=post('shareSave');
+  assert.equal(scope.hasPendingWrite(),true);
+  responses[0].resolve(new Response('{}'));
+  await read;
+  assert.equal(scope.hasPendingWrite(),true);
+  responses[1].resolve(new Response('{}'));
+  await save;
+  assert.equal(scope.hasPendingWrite(),false);
+  const late=post('familyActivity');
+  selectFinanceSpace(actor,personal);
+  assert.equal(responses[2].signal.aborted,true);
+  responses[2].resolve(new Response('{}'));
+  await assert.rejects(late,/пространство/);
+});

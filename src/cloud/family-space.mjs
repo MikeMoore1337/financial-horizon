@@ -64,7 +64,11 @@ export function scopeFinanceTransport(transport, scope = captureFinanceSpace()) 
     if (globalThis.location?.origin && url.origin !== globalThis.location.origin) throw Error('Недопустимый сервер');
     const headers = new Headers(init.headers ?? request?.headers);
     const method = (init.method ?? request?.method ?? 'GET').toUpperCase();
-    const write = url.pathname.startsWith('/api/finance/') && !['GET','HEAD'].includes(method);
+    const automation = method==='POST' && url.pathname==='/api/finance/v2/automation' &&
+      typeof init.body==='string' ? JSON.parse(init.body)?.action : null;
+    // Family reports use POST for the selected period, but carry no write to fence.
+    const report = scope.type==='family' && automation==='familyActivity';
+    const write = url.pathname.startsWith('/api/finance/') && !['GET','HEAD'].includes(method) && !report;
     if (url.pathname === '/api/auth/email/finance/session') {
       if (headers.has('X-FH-Expected-Actor') && headers.get('X-FH-Expected-Actor') !== scope.actor) throw Error('Аккаунт изменился');
       headers.set('X-FH-Expected-Actor', scope.actor);
@@ -79,8 +83,7 @@ export function scopeFinanceTransport(transport, scope = captureFinanceSpace()) 
         headers.set('X-FH-Family-Profile',scope.profileId);
       } else if (headers.has('X-FH-Family-Profile')) throw Error('Финансовое пространство изменилось');
       const personalLayout = method === 'PUT' && ['/api/finance/v2/display/mobile','/api/finance/v2/display/desktop'].includes(url.pathname);
-      const activity = method==='POST' && url.pathname==='/api/finance/v2/automation' &&
-        typeof init.body==='string' && ['familyActivity','uploadHistory','paymentOptions'].includes(JSON.parse(init.body)?.action);
+      const activity = ['familyActivity','uploadHistory','paymentOptions'].includes(automation);
       if (!scope.writable && write && !personalLayout && !activity) throw Error('Доступно только чтение');
     }
     const callerSignal = init.signal ?? request?.signal;

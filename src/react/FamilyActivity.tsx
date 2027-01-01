@@ -3,8 +3,8 @@ import { captureFinanceSpace, FAMILY_ACCESS_REJECTED } from '../cloud/family-spa
 import { automate, type Context } from './Automation';
 import { formatRubMinor as money } from './accounts-view-model';
 import { useMoneyHidden } from './Privacy';
-import { FamilySettlements, dayLabel } from './FamilySettlements';
-import { validReport, type Entry, type Report } from './family-report';
+import { FamilySettlements, LegacyContributions, dayLabel } from './FamilySettlements';
+import { validReport, type Entry, type LegacyReport, type Report } from './family-report';
 import './family-activity.css';
 
 const months = Array.from({ length: 12 }, (_, i) => {
@@ -62,7 +62,7 @@ function FamilyMonth({
   requested: boolean;
   request: () => void;
 }) {
-  const [report, set] = useState<Report>(),
+  const [report, set] = useState<Report | LegacyReport>(),
     [notice, say] = useState(''),
     [busy, lock] = useState(false),
     [saving, writing] = useState(false),
@@ -73,7 +73,7 @@ function FamilyMonth({
     [target, focus] = useState('');
   const version = useRef(0);
   const active = useRef(false);
-  const previous = useRef<Report | undefined>(undefined);
+  const previous = useRef<Report | LegacyReport | undefined>(undefined);
   const validMonth = /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month);
   const [year, selected] = month.split('-');
   function selectMonth(value: string) {
@@ -112,7 +112,7 @@ function FamilyMonth({
         if (!current()) return;
       }
       const response = await automate(ctx, { action: 'familyActivity', month });
-      const next: Report = await response.json();
+      const next: Report | LegacyReport = await response.json();
       if (!current()) return;
       if (!validReport(next, ctx, month)) throw new TypeError('report');
       next.writable = next.writable && space.writable;
@@ -157,7 +157,7 @@ function FamilyMonth({
     }
     function refresh() {
       if (document.visibilityState === 'visible' && !active.current && !space?.signal.aborted)
-        void load();
+        void load(undefined, !!previous.current);
     }
     function poll() {
       if (previous.current && !active.current && document.visibilityState === 'visible')
@@ -251,7 +251,11 @@ function FamilyMonth({
       </p>
       {report && (
         <>
-          <FamilySettlements report={report} inspect={inspect} />
+          {report.settlement ? (
+            <FamilySettlements report={report} inspect={inspect} />
+          ) : (
+            <LegacyContributions report={report} />
+          )}
           <div className="family-heading">
             <h3>История операций</h3>
             <label>
@@ -314,19 +318,21 @@ function FamilyMonth({
                   </button>
                 </details>
               )}
-              {t.allocations ? (
+              {t.allocations || (!report.settlement && t.parts) ? (
                 <details>
-                  <summary>Плательщик · {names.get(t.payerId!)}</summary>
+                  <summary>Плательщик · {t.allocations ? names.get(t.payerId!) : t.payer}</summary>
                   <p>Распределил · {t.allocatedBy}</p>
-                  {Object.entries(t.allocations).map(([id, n]) => (
+                  {Object.entries(t.allocations ?? t.parts!).map(([id, n]) => (
                     <p key={id}>
-                      {names.get(id)} · {money(n)}
+                      {t.allocations ? names.get(id) : id} · {money(n)}
                     </p>
                   ))}
                 </details>
               ) : (
                 report.writable &&
-                t.issue === 'unassigned' &&
+                (report.settlement
+                  ? t.issue === 'unassigned'
+                  : t.amount !== undefined && t.kind === 'expense') &&
                 (chosen !== t.id ? (
                   <button
                     type="button"

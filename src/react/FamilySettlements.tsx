@@ -1,7 +1,8 @@
+import { Children } from 'react';
 import { Icon } from './Calendar';
 import { Comparisons } from './Visuals';
 import { formatSummaryMinor as money } from './accounts-view-model';
-import type { Entry, Report } from './family-report';
+import type { Entry, Report, LegacyReport } from './family-report';
 
 const problems = {
   unassigned: 'Не указаны доли и плательщик',
@@ -38,7 +39,7 @@ export function FamilySettlements({
   const labels = new Map(totals.map((t) => [t.id, t.name]));
   const issues = items.filter((t) => t.issue);
   const partial = state === 'incomplete';
-  const refunds = items.some((t) => t.kind === 'refund');
+  const refunds = items.some((t) => t.kind === 'refund' && !t.reversed && !t.issue);
   return (
     <section className="family-settlements" aria-label="Взаиморасчёты">
       <div className="family-heading">
@@ -114,7 +115,12 @@ export function FamilySettlements({
           {state === 'balanced' && <p>У каждого оплата совпадает с долей.</p>}
         </div>
       )}
-      {refunds && <p>Возвраты учтены в месяце зачисления по долям исходной покупки.</p>}
+      {refunds && (
+        <p>
+          {partial ? 'Подтверждённые возвраты' : 'Возвраты'} учтены в месяце зачисления по долям
+          исходной покупки.
+        </p>
+      )}
       {items.some((t) => t.reversed && t.kind === 'expense') && state !== 'reversed' && (
         <p>Отменённые расходы исключены из расчёта.</p>
       )}
@@ -151,6 +157,33 @@ export function FamilySettlements({
             );
           })}
         </details>
+      )}
+    </section>
+  );
+}
+
+export function LegacyContributions({ report }: { report: LegacyReport }) {
+  return (
+    <section className="family-settlements" aria-label="Вклад участников">
+      <h3>Взаиморасчёты пока недоступны</h3>
+      {!report.writable && <p>Только чтение</p>}
+      <p>Не распределено · {money(report.pending)}</p>
+      <h4>Вклад участников</h4>
+      {Children.toArray(
+        report.totals.map((t) => (
+          <div className="family-contribution">
+            <b>{t.name}</b>
+            <Comparisons
+              rows={[
+                ['Оплачено', t.paid],
+                ['Доля', t.part],
+              ]}
+            />
+            <div>
+              Разница <strong>{money(t.paid - t.part)}</strong>
+            </div>
+          </div>
+        )),
       )}
     </section>
   );

@@ -686,7 +686,16 @@ test('#368/#369 family settlements are private, scoped and read-only',async({bro
     await expect(answer).toHaveCount(0);
     await shot('incomplete');
     await inspect.press('Enter');
-    await expect(report.locator('select[name=payer]')).toBeFocused();
+    const payer=report.locator('select[name=payer]');
+    await expect(payer).toBeFocused();
+    await payer.selectOption(owner.id);
+    const share=report.locator('input[type=checkbox][name]').first();
+    await share.check();
+    const refreshed=page.waitForResponse(r=>r.url().endsWith('/automation')&&r.request().postDataJSON().action==='familyActivity');
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    expect((await refreshed).status()).toBe(200);
+    await expect(payer).toHaveValue(owner.id);
+    await expect(share).toBeChecked();
     await select(page,personal);
     await expect(report).toHaveCount(0);
     await page.reload();
