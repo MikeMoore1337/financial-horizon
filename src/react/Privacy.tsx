@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 const key = 'fh:hide-money:v1';
 function initial() {
   try {
@@ -79,6 +79,19 @@ export function protectAmounts(root: HTMLElement) {
     delete root.dataset.privateMoney;
   };
 }
+function subscribePrivacy(notify: () => void) {
+  window.addEventListener('fh-privacy-change', notify);
+  return () => window.removeEventListener('fh-privacy-change', notify);
+}
+
+// Reports contain names, notes and accessible descriptions that maskMoney cannot redact.
+export function useMoneyHidden() {
+  return useSyncExternalStore(
+    subscribePrivacy,
+    () => document.body.dataset.privateMoney === 'true',
+  );
+}
+
 export function Privacy() {
   const [hidden, setHidden] = useState(initial);
   useLayoutEffect(() => {
@@ -93,8 +106,17 @@ export function Privacy() {
     return () => navigator.serviceWorker?.removeEventListener('message', privacy);
   }, [hidden]);
   useLayoutEffect(() => {
-    if (hidden) return protectAmounts(document.body);
+    const cleanup = hidden ? protectAmounts(document.body) : undefined;
+    window.dispatchEvent(new Event('fh-privacy-change'));
+    return cleanup;
   }, [hidden]);
+  useLayoutEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === key || event.key === null) setHidden(initial());
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
   const label = hidden ? 'Показать суммы' : 'Скрыть суммы';
   return (
     <button
