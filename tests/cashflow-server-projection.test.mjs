@@ -317,3 +317,15 @@ test('#385 exact B+ goal choice replaces the monthly recommendation before money
   bill.data.goal_links=[{date:'2026-12-12',goal:null}];
   assert.equal(reserved(),100_000);
 });
+
+test('#386 both funded portions release once after reversing the initial partial payment',()=>{
+  const bill=obligation(BILL,'expense','2026-11-12',100_000,'month');
+  bill.data.payday=[{kind:'move',id:BILL,date:'2026-11-12',active:true,revision:1,fixed:30000}];
+  bill.data.goal_coverage=[30000,70000].map(saved=>({date:'2026-11-12',goal:G,saved}));
+  const p=project(wire([bill,goal()],100000));
+  assert.equal(p.result.confirmedAsOfReservedCents,100000);
+  assert.equal(on(p,'2026-11-12').projectedExpenseCents,100000);
+  assert.equal(on(p,'2026-11-12').expectedReservedCents,0);
+  bill.data.payday=[];
+  assert.throws(()=>project(wire([bill,goal()],100000)),/Повторное покрытие/);
+});

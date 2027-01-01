@@ -263,3 +263,4 @@ body .page .pay-card h2 { font-size: 20px; color: var(--ink); margin: 0 0 3px; }
 
 .dist .pd-month { display:grid; grid-template-columns:minmax(0, 1fr) 6em; gap:10px; }
 .dist .pd-month label { min-width:0; }
+.pay-received .pd-receipt { display:inline-block; white-space:nowrap; }

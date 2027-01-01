@@ -304,11 +304,15 @@ def intent(b, pay, a):
         data.update(target=to, offset=offset)
         if data.get("goal"):
             check(not current or not current["reserve"], "Сначала проверьте резерв платежа")
+            for dest in moved_paydays(b, d, data, stop):
+                check(not effective(income(b, dest), "contribution", dest[1], data["goal"]),
+                      "У перенесённого платежа уже есть взнос в эту цель")
             for contribution, until in windows(source, "contribution", data["goal"]):
                 check(not overlap(b, d, data, stop, contribution["date"], until),
                       "У этой выплаты уже есть отдельный взнос. Сначала отключите его")
         return data
-    check(not current["config"] or not current["config"].get("goal"), "Сначала проверьте связь с целью")
+    linked = (current["config"] or {}).get("goal")
+    check(not active or not linked, "Сначала проверьте связь с целью")
     check(not grouped(b, ident, day), "Сначала проверьте групповой перевод")
     returning = not active
     fixed = (override or {}).get("fixed", 0)
@@ -319,6 +323,9 @@ def intent(b, pay, a):
         to = funding(b, d, day, underlying=True)
         check(to and (not fixed or to == override["original"]),
               "Исходное назначение изменилось. Проверьте защищённую часть")
+        if linked:
+            check(not effective(income(b, to), "contribution", to[1], linked),
+                  "У исходной выплаты уже есть отдельный взнос в эту цель")
     else:
         check(not fixed, "Сначала верните остаток по правилу")
         to = a["target"]
@@ -350,23 +357,30 @@ def windows(d, kind, goal):
             yield x, min(filter(None, (x.get("end"), boundary(d, kind, day, goal))), default=None)
 
 
+def moved_paydays(b, d, rule, stop):
+    """Exceptions inherit the rule's goal only where no exact B+ choice exists."""
+    for x in d.get("payday", []):
+        day = x["date"]
+        if (x["kind"] != "move" or day < rule["date"] or (stop and day >= stop)
+                or effective(d, "move", day) != x):
+            continue
+        key = f"dist:row:{rule['id']}:{day}"
+        for pay, suffix in ([(x["original"], ""), (x["target"], ":rest")] if x.get("fixed")
+                            else [(x["target"], "")]):
+            exact = b.get(key + suffix)
+            if not exact or exact.get("inactive"):
+                yield pay
+
+
 def overlap(b, d, rule, stop, first, until):
     """Check actual funding occurrences, not only the two effective start dates."""
     if stop and stop <= first:
         return False
-    source = rule["target"][0]
     start = _date(d["starts_on"])
     step = d["recurrence_every"] * (12 if d["recurrence_unit"] == "year" else 1)
     weekly = d["recurrence_unit"] == "week"
     lower = max(rule["date"], first)
     due = dist.latest(d, _date(lower))
-    # A one-off move can point outside the calendar offset in either direction.
-    for x in d.get("payday", []):
-        if (x["kind"] == "move" and x["date"] >= rule["date"]
-                and (not stop or x["date"] < stop) and effective(d, "move", x["date"]) == x
-                and x["target"][0] == source and first <= x["target"][1]
-                and (not until or x["target"][1] < until)):
-            return True
     while due and (not stop or due.isoformat() < stop):
         day = due.isoformat()
         if day >= lower:
@@ -403,6 +417,9 @@ def linked_goal(b, pay, goal, end):
         if e["kind"] != "obligation" or d.get("deleted_at") or d["direction"] != "expense":
             continue
         for rule, stop in windows(d, "rule", goal):
+            if any(dest[0] == pay[0] and pay[1] <= dest[1] and (not end or dest[1] < end)
+                   for dest in moved_paydays(b, d, rule, stop)):
+                return True
             if rule["target"][0] == pay[0] and overlap(b, d, rule, stop, pay[1], end):
                 return True
     return False

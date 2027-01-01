@@ -31,7 +31,7 @@ const dateName = (date: string, full = true) =>
     .replace(/ г\.$|\./g, '');
 const fullDate = (date: string) => date.split('-').reverse().join('.');
 const marker = (key: string, top: number) => ({ key, top });
-function usePosition(navigation: PaydayNavigation) {
+function usePosition(navigation: PaydayNavigation, refreshing: boolean) {
   const root = useRef<HTMLElement>(null);
   const position = useRef<ReturnType<typeof marker> | undefined>(undefined);
   const focused = useRef(false);
@@ -82,6 +82,9 @@ function usePosition(navigation: PaydayNavigation) {
       row.focus({ preventScroll: true });
     const delta = row.getBoundingClientRect().top - saved.top;
     if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+    // The ledger and distribution read can finish in separate renders. Keep
+    // the same anchor until the risk summary above this payment is reconciled.
+    if (refreshing) position.current = saved;
   });
   return root;
 }
@@ -270,7 +273,7 @@ export function PaydayDashboard({
     choice === 'all' || periods.some((p) => p.key === choice) ? choice! : (initial?.key ?? 'all');
   const all = desktop || selected === 'all';
   const visible = all ? periods : periods.filter((p) => p.key === selected);
-  const root = usePosition(navigation);
+  const root = usePosition(navigation, !!dist.options && dist.options.revision !== view.revision);
   useLayoutEffect(() => {
     navigation.choice = { profile: view.profileId, month, key: selected, unpaid };
   }, [navigation, view.profileId, month, selected, unpaid]);
@@ -461,7 +464,8 @@ export function PaydayDashboard({
               <span>Ожидание закрыто</span>
             ) : p.receivedCents > 0 && p.receivedCents < p.incomeCents ? (
               <span className="pay-received">
-                {p.closed ? 'Получено' : 'Получено частично'} · {money(p.receivedCents)}
+                {p.closed ? 'Получено' : 'Получено частично'}{' '}
+                <span className="pd-receipt">· {money(p.receivedCents)}</span>
               </span>
             ) : (
               received(p.receivedCents, p.expected ?? p.date)

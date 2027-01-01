@@ -441,12 +441,13 @@ export function projectAuthorizedCashflow(
   for(const plan of entities.filter(e=>e.kind==='obligation' && e.data.goal_coverage)){
     const links=plan.data.goal_coverage;
     if(!Array.isArray(links)) return fail('Некорректные привязки цели');
-    for(const entry of links){
+    for(const [part,entry] of links.entries()){
       const link=object(entry), goal=view.goals.find(g=>g.id===link.goal);
       if(!goal) return fail('Не найдена цель распределения');
       const due=date(link.date), amount=integer(link.saved,1,goalRemaining.get(goal.id)!);
       goalRemaining.set(goal.id,goalRemaining.get(goal.id)!-amount);
-      coverage.push({id:'goal-use:'+plan.id+':'+due,account:goal.accountId,amount,due,series:plan.id});
+      // The server emits exact coverage in dist:row key order (original before :rest).
+      coverage.push({id:'goal-use:'+plan.id+':'+due+':'+part,account:goal.accountId,amount,due,series:plan.id});
     }
   }
   const byId=new Map(plans.map(p=>[p.id,p]));

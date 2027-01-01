@@ -334,7 +334,8 @@ def test_delta_roundtrip_actual_rule_and_goal_versions(context):
     before, initial=snapshot(*context)
     s.send(s.change(s.advance, **s.move))
     s.send(s.change(s.salary, **s.part, kind="move",active=False))
-    s.send(s.change(s.advance, **dict(s.move,kind="rule"), **s.pref))
+    s.send(s.change(s.advance, **dict(s.move,kind="rule"), goal=goal, **s.pref))
+    s.action("pay", s.salary, 100000)
     s.send(s.change(s.salary, kind="plan", id=s.salary[0],date=s.salary[1],
                     amount=1500000,expected=s.salary[1]))
     s.send(s.change(s.advance,kind="contribution",id=s.advance[0],date=s.advance[1],
@@ -400,3 +401,93 @@ def test_returned_override_does_not_permanently_block_archiving(context):
     s.send(s.change(s.salary, **s.part, kind="move", active=False))
     archive()
     assert snapshot(*context)[1][s.bill]["data"]["deleted_at"]
+
+
+@pytest.mark.parametrize("linked_first", [False, True])
+def test_exception_uses_real_destination_for_goal_overlap(context, linked_first):
+    s = Scenario(context)
+    s.send(s.book.request("quickSave", draft=dict(kind="goal",account=s.account,day="2100-01-11",
+                                                 title="Отпуск",amount=5000000)))
+    goal = s.options()["goals"][0]["id"]
+    may = [s.salary[0], "2099-05-15"]
+    original = [s.advance[0], "2099-04-30"]
+    one = dict(kind="move",id=s.bill,date="2099-05-22")
+    s.send(s.change(original, **one, target=may))
+    linked = (s.advance,dict(kind="rule",target=s.advance,goal=goal,**s.part,**s.pref))
+    separate = (may,dict(kind="contribution", id=may[0],date=may[1],goal=goal,
+                         amount=180000, **s.pref))
+    first, second = (linked,separate) if linked_first else (separate,linked)
+    s.send(s.change(first[0], **first[1]))
+    before = snapshot(*context)
+    with pytest.raises(HTTPException):
+        s.change(second[0], **second[1])
+    assert snapshot(*context) == before
+    # Returning the untouched exception makes the commitments independent again.
+    s.send(s.change(may, **one, active=False))
+    s.send(s.change(second[0], **second[1]))
+    with s.book.session() as session:
+        b = Batch(session, s.book.scope, *snapshot(*context))
+        assert payday.funding(b, b.entities[s.bill]["data"], one["date"]) == original
+
+
+def test_previous_contribution_use_cannot_release_another_bills_coverage(context):
+    from backend.finance_db.tests.test_goal_candidate import goal_cmd, send
+    s = Scenario(context)
+    s.send(s.book.request("quickSave", draft=dict(kind="goal",account=s.account,day="2100-01-11",
+                                                 title="Отпуск",amount=5000000)))
+    goal = s.options()["goals"][0]["id"]
+    s.send(s.change(s.salary, kind="contribution", id=s.salary[0],date=s.salary[1],
+                    goal=goal,amount=180000,**s.pref))
+    part = dict(id=goal, date=s.salary[1], amount=180000)
+    save = s.cmd(s.salary,kind="save",parts=[part],total=180000)
+    s.send(save)
+    today = datetime.now(timezone.utc).date().isoformat()
+    send(*context,*goal_cmd(*context, goal,s.account,"use",on=today,
+                            amountCents=180000,usage="virtual-release"))
+    s.send(s.cmd(s.advance, **s.part,kind="configure",goal=goal,**s.pref))
+    s.action("save",s.advance,180000)
+    before = snapshot(*context)
+    assert before[1][s.bill]["data"]["goal_coverage"][0]["saved"] == 180000
+    for cmd in (dict(kind="release",parts=[part],total=180000),
+                dict(kind="cancel",original=save["token"])):
+        with pytest.raises(HTTPException):
+            s.send(s.cmd(s.salary,**cmd))
+        assert snapshot(*context) == before
+
+
+def test_oversize_goal_contribution_does_not_consume_other_transfer_capacity(context):
+    s = Scenario(context)
+    card,_ = add_account(*context,opening=180000)
+    s.send(s.book.request("quickSave", draft=dict(kind="goal",account=card,day="2100-01-11",
+                                                 title="Отпуск",amount=280000)))
+    goal = s.options()["goals"][0]["id"]
+    for p in (s.salary,s.advance):
+        s.send(s.change(p, kind="contribution",id=p[0],date=p[1],goal=goal,amount=180000,
+                        method="save",account=card,source=card,receiving=card))
+    s.send(s.cmd(s.salary,kind="save",parts=[dict(id=goal,date=s.salary[1],amount=180000)],total=180000))
+    s.send(s.cmd(s.advance,kind="receipt",operation="record",account=card,amount=180000,
+                 paidOn=datetime.now(timezone.utc).date().isoformat()))
+    s.send(s.cmd(s.advance,kind="configure",**s.part,method="transfer",
+                 source=card,receiving=card,account=s.account))
+    s.action("transfer",s.advance,180000)
+    assert snapshot(*context)[1][card]["data"]["available_minor"] == 0
+
+
+def test_split_after_payment_reversal_can_cover_both_parts_without_a_duplicate_debit(context):
+    s = Scenario(context)
+    s.send(s.book.request("quickSave", draft=dict(kind="goal",account=s.account,day="2100-01-11",
+                                                 title="Отпуск",amount=5000000)))
+    goal = s.options()["goals"][0]["id"]
+    s.send(s.cmd(s.advance, **s.part,kind="configure",**s.pref))
+    pay = s.cmd(s.advance,kind="pay",parts=[dict(s.part,amount=50000)],total=50000)
+    s.send(pay)
+    s.send(s.change(s.advance, **s.move))
+    s.send(s.cmd(s.advance,kind="cancel",original=pay["token"]))
+    for p,n in [(s.advance,50000),(s.salary,130000)]:
+        s.send(s.cmd(p, **s.part,kind="configure",goal=goal,**s.pref))
+        s.action("save",p,n)
+    state = snapshot(*context)[1]
+    assert [r["saved"] for r in state[s.bill]["data"]["goal_coverage"]] == [50000,130000]
+    assert state[goal]["data"]["saved_minor"] == 180000
+    assert state[s.account]["data"]["balance_minor"] == 5000000
+    assert state[s.account]["data"]["available_minor"] == 4820000

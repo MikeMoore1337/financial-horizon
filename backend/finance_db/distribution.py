@@ -150,7 +150,7 @@ def attach_goal_coverage(session, profile, entities):
     plans = {e["id"]: e["data"] for e in entities if e["kind"] == "obligation"}
     if not plans:
         return
-    from .payday import attach
+    from .payday import attach, effective
     attach(session, profile, plans)
     for data in plans.values():
         data.pop("goal_coverage", None)
@@ -161,7 +161,8 @@ def attach_goal_coverage(session, profile, entities):
         AND payload->>'inactive' IS NULL ORDER BY record_key
     """), dict(p=profile, ids=list(plans))):
         # Even a choice without posted money supersedes a recurring goal link.
-        if item.get("goal") or any(x.get("goal") for x in plans[item["id"]].get("payday", [])):
+        inherited = effective(plans[item["id"]], "rule", item["date"]) or {}
+        if item.get("goal") != inherited.get("goal"):
             plans[item["id"]].setdefault("goal_links", []).append(
                 dict(date=item["date"], goal=item.get("goal")))
         if not item.get("saved"):
@@ -331,6 +332,15 @@ class Posting:
         check(b.goals and b.entities[ident]["data"]["account_id"] == dest)
         goal = goal_data(b, ident)
         check(goal["status"] == "active" and c["saved"] + delta >= 0)
+        if delta < 0 and r.get("contribution"):
+            # A voluntary contribution may already have been used outside this
+            # checklist. Its historical receipt cannot release another bill's funds.
+            protected = b.s.scalar(text("""
+                SELECT COALESCE(SUM(CAST(payload->>'saved' AS bigint)),0)
+                FROM automation_records WHERE profile_id=:p AND record_key LIKE 'dist:row:%'
+                AND payload->>'goal'=:g AND payload->>'id'<>:g AND payload->>'inactive' IS NULL
+            """), dict(p=b.p, g=ident))
+            check(goal["saved_minor"] + delta >= protected, "Деньги уже использованы или закреплены за платежом")
         if delta > 0 and not undo:
             check(goal["saved_minor"] + delta <= goal["targetCents"], "Взнос превышает остаток цели")
         event = {"id": str(uuid4()), "on": b.today}
@@ -532,7 +542,7 @@ def transfer_capacity(b, payday, source, dest):
             continue
         r = row(b, payday, c["id"], c["date"])
         need = max(0, r["outstanding"] - r["prepared"])
-        if not need:
+        if not need or (c.get("goal") and need > goal["targetCents"] - goal["saved_minor"]):
             continue
         if transfer:
             groups.setdefault(c["account"], []).append((c["date"], need))
