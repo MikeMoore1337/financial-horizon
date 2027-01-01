@@ -3,6 +3,8 @@ import { isPayrollTemplate } from './wizard.mjs';
 import { readBankCsv } from '../importers/bank-statements/csv.ts';
 import { readBankXlsx } from '../importers/bank-statements/xlsx.ts';
 
+const statementSheets = new WeakMap();
+export const statementSheet = (file) => statementSheets.get(file);
 export async function detect(file, profile) {
   const csv = /\.csv$/i.test(file.name);
   if (!file.size || file.size > (csv ? 4000000 : 10485760) || (!csv && !/\.xlsx$/i.test(file.name)))
@@ -28,13 +30,17 @@ export async function detect(file, profile) {
 
   if (info.sheets.length > 12) return 'ask';
   const kinds = new Set();
+  const rememberBank = (index) => {
+    if (!statementSheets.has(file)) statementSheets.set(file, info.sheets[index]);
+    kinds.add('bank');
+  };
   for (const index of info.sheets.keys()) {
     let data;
     try {
       data = await readXlsxRows(bytes, index);
     } catch {
       await readBankXlsx(bytes, { sheetName: info.sheets[index] });
-      kinds.add('bank');
+      rememberBank(index);
       continue;
     }
     if (isPayrollTemplate(data)) {
@@ -48,7 +54,7 @@ export async function detect(file, profile) {
         h,
       );
     const plan = /направление|повтор|план|периодичность|дата платежа/.test(h);
-    if (bank) kinds.add('bank');
+    if (bank) rememberBank(index);
     if (plan) kinds.add('budget');
     if (!plan && !bank && data.rows.length > 1) kinds.add('ask');
   }

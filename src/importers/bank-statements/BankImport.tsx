@@ -1,4 +1,4 @@
-import {take} from '../../excel/unified.mjs';
+import {take,statementSheet} from '../../excel/unified.mjs';
 import {useEffect,useMemo,useRef,useState,type ChangeEvent} from 'react';
 import {useDaily} from '../../react/DailyTemplates';
 import {BankRules} from '../../react/BankRules';
@@ -217,7 +217,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     catch{setError('Не удалось прочитать файл.');setBusy(false);return;}
     setFilename(file.name.slice(0,160));setCodec('auto');setSeparator('auto');
     setHeader('');setDecisions({});setNotice('');
-    await parse({name:file.name});
+    await parse({name:file.name,sheet:statementSheet(file)});
   }
   async function save(){
     if(!canSave||!table||!compared||locked.current)return;
