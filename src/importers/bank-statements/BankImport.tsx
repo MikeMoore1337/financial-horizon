@@ -1,3 +1,4 @@
+import {take,statementSheet} from '../../excel/unified.mjs';
 import {useEffect,useMemo,useRef,useState,type ChangeEvent} from 'react';
 import {useDaily} from '../../react/DailyTemplates';
 import {BankRules} from '../../react/BankRules';
@@ -197,7 +198,15 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
   }
   async function chooseFile(event:ChangeEvent<HTMLInputElement>){
     const file=event.target.files?.[0];event.target.value='';
-    if(!file)return;
+    if(file)await loadFile(file);
+  }
+  useEffect(()=>{
+   if(mode==='account'&&server?.profileId&&scope?.writable!==false){
+    const file=take('bank',verifiedActorUserId,server.profileId);
+    if(file)void loadFile(file)
+   }
+  },[mode,verifiedActorUserId,server?.profileId,scope?.writable]);
+  async function loadFile(file:File){
     if(!/\.(csv|xlsx)$/i.test(file.name)||file.size===0||
       file.size>(/\.csv$/i.test(file.name)?4_000_000:6_000_000)){
       setError('Выберите CSV до 4 МБ или XLSX до 6 МБ');return;
@@ -208,7 +217,7 @@ export function BankImport({mode,verifiedActorUserId,guestLedger,guestRevision,
     catch{setError('Не удалось прочитать файл.');setBusy(false);return;}
     setFilename(file.name.slice(0,160));setCodec('auto');setSeparator('auto');
     setHeader('');setDecisions({});setNotice('');
-    await parse({name:file.name});
+    await parse({name:file.name,sheet:statementSheet(file)});
   }
   async function save(){
     if(!canSave||!table||!compared||locked.current)return;

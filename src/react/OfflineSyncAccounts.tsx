@@ -2932,7 +2932,9 @@ export function OfflineSyncAccounts({
                   actor,
                   state.cloud.profileId,
                   state.cloud.revision,
-                  addIntent?.kind === 'setup' ? addIntent.token : 0,
+                  addIntent?.kind === 'setup' || addIntent?.kind === 'workbook'
+                    ? addIntent.token
+                    : 0,
                 ].join(':')}
                 actor={actor}
                 cloud={state.cloud}

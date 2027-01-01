@@ -833,7 +833,9 @@ test('#258 #259 #260 mapped plan, scope, cancellation and safe export',async({pa
  const state=await ledger(context);
  expect(state.entities).toHaveLength(1);
  expect(state.entities[0].data).toMatchObject({title:'=Дом',amount_minor:125050,direction:'expense'});
- await page.locator('[data-p3-receipt] button').click();
+ const receipt=page.locator('[data-p3-receipt]');
+ await expect(receipt.getByRole('button',{name:'Настроить прогноз'})).toBeVisible();
+ await receipt.getByRole('button',{name:'Готово'}).click();
  await view(page,'accounts-connected');
  await page.getByText('Экспорт в Excel',{exact:true}).click();
  const panel=page.locator('.p3-panel').filter({hasText:'Скачать XLSX'});
@@ -1247,7 +1249,10 @@ test('#284 FH/2 workbook: authenticated download and unchanged reimport',async({
  const [download]=await Promise.all([page.waitForEvent('download',{timeout:20000}),workbook.getByRole('button',{name:'Скачать для редактирования',exact:true}).click()]);
  const path=info.outputPath('fh2.xlsx');
  await download.saveAs(path);
- await workbook.locator('input[type=file]').setInputFiles(path);
+ await view(page,'settings');
+ const chooser=page.waitForEvent('filechooser');
+ await page.getByRole('button',{name:'Загрузить файл',exact:true}).click();
+ await (await chooser).setFiles(path);
  await expect(workbook.getByText('Что изменилось · FH/2')).toBeVisible({timeout:30000});
  await expect(workbook.getByRole('button',{name:'Проверить выбор · 0'})).toBeDisabled();
  for(const width of [360,390,430,768,1280,1440,1920]){
@@ -3791,4 +3796,43 @@ test('#373 #385 #386 #387 XLSX, B+, rules, installments and two devices', async(
   }finally{await mirror.close()}
   expect((await ledger(context)).revision).toBe(completed.revision);
   watch.assertClean();
+});
+
+test('#367 no income, zero floor and restored checkpoint',async({page,context})=>{
+ test.skip(!enabled,'requires account-only real PostgreSQL fixture');
+ test.setTimeout(120000);
+ expect((await context.request.post('/__e2e__/personal-session?new_account=true')).status()).toBe(200);
+ expect((await context.request.post('/api/auth/email/finance/session',{headers:{Origin:ORIGIN},data:{}})).status()).toBe(200);
+ await page.goto('/');
+ await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
+ await expect(page.locator('#top-add')).toBeEnabled({timeout:30000});
+ await view(page,'accounts-connected');
+ await page.getByRole('button',{name:/Новый счёт/}).click();
+ const accountDialog=page.getByRole('dialog');
+ const name='Synthetic P1 account '+randomUUID();
+ await accountDialog.getByLabel('Название').fill(name);
+ await accountDialog.getByLabel(/Начальный остаток/).fill('20000');
+ await accountDialog.getByRole('button',{name:'Сохранить'}).click();
+ await expect(page.getByRole('heading',{name,exact:true})).toBeVisible({timeout:30000});
+ const before=await ledger(context);
+ await view(page,'cashflow');
+ const form=page.getByRole('form',{name:'Подтверждение начального остатка'});
+ const date=await page.evaluate(()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');});
+ await form.getByLabel('Дата начального остатка').fill(date);
+ await form.getByLabel(name+' · ₽').fill('20000');
+ await form.getByLabel(/Я подтверждаю/).check();
+ await form.getByRole('button',{name:'Сверить и рассчитать'}).click();
+ await expect(form).toBeHidden();
+ const plan=page.getByRole('region',{name:'Финансовое планирование'});
+ await expect(plan).toBeVisible();
+ const save=plan.getByRole('button',{name:'Сохранить настройки бюджета'});
+ await save.click();
+ await expect(save).toHaveCount(0);
+ await view(page,'overview');
+ await page.reload();
+ await view(page,'cashflow');
+ await expect(plan).toBeVisible();
+ await expect(form).toBeHidden();
+ await expect(plan.getByLabel('Страховой остаток, ₽')).toHaveValue('0');
+ expect((await ledger(context)).revision).toBe(before.revision);
 });

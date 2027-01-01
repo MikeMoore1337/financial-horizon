@@ -418,7 +418,7 @@ export function Settings({
                 </button>
                 {accountOnly && showAccountExcelImport && (
                   <button className="button-secondary" data-action="map-excel">
-                    Выбрать лист и колонки
+                    Загрузить файл
                   </button>
                 )}
               </div>

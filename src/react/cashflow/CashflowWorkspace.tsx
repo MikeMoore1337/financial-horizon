@@ -267,7 +267,7 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
   const blocked=props.mode==='account'&&props.blocked;
   const savedRules=props.daily?.value?.ruleset
   useEffect(()=>{
-    if(props.mode!=='account'||blocked||props.stale||confirmed||!savedRules?.opening||!savedRules.balances||!savedRules.incomes.length||m.historical?.length)return
+    if(props.mode!=='account'||blocked||props.stale||confirmed||!savedRules?.opening||!savedRules.balances||m.historical?.length)return
     const proof:Confirmation={revision:savedRules.revision,date:savedRules.opening,links:[],accounts:Object.entries(savedRules.balances).map(([id,openingBalanceCents])=>({id,currency:'RUB',openingBalanceCents}))}
     try{calculate(props,m,proof,horizon);setConfirmed(proof);setEditing(false)}catch{ /* Require a new explicit confirmation. */ }
   },[savedRules,blocked,props,confirmed,m,horizon])
@@ -328,11 +328,13 @@ export function CashflowWorkspace(props:CashflowWorkspaceProps) {
       <p>Сначала завершите проверку сессии, обновление снимка или сверку ожидающих операций.</p></div>:
       m.reason||!m.accounts.length?<div className="surface" role="status"><h2>Недостаточно данных</h2>
         <p>{m.reason||'Создайте или импортируйте счёт, чтобы подтвердить начальный остаток. Нулевой остаток не предполагается.'}</p>
+        {props.mode==='account'&&!m.accounts.length&&props.writable&&!props.stale&&<button type="button" className="button-primary" data-view="accounts-connected">Перейти к созданию счёта</button>}
         {props.mode==='guest'&&<button type="button" className="button-secondary" data-view="bank-import">Импорт выписки</button>}
       </div>:
       editing||invalid||!r?<form className="surface fh-cf-checkpoint" aria-label="Подтверждение начального остатка" onSubmit={submit}>
         <h2>Подтвердите начальные остатки</h2>
-        <p className="small-hint">Укажите остаток каждого счёта в начале выбранного дня по известным вам данным. Он будет сверен с текущими проводками. Значения и связи действуют только в открытом разделе и не записываются в базу.</p>
+        <p className="small-hint">Укажите остаток каждого счёта в начале выбранного дня по известным вам данным. Он будет сверен с текущими проводками. Сначала вы увидите расчёт без сохранения. План не входит в остаток.</p>
+        {props.mode==='account'&&<p className="small-hint">Затем выберите доходы и страховой минимум. Правила сохраняются отдельно. <button type="button" className="button-secondary" data-view="overview">Позже</button></p>}
         {invalid&&<p role="alert" className="neg">Снимок изменился или содержит неподдерживаемую историю. Проверьте начальные остатки и связи. Предыдущий прогноз скрыт.</p>}
         <label className="field"><span>Дата начального остатка</span><input type="date" required max={props.asOfDate}
           value={date} onChange={e=>{setDate(e.target.value);setChecked(false);}}/></label>

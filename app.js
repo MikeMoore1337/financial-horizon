@@ -6,6 +6,7 @@ import {cents,rubles,numberInput,monthKey,shiftMonth,monthLabel,dayInMonth,loanL
 import {readState,updateState,replaceState,withStableImportSnapshot,askPersistentStorage,storageStatus,selectStateScope,revokeStateScope,captureStateScope,readAccountSyncLink,confirmAccountSyncLink} from './storage.js?rev=auth-scopes-v18';
 import {encryptBackup,decryptBackup} from './backup.js';
 import {parseSchedule} from './schedule.js';
+import {detect,askKind,stage} from './src/excel/unified.mjs';
 import {choosePlan} from './src/excel/wizard.mjs';
 import './src/excel/p3.css';
 import {readXlsxRows,parseBudgetRows,previewImportChanges,applyExcelRowReview,applyExcelPaymentReview} from './excel-import.js';
@@ -1156,10 +1157,21 @@ async function handleAction(button){
   if(ui.view!=='settings')return;
   const signal=accountOnlyAbort.signal,profile=selectedFamily()?.profileId??accountResetStatus.profileId;
   const valid=()=>!signal.aborted&&canImportExcelToAccount()&&ui.view==='settings'&&profile===(selectedFamily()?.profileId??accountResetStatus.profileId);
-  const picker=document.createElement('input');picker.type='file';picker.accept='.xlsx';
+  const picker=document.createElement('input');picker.type='file';picker.accept='.xlsx,.csv';
   picker.onchange=async()=>{
    try{
     const file=picker.files[0];if(!file||!valid())return;
+    let kind=await detect(file,profile);
+    if(!valid())return;
+    if(kind==='ask')kind=await askKind(signal);
+    if(!kind||!valid())return;
+    if(kind!=='budget'){
+     if(kind==='bank'&&!bankImportEnabled)throw Error('Импорт выписки недоступен');
+     stage(kind,file,activeUserId,profile,signal);
+     if(kind==='bank')navigation('bank-import');else navigation('accounts-connected',{kind:'workbook',token:++addIntentSequence});
+     toast(kind==='bank'?'Банковская выписка':'Обновление FH/2');
+     return;
+    }
     if(file.size>4000000||!/[.]xlsx$/i.test(file.name))throw Error('Выберите XLSX до 4 МБ');
     await choosePlan(file,signal,selectedFamily()?.name??'Личный бюджет',async plan=>{
      if(!valid())return;
@@ -1400,7 +1412,12 @@ async function confirmAccountExcelImport(data){
   info.textContent=(selectedFamily()?.name??'Личный бюджет')+' · Записей на сервере в партии: '+result.recordCount+
    '. Доходы по плану: '+rubles(diff.incomeCents)+'. Расходы по плану без кредитов: '+rubles(diff.expenseCents)+'. Кредитов: '+diff.loans.length+'. Повторов: '+diff.duplicates+'.';
   const close=document.createElement('button');close.className='button-secondary';close.textContent='Готово';close.onclick=()=>receipt.close();
-  receipt.append(heading,info,close);document.body.append(receipt);receipt.onclose=()=>receipt.remove();receipt.show();
+  receipt.append(heading,info);
+  if(financeCashflowEnabled){
+   const setup=document.createElement('button');setup.className='button-primary';setup.textContent='Настроить прогноз';
+   setup.onclick=()=>{receipt.close();if(!signal.aborted)navigation('cashflow')};receipt.append(setup);
+  }
+  receipt.append(close);document.body.append(receipt);receipt.onclose=()=>receipt.remove();receipt.show();
   signal.addEventListener('abort',()=>receipt.close(),{once:true});
  }catch(error){
   pendingExcelImport=null;

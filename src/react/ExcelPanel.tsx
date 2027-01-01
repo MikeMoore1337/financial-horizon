@@ -94,6 +94,7 @@ export function ExcelPanel({
   }
   const scope = preferenceKey(actor, cloud.profileId);
   const [setup, setSetup] = useState(() => displayPrefs(scope).setup);
+  const [later, defer] = useState(false);
   const [failed, fail] = useState(false);
   const wizard = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -125,11 +126,14 @@ export function ExcelPanel({
   return (
     <section className="surface p3-panel">
       <h2>Бюджет и Excel</h2>
-      <p>{space} · Сначала сопоставьте колонки. Обновляйте через FH/2. Выписки — в операциях.</p>
+      <p>
+        {space} · Бюджет Excel, обновление FH/2 или выписка CSV / XLSX. Формат проверим на
+        устройстве.
+      </p>
       {writable && (
         <div className="header-tools">
           <button type="button" className="button-primary" data-action="map-excel">
-            Загрузить мою таблицу
+            Загрузить файл
           </button>
           <button
             type="button"
@@ -168,6 +172,20 @@ export function ExcelPanel({
       )}
       {writable && (
         <>
+          {count('account') > 0 &&
+            document.querySelector('meta[name="fh-finance-cashflow"]')?.getAttribute('content') ===
+              'enabled' && (
+              <div className="header-tools">
+                <button type="button" className="button-secondary" data-view="cashflow">
+                  {later ? 'Продолжить настройку прогноза' : 'Настроить прогноз'}
+                </button>
+                {!later && (
+                  <button type="button" className="button-secondary" onClick={() => defer(true)}>
+                    Позже
+                  </button>
+                )}
+              </div>
+            )}
           {empty && setup === 'start' && (
             <p>Начните с таблицы Excel или настройте бюджет вручную. Любой шаг можно пропустить.</p>
           )}

@@ -247,8 +247,10 @@ export function Planning({
         account={(id) => wallets.find((w) => w.id === rules.accounts[id])?.name ?? 'Счёт не задан'}
         change={(services) => update({ services })}
       />
-      <details open={!saved && !rules.incomes.length}>
+      <details open={!saved}>
         <summary>Настройки расчёта</summary>
+        <p>Предварительный расчёт на {label(r.openingDate)}. Проверьте страховой минимум и источники дохода.</p>
+        {saved&&<p>Сохранение заменит прежние правила и сверенные остатки.</p>}
         <label>
           Страховой остаток, ₽
           <input
@@ -673,7 +675,7 @@ export function Planning({
           {write ? 'Сохраните правила для бюджета.' : 'Только просмотр.'}
         </p>
       )}
-      {write && dirty && (
+      {write && (dirty || !saved || Boolean(saved && (saved.opening!==b.cashflow.openingDate || b.cashflow.accounts.some(a=>saved.balances?.[a.id]!==a.openingBalanceCents)))) && (
         <button
           type="button"
           className="button-primary"

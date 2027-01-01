@@ -1,6 +1,7 @@
 import { UploadHistory } from './UploadHistory';
 import { exportBlocked } from './Privacy';
-import { useState } from 'react';
+import { detect, take } from '../excel/unified.mjs';
+import { useEffect, useState } from 'react';
 import { captureFinanceSpace, scopeFinanceTransport } from '../cloud/family-space.mjs';
 import { formatRubMinor as money, parseRubMinor } from './accounts-view-model';
 import type { journalRows } from './DailyJournal';
@@ -187,6 +188,15 @@ export function Workbook({
     [unchanged, showAll] = useState(false),
     [problems, filter] = useState(false),
     [page, move] = useState(0);
+  useEffect(() => {
+    const f = take('update', ctx.actor, ctx.profile);
+    if (f) {
+      document
+        .querySelector('.fh-auto input[aria-label="Загрузить обратно"]')
+        ?.scrollIntoView({ block: 'center' });
+      void send('preview', f);
+    }
+  }, [ctx.actor, ctx.profile]);
   async function send(action: string, input?: File) {
     lock(true);
     say('');
@@ -210,6 +220,8 @@ export function Workbook({
         filter(false);
         showAll(false);
         if (input.size > 10485760) throw Error('Файл больше 10 МБ');
+        if ((await detect(input, ctx.profile)) !== 'update')
+          throw Error('Для этой таблицы используйте «Загрузить файл».');
         const bytes = new Uint8Array(await input.arrayBuffer());
         let binary = '';
         for (let i = 0; i < bytes.length; i += 16384)
@@ -218,7 +230,7 @@ export function Workbook({
         const r: Preview = await (await automate(ctx, { action, file: encoded })).json();
         if (r.legacy) {
           say(
-            'Книга без версии FH/2. Выберите «Загрузить мою таблицу» для сопоставления колонок без перезаписи.',
+            'Книга без версии FH/2. Выберите «Загрузить файл» для сопоставления колонок без перезаписи.',
           );
           return;
         }
