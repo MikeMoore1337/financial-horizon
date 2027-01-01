@@ -77,27 +77,17 @@ def row(b, payday, ident, date, *, unwind=False):
     _uuid(ident)
     d = b.entities[ident]["data"]
     when = _date(date)
+    from . import payday as rules
+    if b.entities[ident]["kind"] == "goal":
+        return rules.goal_row(b, payday, ident, date, unwind)
     loan = b.entities[ident]["kind"] == "loan"
-    check(not d.get("deleted_at") and label(d))
+    check(not d.get("deleted_at"))
     if loan:
         from .distribution_loan import limit
 
         outstanding = MAX_MINOR if unwind else limit(b, ident, when)
     else:
         check(b.entities[ident]["kind"] == "obligation" and d["direction"] == "expense" and occurs(d, when))
-    dates = [
-        (latest(e["data"], when), i)
-        for i, e in b.entities.items()
-        if e["kind"] == "obligation"
-        and e["data"]["direction"] == "income"
-        and not e["data"].get("deleted_at")
-        and label(e["data"]) == label(d)
-    ]
-    check(
-        [i for dt, i in dates if dt and dt >= _date(day)] == [income]
-        and latest(b.entities[income]["data"], when) == _date(day),
-        "Проверьте дату выплаты",
-    )
     paid = sum(
         e["data"]["amount_minor"]
         for e in b.entities.values()
@@ -110,10 +100,7 @@ def row(b, payday, ident, date, *, unwind=False):
             else e["data"]["occurrence_on"][:7] == date[:7]
         )
     )
-    key = f"dist:row:{ident}:{date}"
-    config = b.get(key)
-    if config and config.get("inactive"):
-        config = None
+    key, config, remaining = rules.resolve_row(b, payday, ident, date, d, paid)
     linked = [
         i
         for i, e in b.entities.items()
@@ -141,7 +128,7 @@ def row(b, payday, ident, date, *, unwind=False):
         "date": date,
         "title": d["title"],
         "config": config,
-        "outstanding": outstanding if loan else max(0, d["amount_minor"] - paid),
+        "outstanding": outstanding if loan else remaining,
         "loan": loan,
         "reserve": reserve,
         "prepared": prepared,
@@ -163,6 +150,8 @@ def attach_goal_coverage(session, profile, entities):
     plans = {e["id"]: e["data"] for e in entities if e["kind"] == "obligation"}
     if not plans:
         return
+    from .payday import attach
+    attach(session, profile, plans)
     for data in plans.values():
         data.pop("goal_coverage", None)
     for (item,) in session.execute(text("""
@@ -342,6 +331,13 @@ class Posting:
         self.changes.extend(changes)
         c["saved"] += delta
         b.put(r["key"], c)
+        if r.get("contribution"):
+            source = b.entities[c["payday"][0]]
+            attach_goal_coverage(b.s, b.p, [source])
+            self.changes.append(("upsert", _uuid(source["id"]), source["entity_revision"], {"entity": source}))
+            b.put("dist:protected:" + event["id"], {"active": True})
+            r["goalEvent"] = event["id"]
+            return
         plan = b.entities[r["id"]]
         attach_goal_coverage(b.s, b.p, [plan])
         self.changes.append(("upsert", _uuid(r["id"]), plan["entity_revision"], {"entity": plan}))
@@ -396,6 +392,7 @@ class Posting:
 
 def configure(b, payday, args, posting):
     r = row(b, payday, args["id"], args["date"])
+    check(not r.get("contribution"), "Измените правило взноса")
     method, dest, source, receiving = (args[k] for k in ("method", "account", "source", "receiving"))
     for i in (dest, source, receiving):
         account(b, i)
@@ -421,6 +418,9 @@ def configure(b, payday, args, posting):
     if goal is not None:
         _uuid(goal)
         check(b.goals and method == "save" and not r["reserve"] and not r["loan"])
+        from .payday import effective, income
+        check(not effective(income(b, payday), "contribution", payday[1], goal),
+              "У этой выплаты уже есть отдельный взнос в цель")
         check(
             goal_data(b, goal)["status"] == "active" and b.entities[goal]["data"]["account_id"] == dest,
             "Выберите счёт цели и способ «Отложить»",
@@ -483,14 +483,16 @@ def transfer_capacity(b, payday, source, dest):
     """Deduct non-transfer commitments, then earlier destination groups."""
     capacity = available(b, source)
     groups = {}
-    for (c,) in b.s.execute(
+    from .payday import configurations
+    existing = [c for (c,) in b.s.execute(
         text("""
         SELECT payload FROM automation_records WHERE profile_id=:p
         AND record_key LIKE 'dist:row:%' AND payload->'payday'->>0=:income
         AND payload->'payday'->>1=:day
     """),
         {"p": b.p, "income": payday[0], "day": payday[1]},
-    ):
+    ) if not c.get("inactive")]
+    for c in configurations(b, payday, existing):
         if c.get("inactive"):
             continue
         transfer = c["method"] == "transfer"
@@ -533,6 +535,11 @@ def record(b, payday, args, posting):
         r = row(b, payday, part["id"], part["date"], unwind=kind == "release")
         c = r["config"]
         check(c and c["payday"] == payday and (not r["bound"] or r["bound"] == c["account"]))
+        if r.get("contribution"):
+            check(kind in ("save", "release"), "Взнос не является расходом")
+        # Freeze inherited preferences only when the owner confirms a movement.
+        if not b.get(r["key"]) or b.get(r["key"]).get("inactive"):
+            b.put(r["key"], c)
         amount = _integer(part["amount"], 1, MAX_MINOR)
         check(
             amount
@@ -773,12 +780,19 @@ def perform(b, args, current, goals=False):
     _date(payday[1])
     posting = Posting(b)
     action = args["kind"]
-    if action == "configure":
+    if args["action"] == "paydayChange":
+        from .payday import change
+        change(b, args, posting)
+    elif action == "receipt":
+        from .payday import receive
+        receive(b, args, posting)
+    elif action == "configure":
         configure(b, payday, args, posting)
     elif action == "cancel":
         cancel(b, payday, args, posting)
     else:
         record(b, payday, args, posting)
+    check(bool(posting.changes))
     posting.publish()
     result = {"revision": b.rev, "etag": _opaque_etag(b.p, b.rev), "token": args["token"]}
     b.put(key, {"actor": b.scope.user_id, "digest": fingerprint, "result": result})

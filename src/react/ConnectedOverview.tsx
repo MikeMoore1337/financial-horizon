@@ -15,6 +15,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   getReminderMonthEvents,
   getMonthEvents,
+  expectedMonthEvents,
   monthTotals,
   loanLedger,
   shiftMonth,
@@ -317,7 +318,7 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
     const fallback = [
       ...history.filter((e) => e.date < props.currentDate && e.kind === 'expense'),
       ...[currentMonth, shiftMonth(currentMonth, 1)]
-        .flatMap((m) => (m === month ? events : getMonthEvents(planner, m)))
+        .flatMap((m) => expectedMonthEvents(planner, m))
         .filter((e) => e.date >= props.currentDate),
     ]
       .filter((e) => e.plannedCents > e.paidCents)

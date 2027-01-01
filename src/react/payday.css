@@ -225,3 +225,38 @@ body .page .pay-card h2 { font-size: 20px; color: var(--ink); margin: 0 0 3px; }
   .with-payday .setup-funds ~ .pay-forecast { justify-self: end; grid-area: 1/1; align-self: end; }
   .with-payday .setup-funds .complete-basics button { margin-right: 95px; }
 }
+
+/* Context actions share the existing payday card and B+ dialogs. */
+.pd-actions, .pd-row, .pd-goal { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+.pd-row { grid-column:1 / -1; justify-content:flex-end; padding:0 0 6px; }
+.pd-goal { justify-content:space-between; padding-block:12px; }
+.pd-goal small, .pd-alert small { display:block; font-size:13px; margin-top:4px; }
+.pd-row button,.pd-edit,.pd-goal button,.pay-tools .pd-all {
+  border:none; background:var(--shade); color:var(--action); font:inherit; font-size:13px;
+  min-height:36px; border-radius:9px; padding:5px 10px; cursor:pointer; font-weight:600;
+}
+.pd-edit { margin-top:4px; }
+.pay-tools .pd-all { margin-left:auto; }
+.pay-tools .pd-all + .pay-filter { margin-left:0; }
+.pd-alert { display:block; background:color-mix(in srgb,var(--red) 9%,var(--surface));
+  border:0; border-radius:12px; color:var(--red); text-align:left; font:inherit;
+  font-size:14px; cursor:pointer; width:100%; overflow-wrap:anywhere; margin:4px 0 10px; padding:12px; }
+.pd-actions button[aria-pressed=true] { color:white; background:#205be3; }
+.pd-row small,.pd-danger { color:var(--red); }
+.pd-goal div { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:720px) {
+  .pd-row button,.pd-edit,.pd-goal button { min-height:44px; }
+  .pay-tools .pd-all { padding:4px 6px; margin:0; font-size:12px; min-height:44px; }
+  .pay-tools:has(.pd-all) { flex-wrap:wrap; }
+}
+
+.dist section.pd-preview {
+  background: var(--shade);
+  padding: 10px 12px;
+  margin: 8px 0;
+  border-radius: 10px;
+}
+.pd-preview p { margin: 3px 0; }
+.dist .pd-preview summary { padding: 8px 0; font-size: 14px; }
+.dist label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 8px; }
+.dist label input[type="checkbox"] { width:20px; height:20px; flex-shrink:0; }

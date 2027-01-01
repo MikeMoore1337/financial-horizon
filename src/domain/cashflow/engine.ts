@@ -131,6 +131,7 @@ export function forecastCashflow(input: CashflowInputDto): CashflowResult {
     const key = keyed(edit.planId, edit.occurrenceDate);
     if (overrides.has(key)) throw new RangeError('Duplicate occurrence override');
     if (plan.loanExposureCents !== undefined) throw new RangeError('Explicit loan exposure cannot be overridden');
+    if (edit.closed !== undefined && (typeof edit.closed !== 'boolean' || !isIncome(plan))) throw new RangeError('Only income expectations can close');
     if (edit.date !== undefined) dayNumber(edit.date);
     if (edit.amountCents !== undefined) cents(edit.amountCents, 'override.amountCents', true);
     overrides.set(key, edit);
@@ -221,7 +222,7 @@ export function forecastCashflow(input: CashflowInputDto): CashflowResult {
     const plan = plans.get(planId);
     if (!plan) throw new Error('Internal plan index invariant failed');
     const edit = overrides.get(key);
-    if (!plan.cancelled && !edit?.cancelled && total > (edit?.amountCents ?? plan.amountCents)) {
+    if (!isIncome(plan) && !plan.cancelled && !edit?.cancelled && total > (edit?.amountCents ?? plan.amountCents)) {
       throw new RangeError(`Booked settlement exceeds planned occurrence ${planId}@${occurrenceDate}`);
     }
   }
@@ -276,8 +277,8 @@ export function forecastCashflow(input: CashflowInputDto): CashflowResult {
       const dueNumber = dayNumber(due);
       const amount = edit?.amountCents ?? plan.amountCents;
       const settled = plan.loanCoveredCents ?? settlementTotals.get(key) ?? 0;
-      if (settled > amount) throw new RangeError('Booked settlement exceeds planned occurrence');
-      const remaining = Math.min(addCents(amount, -settled), plan.loanExposureCents ?? Number.MAX_SAFE_INTEGER);
+      if (!isIncome(plan) && settled > amount) throw new RangeError('Booked settlement exceeds planned occurrence');
+      const remaining = isIncome(plan) && edit?.closed ? 0 : Math.min(Math.max(0, addCents(amount, -settled)), plan.loanExposureCents ?? Number.MAX_SAFE_INTEGER);
       if (dueNumber >= opening && dueNumber <= end) {
         occurrences.push({
           planId: plan.id, occurrenceDate: anchor, date: due, kind: plan.kind,

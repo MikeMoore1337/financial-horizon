@@ -19,10 +19,11 @@ export type EventRecord = {
   account: string;
   source: string;
   match?: string;
-  parts: { title: string; amount: number; date: string }[];
+  parts: { id?: string; title: string; amount: number; date: string }[];
 };
 export type Options = {
   version: 1;
+  paydayVersion?: 4;
   revision: number;
   etag: string;
   writable: boolean;
@@ -58,7 +59,7 @@ export function distribution(p: Payday, o: Options) {
   const same = (e: { payday: string[] }) => e.payday[0] === p.id && e.payday[1] === p.date;
   const accounts = new Map(o.accounts.map((a) => [a.id, a]));
   const rows = p.assignments.map((e) => {
-    const config = o.configs.find((c) => same(c) && c.id === e.id && c.date === e.date);
+    const config = o.configs.find((c) => same(c) && c.id === e.id && c.date === e.date) ?? e.config;
     const reserve = o.reserves.find((r) =>
       r.plan ? r.plan === e.id && r.date === e.date : r.id === config?.reserve,
     );
@@ -73,7 +74,9 @@ export function distribution(p: Payday, o: Options) {
     const need = e.unpaidCents - prepared;
     const valid =
       !mismatch &&
+      !e.attention &&
       config &&
+      (!config.goal || o.goals.some((g) => g.id === config.goal && g.account === config.account)) &&
       [config.source, config.account, config.receiving].every((a) => accounts.has(a));
     const status = !e.unpaidCents
       ? 'Оплачено'
@@ -87,6 +90,7 @@ export function distribution(p: Payday, o: Options) {
     return {
       ...e,
       mismatch,
+      attention: !!e.attention || (!!config && !valid),
       prepared,
       excess,
       need,

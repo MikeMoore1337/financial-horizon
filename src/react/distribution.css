@@ -161,7 +161,7 @@ dialog.dist::backdrop {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
-.dist-direct > button:last-child {
+.dist-direct > button:not(.pay-row) {
   padding: 5px;
   color: var(--action);
   background: var(--shade);
@@ -172,14 +172,14 @@ dialog.dist::backdrop {
   font-weight: 600;
   cursor: pointer;
 }
-body[data-private-money='true'] .dist-direct > button:last-child {
+body[data-private-money='true'] .dist-direct > button:not(.pay-row) {
   display: none;
 }
 @container (max-width:480px) {
   .dist-direct {
     display: block;
   }
-  .dist-direct > button:last-child {
+  .dist-direct > button:not(.pay-row) {
     display: block;
     margin-left: auto;
   }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { snapshotErrorCode, snapshotMessage } from '../cloud/complete-snapshot.mjs';
-import { getMonthEvents, monthTotals } from '../../finance.js';
+import { expectedMonthEvents, monthTotals } from '../../finance.js';
 import { Calendar, type CalendarProps } from './Calendar';
 import { ReservesFinanceGateway, type ReservesServerView } from './reserves-finance-gateway';
 import { FOREGROUND_ACCOUNT_REFRESH_EVENT } from '../cloud/foreground-account-refresh.mjs';
@@ -59,7 +59,7 @@ function ServerCalendar(props: CalendarProps & { actor: string }) {
       props.accountLinked && view.loanPlanner
         ? { ...view.planner, ...view.loanPlanner }
         : view.planner;
-    const events = getMonthEvents(planner, props.month);
+    const events = expectedMonthEvents(planner, props.month);
     const totals = monthTotals(events, planner, props.month);
     return (
       <>

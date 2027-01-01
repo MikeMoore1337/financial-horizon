@@ -3482,3 +3482,306 @@ test('#381–384 B+ перевод, частичная оплата, возвр�
   await page.reload();
   await expect(page.getByRole('dialog',{name:/Зарплата/})).toContainText('Проверка обновления');
 });
+
+test('#373 #385 #386 #387 XLSX, B+, rules, installments and two devices', async({page,context,browser}, info)=>{
+  test.skip(!enabled,'requires account-only PostgreSQL');
+  test.setTimeout(180000);
+  page.setDefaultTimeout(14000);
+  const {watch,account,create,pay,actor,profile,email}=await startPackageTwo(page,context,'2026-12-30');
+  const chooseMonth=async(which,wanted)=>{
+    const current=which.locator('.pay-tools strong');
+    const order=['декабрь 2026','январь 2027','февраль 2027','март 2027','апрель 2027','май 2027'];
+    await expect(current).toBeVisible();
+    const label=(await current.innerText()).toLowerCase().trim();
+    const index=order.findIndex(x=>label.includes(x));
+    expect(index).toBeGreaterThanOrEqual(0);
+    for(let i=index;i<wanted;i++){
+      await which.locator('.pay-tools [data-action=next-month]').click();
+      await expect(current).toContainText(new RegExp(order[i+1],'i'));
+    }
+  };
+  const card=await account('Карта выплат'), other=await account('Для платежей');
+  let clock='december';
+  const file=info.outputPath('distribution.xlsx');
+  execFileSync(process.env.FH_E2E_PYTHON,[resolve('tests/e2e/make_xlsx.py'),file,'--payday']);
+  await page.goto('/');
+  await expect(page.locator('#save-indicator')).toHaveText('Бюджет аккаунта');
+  await view(page,'settings');
+  await page.locator('#main [data-action="excel-import"]').click();
+  await page.locator('#excel-file').setInputFiles(file);
+  await page.locator('#excel-import-confirm').click();
+  await expect(page.locator('#excel-import-dialog')).not.toBeVisible();
+  const imported=await ledger(context);
+  const byName=title=>imported.entities.find(e=>e.kind==='obligation'&&e.data.title===title).id;
+  const advance=byName('Аванс'), salary=byName('Зарплата');
+  const dec=[advance,'2026-12-30'], mar=[advance,'2027-03-30'], apr=[salary,'2027-04-15'], second=[advance,'2027-04-30'];
+  const jan=[{id:byName('Первый взнос'),date:'2027-01-10',amount:240000},{id:byName('Второй взнос'),date:'2027-01-11',amount:360000}];
+  const api=async(data)=>{
+    const resp=await context.request.post('/api/finance/v2/automation'+(data.action==='distributionOptions'?'?read=payday':''),{headers:{Origin:ORIGIN,
+      'X-E2E-Payday-Clock':clock,'X-FH-Expected-Actor':actor,'X-FH-Expected-Profile':profile,
+      ...(data.etag?{'If-Match':data.etag}:{})},data:{schema:4,...data}});
+    expect(resp.status(),JSON.stringify([data.kind,data.action,(await resp.json()).detail??(await resp.json()).message])).toBe(200);
+    return resp.json();
+  };
+  const options=()=>api({action:'distributionOptions'});
+  const {decodeCompleteFinanceState}=await import('../../src/domain/accounts/server-snapshot.ts');
+  const {buildLedgerAnalyticsReport}=await import('../../src/domain/analytics/ledger-adapter.ts');
+  const {projectAuthorizedCashflow}=await import('../../src/domain/cashflow/server-projection.ts');
+  const {projectServerPaymentPlanner}=await import('../../src/react/reserves-finance-gateway.ts');
+  const {projectPayPeriods}=await import('../../src/domain/planner/pay-periods.mjs');
+  const {distribution}=await import('../../src/react/distribution-model.ts');
+  // Independently reconcile the ledger behind the journal, analytics and forecast
+  // with the board and B+ checklist on the very same PostgreSQL revision.
+  async function reconcile(income,expense,reserve,saved,when='2027-04-15'){
+    const raw=await ledger(context);
+    const o=await api({action:'distributionOptions'});
+    expect(o.revision).toBe(raw.revision);
+    const view=decodeCompleteFinanceState(raw,profile,actor);
+    const report=buildLedgerAnalyticsReport({snapshot:view.ledger,expectedProfileId:profile,
+      from:'2026-12-30',to:'2027-05-31',categories:view.budget.categories,
+      categoryAssignments:view.budget.assignments});
+    expect(report.totals).toMatchObject({incomeMinor:income,expenseMinor:expense});
+    const sum=(kind,k)=>raw.entities.filter(x=>x.kind===kind).reduce((n,x)=>n+x.data[k],0);
+    expect(sum('account','balance_minor')).toBe(10000000+income-expense);
+    expect(sum('reserve','allocated_minor')).toBe(reserve);
+    expect(sum('goal','saved_minor')).toBe(saved);
+    expect(o.accounts.reduce((n,x)=>n+x.available,0)).toBe(10000000+income-expense-reserve-saved);
+    const accounts=[card,other].map(id=>({id,currency:'RUB',openingBalanceCents:5000000}));
+    const {result}=projectAuthorizedCashflow(raw,profile,actor,{profileId:profile,revision:raw.revision,
+      openingDate:'2026-12-30',accounts},when,3);
+    expect(result.confirmedAsOfBalanceCents).toBe(10000000+income-expense);
+    expect(result.confirmedAsOfReservedCents).toBe(reserve+saved);
+    const planner=projectServerPaymentPlanner(raw.entities);
+    const keys=new Set();
+    for(const month of ['2026-12','2027-01','2027-02','2027-03','2027-04','2027-05']){
+      for(const p of projectPayPeriods(planner,month,profile,undefined,o)){
+        const d=distribution(p,o);
+        expect(d.left+d.paid+d.prepared).toBe(p.expenseCents);
+        expect(p.netCents).toBe(p.incomeCents-p.expenseCents);
+        for(const row of d.rows){
+          expect(keys.has(row.key),row.key).toBe(false);
+          keys.add(row.key);
+        }
+      }
+    }
+    return raw;
+  }
+  // Reuse the acknowledged revision across consecutive setup commands.
+  const checked=new Set();
+  let acknowledged;
+  const write=async(payday,cmd,change=false)=>{
+    const {revision,etag}=acknowledged??await options();
+    const base={revision,etag,payday,...cmd};
+    if(change){
+      const preview=await api({...base,action:'paydayPreview'});
+      expect((await ledger(context)).revision).toBe(revision);
+      base.preview=preview.preview;
+    }
+    const request={action:change?'paydayChange':'distribution',token:randomUUID(),...base};
+    const result=await api(request);
+    expect(result.revision).toBe(revision+1);
+    if(!checked.has(cmd.kind)){
+      expect(await api(request)).toEqual(result);
+      checked.add(cmd.kind);
+    }
+    acknowledged=result;
+    return result;
+  };
+  const add=async(title,starts_on,amount_minor,period)=>{
+    const id=randomUUID();
+    await create('planner.obligation.create',{id,title,starts_on,amount_minor,direction:'expense',timezone:'UTC',
+      note:'Расчётный период: '+period,recurrence_unit:'month',recurrence_every:1,category:null});
+    return {id,date:starts_on};
+  };
+  await view(page,'overview');
+  const article=(who,which=page)=>which.getByRole('article',{name:new RegExp('^'+who)});
+  const show=async(who,which=page)=>{
+    const tab=which.getByRole('group',{name:'Выбор выплаты'}).getByRole('button',{name:new RegExp('^'+who)});
+    if(which.viewportSize().width<=900)await tab.click();
+    return article(who,which);
+  };
+  await expect(await show('Зарплата')).toBeVisible();
+  const december=await show('Аванс');
+  await expect(december.locator('.pay-row')).toHaveCount(2);
+  for (const part of jan)await expect(december.locator('[data-plan="'+part.id+'"]')).toHaveAttribute('data-occurrence',part.date);
+  await expect(december).toContainText(/14\s?000 ₽/);
+  await reconcile(0,0,0,0);
+  await pay(card,advance,2000000,dec[1]);
+  const transfer={method:'transfer',account:other,receiving:card,source:card};
+  for(const item of jan)await write(dec,{kind:'configure',...item,...transfer});
+  await write(dec,{kind:'here',parts:[{...jan[0],amount:120000}],total:120000});
+  await reconcile(2000000,0,120000,0);
+  const rent=await add('Аренда','2027-04-16',980000,'Зарплата');
+  const phone=await add('Связь','2027-04-19',120000,'Зарплата');
+  const power=await add('Электричество','2027-04-21',200000,'Зарплата');
+  const bill=await add('Страхование','2027-04-22',180000,'Аванс');
+  acknowledged=undefined;
+  clock='rules';
+  await page.setExtraHTTPHeaders({'X-E2E-Payday-Clock':clock});
+  await page.clock.setFixedTime(new Date('2027-04-15T12:00:00Z'));
+  const plan=async(p,amount)=>write(p,{kind:'plan',id:p[0],date:p[1],expected:p[1],amount},true);
+  await plan(apr,2000000);await plan(mar,1200000);
+  const immediate={method:'pay',source:card,receiving:card,account:card};
+  for(const [item,config] of [[rent,immediate],[power,transfer]]){
+    await write(apr,{kind:'rule',target:apr,...item,...config},true);
+  }
+  await write(mar,{kind:'rule',target:mar,...bill,...immediate},true);
+  await write([advance,'2027-05-30'],{kind:'move',id:bill.id,date:'2027-06-22',target:[salary,'2027-05-15']},true);
+  const o=await options();
+  await api({action:'quickSave',revision:o.revision,etag:o.etag,token:randomUUID(),
+    draft:{kind:'goal',account:card,day:'2028-04-30',amount:20000000,title:'Отпуск'}});
+  const goal=(await options()).goals[0].id;
+  const contribution=async(p,amount)=>write(p,{kind:'contribution',goal,id:p[0],date:p[1],
+    ...immediate,method:'save',amount},true);
+  acknowledged=undefined;
+  await contribution(second,150000);
+  await page.goto('/');
+  await view(page,'overview');
+  await chooseMonth(page,4);
+  const salaryCard=await show('Зарплата');
+  const dialog=page.locator('dialog.dist[open]');
+  const confirm=async title=>{
+    await dialog.getByRole('button',{name:title,exact:true}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(salaryCard.locator('.pd-edit')).toBeEnabled();
+  };
+  const row=title=>salaryCard.locator('li').filter({hasText:title}).first();
+  await row('Связь').getByRole('button',{name:/Правило/}).click();
+  await dialog.getByLabel('Способ').selectOption('transfer');
+  await dialog.getByLabel('Куда поступают деньги').selectOption(card);
+  await dialog.getByLabel('Источник денег').selectOption(card);
+  await dialog.getByLabel('Счёт платежа').selectOption(other);
+  await confirm('Запомнить распределение');
+  await page.getByRole('button',{name:'Все правила'}).click();
+  await dialog.getByRole('button',{name:'Настроить взнос'}).first().click();
+  await dialog.getByLabel('Взнос, ₽').fill('3000');
+  await confirm('Запомнить распределение');
+  await expect(salaryCard).toContainText(/Назначено\s*16\s?000/);
+  const receipt=async amount=>{
+    await salaryCard.locator('.pd-edit').click();
+    await dialog.getByLabel('Счёт зачисления').selectOption(card);
+    await dialog.getByLabel('Получено сейчас').fill(amount);
+    await confirm('Подтвердить зачисление');
+  };
+  await reconcile(2000000,0,120000,0);
+  await receipt('13000');
+  await reconcile(3300000,0,120000,0);
+  await expect(salaryCard.locator('.pd-alert')).toContainText(/Не хватает 3\s?000/);
+  await salaryCard.locator('.pd-alert').click();
+  await expect(dialog).toContainText(/Связь.*1\s?000.*Электричество.*2\s?000/);
+  if(process.env.FH_BPLUS_EVIDENCE)await page.screenshot({path:info.outputPath('funding-risk.png')});
+  await page.keyboard.press('Escape');
+  await expect(salaryCard.locator('.pd-alert')).toBeFocused();
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const original=page.viewportSize();
+  for(const theme of ['light','dark']){
+    if(await page.locator('body').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
+    for(const width of original.width<900?[320,393,430]:[1440,1920,2560]){
+      await page.evaluate(()=>window.scrollTo(0,0));
+      await page.setViewportSize({width,height:width>=1920?1080:width>=1440?900:852});
+      await expect(salaryCard.locator('.pd-alert')).toBeVisible();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+      if(process.env.FH_BPLUS_EVIDENCE)await page.screenshot({path:info.outputPath('Aplus-'+theme+'-'+width+'.png')});
+    }
+  }
+  await page.setViewportSize(original);
+  await page.getByRole('button',{name:'Скрыть суммы'}).click();
+  await expect(page.locator('.payday')).not.toContainText('₽');
+  await expect(page.locator('.pd-alert,.pd-edit,.pd-all')).toHaveCount(0);
+  await page.getByRole('button',{name:'Показать суммы'}).click();
+  await receipt('7000');
+  await reconcile(4000000,0,120000,0);
+  await expect(salaryCard.locator('.pd-alert')).toHaveCount(0);
+  const received=(await ledger(context)).entities.filter(e=>e.kind==='settlement'&&e.data.obligation_id===salary);
+  expect(received.map(x=>x.data.amount_minor).sort((a,b)=>a-b)).toEqual([700000,1300000]);
+  const next=await options();
+  acknowledged=next;
+  expect(next.reserves.find(r=>r.id===next.configs.find(c=>c.id===jan[0].id).reserve).amount).toBe(120000);
+  await write(dec,{kind:'transfer',parts:[{...jan[0],amount:120000},jan[1]],total:480000});
+  await reconcile(4000000,0,600000,0);
+  await write(apr,{kind:'save',parts:[{id:goal,date:apr[1],amount:300000}],total:300000});
+  await reconcile(4000000,0,600000,300000);
+  await write(apr,{kind:'pay',parts:[{...rent,amount:980000}],total:980000});
+  await reconcile(4000000,980000,600000,300000);
+  await write(dec,{kind:'pay',parts:[{...jan[0],amount:90000}],total:90000});
+  const state=await reconcile(4000000,1070000,510000,300000);
+  const historical=raw=>raw.entities.filter(x=>['transaction','settlement','reserve','goal','account'].includes(x.kind));
+  expect(state.entities.filter(x=>x.kind==='reserve').reduce((n,x)=>n+x.data.allocated_minor,0)).toBe(510000);
+  await page.reload();
+  await view(page,'overview');
+  await chooseMonth(page,3);
+  const march=await show('Аванс');
+  const move=()=>march.locator('li').filter({hasText:'Страхование'}).getByRole('button',{name:/Перенести/}).click();
+  await move();
+  await dialog.getByLabel('Месяц выплаты').fill('2027-04');
+  await dialog.getByLabel('На какую выплату').selectOption({index:1});
+  await expect(dialog).toContainText(/10\s?200.*12\s?000.*4\s?000.*2\s?200/);
+  if(process.env.FH_BPLUS_EVIDENCE)await page.screenshot({path:info.outputPath('move-preview.png')});
+  if(original.width>900){
+    await page.evaluate(()=>document.documentElement.style.zoom='2');
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+    expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.evaluate(()=>document.documentElement.style.removeProperty('zoom'));
+  }
+  const destination=dialog.getByLabel('На какую выплату');
+  await destination.selectOption({index:2});
+  const understand=dialog.getByLabel('Понимаю риск, перенести один раз');
+  await expect(understand).toBeVisible();
+  const submit=dialog.getByRole('button',{name:'Подтвердить перенос'});
+  await expect(submit).toBeDisabled();
+  await understand.check();
+  await expect(submit).toBeEnabled();
+  await destination.selectOption({index:1});
+  await expect(understand).toHaveCount(0);
+  await destination.selectOption({index:2});
+  await expect(understand).not.toBeChecked();
+  await expect(submit).toBeDisabled();
+  if(process.env.FH_BPLUS_EVIDENCE)await page.screenshot({path:info.outputPath('late-warning.png')});
+  await page.keyboard.press('Escape');
+  expect((await ledger(context)).revision).toBe(state.revision);
+  await move();
+  await dialog.getByLabel('На какую выплату').selectOption({index:1});
+  await dialog.getByRole('button',{name:'Подтвердить перенос'}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(march).toContainText(/12\s?000/);
+  await page.locator('.pay-tools [data-action=next-month]').click();
+  await show('Зарплата');
+  expect(historical(await reconcile(4000000,1070000,510000,300000))).toEqual(historical(state));
+  await row('Страхование').getByRole('button',{name:'Вернуть по правилу'}).click();
+  await confirm('Вернуть по правилу');
+  await page.locator('.pay-tools [data-action=prev-month]').click();
+  await show('Аванс');await move();
+  await dialog.getByLabel('На какую выплату').selectOption({index:1});
+  await dialog.getByRole('button',{name:'Этот и следующие'}).click();
+  await dialog.getByRole('button',{name:'Подтвердить перенос'}).click();
+  await expect(dialog).toHaveCount(0);
+  const final=await reconcile(4000000,1070000,510000,300000);
+  expect(historical(final)).toEqual(historical(state));
+  acknowledged=undefined;
+  clock='advance';
+  await write(second,{kind:'receipt',operation:'record',amount:2000000,paidOn:second[1],account:card});
+  await write(second,{kind:'save',parts:[{id:goal,date:second[1],amount:150000}],total:150000});
+  const completed=await reconcile(6000000,1070000,510000,450000,'2027-04-30');
+  expect(completed.entities.find(e=>e.id===goal).data.saved_minor).toBe(450000);
+  const checkMay=async which=>{
+    await which.clock.setFixedTime(new Date('2027-05-15T12:00:00Z'));
+    await which.goto('/');
+    await view(which,'overview');
+    await chooseMonth(which,5);
+    const may=await show('Зарплата',which);
+    await expect(may.locator('.pay-row[data-plan="'+bill.id+'"]')).toHaveCount(2);
+    for(const d of ['2027-05-22','2027-06-22'])await expect(may.locator('[data-occurrence="'+d+'"]')).toContainText('Страхование');
+    await expect(may.locator('.pd-goal')).toContainText(/Осталось внести 3\s?000/);
+    await which.getByRole('button',{name:'Все правила'}).click();
+    await expect(which.locator('dialog.dist')).toContainText(/по плану 4\s?500 ₽ · внесено 0 ₽/);
+    await which.keyboard.press('Escape');
+  };
+  await checkMay(page);await page.reload();await checkMay(page);
+  const mirror=await browser.newContext({baseURL:ORIGIN,viewport:original});
+  try{
+    const peer=await mirror.newPage();await loginViaUi(peer,email);await checkMay(peer);
+    expect((await ledger(mirror)).entities).toEqual(completed.entities);
+  }finally{await mirror.close()}
+  expect((await ledger(context)).revision).toBe(completed.revision);
+  watch.assertClean();
+});

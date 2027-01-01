@@ -54,7 +54,9 @@ export function useDistribution(
           notify(result.committed ? 'Действие подтверждено' : 'Действие не записано');
           refresh();
         }
-        const o: Options = await (await automate(ctx, { action: 'distributionOptions' })).json();
+        const o: Options = await (
+          await automate(ctx, { action: 'distributionOptions', schema: 4 })
+        ).json();
         if (!valid) return;
         if (o.version === 1 && o.revision > revision) refresh();
         if (o.version !== 1 || o.revision !== revision) {
@@ -98,7 +100,14 @@ export function useDistribution(
       const result = await (
         await automate(
           { actor, profile, revision },
-          { action: 'distribution', token, etag: options.etag, payday: [p.id, p.date], ...command },
+          {
+            action: 'distribution',
+            schema: 4,
+            token,
+            etag: options.etag,
+            payday: [p.id, p.date],
+            ...command,
+          },
         )
       ).json();
       if (result.token !== token || result.revision !== revision + 1) throw Error();
@@ -106,7 +115,7 @@ export function useDistribution(
       if (live.current) {
         remember({ payday: p.key, token });
         notify(
-          command.kind === 'configure'
+          command.kind === 'configure' || command.action === 'paydayChange'
             ? 'Настройки сохранены'
             : command.kind === 'cancel'
               ? 'Действие отменено'
@@ -165,7 +174,7 @@ const labels = {
 };
 const date = (v: string) => v.split('-').reverse().join('.');
 const decimal = (n: number) => String(Math.floor(n / 100)) + ',' + String(n % 100).padStart(2, '0');
-function Sheet({
+export function Sheet({
   children,
   close,
   title,
@@ -244,6 +253,7 @@ export function Distribution({
   }, [hidden]);
   const [message, tell] = useState('');
   const { rows, accounts, transfers, prepared, left, paid, events } = distribution(p, o);
+  const toPay = sum(rows.filter((r) => r.source !== 'goal').map((r) => r.unpaidCents));
   const confirmed = events.find((e) => e.token === ctl.receipt?.token);
   const feedback =
     confirmed || !ctl.receipt?.payday || ctl.receipt.payday === p.key ? ctl.notice : '';
@@ -260,7 +270,7 @@ export function Distribution({
     const r = rows.find((x) => x.key === ctl.quick);
     if (!r) return;
     ctl.quickPay(undefined);
-    if (writable && r.config) start('pay', [r]);
+    if (writable && r.config) start(r.source === 'goal' ? 'save' : 'pay', [r]);
   }, [ctl.quick]);
   const done = left === 0;
   const progress = (
@@ -315,11 +325,17 @@ export function Distribution({
       {writable && !r.mismatch && r.unpaidCents > 0 && (
         <div>
           {!r.config ? (
-            action(r, 'configure')
+            r.source === 'goal' ? (
+              <small>Проверьте цель в правилах</small>
+            ) : (
+              action(r, 'configure')
+            )
           ) : (
             <>
               {r.config.method === 'save' && r.need > 0 && action(r, 'save')}
-              {(r.config.method === 'pay' || !!r.prepared) && action(r, 'pay')}
+              {r.source !== 'goal' &&
+                (r.config.method === 'pay' || !!r.prepared) &&
+                action(r, 'pay')}
             </>
           )}
         </div>
@@ -343,7 +359,7 @@ export function Distribution({
           ['Подготовлено', prepared],
           ['Оплачено', paid],
           ['Осталось распределить', left],
-          ['Осталось оплатить', p.unpaidCents],
+          ['Осталось оплатить', toPay],
           ['Остаток по плану', p.netCents],
         ] as const
       ).map(([label, value], i) => (
@@ -659,7 +675,7 @@ export function Distribution({
               <div className="dist-pin">
                 {!done && <b>Осталось распределить · {money(left)}</b>}
                 {progress}
-                {done && <b>Осталось оплатить · {money(p.unpaidCents)}</b>}
+                {done && <b>Осталось оплатить · {money(toPay)}</b>}
                 {notice}
                 {ctl.notice === 'Действие подтверждено' && confirmed && writable && (
                   <button onClick={() => start('cancel', [], confirmed)}>Отменить</button>
@@ -748,7 +764,11 @@ export function Distribution({
                   )}
                   {section(
                     'Подготовлено к оплате',
-                    rows.filter((r) => r.config && !r.need && r.unpaidCents),
+                    rows.filter((r) => r.source !== 'goal' && r.config && !r.need && r.unpaidCents),
+                  )}
+                  {section(
+                    'Внесено в цели',
+                    rows.filter((r) => r.source === 'goal' && !r.need),
                   )}
                   {events.length > 0 && (
                     <section>
@@ -784,7 +804,7 @@ export function Distribution({
                           .map((r) => (
                             <div className="dist-item" key={r.key}>
                               {r.title} · {date(r.date)}
-                              {action(r, 'configure')}
+                              {r.source !== 'goal' && action(r, 'configure')}
                               {!!r.prepared && r.config && action(r, 'release')}
                             </div>
                           ))}

@@ -6,11 +6,13 @@
 import { decodeCompleteFinanceState } from '../accounts/server-snapshot.ts';
 import { readServerBudgetLoanInputs } from '../budgets/server-loan-plan.mjs';
 import { projectEstimatedLoanOccurrences } from './estimated-loans.ts';
+import { calculateGoal } from '../goals/engine.ts';
 import { buildGoalCashflowBundle } from '../goals/cashflow-bridge.ts';
 import { calculateReserve, type ReserveEvent } from '../reserves/index.ts';
 import { decodeServerReserve, projectServerReserve } from '../reserves/server-snapshot.ts';
 import { addMonthsAnchored, dayNumber, isoDay } from './calendar.ts';
 import { addCents, adaptCashflowSources } from './adapters.ts';
+import { decisions, effective } from '../planner/payday-rules.ts';
 import { forecastCashflow } from './engine.ts';
 import { readConfirmedCashflowLedger, type ConfirmedCashflowCheckpoint } from './confirmed-ledger.ts';
 import type { ScenarioBasis } from './scenarios.ts';
@@ -301,10 +303,29 @@ export function projectAuthorizedCashflow(
     }
   }
 
+  const overrides: import('./types.ts').OccurrenceOverrideDto[] = [];
+  const preferences = new Map(entities.filter(e=>e.kind==='obligation').map(e=>[e.id,
+    {payday:decisions(e.data.payday,e.id)}]));
+  const goalDates = new Map<string, Set<string>>();
+  const goalPlans: {id:string; goal:string; account:string; date:string; amount:number}[] = [];
+  const cover = new Map<string,number>();
+  for (const e of entities.filter(e=>e.kind==='obligation' && e.data.contribution_coverage)) {
+    const saved=e.data.contribution_coverage;
+    if(!Array.isArray(saved))return fail('Неизвестный формат взносов');
+    for(const entry of saved) {
+      const row=object(entry);
+      const key=JSON.stringify([e.id,row.goal,date(row.date)]);
+      if(cover.has(key))return fail('Повторная привязка взноса');
+      cover.set(key,integer(row.saved,1,MAX_MINOR));
+    }
+  }
   let generated = plans.length;
   for (const p of planRows.values()) {
     const reserveStart = reserveStarts.get(p.id);
-    const limit = latest.get(p.id) ?? end;
+    const prefs = preferences.get(p.id)!;
+    let limit = latest.get(p.id) ?? end;
+    for (const x of prefs.payday)
+      if (x.kind === 'plan' && x.expected && x.expected <= end && x.date > limit) limit = x.date;
     for (let n = 0; n <= 20_000; n++) {
       const due = p.weeks ? isoDay(dayNumber(p.start)+n*p.weeks*7) : n === 0 ? p.start : addMonthsAnchored(p.start, n * p.months);
       if (due > limit || reserveStart && due >= reserveStart.opened) break;
@@ -315,6 +336,23 @@ export function projectAuthorizedCashflow(
       if (!p.deleted || factOccurrences.has(occurrenceKey(p.id, due))) {
         const kind = p.kind === 'income' ? 'income' : p.months||p.weeks ? 'obligation' : 'irregular';
         plan(p.id, due, kind, p.amount, p.kind === 'expense', p.deleted);
+        const edit = effective(prefs, 'plan', due);
+        if (edit && kind === 'income') overrides.push({planId:planIds.get(occurrenceKey(p.id,due))!,
+          occurrenceDate:due, date:edit.expected, amountCents:edit.amount, closed:edit.closed});
+        if (!p.deleted && prefs.payday.length) {
+          const on=edit?.expected??due;
+          const linked=effective(prefs,'rule',due)?.goal;
+          for(const goal of new Set(prefs.payday.map(x=>x.goal).filter((x):x is string=>!!x))){
+            const contribution=effective(prefs,'contribution',due,goal);
+            if(!contribution && linked!==goal) continue;
+            const dates=goalDates.get(goal)??new Set<string>();
+            dates.add(on.slice(0,7));goalDates.set(goal,dates);
+            if(!contribution || on<asOfDate || on>end)continue;
+            const key=JSON.stringify([p.id,goal,due]);
+            const amount=integer(contribution.amount,1,MAX_MINOR)-(cover.get(key)??0);
+            if(amount>0)goalPlans.push({id:key,goal,account:contribution.account!,date:on,amount});
+          }
+        }
       }
       if (!p.months&&!p.weeks) break;
       if (n === 20_000) fail('История обязательства слишком велика');
@@ -329,7 +367,7 @@ export function projectAuthorizedCashflow(
   });
 
   const base: CashflowSourcesDto = {openingDate: opening, asOfDate, horizonMonths,
-    accounts: ledger.accounts, actuals, plans, reserves, reserveMovements: movements};
+    accounts: ledger.accounts, actuals, plans, reserves, reserveMovements: movements, ...(overrides.length ? {overrides} : {})};
   // #37's existing bridge replays each goal once. Compare its opening +
   // movements with the authoritative allocation, before summing #6 and #37.
   for (const goal of view.goals) {
@@ -340,8 +378,16 @@ export function projectAuthorizedCashflow(
       .reduce((s, e) => addCents(s, e.kind === 'allocate' ? e.amountCents : -e.amountCents), total);
     if (actual !== goal.savedMinor) return fail('История финансовой цели не сходится');
     reserves.push(...bundle.openingReserves);
-    movements.push(...bundle.movements);
-    for(const e of bundle.movements) if(e.status==='planned'&&e.kind==='allocate')
+    // Owner-set contributions replace the recommendation for this month only.
+    const chosen=bundle.movements.filter(e=>e.status==='actual'||!goalDates.get(goal.id)?.has(e.date.slice(0,7)));
+    movements.push(...chosen);
+    const status=calculateGoal(goal.record,asOfDate);
+    if(status.status==='active')for(const entry of goalPlans){
+      if(entry.goal!==goal.id || entry.account!==goal.accountId)continue;
+      movement('goal-rule:'+entry.id,entry.date,entry.amount,'planned');
+      allocations.push({account:goal.accountId,date:entry.date,delta:-entry.amount});
+    }
+    for(const e of chosen) if(e.status==='planned'&&e.kind==='allocate')
       allocations.push({account:goal.accountId,date:e.date,delta:-e.amountCents});
     addAccount(goal.accountId, actual);
   }
@@ -371,15 +417,22 @@ export function projectAuthorizedCashflow(
     }
   }
   const byId=new Map(plans.map(p=>[p.id,p]));
+  const seenCoverage=new Set<string>();
   for(const c of coverage){
     const key=occurrenceKey(c.series,c.due);
-    if(Object.hasOwn(funded,key))return fail('Повторное покрытие платежа');
-    funded[key]=c.amount;
+    const already=funded[key]??0;
+    if(Object.hasOwn(funded,key)){
+      const prefs=preferences.get(c.series);
+      if(!prefs || !effective(prefs,'move',c.due)?.fixed || seenCoverage.has(key))
+        return fail('Повторное покрытие платежа');
+      seenCoverage.add(key);
+    }
+    funded[key]=addCents(already,c.amount);
     if(c.due>end)continue;
     const planned=byId.get(planIds.get(key)??'');
     if(!planned || planned.cancelled)continue;
     const remaining=planned.loanExposureCents ?? Math.max(0,planned.amountCents-(paidByOccurrence.get(key)??0));
-    const release=Math.min(c.amount,remaining);
+    const release=Math.min(c.amount,Math.max(0,remaining-already));
     const on=c.due<asOfDate?asOfDate:c.due;
     movement(c.id+':use',on,-release,'planned');
     if(release)allocations.push({account:c.account,date:on,delta:release,series:c.series,planId:planned.id});
