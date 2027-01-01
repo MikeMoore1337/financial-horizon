@@ -154,11 +154,18 @@ def attach_goal_coverage(session, profile, entities):
     attach(session, profile, plans)
     for data in plans.values():
         data.pop("goal_coverage", None)
+        data.pop("goal_links", None)
     for (item,) in session.execute(text("""
         SELECT payload FROM automation_records WHERE profile_id=:p
         AND record_key LIKE 'dist:row:%' AND payload->>'id'=ANY(:ids)
-        AND CAST(payload->>'saved' AS bigint)>0 ORDER BY record_key
+        AND payload->>'inactive' IS NULL ORDER BY record_key
     """), dict(p=profile, ids=list(plans))):
+        # Even a choice without posted money supersedes a recurring goal link.
+        if item.get("goal") or any(x.get("goal") for x in plans[item["id"]].get("payday", [])):
+            plans[item["id"]].setdefault("goal_links", []).append(
+                dict(date=item["date"], goal=item.get("goal")))
+        if not item.get("saved"):
+            continue
         plans[item["id"]].setdefault("goal_coverage", []).append(
             {key: item[key] for key in ("goal","date","saved")}
         )
@@ -297,6 +304,26 @@ class Posting:
         self.changes.extend(changes)
         return str(changes[0][1])
 
+    def touch_plan(self, ident):
+        """Publish the same strictly newer entity in both /state and /changes."""
+        from .planner_service import _entity
+        b = self.b
+        kind = b.entities[ident]["kind"]
+        check(kind in ("obligation", "loan"))
+        update = text("""
+            UPDATE obligations SET entity_revision=entity_revision+1, updated_at=now()
+            WHERE profile_id=:p AND id=:i
+        """) if kind == "obligation" else text("""
+            UPDATE loans SET entity_revision=entity_revision+1, updated_at=now()
+            WHERE profile_id=:p AND id=:i
+        """)
+        b.s.execute(update, dict(p=b.p, i=_uuid(ident)))
+        fresh = _entity(b.s, b.p, _uuid(ident), kind)
+        check(fresh["entity_revision"] == self.versions[ident] + 1)
+        self.versions[ident] = fresh["entity_revision"]
+        b.entities[ident] = fresh
+        self.changes.append(("upsert", _uuid(ident), fresh["entity_revision"], {"entity": fresh}))
+
     def goal(self, r, delta, undo=None):
         b = self.b
         c = r["config"]
@@ -331,16 +358,7 @@ class Posting:
         self.changes.extend(changes)
         c["saved"] += delta
         b.put(r["key"], c)
-        if r.get("contribution"):
-            source = b.entities[c["payday"][0]]
-            attach_goal_coverage(b.s, b.p, [source])
-            self.changes.append(("upsert", _uuid(source["id"]), source["entity_revision"], {"entity": source}))
-            b.put("dist:protected:" + event["id"], {"active": True})
-            r["goalEvent"] = event["id"]
-            return
-        plan = b.entities[r["id"]]
-        attach_goal_coverage(b.s, b.p, [plan])
-        self.changes.append(("upsert", _uuid(r["id"]), plan["entity_revision"], {"entity": plan}))
+        self.touch_plan(c["payday"][0] if r.get("contribution") else r["id"])
         b.put("dist:protected:" + event["id"], {"active": True})
         r["goalEvent"] = event["id"]
 
@@ -439,9 +457,7 @@ def configure(b, payday, args, posting):
         "reserve": r["reserve"],
     }
     b.put(r["key"], c)
-    # Republish the unchanged plan to invalidate readers without a ledger posting.
-    e = b.entities[r["id"]]
-    posting.changes.append(("upsert", _uuid(r["id"]), e["entity_revision"], {"entity": e}))
+    posting.touch_plan(r["id"])
 
 
 def available(b, ident):
@@ -495,6 +511,12 @@ def transfer_capacity(b, payday, source, dest):
     for c in configurations(b, payday, existing):
         if c.get("inactive"):
             continue
+        if c.get("goal"):
+            if not b.goals:
+                continue
+            goal = goal_data(b, c["goal"])
+            if goal["status"] != "active" or goal["targetCents"] <= goal["saved_minor"]:
+                continue
         transfer = c["method"] == "transfer"
         if c["source" if transfer else "account"] != source:
             continue

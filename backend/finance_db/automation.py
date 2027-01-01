@@ -38,7 +38,8 @@ class Batch:
         self.s, self.scope, self.rev, self.entities = session, scope, revision, entities
         self.p = scope.profile_id
         self.parts = portions(session, self.p)
-        self.today = datetime.now(timezone.utc).date().isoformat()
+        self.now = datetime.now(timezone.utc)
+        self.today = self.now.date().isoformat()
 
     def get(self, key, fresh=False):
         return self.s.scalar(text("""
@@ -311,7 +312,8 @@ def execute(engine, scope, args, decoded, *, goals=False):
             return _execute(engine, scope, args, decoded, goals=goals)
         except (HTTPException, FinanceCommandError) as exc:
             if (args.get("action") != "distributionOptions" or attempt == 2 or
-                    getattr(exc, "status_code", getattr(exc, "status", None)) != 409):
+                    (getattr(exc, "status_code", getattr(exc, "status", None)) != 409 and
+                     getattr(exc, "code", None) != "stale_revision")):
                 raise
 
 
@@ -479,4 +481,7 @@ def handle(engine, scope, body, *, goals=False, match=None, payday_read=False):
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, BadZipFile):
         raise HTTPException(422, "Проверьте значения, принадлежность записей и срок книги") from None
     except SQLAlchemyError:
+        if args.get("action") in ("distribution", "paydayChange", "distributionResolve"):
+            # Connection loss during COMMIT cannot establish a rollback.
+            raise HTTPException(503, "Сверьте результат операции перед повтором") from None
         raise HTTPException(409, "Изменения не сохранены. Обновите бюджет.") from None

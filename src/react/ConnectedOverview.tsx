@@ -321,7 +321,9 @@ function ServerOverview(props: OverviewProps & { actor: string }) {
         .flatMap((m) => expectedMonthEvents(planner, m))
         .filter((e) => e.date >= props.currentDate),
     ]
-      .filter((e) => e.plannedCents > e.paidCents)
+      .filter(
+        (e) => !(e.kind === 'income' && 'closed' in e && e.closed) && e.plannedCents > e.paidCents,
+      )
       .sort((a, b) => a.date.localeCompare(b.date));
     const review = settings.value?.reviews
       ?.filter((x) => x.balances)

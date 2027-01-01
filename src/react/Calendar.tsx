@@ -7,6 +7,7 @@ export interface CalendarEvent {
   source: string;
   date: string;
   anchor?: string;
+  closed?: boolean;
   category: string;
   plannedCents: number;
   paidCents: number;
@@ -53,8 +54,15 @@ export function EventRow({
   formatDate: CalendarProps['formatDate'];
   serverView?: boolean;
 }) {
-  const remaining = Math.max(0, event.plannedCents - event.paidCents);
-  const status = event.paidCents <= 0 ? 'Ожидается' : remaining === 0 ? 'Оплачено' : 'Частично';
+  const closed = event.kind === 'income' && event.closed;
+  const remaining = closed ? 0 : Math.max(0, event.plannedCents - event.paidCents);
+  const status = closed
+    ? 'Ожидание закрыто'
+    : event.paidCents <= 0
+      ? 'Ожидается'
+      : remaining === 0
+        ? 'Оплачено'
+        : 'Частично';
   const isIncome = event.kind === 'income';
   return (
     <div className="list-row">

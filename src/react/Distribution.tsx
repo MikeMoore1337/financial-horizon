@@ -314,12 +314,21 @@ export function Distribution({
         <small>
           {r.status}
           {r.unpaidCents > 0 && r.settledCents > 0 ? ' · Частично оплачено' : ''}
-          {r.date < day && r.unpaidCents ? ' · Просрочено' : ''}
+          {r.source !== 'goal' && r.date < day && r.unpaidCents ? ' · Просрочено' : ''}
         </small>
       </div>
       <div>
-        К оплате {money(r.unpaidCents)}
-        <small>Подготовлено {money(r.prepared)}</small>
+        {r.source === 'goal' ? (
+          <>
+            Осталось внести {money(r.need)}
+            <small>Внесено {money(r.prepared)}</small>
+          </>
+        ) : (
+          <>
+            К оплате {money(r.unpaidCents)}
+            <small>Подготовлено {money(r.prepared)}</small>
+          </>
+        )}
       </div>
       {r.mismatch && <p>Сверьте срок и сумму в разделе «Накопления».</p>}
       {writable && !r.mismatch && r.unpaidCents > 0 && (
@@ -374,14 +383,16 @@ export function Distribution({
           ) : (
             <>
               {i === 5 && <p>Доход по плану {money(p.incomeCents)} минус назначения</p>}
-              {rows.map((r) => (
-                <p key={r.key}>
-                  {r.title} · {date(r.date)} ·{' '}
-                  {money(
-                    [0, r.prepared, r.settledCents, r.need, r.unpaidCents, r.plannedCents][i]!,
-                  )}
-                </p>
-              ))}
+              {rows
+                .filter((r) => i !== 4 || r.source !== 'goal')
+                .map((r) => (
+                  <p key={r.key}>
+                    {r.title} · {date(r.date)} ·{' '}
+                    {money(
+                      [0, r.prepared, r.settledCents, r.need, r.unpaidCents, r.plannedCents][i]!,
+                    )}
+                  </p>
+                ))}
             </>
           )}
         </details>

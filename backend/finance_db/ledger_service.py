@@ -883,6 +883,7 @@ def _stage(session: Session, scope: VerifiedFinanceScope, cmd: Mapping[str, Any]
             held=session.scalar(text("""
                 SELECT SUM(CAST(payload->>'saved' AS bigint)) FROM automation_records
                 WHERE profile_id=:p AND record_key LIKE 'dist:row:%' AND payload->>'goal'=:g
+                AND payload->>'id'<>:g
             """),dict(p=p,g=str(_uuid(payload.get("goal_id")))))
             if held:
                 raise _reject("Сначала освободите средства в распределении")

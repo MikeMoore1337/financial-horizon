@@ -104,7 +104,7 @@ test('#385 multiple same-name sources, multi-month and annual anchors, end and m
   assert.equal(month('2027-04').find((x) => !x.id).assignments[0].attention, true);
 });
 test('#385 two source rules, zero facts next month, disabled interval and reactivation', () => {
-  const { salary, advance, on } = scenario();
+  const { salary, advance, on, p } = scenario();
   for (const [x, amount] of [
     [salary, 300000],
     [advance, 150000],
@@ -128,6 +128,18 @@ test('#385 two source rules, zero facts next month, disabled interval and reacti
   };
   const get = (id, date) =>
     distribution(on([id, date]), opts).rows.find((x) => x.source === 'goal');
+  const shared = projectPayPeriods(p, '2027-04', 'scope', getMonthEvents(p, '2027-04'), {
+    ...opts,
+    goals: [{ ...opts.goals[0], left: 400000 }],
+  });
+  const allocations = shared.flatMap((x) => x.assignments.filter((r) => r.source === 'goal'));
+  assert.deepEqual(
+    allocations.map((x) => [x.plannedCents, x.attention]),
+    [
+      [300000, false],
+      [150000, true],
+    ],
+  );
   assert.equal(get(...target).need, 300000);
   opts.configs.push({ ...get(...target).config, saved: 300000 });
   assert.equal(get(...target).need, 0);

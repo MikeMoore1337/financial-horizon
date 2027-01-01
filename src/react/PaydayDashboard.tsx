@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { getMonthEvents } from '../../finance.js';
 import { useHiddenMoney } from './PaymentSheet';
-import { PaydayRules, type Panel } from './PaydayRules';
+import { PaydayRules, fundingPeriods, type Panel } from './PaydayRules';
 import { funding as fundingStatus } from './payday-funding';
 import { Icon } from './Calendar';
 import { billTarget } from './Situation';
@@ -241,15 +241,21 @@ export function PaydayDashboard({
       )) ||
     plan;
   const risks =
-    dist.options?.paydayVersion === 4 && !hidden
-      ? fundingStatus(periods, view, dist.options)
-      : undefined;
+    opts && !hidden ? fundingStatus(fundingPeriods(view, opts, periods), view, opts) : undefined;
   const open = (mode: Panel['mode'], p: Payday, row?: Assignment, goal?: string) =>
     setPanel({ mode, p, row, goal, revision: view.revision });
   const writable = dist.options?.paydayVersion === 4 && dist.options?.writable && !hidden;
   const editable = writable && !dist.busy && !!opts;
   const first = periods[0];
-  const close = () => setPanel(undefined);
+  const close = () => {
+    setPanel(undefined);
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body)
+        root.current
+          ?.querySelector<HTMLButtonElement>('.pd-all:not(:disabled), .pay-filter')
+          ?.focus({ preventScroll: true });
+    });
+  };
   const saved = navigation.choice;
   const current = saved?.profile === view.profileId && saved.month === month ? saved : undefined;
   const [choice, select] = useState(
@@ -300,7 +306,9 @@ export function PaydayDashboard({
         (r) => [r.key, r],
       ),
     );
-    const items = p.assignments.filter((e) => !unpaid || e.unpaidCents > 0);
+    const items = p.assignments.filter(
+      (e) => !unpaid || (e.source === 'goal' ? !!details.get(e.key)?.need : e.unpaidCents > 0),
+    );
     return items.length ? (
       <>
         <div className="pay-fields" aria-hidden="true">
@@ -331,45 +339,73 @@ export function PaydayDashboard({
                             : 'Взнос внесён'}
                     </small>
                   </div>
+                  {writable && row?.attention && (
+                    <button disabled={!editable} onClick={() => open('goal', p, undefined, e.id)}>
+                      Изменить правило
+                    </button>
+                  )}
                   {editable && row?.need && configured ? (
                     <button onClick={() => dist.quickPay(e.key)}>Внести</button>
                   ) : null}
                 </li>
               );
-            const controls = writable && p.id && e.source === 'entry' && (
-              <div className="pd-row" role="group" aria-label={e.title + ' · ' + fullDate(e.date)}>
-                {row?.attention && <small>Требует внимания</small>}
-                {e.late && <small>Выплата после срока</small>}
-                {e.move ? (
-                  !e.key.endsWith(':fixed') ? (
-                    <button disabled={!editable} onClick={() => open('return', p, e)}>
-                      Вернуть по правилу
+            const controls =
+              !p.id && e.attention ? (
+                <div className="pd-row">
+                  <small>Выплата недоступна. Проверьте назначение.</small>
+                  {writable && first && !e.move && e.recurrence !== 'once' && (
+                    <button disabled={!editable} onClick={() => open('rule', first, e)}>
+                      Выбрать выплату
                     </button>
-                  ) : (
-                    <small>Защищённая часть</small>
-                  )
-                ) : (
-                  e.recurrence !== 'once' && (
-                    <button
-                      disabled={!editable}
-                      aria-label={'Правило · ' + fullDate(e.date) + ' · № ' + (i + 1)}
-                      onClick={() => open('rule', p, e)}
-                    >
-                      {e.rule ? 'Повторяется' : 'Правило'}
-                    </button>
-                  )
-                )}
-                {!!e.unpaidCents && !e.move?.fixed && (
-                  <button
-                    disabled={!editable}
-                    aria-label={'Перенести · ' + fullDate(e.date) + ' · № ' + (i + 1)}
-                    onClick={() => open('move', p, e)}
+                  )}
+                </div>
+              ) : (
+                writable &&
+                p.id &&
+                e.source === 'entry' && (
+                  <div
+                    className="pd-row"
+                    role="group"
+                    aria-label={e.title + ' · ' + fullDate(e.date)}
                   >
-                    Перенести
-                  </button>
-                )}
-              </div>
-            );
+                    {row?.attention && <small>Требует внимания</small>}
+                    {e.late && <small>Выплата после срока</small>}
+                    {e.move ? (
+                      !e.key.endsWith(':fixed') ? (
+                        <button disabled={!editable} onClick={() => open('return', p, e)}>
+                          Вернуть по правилу
+                        </button>
+                      ) : (
+                        <small>Защищённая часть</small>
+                      )
+                    ) : (
+                      e.recurrence !== 'once' && (
+                        <button
+                          disabled={!editable}
+                          aria-label={
+                            (e.rule ? 'Повторяется · ' : 'Правило · ') +
+                            fullDate(e.date) +
+                            ' · № ' +
+                            (i + 1)
+                          }
+                          onClick={() => open('rule', p, e)}
+                        >
+                          {e.rule ? 'Повторяется' : 'Правило'}
+                        </button>
+                      )
+                    )}
+                    {!!e.unpaidCents && !e.move?.fixed && (
+                      <button
+                        disabled={!editable}
+                        aria-label={'Перенести · ' + fullDate(e.date) + ' · № ' + (i + 1)}
+                        onClick={() => open('move', p, e)}
+                      >
+                        Перенести
+                      </button>
+                    )}
+                  </div>
+                )
+              );
             return (
               <PaymentRow
                 key={e.key}
@@ -421,7 +457,9 @@ export function PaydayDashboard({
             <div>
               Доход по плану <b>{money(p.incomeCents)}</b>
             </div>
-            {p.receivedCents > 0 && p.receivedCents < p.incomeCents ? (
+            {p.closed && !p.receivedCents ? (
+              <span>Ожидание закрыто</span>
+            ) : p.receivedCents > 0 && p.receivedCents < p.incomeCents ? (
               <span className="pay-received">
                 {p.closed ? 'Получено' : 'Получено частично'} · {money(p.receivedCents)}
               </span>

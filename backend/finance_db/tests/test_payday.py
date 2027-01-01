@@ -250,18 +250,153 @@ def test_weekly_uses_last_anchored_salary_before_each_deadline(context):
 
 
 @pytest.mark.parametrize("linked_first", [False, True])
-def test_existing_plan_and_separate_goal_do_not_duplicate_one_commitment(context, linked_first):
+@pytest.mark.parametrize("start", ["2099-04-15","2099-05-15"])
+def test_existing_plan_and_separate_goal_do_not_duplicate_one_commitment(context, linked_first, start):
     s = Scenario(context)
     s.send(s.book.request("quickSave", draft=dict(kind="goal",account=s.account,day="2100-01-11",
                                                  title="Отпуск",amount=5000000)))
     goal = s.options()["goals"][0]["id"]
     linked = dict(kind="rule", target=s.salary, goal=goal, **s.part, **s.pref)
-    separate = dict(kind="contribution", id=s.salary[0], date=s.salary[1],
+    separate = dict(kind="contribution", id=s.salary[0], date=start,
                     goal=goal, amount=180000, **s.pref)
-    a, b = (s.advance, linked), (s.salary, separate)
+    a, b = (s.advance, linked), ([s.salary[0], start], separate)
     first, second = (a,b) if linked_first else (b,a)
     s.send(s.change(first[0], **first[1]))
     before = snapshot(*context)
     with pytest.raises(HTTPException):
         s.change(second[0], **second[1])
     assert snapshot(*context) == before
+
+    if start == "2099-05-15" and not linked_first:
+        s.send(s.change(s.advance, **linked, end="2099-05-01"))
+
+
+def test_goal_completion_and_truncated_rule_protect_original_saving(context):
+    from backend.finance_db.tests.test_goal_candidate import goal_cmd, send
+    s = Scenario(context)
+    s.send(s.book.request("quickSave", draft=dict(kind="goal", account=s.account,
+            day="2100-01-11", title="Отпуск", amount=450000)))
+    goal = s.options()["goals"][0]["id"]
+    may = [s.salary[0], "2099-05-15"]
+    advance = [s.advance[0], "2099-05-30"]
+    def contribution(p, amount):
+        return dict(kind="contribution", id=p[0], date=p[1], goal=goal, amount=amount, **s.pref)
+    s.send(s.change(s.salary, **contribution(s.salary,300000)))
+    s.send(s.change(advance, **contribution(advance,150000)))
+    for p,n in [(may,300000),(advance,150000)]:
+        s.send(s.cmd(p,kind="save",parts=[dict(id=goal,date=p[1],amount=n)], total=n))
+    current = snapshot(*context)
+    with pytest.raises(HTTPException):
+        s.change(s.salary, **contribution(s.salary,200000), end="2099-05-01")
+    assert snapshot(*context) == current
+    today = datetime.now(timezone.utc).date().isoformat()
+    send(*context, *goal_cmd(*context, goal,s.account,"complete",on=today))
+    assert snapshot(*context)[1][goal]["data"]["saved_minor"] == 450000
+    assert not s.options()["goals"]
+    june = [s.salary[0],"2099-06-15"]
+    with pytest.raises(HTTPException):
+        s.send(s.cmd(june, kind="save", parts=[dict(id=goal,date=june[1],amount=1)], total=1))
+    s.send(s.change(june, **contribution(june,300000), active=False))
+
+
+def test_same_account_correction_preserves_earmarks_and_rolls_back_shortage(context):
+    from backend.finance_db.ledger_service import FinanceCommandError
+    s = Scenario(context)
+    acc, _ = add_account(*context, opening=0)
+    today = datetime.now(timezone.utc).date().isoformat()
+    def receipt(amount, **fields):
+        return s.send(s.cmd(s.salary, kind="receipt", account=acc, amount=amount,
+                            paidOn=today, operation="correct" if fields else "record", **fields))
+    def fact():
+        return next(i for i,e in snapshot(*context)[1].items() if e["kind"]=="settlement"
+                    and not e["data"].get("voided_at"))
+    receipt(1300000)
+    s.send(s.cmd(s.advance, **s.part, kind="configure", method="save",
+                 account=acc, source=acc, receiving=acc))
+    s.action("save",s.advance,100000)
+    for n in (1400000, 110000):
+        receipt(n,fact=fact())
+        assert snapshot(*context)[1][acc]["data"]["available_minor"] == n-100000
+    current = snapshot(*context)
+    with pytest.raises((FinanceCommandError,HTTPException)):
+        receipt(99000,fact=fact())
+    assert snapshot(*context) == current
+
+
+def test_delta_roundtrip_actual_rule_and_goal_versions(context):
+    import subprocess
+    from pathlib import Path
+    from backend.finance_db.snapshot import get_finance_delta
+    s = Scenario(context)
+    s.send(s.book.request("quickSave", draft=dict(kind="goal", account=s.account, day="2100-01-11",
+                                                 title="Отпуск", amount=5000000)))
+    goal=s.options()["goals"][0]["id"]
+    before, initial=snapshot(*context)
+    s.send(s.change(s.advance, **s.move))
+    s.send(s.change(s.salary, **s.part, kind="move",active=False))
+    s.send(s.change(s.advance, **dict(s.move,kind="rule"), **s.pref))
+    s.send(s.change(s.salary, kind="plan", id=s.salary[0],date=s.salary[1],
+                    amount=1500000,expected=s.salary[1]))
+    s.send(s.change(s.advance,kind="contribution",id=s.advance[0],date=s.advance[1],
+                    amount=150000,goal=goal,**s.pref))
+    save=s.cmd(s.advance,kind="save",parts=[dict(id=goal,date=s.advance[1],amount=150000)],total=150000)
+    s.send(save)
+    s.send(s.cmd(s.advance,kind="cancel",original=save["token"]))
+    after, final=snapshot(*context)
+    delta=get_finance_delta(context[0], scope=context[1], since_revision=before).body
+    source="""
+import {readFileSync} from 'node:fs';
+import {deepStrictEqual} from 'node:assert';
+import {applyFinanceDeltaCandidate} from './src/cloud/verified-delta-candidate.mjs';
+const {profileId,actor,before,after,initial,delta,final}=JSON.parse(readFileSync(0,'utf8'));
+const guard={scope:'account:'+actor,profileId,generation:1,epoch:'c'.repeat(32),signal:new AbortController().signal};
+const local={...guard,revision:before,entities:initial,pending:[],conflicts:[]};
+const applied=applyFinanceDeltaCandidate(local,delta,guard);
+deepStrictEqual(applied.revision,after);
+deepStrictEqual(Object.fromEntries(applied.entities.map(e=>[e.id,e])),final);
+"""
+    proof = dict(profileId=str(context[1].profile_id),actor=context[1].user_id,
+                 before=before,after=after,initial=list(initial.values()),delta=delta,final=final)
+    outcome = subprocess.run(["node","--input-type=module","-e",source],input=json.dumps(proof),
+                             cwd=Path(__file__).resolve().parents[3],text=True,capture_output=True,timeout=12)
+    assert not outcome.returncode, outcome.stderr[:650]
+
+
+def test_commit_response_loss_resolves_original_receipt(context, monkeypatch):
+    from sqlalchemy.exc import SQLAlchemyError
+    from backend.finance_db import automation
+
+    s = Scenario(context)
+    cmd = s.cmd(s.salary, kind="receipt", operation="record", amount=1300000, account=s.account,
+                paidOn=datetime.now(timezone.utc).date().isoformat())
+    def disconnect(*args, **kwargs):
+        execute(*args, **kwargs)
+        raise SQLAlchemyError("lost confirmation after commit")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(automation, "execute", disconnect)
+        with pytest.raises(HTTPException) as exc:
+            handle(*context, json.dumps(cmd).encode(), match=cmd["etag"], goals=True)
+        assert exc.value.status_code == 503
+    committed = snapshot(*context)
+    assert s.send(dict(action="distributionResolve", token=cmd["token"]))["committed"]
+    s.send(cmd)
+    assert snapshot(*context) == committed
+    assert len([e for e in committed[1].values() if e["kind"] == "settlement"]) == 1
+
+
+def test_returned_override_does_not_permanently_block_archiving(context):
+    from backend.finance_db.ledger_service import FinanceCommandError
+
+    s = Scenario(context)
+    def archive():
+        with s.book.session() as session:
+            b = Batch(session, s.book.scope, *snapshot(*context))
+            b.run("planner.obligation.archive", dict(id=s.bill), s.bill)
+
+    s.send(s.change(s.advance, **s.move))
+    with pytest.raises((FinanceCommandError, HTTPException)):
+        archive()
+    s.send(s.change(s.salary, **s.part, kind="move", active=False))
+    archive()
+    assert snapshot(*context)[1][s.bill]["data"]["deleted_at"]

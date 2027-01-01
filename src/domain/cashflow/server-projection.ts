@@ -306,6 +306,24 @@ export function projectAuthorizedCashflow(
   const overrides: import('./types.ts').OccurrenceOverrideDto[] = [];
   const preferences = new Map(entities.filter(e=>e.kind==='obligation').map(e=>[e.id,
     {payday:decisions(e.data.payday,e.id)}]));
+  // A B+ setup can override a recurring link even before the first contribution.
+  const goalLinks = new Map<string, Set<string>>();
+  for (const e of entities.filter(e=>e.kind==='obligation')) {
+    for(const field of ['goal_links','goal_coverage']){
+      const links=e.data[field];
+      if(links===undefined)continue;
+      if(!Array.isArray(links))return fail('Некорректные привязки цели');
+      for(const entry of links){
+        const row=object(entry),key=occurrenceKey(e.id,date(row.date));
+        const goals=goalLinks.get(key)??new Set<string>();
+        if(row.goal!==null){
+          if(typeof row.goal!=='string')return fail('Неизвестный формат цели');
+          goals.add(row.goal);
+        }
+        goalLinks.set(key,goals);
+      }
+    }
+  }
   const goalDates = new Map<string, Set<string>>();
   const goalPlans: {id:string; goal:string; account:string; date:string; amount:number}[] = [];
   const cover = new Map<string,number>();
@@ -339,12 +357,15 @@ export function projectAuthorizedCashflow(
         const edit = effective(prefs, 'plan', due);
         if (edit && kind === 'income') overrides.push({planId:planIds.get(occurrenceKey(p.id,due))!,
           occurrenceDate:due, date:edit.expected, amountCents:edit.amount, closed:edit.closed});
-        if (!p.deleted && prefs.payday.length) {
+        const exact=goalLinks.get(occurrenceKey(p.id,due));
+        if (!p.deleted && (prefs.payday.length || exact)) {
           const on=edit?.expected??due;
-          const linked=effective(prefs,'rule',due)?.goal;
-          for(const goal of new Set(prefs.payday.map(x=>x.goal).filter((x):x is string=>!!x))){
+          const inherited=effective(prefs,'rule',due)?.goal;
+          const linked=exact??new Set(inherited?[inherited]:[]);
+          const candidates=new Set([...linked,...prefs.payday.map(x=>x.goal).filter((x):x is string=>!!x)]);
+          for(const goal of candidates){
             const contribution=effective(prefs,'contribution',due,goal);
-            if(!contribution && linked!==goal) continue;
+            if(!contribution && !linked.has(goal)) continue;
             const dates=goalDates.get(goal)??new Set<string>();
             dates.add(on.slice(0,7));goalDates.set(goal,dates);
             if(!contribution || on<asOfDate || on>end)continue;
@@ -378,17 +399,29 @@ export function projectAuthorizedCashflow(
       .reduce((s, e) => addCents(s, e.kind === 'allocate' ? e.amountCents : -e.amountCents), total);
     if (actual !== goal.savedMinor) return fail('История финансовой цели не сходится');
     reserves.push(...bundle.openingReserves);
-    // Owner-set contributions replace the recommendation for this month only.
-    const chosen=bundle.movements.filter(e=>e.status==='actual'||!goalDates.get(goal.id)?.has(e.date.slice(0,7)));
-    movements.push(...chosen);
+    // Replay facts unconditionally. Only forecast money still needed by this goal.
+    movements.push(...bundle.movements.filter(e=>e.status==='actual'));
     const status=calculateGoal(goal.record,asOfDate);
-    if(status.status==='active')for(const entry of goalPlans){
-      if(entry.goal!==goal.id || entry.account!==goal.accountId)continue;
-      movement('goal-rule:'+entry.id,entry.date,entry.amount,'planned');
-      allocations.push({account:goal.accountId,date:entry.date,delta:-entry.amount});
+    if(status.status==='active' && !status.reached) {
+      let remaining=status.remainingCents;
+      const proposals=bundle.movements.filter(e=>e.status==='planned' &&
+        !goalDates.get(goal.id)?.has(e.date.slice(0,7))).map(e=>({...e,fixed:false}));
+      for(const entry of goalPlans){
+        if(entry.goal!==goal.id || entry.account!==goal.accountId)continue;
+        proposals.push({id:'goal-rule:'+entry.id, date:entry.date, amountCents:entry.amount,
+          kind:'allocate',status:'planned',fixed:true});
+      }
+      proposals.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
+      for(const entry of proposals){
+        if(!remaining)break;
+        // A fixed payment above the remaining target needs the owner's attention.
+        if(entry.fixed && entry.amountCents>remaining)continue;
+        const amount=Math.min(remaining,entry.amountCents);
+        movement(entry.id,entry.date,amount,'planned');
+        allocations.push({account:goal.accountId,date:entry.date,delta:-amount});
+        remaining-=amount;
+      }
     }
-    for(const e of chosen) if(e.status==='planned'&&e.kind==='allocate')
-      allocations.push({account:goal.accountId,date:e.date,delta:-e.amountCents});
     addAccount(goal.accountId, actual);
   }
   for (const [id, total] of accountTotals) {

@@ -195,7 +195,16 @@ def apply_planner_candidate(session, scope, command, versions):
                 old[key] != payload[key] for key in _OBLIGATION - {"title", "category", "amount_minor"}
             )
             if session.scalar(text("""
-                SELECT 1 FROM automation_records WHERE profile_id=:p AND record_key LIKE 'pd4:%'
+                WITH decisions AS (
+                    SELECT payload, row_number() OVER (
+                        PARTITION BY payload->>'id', payload->>'kind',
+                            CASE WHEN payload->>'kind'='contribution' THEN payload->>'goal'
+                                 WHEN payload->>'kind' IN ('move','plan') THEN payload->>'date' END
+                        ORDER BY payload->>'date' DESC, CAST(payload->>'revision' AS bigint) DESC
+                    ) AS priority
+                    FROM automation_records WHERE profile_id=:p AND record_key LIKE 'pd4:%'
+                )
+                SELECT 1 FROM decisions WHERE priority=1 AND payload->>'active'='true'
                 AND (payload->>'id'=:key OR payload->'target'->>0=:key
                      OR payload->'original'->>0=:key)
                 AND (:reanchor OR CAST(payload->>'fixed' AS bigint)>0) LIMIT 1

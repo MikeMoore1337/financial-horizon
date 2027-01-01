@@ -260,3 +260,6 @@ body .page .pay-card h2 { font-size: 20px; color: var(--ink); margin: 0 0 3px; }
 .dist .pd-preview summary { padding: 8px 0; font-size: 14px; }
 .dist label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 8px; }
 .dist label input[type="checkbox"] { width:20px; height:20px; flex-shrink:0; }
+
+.dist .pd-month { display:grid; grid-template-columns:minmax(0, 1fr) 6em; gap:10px; }
+.dist .pd-month label { min-width:0; }

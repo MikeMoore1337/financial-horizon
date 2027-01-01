@@ -37,6 +37,9 @@ const titles = {
   return: 'Вернуть по правилу',
 };
 const methods = { pay: 'Оплатить сразу', transfer: 'Перевести на счёт', save: 'Отложить' };
+const monthNames = Array.from({ length: 12 }, (_, i) =>
+  new Date(2027, i, 1).toLocaleDateString('ru-RU', { month: 'long' }),
+);
 const date = (x: string) => x.split('-').reverse().join('.');
 const pair = (p: Payday): Funding => [p.id!, p.date!];
 const same = (p: Payday, k: Funding) => p.id === k[0] && p.date === k[1];
@@ -67,6 +70,57 @@ function periods(view: ReservesServerView, options: Options, month: string, chan
     )?.periods ?? []
   );
 }
+// Share each free balance across open receipts, including other calendar months.
+// The current selection also includes expected paydays with no receipt yet.
+export function fundingPeriods(
+  view: ReservesServerView,
+  options: Options,
+  selected: Payday[],
+  change?: Decision,
+) {
+  const sources = new Set(
+    view.planner.entries.filter((e) => e.kind === 'income' && !e.deletedAt).map((e) => e.id),
+  );
+  const months = new Set(selected.map((p) => p.date!.slice(0, 7)));
+  const others = new Set<string>();
+  for (const fact of view.planner.settlements) {
+    if (fact.voidedAt || !sources.has(fact.entryId)) continue;
+    const month = fact.exactDate?.slice(0, 7) ?? fact.occurrence;
+    if (month && !months.has(month)) others.add(month);
+  }
+  return [
+    ...selected,
+    ...[...others].flatMap((m) =>
+      periods(view, options, m, change).filter((p) => p.receivedCents > 0 && p.unpaidCents > 0),
+    ),
+  ];
+}
+
+function previewOptions(
+  o: Options,
+  data: Decision,
+  p: Payday,
+  config?: Options['configs'][number],
+): Options {
+  const configs = o.configs.filter((c) => {
+    if (c.date !== data.date) return true;
+    if (data.kind === 'contribution')
+      return c.id !== data.goal || c.payday[0] !== data.id || !!c.saved;
+    if (c.id !== data.id) return true;
+    if (data.kind === 'move' && data.fixed)
+      return data.active || c.payday[0] !== p.id || c.payday[1] !== p.date;
+    return false;
+  });
+  if (data.kind === 'move' && config && data.target && (!data.fixed || data.active)) {
+    configs.push({
+      ...config,
+      payday: data.target,
+      ...(data.fixed ? { reserve: undefined, saved: 0 } : {}),
+    });
+  }
+  return { ...o, configs };
+}
+
 const find = (view: ReservesServerView, options: Options, k: Funding, change?: Decision) =>
   periods(view, options, k[1].slice(0, 7), change).find((p) => same(p, k));
 
@@ -104,6 +158,16 @@ function Income({ panel: { p }, view, actor, options: o, ctl, day, close }: Prop
   const [tab, select] = useState('record');
   const [fact, setFact] = useState(all[0]?.id ?? '');
   const selected = all.find((f) => f.id === fact);
+  const describe = (x: (typeof all)[number]) => {
+    const account = o.accounts.find((a) => a.id === x.account);
+    if (!account) return 'Проверьте запись в журнале';
+    const name =
+      account.name +
+      (o.accounts.some((a) => a.name === account.name && a.id !== account.id)
+        ? ' · № ' + account.id.slice(-6)
+        : '');
+    return name + ' · операция № ' + x.id.slice(-6);
+  };
   const [amount, edit] = useState(decimal(Math.max(0, p.incomeCents - p.receivedCents)));
   const [on, when] = useState(day);
   const [account, setAccount] = useState(
@@ -131,7 +195,7 @@ function Income({ panel: { p }, view, actor, options: o, ctl, day, close }: Prop
   const [closed, setClosed] = useState(p.closed ?? false);
   const warning = p.assignments.filter((r) => r.unpaidCents > 0 && r.date < on);
   const preview = tab === 'plan' ? p.receivedCents : value;
-  const relevant = periods(view, o, p.date!.slice(0, 7));
+  const relevant = fundingPeriods(view, o, periods(view, o, p.date!.slice(0, 7)));
   const before = funding(relevant, view, o).get(p.key)!;
   const after =
     tab === 'plan'
@@ -193,24 +257,32 @@ function Income({ panel: { p }, view, actor, options: o, ctl, day, close }: Prop
           <b>
             {date(x.date)} · {money(x.amountCents)}
           </b>
-          <small>
-            {o.accounts.find((a) => a.id === x.account)?.name ?? 'Проверьте запись в журнале'}
-          </small>
+          <small>{describe(x)}</small>
           {x.account && (
             <>
-              <button type="button" onClick={() => change('correct', x)}>
+              <button
+                type="button"
+                aria-label={'Исправить · ' + describe(x)}
+                onClick={() => change('correct', x)}
+              >
                 Исправить
               </button>
-              <button type="button" onClick={() => change('void', x)}>
+              <button
+                type="button"
+                aria-label={'Отменить поступление · ' + describe(x)}
+                onClick={() => change('void', x)}
+              >
                 Отменить поступление
               </button>
             </>
           )}
         </section>
       ))}
+      {tab === 'correct' && selected && <p>Исправляем зачисление · {describe(selected)}</p>}
       {tab === 'void' ? (
         <p role="alert">
-          Отменить зачисление {money(paid)} от {date(selected!.date)}? В журнале останется история.
+          Отменить зачисление {money(paid)} от {date(selected!.date)}? {describe(selected!)}. В
+          журнале останется история.
         </p>
       ) : (
         <>
@@ -358,7 +430,8 @@ function Editor({
   );
   const [receiving, setReceiving] = useState(config?.receiving ?? source);
   const [month, selectMonth] = useState((moving ? row!.date : p.date!).slice(0, 7));
-  const candidates = /^\d{4}-\d{2}$/.test(month)
+  const [year, number] = month.split('-');
+  const candidates = /^[1-9]\d{3}-\d{2}$/.test(month)
     ? periods(view, o, month).filter((q) => !moving || q.key !== p.key)
     : [];
   const [choice, select] = useState(moving ? '' : p.key);
@@ -366,6 +439,20 @@ function Editor({
     candidates.find((x) => x.key === choice) ??
     (!choice && candidates.length === 1 ? candidates[0] : undefined);
   const [accepted, accept] = useState('');
+  const switchMonth = (value: string) => {
+    accept('');
+    selectMonth(value);
+    select('');
+  };
+  const sourceLabel = (x: Payday) => {
+    const title = view.planner.entries.find((item) => item.id === x.id)?.title;
+    const duplicate = candidates.some((y) => y.key !== x.key && sourceName(y) === sourceName(x));
+    return (
+      sourceName(x) +
+      (title && title !== x.name ? ' · ' + title : '') +
+      (duplicate ? ' · № ' + x.id!.slice(-6) : '')
+    );
+  };
   const g = o.goals.find((x) => x.id === goal);
   const n = cents(amount);
   const id = goalMode ? p.id : row!.id;
@@ -407,12 +494,21 @@ function Editor({
     (!active || (goalMode ? !!g && !!n : !!to && (moving || !!(wallet && source && receiving))));
   const { data, error } = usePreview({ actor, view, options: o, cmd: ready ? draft : null });
   const target = data?.target ? find(view, o, data.target) : undefined;
-  const after = target && data ? find(view, o, pair(target), data) : undefined;
-  const currentAfter = data && moving ? find(view, o, pair(p), data) : undefined;
+  const reassigning = moving || (active && !goalMode && !!to && to.key !== p.key);
+  const projected = data ? previewOptions(o, data, p, bill?.config) : o;
+  const months = new Set([p.date!, target?.date ?? p.date!].map((d) => d.slice(0, 7)));
+  const changed =
+    data && reassigning ? [...months].flatMap((m) => periods(view, projected, m, data)) : [];
+  const after = changed.find((x) => x.key === target?.key);
+  const currentAfter = changed.find((x) => x.key === p.key);
+  const incomplete = reassigning && (!currentAfter || !after);
   const late = !!data?.late;
   const warning = !!bill?.prepared || !!row?.settledCents;
-  const changed = [currentAfter, after].filter((x): x is NonNullable<typeof x> => !!x);
-  const gaps = funding(changed, view, o);
+  const gaps = funding(
+    changed.length ? fundingPeriods(view, projected, changed, data) : [],
+    view,
+    projected,
+  );
   const preview = (before: Payday, next: Payday) => (
     <section className="pd-preview">
       <strong>{sourceName(before)}</strong>
@@ -442,7 +538,7 @@ function Editor({
     <form
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!data || (late && accepted !== data.preview)) return;
+        if (!data || incomplete || (late && accepted !== data.preview)) return;
         if (
           await ctl.send(p, {
             ...draft,
@@ -460,7 +556,10 @@ function Editor({
             {row!.title} · {money(row!.plannedCents)}
           </b>
           <small>
-            Срок {date(row!.date)} · {sourceName(p)}
+            Срок {date(row!.date)} ·{' '}
+            {row!.attention && !p.assignments.some((x) => x.key === row!.key)
+              ? 'Без распределения'
+              : sourceName(p)}
           </small>
         </>
       )}
@@ -476,6 +575,7 @@ function Editor({
                 if (old?.amount) edit(decimal(old.amount));
               }}
             >
+              {!g && goal && <option value={goal}>Недоступная цель · № {goal.slice(-6)}</option>}
               {o.goals.map((x) => (
                 <option key={x.id} value={x.id}>
                   {x.title} · № {x.id.slice(-6)}
@@ -506,18 +606,29 @@ function Editor({
       ) : (
         active && (
           <>
-            <label>
-              Месяц выплаты
-              <input
-                type="month"
-                value={month}
-                onChange={(e) => {
-                  accept('');
-                  selectMonth(e.target.value);
-                  select('');
-                }}
-              />
-            </label>
+            <div className="pd-month">
+              <label>
+                Месяц выплаты
+                <select value={number} onChange={(e) => switchMonth(year + '-' + e.target.value)}>
+                  {monthNames.map((name, i) => (
+                    <option key={i} value={String(i + 1).padStart(2, '0')}>
+                      {name.charAt(0).toUpperCase() + name.slice(1)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Год
+                <input
+                  required
+                  inputMode="numeric"
+                  pattern="[1-9][0-9]{3}"
+                  maxLength={4}
+                  value={year}
+                  onChange={(e) => switchMonth(e.target.value.replace(/\D/g, '') + '-' + number)}
+                />
+              </label>
+            </div>
             <label>
               На какую выплату
               <select
@@ -531,8 +642,7 @@ function Editor({
                 <option value="">Выберите выплату</option>
                 {candidates.map((x) => (
                   <option key={x.key} value={x.key}>
-                    {sourceName(x)} · {view.planner.entries.find((item) => item.id === x.id)?.title}{' '}
-                    · № {x.id.slice(-6)}
+                    {sourceLabel(x)}
                   </option>
                 ))}
               </select>
@@ -591,6 +701,9 @@ function Editor({
                     Связать этот план с целью
                     <select value={goal} onChange={(e) => chooseGoal(e.target.value)}>
                       <option value="">Без цели</option>
+                      {!g && goal && (
+                        <option value={goal}>Недоступная цель · № {goal.slice(-6)}</option>
+                      )}
                       {o.goals.map((x) => (
                         <option key={x.id} value={x.id}>
                           {x.title} · № {x.id.slice(-6)}
@@ -636,14 +749,14 @@ function Editor({
                 {target && date(target.expected ?? target.date!)}.
               </p>
             )}
-            {moving && currentAfter && target && after && (
+            {reassigning && currentAfter && target && after && (
               <>
                 <b>Остаток по плану</b>
                 {preview(p, currentAfter)}
                 {preview(target, after)}
                 <p>
-                  Переносим {money(data.remaining ?? row!.plannedCents)}. Срок, счета и журнал не
-                  изменятся.
+                  Переносим {money(data.remaining ?? row!.plannedCents)}.{' '}
+                  {moving ? 'Срок, счета и журнал не изменятся.' : 'Срок и журнал не изменятся.'}
                 </p>
               </>
             )}
@@ -673,12 +786,7 @@ function Editor({
       </div>
       <button
         className="dist-cta"
-        disabled={
-          ctl.busy ||
-          !data ||
-          (late && accepted !== data.preview) ||
-          (moving && (!currentAfter || !after))
-        }
+        disabled={ctl.busy || !data || (late && accepted !== data.preview) || incomplete}
       >
         {returning
           ? 'Вернуть по правилу'
@@ -700,7 +808,8 @@ export function PaydayRules(props: Props) {
   const { panel, view, options: o, ctl, close, open } = props;
   const { p, mode } = panel;
   const active = periods(view, o, p.date!.slice(0, 7));
-  const balance = funding(active, view, o).get(p.key);
+  const balance =
+    mode === 'risk' ? funding(fundingPeriods(view, o, active), view, o).get(p.key) : undefined;
   const stale = panel.revision !== o.revision || o.revision !== view.revision;
   const jump = (mode: Panel['mode'], pay: Payday, row?: Assignment, goal?: string) =>
     open({ mode, p: pay, row, goal, revision: o.revision });

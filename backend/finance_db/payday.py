@@ -3,6 +3,7 @@
 from calendar import monthrange
 from datetime import timedelta
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -255,12 +256,14 @@ def intent(b, pay, a):
         prior = effective(src, kind, day, goal)
         if not active:
             check(prior)
+        following = boundary(src, kind, day, goal)
+        stop = min(filter(None, (end, following)), default=None)
         check(not any(x.get("saved") and x["date"] >= day and x["payday"][0] == ident
-                      and (not end or x["date"] < end)
+                      and (not following or x["date"] < following)
                       for x in goal_configs(b, goal)), "Выберите срок после внесённых взносов")
         if not active:
             return dict(data, goal=goal)
-        check(not linked_goal(b, pay, goal, end),
+        check(not linked_goal(b, pay, goal, stop),
               "Эта цель уже связана с платежом. Проверьте правило платежа")
         prefs = preference(b, a)
         check(prefs["method"] == "save" and prefs["account"] == prefs["source"] == prefs["receiving"])
@@ -281,10 +284,9 @@ def intent(b, pay, a):
     if kind == "rule":
         check(d["recurrence_unit"] != "none", "Это разовый платёж")
         check(not paid and not prepared and not override, "Сначала проверьте исполнение или исключение")
-        following = min((x["date"] for x in d.get("payday", [])
-                         if x["kind"] == "rule" and x["date"] > day), default=None)
+        following = boundary(d, kind, day)
         stop = min(filter(None, (end, following)), default=None)
-        data["exceptions"] = history_guard(b, d, ident, day, stop)
+        data["exceptions"] = history_guard(b, d, ident, day, following)
         if not active:
             check(prior)
             return data
@@ -295,15 +297,17 @@ def intent(b, pay, a):
         data.update(preference(b, a) if "method" in a else {
             k: v for k, v in ((current or {}).get("config") or {}).items()
             if k in ("method", "source", "account", "receiving", "goal")})
-        if data.get("goal"):
-            check(not effective(source, "contribution", to[1], data["goal"]),
-                  "У этой выплаты уже есть отдельный взнос. Сначала отключите его")
-            check(not current or not current["reserve"], "Сначала проверьте резерв платежа")
         latest = dist.latest(source, _date(day))
         offset = (latest - _date(to[1])).days
         if d["recurrence_unit"] == "week" and source["recurrence_unit"] != "week":
             data["weekly_lag"] = months(latest.isoformat()) - months(to[1])
-        return dict(data, target=to, offset=offset)
+        data.update(target=to, offset=offset)
+        if data.get("goal"):
+            check(not current or not current["reserve"], "Сначала проверьте резерв платежа")
+            for contribution, until in windows(source, "contribution", data["goal"]):
+                check(not overlap(b, d, data, stop, contribution["date"], until),
+                      "У этой выплаты уже есть отдельный взнос. Сначала отключите его")
+        return data
     check(not current["config"] or not current["config"].get("goal"), "Сначала проверьте связь с целью")
     check(not grouped(b, ident, day), "Сначала проверьте групповой перевод")
     returning = not active
@@ -330,33 +334,77 @@ def intent(b, pay, a):
                 remaining=d["amount_minor"]-fixed, late=late)
 
 
-def linked_goal(b, pay, goal, end):
-    """Do not add a standalone contribution on top of a goal-linked B+ plan."""
-    def included(pair):
-        return pair[0] == pay[0] and pair[1] >= pay[1] and (not end or pair[1] < end)
+def boundary(d, kind, day, goal=None):
+    """The following revision boundary also protects a newly truncated tail."""
+    return min((x["date"] for x in d.get("payday", [])
+                if x["kind"] == kind and x["date"] > day
+                and (kind != "contribution" or x["goal"] == goal)), default=None)
 
+
+def windows(d, kind, goal):
+    starts = {x["date"] for x in d.get("payday", []) if x["kind"] == kind
+              and (kind != "contribution" or x["goal"] == goal)}
+    for day in sorted(starts):
+        x = effective(d, kind, day, goal)
+        if x and x.get("goal") == goal:
+            yield x, min(filter(None, (x.get("end"), boundary(d, kind, day, goal))), default=None)
+
+
+def overlap(b, d, rule, stop, first, until):
+    """Check actual funding occurrences, not only the two effective start dates."""
+    if stop and stop <= first:
+        return False
+    source = rule["target"][0]
+    start = _date(d["starts_on"])
+    step = d["recurrence_every"] * (12 if d["recurrence_unit"] == "year" else 1)
+    weekly = d["recurrence_unit"] == "week"
+    lower = max(rule["date"], first)
+    due = dist.latest(d, _date(lower))
+    # A one-off move can point outside the calendar offset in either direction.
+    for x in d.get("payday", []):
+        if (x["kind"] == "move" and x["date"] >= rule["date"]
+                and (not stop or x["date"] < stop) and effective(d, "move", x["date"]) == x
+                and x["target"][0] == source and first <= x["target"][1]
+                and (not until or x["target"][1] < until)):
+            return True
+    while due and (not stop or due.isoformat() < stop):
+        day = due.isoformat()
+        if day >= lower:
+            pay = target(b, rule, day)
+            if pay and until and pay[1] >= until:
+                return False
+            if pay and pay[1] >= first and not effective(d, "move", day):
+                return True
+        if weekly:
+            if (_date("9999-12-31") - due).days < 7 * step:
+                break
+            due += timedelta(days=7 * step)
+        else:
+            year, month = divmod(months(day) + step, 12)
+            if year > 9999:
+                break
+            due = start.replace(year=year, month=month+1,
+                                day=min(start.day, monthrange(year, month+1)[1]))
+    return False
+
+
+def linked_goal(b, pay, goal, end):
+    """An existing B+ plan remains the sole commitment when linked to a goal."""
     for (c,) in b.s.execute(text("""
         SELECT payload FROM automation_records WHERE profile_id=:p
         AND record_key LIKE 'dist:row:%' AND payload->>'goal'=:g
         AND payload->>'id'<>:g AND payload->>'inactive' IS NULL
     """), dict(p=b.p, g=goal)):
-        if included(c["payday"]):
+        pair = c["payday"]
+        if pair[0] == pay[0] and pair[1] >= pay[1] and (not end or pair[1] < end):
             return True
     for e in b.entities.values():
         d = e["data"]
         if e["kind"] != "obligation" or d.get("deleted_at") or d["direction"] != "expense":
             continue
-        for rule in d.get("payday", []):
-            if (rule["kind"] != "rule" or rule.get("goal") != goal
-                    or rule["target"][0] != pay[0] or effective(d, "rule", rule["date"]) != rule):
-                continue
-            if included(rule["target"]):
+        for rule, stop in windows(d, "rule", goal):
+            if rule["target"][0] == pay[0] and overlap(b, d, rule, stop, pay[1], end):
                 return True
-            if rule["target"][1] < pay[1]:
-                limit = min((x["date"] for x in d["payday"] if x["kind"] == "rule"
-                             and x["date"] > rule["date"]), default=None)
-                if (not limit or limit > pay[1]) and (not rule.get("end") or rule["end"] > pay[1]):
-                    return True
     return False
 
 
@@ -386,8 +434,6 @@ def change(b, a, posting):
     result = preview(b, a)
     check(result.pop("preview") == a.get("preview"), "Предпросмотр устарел")
     ident, day, kind = result["id"], result["date"], result["kind"]
-    item = b.entities[ident]
-    d = item["data"]
     if kind in ("move", "rule"):
         key = f"dist:row:{ident}:{day}"
         rest = key + ":rest"
@@ -411,8 +457,7 @@ def change(b, a, posting):
         if c and not c.get("saved"):
             b.put(key, dict(c, inactive=True))
     b.put(f"pd4:{ident}:{b.rev+1}", result)
-    d.setdefault("payday", []).append(result)
-    posting.changes.append(("upsert", _uuid(ident), item["entity_revision"], {"entity": item}))
+    posting.touch_plan(ident)
 
 
 def receive(b, a, posting):
@@ -434,20 +479,31 @@ def receive(b, a, posting):
         check(transaction["kind"] == "payment" and len(transaction["postings"]) == 1)
         acc = transaction["postings"][0]["account_id"]
         dist.account(b, acc)
-        posting.stage("settlement.payment.void", transaction_id=str(tx), fact_id=fact,
-                      account_id=acc, reason="Исправление поступления" if operation == "correct"
-                      else "Отмена поступления")
-        del active[fact]
+        old_amount = active.pop(fact)["amount_minor"]
+
+        def reverse():
+            posting.stage("settlement.payment.void", transaction_id=str(tx), fact_id=fact,
+                          account_id=acc, reason="Исправление поступления" if operation == "correct"
+                          else "Отмена поступления")
+
+        # A same-account replacement must not temporarily withdraw earmarked
+        # cash. Both legs still run the ledger's balance checks in one transaction.
+        credit_first = operation == "correct" and a["account"] == acc and dist.available(b, acc) < old_amount
+        if not credit_first:
+            reverse()
     if operation != "void":
         account = a["account"]
         dist.account(b, account)
         amount = _integer(a["amount"], 1, MAX_MINOR)
         check(sum(x["amount_minor"] for x in active.values()) + amount <= MAX_MINOR)
-        check(_date(a["paidOn"]).isoformat() <= b.today, "Нельзя подтвердить будущее поступление")
+        check(_date(a["paidOn"]) <= b.now.astimezone(ZoneInfo(d["timezone"])).date(),
+              "Нельзя подтвердить будущее поступление")
         posting.stage("settlement.payment.record", transaction_id=str(uuid4()), fact_id=str(uuid4()),
                       account_id=account, amount_minor=amount, paid_on=a["paidOn"],
                       obligation_id=ident, occurrence_on=day)
     if operation != "record":
+        if credit_first:
+            reverse()
         check(dist.available(b, acc) >= 0, "Деньги уже использованы. Проверьте остаток и резервы")
 
 

@@ -76,7 +76,14 @@ export function distribution(p: Payday, o: Options) {
       !mismatch &&
       !e.attention &&
       config &&
-      (!config.goal || o.goals.some((g) => g.id === config.goal && g.account === config.account)) &&
+      (!config.goal ||
+        !need ||
+        o.goals.some(
+          (g) =>
+            g.id === config.goal &&
+            g.account === config.account &&
+            need <= (g.left ?? Number.MAX_SAFE_INTEGER),
+        )) &&
       [config.source, config.account, config.receiving].every((a) => accounts.has(a));
     const status = !e.unpaidCents
       ? 'Оплачено'

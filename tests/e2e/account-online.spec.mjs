@@ -3713,7 +3713,8 @@ test('#373 #385 #386 #387 XLSX, B+, rules, installments and two devices', async(
   const march=await show('Аванс');
   const move=()=>march.locator('li').filter({hasText:'Страхование'}).getByRole('button',{name:/Перенести/}).click();
   await move();
-  await dialog.getByLabel('Месяц выплаты').fill('2027-04');
+  await dialog.getByLabel('Месяц выплаты').selectOption({label:'Апрель'});
+  await expect(dialog.getByLabel('Год',{exact:true})).toHaveValue('2027');
   await dialog.getByLabel('На какую выплату').selectOption({index:1});
   await expect(dialog).toContainText(/10\s?200.*12\s?000.*4\s?000.*2\s?200/);
   if(process.env.FH_BPLUS_EVIDENCE)await page.screenshot({path:info.outputPath('move-preview.png')});
@@ -3755,6 +3756,8 @@ test('#373 #385 #386 #387 XLSX, B+, rules, installments and two devices', async(
   await dialog.getByRole('button',{name:'Этот и следующие'}).click();
   await dialog.getByRole('button',{name:'Подтвердить перенос'}).click();
   await expect(dialog).toHaveCount(0);
+  await expect(march.locator('li').filter({hasText:'Страхование'})).toHaveCount(0);
+  await expect(march.locator('.pd-edit')).toBeEnabled();
   const final=await reconcile(4000000,1070000,510000,300000);
   expect(historical(final)).toEqual(historical(state));
   acknowledged=undefined;
@@ -3763,9 +3766,13 @@ test('#373 #385 #386 #387 XLSX, B+, rules, installments and two devices', async(
   await write(second,{kind:'save',parts:[{id:goal,date:second[1],amount:150000}],total:150000});
   const completed=await reconcile(6000000,1070000,510000,450000,'2027-04-30');
   expect(completed.entities.find(e=>e.id===goal).data.saved_minor).toBe(450000);
-  const checkMay=async which=>{
+  const checkMay=async (which,reload=false)=>{
     await which.clock.setFixedTime(new Date('2027-05-15T12:00:00Z'));
-    await which.goto('/');
+    // Finish the foreground refresh before navigating. WebKit reports an interrupted
+    // payday/daily read as a page error if the document disappears during the request.
+    await which.waitForLoadState('networkidle');
+    if(reload)await which.reload();
+    else await which.goto('/');
     await view(which,'overview');
     await chooseMonth(which,5);
     const may=await show('Зарплата',which);
@@ -3776,7 +3783,7 @@ test('#373 #385 #386 #387 XLSX, B+, rules, installments and two devices', async(
     await expect(which.locator('dialog.dist')).toContainText(/по плану 4\s?500 ₽ · внесено 0 ₽/);
     await which.keyboard.press('Escape');
   };
-  await checkMay(page);await page.reload();await checkMay(page);
+  await checkMay(page);await checkMay(page,true);
   const mirror=await browser.newContext({baseURL:ORIGIN,viewport:original});
   try{
     const peer=await mirror.newPage();await loginViaUi(peer,email);await checkMay(peer);

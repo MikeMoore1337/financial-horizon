@@ -245,7 +245,7 @@ export function projectPayPeriods(
           paidCents: 0,
           plannedCents: rule.amount,
           config,
-          attention: !!options && (!goal || goal.account !== rule.account),
+          attention: false,
           rule,
         },
         keyOf('goal:' + e.id, id, e.date),
@@ -394,10 +394,31 @@ export function projectPayPeriods(
       } else if (candidate.row) assign(candidate.row, e, key);
     }
   }
-  for (const p of paydays.values()) {
+  const left = new Map(options?.goals.map((g) => [g.id, g.left ?? Number.MAX_SAFE_INTEGER]));
+  for (const p of [...paydays.values()].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key),
+  )) {
     p.assignments.sort(
       (a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, 'ru'),
     );
+    if (!options) continue;
+    for (const row of p.assignments) {
+      if (row.source !== 'goal') continue;
+      const goal = options.goals.find((g) => g.id === row.id);
+      const saved =
+        options.configs.find(
+          (c) =>
+            c.id === row.id &&
+            c.date === row.date &&
+            c.payday[0] === p.id &&
+            c.payday[1] === p.date,
+        )?.saved ?? 0;
+      const need = Math.max(0, row.plannedCents - saved);
+      const remaining = left.get(row.id) ?? 0;
+      if (need && (!goal || goal.account !== row.rule.account || remaining < need))
+        row.attention = true;
+      else left.set(row.id, remaining - need);
+    }
   }
   return [...paydays.values(), ...(other.incomeCents || other.assignments.length ? [other] : [])];
 }
