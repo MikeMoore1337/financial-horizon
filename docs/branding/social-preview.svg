@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1440 720" role="img" aria-labelledby="title description">
+  <title id="title">Финансовый горизонт</title>
+  <desc id="description">Знак приложения и условный график бюджета на фоне рассвета.</desc>
+  <defs>
+<linearGradient id="sky" x2="0" y2="1"><stop offset="0" stop-color="#052255"/><stop offset="0.3333333333333333" stop-color="#135CD8"/><stop offset="0.6666666666666666" stop-color="#58C4FF"/><stop offset="1" stop-color="#ADF4EC"/></linearGradient>
+<linearGradient id="depth" x2="1" y2="0"><stop offset="0" stop-color="#031b46"/><stop offset=".26" stop-color="#032152" stop-opacity=".98"/><stop offset=".45" stop-color="#082654" stop-opacity=".68"/><stop offset=".76" stop-color="#082855" stop-opacity="0"/></linearGradient>
+<linearGradient id="sea" x2="0" y2="1"><stop offset="0" stop-color="#52DADB"/><stop offset="0.3333333333333333" stop-color="#137CD4"/><stop offset="0.6666666666666666" stop-color="#073783"/><stop offset="1" stop-color="#08265F"/></linearGradient>
+<linearGradient id="day" x2="0" y2="1"><stop offset="0" stop-color="#fffdeb"/><stop offset="0.5" stop-color="#fff3b4"/><stop offset="1" stop-color="#ffc47c"/></linearGradient>
+<linearGradient id="edge" x2="1" y2="0"><stop offset="0" stop-color="#6DF3D8"/><stop offset="0.5" stop-color="#C2FFED"/><stop offset="1" stop-color="#70D4FF"/></linearGradient>
+<radialGradient id="sunlight"><stop offset="0" stop-color="#AEFFEF" stop-opacity="0.85"/><stop offset="1" stop-color="#AEFFEF" stop-opacity="0"/></radialGradient>
+<radialGradient id="shine"><stop offset="0" stop-color="#FFF2A7" stop-opacity="0.96"/><stop offset="1" stop-color="#FFF2A7" stop-opacity="0"/></radialGradient>
+<radialGradient id="blue"><stop offset="0" stop-color="#1E61D6" stop-opacity="0.7"/><stop offset="1" stop-color="#1E61D6" stop-opacity="0"/></radialGradient>
+<linearGradient id="mountains" x2="1" y2="0"><stop offset="0" stop-color="#1751B8"/><stop offset="0.5" stop-color="#1681CA"/><stop offset="1" stop-color="#2991D9"/></linearGradient>
+  </defs>
+  <g font-family="Arial, Helvetica, Liberation Sans, sans-serif" transform="translate(0 78)">
+<rect x="0" y="-78" width="1440" height="720" rx="0" fill="url(#sky)" opacity="1"/>
+<ellipse cx="1110" cy="286" rx="550" ry="340" fill="url(#sunlight)"/>
+<ellipse cx="1110" cy="264" rx="270" ry="240" fill="url(#shine)"/>
+<circle cx="1110" cy="276" r="159" fill="none" stroke="#E5FFFF" stroke-width="1.6" opacity="0.33"/>
+<circle cx="1110" cy="276" r="199" fill="none" stroke="#E5FFFF" stroke-width="1.6" opacity="0.33"/>
+<circle cx="1110" cy="276" r="258" fill="none" stroke="#E5FFFF" stroke-width="1.6" opacity="0.33"/>
+<circle cx="1110" cy="276" r="330" fill="none" stroke="#E5FFFF" stroke-width="1.6" opacity="0.33"/>
+<circle cx="1110" cy="276" r="416" fill="none" stroke="#E5FFFF" stroke-width="1.6" opacity="0.33"/>
+<circle cx="1110" cy="276" r="127" fill="url(#day)" stroke="none" stroke-width="1" opacity="1"/>
+<path d="M490 329Q765 162 915 236T1193 236T1460 178V430H490Z" fill="#348EE0" stroke="none" stroke-width="1" opacity="0.57"/>
+<path d="M480 335L640 308Q730 216 834 257T968 285Q1096 263 1165 277T1322 238T1450 206V346H480Z" fill="url(#mountains)" stroke="none" stroke-width="1" opacity="1"/>
+<path d="M410 335C620 215 824 305 973 303S1198 260 1295 274T1450 269V340Z" fill="#0a55b3" stroke="none" stroke-width="1" opacity="1"/>
+<rect x="0" y="316" width="1440" height="340" rx="0" fill="url(#sea)" opacity="1"/>
+<ellipse cx="1110" cy="322" rx="253" ry="45" fill="url(#shine)"/>
+<rect x="996.5" y="317" width="227" height="2" rx="2" fill="#fffada" opacity="0.77"/>
+<rect x="997.38" y="323.15" width="218" height="3" rx="2" fill="#fffada" opacity="0.73"/>
+<rect x="1010.58" y="329.6" width="209" height="4" rx="2" fill="#fffada" opacity="0.69"/>
+<rect x="1007.08" y="336.35" width="200" height="2" rx="2" fill="#fffada" opacity="0.65"/>
+<rect x="1011.39" y="343.4" width="191" height="3" rx="2" fill="#fffada" opacity="0.61"/>
+<rect x="1030.9" y="350.75" width="182" height="4" rx="2" fill="#fffada" opacity="0.57"/>
+<rect x="1002.35" y="358.4" width="173" height="2" rx="2" fill="#fffada" opacity="0.53"/>
+<rect x="1055.96" y="366.35" width="164" height="3" rx="2" fill="#fffada" opacity="0.49"/>
+<rect x="1002.92" y="374.6" width="155" height="4" rx="2" fill="#fffada" opacity="0.45"/>
+<rect x="1061.22" y="383.15" width="146" height="2" rx="2" fill="#fffada" opacity="0.41"/>
+<rect x="1029.81" y="392" width="137" height="3" rx="2" fill="#fffada" opacity="0.37"/>
+<rect x="1039.64" y="401.15" width="128" height="4" rx="2" fill="#fffada" opacity="0.33"/>
+<rect x="1077.07" y="410.6" width="119" height="2" rx="2" fill="#fffada" opacity="0.29"/>
+<rect x="1010.47" y="420.35" width="110" height="3" rx="2" fill="#fffada" opacity="0.25"/>
+<rect x="1115.22" y="430.4" width="101" height="4" rx="2" fill="#fffada" opacity="0.21"/>
+<rect x="1007.45" y="440.75" width="92" height="2" rx="2" fill="#fffada" opacity="0.17"/>
+<rect x="1113.89" y="451.4" width="83" height="3" rx="2" fill="#fffada" opacity="0.13"/>
+<rect x="1049.88" y="462.35" width="74" height="4" rx="2" fill="#fffada" opacity="0.09"/>
+<path d="M380 346Q652 241 834 298T985 331Q680 430 422 423Z" fill="#103873" stroke="none" stroke-width="1" opacity="1"/>
+<path d="M1112 447C1210 382 1322 369 1450 323V652H728Z" fill="#112D68" stroke="none" stroke-width="1" opacity="0.8"/>
+<rect x="0" y="-78" width="1440" height="720" rx="0" fill="url(#depth)" opacity="1"/>
+<ellipse cx="40" cy="518" rx="570" ry="290" fill="url(#blue)"/>
+<g stroke-linecap="round" stroke-linejoin="round">
+<path d="M650 446L816 371L935 403L1073 353L1201 363L1372 285L1500 295" fill="none" stroke="#76F5E0" stroke-width="4" opacity="0.94"/>
+<circle cx="816" cy="371" r="9" fill="#082b69" stroke="#AEFFF2" stroke-width="5" opacity="1"/>
+<circle cx="935" cy="403" r="9" fill="#082b69" stroke="#AEFFF2" stroke-width="5" opacity="1"/>
+<circle cx="1073" cy="353" r="9" fill="#082b69" stroke="#AEFFF2" stroke-width="5" opacity="1"/>
+<circle cx="1201" cy="363" r="9" fill="#082b69" stroke="#AEFFF2" stroke-width="5" opacity="1"/>
+<circle cx="1372" cy="285" r="9" fill="#082b69" stroke="#AEFFF2" stroke-width="5" opacity="1"/>
+</g>
+<g transform="translate(80 56) scale(0.14)" >
+<defs>
+  <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#59BDFF"/><stop offset=".27" stop-color="#328DF8"/>
+    <stop offset=".60" stop-color="#266BE4"/><stop offset="1" stop-color="#163E9A"/>
+  </linearGradient>
+  <radialGradient id="lit" cx=".1" cy=".04" r=".93">
+    <stop offset="0" stop-color="#B5F1FF" stop-opacity=".31"/>
+    <stop offset=".48" stop-color="#57BBFF" stop-opacity=".06"/>
+    <stop offset="1" stop-color="#1B3CBA" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="bars" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFFFFF"/>
+    <stop offset=".62" stop-color="#F2F9FF"/>
+    <stop offset="1" stop-color="#ACFFF0"/>
+  </linearGradient>
+  <linearGradient id="land" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#35E4C0" stop-opacity=".95"/>
+    <stop offset=".65" stop-color="#0AADD0" stop-opacity=".82"/>
+    <stop offset="1" stop-color="#174BBD" stop-opacity=".27"/>
+  </linearGradient>
+  <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".52"/>
+    <stop offset=".38" stop-color="#FFFFFF" stop-opacity=".09"/>
+    <stop offset="1" stop-color="#5DABFF" stop-opacity=".28"/>
+  </linearGradient>
+  <clipPath id="clip"><rect x="0" y="0" width="512" height="512" rx="112"/></clipPath>
+</defs><g clip-path="url(#clip)"><rect width="512" height="512" fill="url(#base)"/><rect width="512" height="512" fill="url(#lit)"/><rect x="128" y="255" width="62" height="111" rx="21" fill="url(#bars)"/>
+<rect x="225" y="207" width="62" height="159" rx="21" fill="url(#bars)"/>
+<rect x="322" y="150" width="62" height="216" rx="21" fill="url(#bars)"/>
+<path d="M56 423 C 155 342 307 342 456 414 L456 512 H56 Z" fill="url(#land)"/>
+<path d="M64 412 C155 342 309 340 448 407" fill="none" stroke="#81FFE0" stroke-width="15" stroke-linecap="round"/>
+<path d="M70 432 C164 369 298 360 439 423" fill="none" stroke="#D3FFF3" opacity=".27" stroke-width="6" stroke-linecap="round"/><rect x="1" y="1" width="510" height="510" rx="111" fill="none" stroke="url(#rim)" stroke-width="2"/></g>
+</g>
+<text x="176" y="102" font-size="25" fill="#8FF3E4" font-weight="700" letter-spacing="4" >ЛИЧНЫЕ ФИНАНСЫ</text>
+<text x="74" y="267" font-size="110" fill="#fff" font-weight="700" letter-spacing="-4" >Финансовый</text>
+<text x="74" y="395" font-size="126" fill="url(#edge)" font-weight="700" letter-spacing="-4" >горизонт</text>
+<text x="81" y="526" font-size="38" fill="#CAE5FF" font-weight="400" letter-spacing="-0.5" >Бюджет от аванса до зарплаты</text>
+  </g>
+</svg>
