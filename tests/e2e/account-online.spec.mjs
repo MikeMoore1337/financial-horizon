@@ -1251,7 +1251,7 @@ test('#284 FH/2 workbook: authenticated download and unchanged reimport',async({
  await download.saveAs(path);
  await view(page,'settings');
  const chooser=page.waitForEvent('filechooser');
- await page.locator('[data-action="map-excel"]').click();
+ await page.getByRole('button',{name:'Загрузить файл',exact:true}).click();
  await (await chooser).setFiles(path);
  await expect(workbook.getByText('Что изменилось · FH/2')).toBeVisible({timeout:30000});
  await expect(workbook.getByRole('button',{name:'Проверить выбор · 0'})).toBeDisabled();

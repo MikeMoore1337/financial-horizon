@@ -1168,7 +1168,7 @@ async function handleAction(button){
     if(kind!=='budget'){
      if(kind==='bank'&&!bankImportEnabled)throw Error('Импорт выписки недоступен');
      stage(kind,file,activeUserId,profile,signal);
-     navigation(kind==='bank'?'bank-import':'accounts-connected');
+     if(kind==='bank')navigation('bank-import');else navigation('accounts-connected',{kind:'workbook',token:++addIntentSequence});
      toast(kind==='bank'?'Банковская выписка':'Обновление FH/2');
      return;
     }

@@ -190,7 +190,12 @@ export function Workbook({
     [page, move] = useState(0);
   useEffect(() => {
     const f = take('update', ctx.actor, ctx.profile);
-    if (f) void send('preview', f);
+    if (f) {
+      document
+        .querySelector('.fh-auto input[aria-label="Загрузить обратно"]')
+        ?.scrollIntoView({ block: 'center' });
+      void send('preview', f);
+    }
   }, [ctx.actor, ctx.profile]);
   async function send(action: string, input?: File) {
     lock(true);
