@@ -696,8 +696,14 @@ test('#368/#369 family settlements are private, scoped and read-only',async({bro
     expect((await refreshed).status()).toBe(200);
     await expect(payer).toHaveValue(owner.id);
     await expect(share).toBeChecked();
+    // The family report disappears before the personal account has finished loading.
+    // Wait for that profile's real response before destroying its document in WebKit.
+    const personalDaily=page.waitForResponse(r=>r.url().endsWith('/api/finance/v2/daily')&&
+      r.request().method()==='GET'&&r.request().headers()['x-fh-expected-profile']===personal&&r.status()===200);
     await select(page,personal);
     await expect(report).toHaveCount(0);
+    const loaded=await personalDaily;
+    expect(await loaded.finished()).toBeNull();
     await page.reload();
     await open();
     const reader=await viewerContext.newPage();
